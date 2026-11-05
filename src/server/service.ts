@@ -279,6 +279,8 @@ export class BoardService {
     })
     this.changed(target)
     if (!('waiter' in result)) {
+      // A lab's serial ports have no gate of boardd's, so there is no gate token to give out for them.
+      if (this.isLab(target)) result.gateToken = null
       if (result.lease) {
         void this.syncGates(target)
         // A lock on a board in a lab with leases holds the lab's lease too; if the lab refuses, so does boardd.
@@ -324,7 +326,7 @@ export class BoardService {
       return { id: waiter.id, ...this.grant(target, waiter.holder, waiter.purpose) }
     })
     if (!granted) return
-    this.waiting.get(granted.id)?.({ lease: granted.lease, token: granted.token, gateToken: granted.gateToken, queued: null })
+    this.waiting.get(granted.id)?.({ lease: granted.lease, token: granted.token, gateToken: this.isLab(target) ? null : granted.gateToken, queued: null })
     this.waiting.delete(granted.id)
     this.emit({ type: 'lease-granted', board: target, holder: granted.lease.holder })
     this.changed(target)
@@ -369,8 +371,10 @@ export class BoardService {
     this.changed(target)
     void this.syncGates(target)
     void this.followLab(target)
-    return { lease: result.lease, token: result.token, gateToken: result.gateToken, queued: null }
+    return { lease: result.lease, token: result.token, gateToken: this.isLab(target) ? null : result.gateToken, queued: null }
   }
+
+  private isLab(target: string) { return !!this.db.prepare('SELECT lab FROM boards WHERE name=?').get(target)?.lab }
 
   private end(lease: Pick<Lease, 'id'>, status: Lease['status'], reason: string) {
     this.db.prepare('UPDATE leases SET status=?, ended_at=?, end_reason=? WHERE id=?').run(status, this.iso(), reason, lease.id)
