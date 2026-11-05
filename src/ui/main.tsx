@@ -31,7 +31,7 @@ const ACTIONS: Record<string, string> = {
   send: '串口输入', stage: '加载镜像', boot: '内存启动', scan: '开始扫描', 'scan-end': '扫描结束',
   'scan-cancel': '取消扫描', 'proposal-apply': '应用建议', 'proposal-reject': '拒绝建议', 'ha-config': '配置 HA', 'ha-test': '验证 HA',
   'slots-confirm': '确认槽位', 'slots-sync': '同步槽位', 'slot-save': '保存自定义槽位', 'slot-remove': '删除自定义槽位', image: '登记镜像', 'image-remove': '移除镜像', add: '登记板子', remove: '移除板子', edit: '编辑板子',
-  'lab-config': '配置实验室', 'lab-test': '验证实验室', 'lab-sync': '实验室板子变动', 'lab-lease': '实验室租约', 'lab-discover': '实验室发现板子', 'lab-bind': '用空闲端口登记', confirm: '确认人工操作', 'console-input': '串口交互',
+  'lab-config': '配置实验室', 'lab-test': '验证实验室', 'lab-sync': '实验室板子变动', 'lab-lease': '实验室租约', 'lab-discover': '实验室发现板子', 'lab-bind': '用空闲端口登记', confirm: '确认人工操作', 'console-input': '串口交互', flash: '刷机', sdk: 'SDK 操作',
 }
 const MODE: Record<Board['mode'], string> = { unknown: '状态未知', normal: '已复位', resetting: '复位中', fastboot: 'fastboot 模式' }
 const KIND: Record<Proposal['kind'], string> = { 'new-board': '新板', 'replace-board': '换板', 'serial-moved': '串口', 'download-moved': '下载口', 'product-changed': '型号', 'slot-empty': '空槽位' }
@@ -44,6 +44,7 @@ type Prompt =
   | { kind: 'queue', board: Board }
   | { kind: 'steal', board: Board }
   | { kind: 'identity' }
+  | { kind: 'sdkboot', board: Board }
   | { kind: 'confirm', title: string, body: string, action: string, danger?: boolean, run: () => Promise<unknown> }
 
 // ---------- small pieces ----------
@@ -159,6 +160,7 @@ function BoardCard(props: { board: Board, state: State, busy: boolean, onPrompt:
         <b>需要人操作：</b>{board.lab.attention}
         {board.lab.canConfirm && <button className="primary" onClick={() => props.onRun('已告诉实验室', () => api.confirm(board.name))}>我已完成</button>}
       </div>}
+      {board.lab?.progress && <p className="progress-line" aria-live="polite">启动中：{board.lab.progress}</p>}
       {board.lab?.leaseError && <p className="warn">实验室租约没有跟上锁：{board.lab.leaseError}</p>}
       {board.lease && (
         <div className="holder">
@@ -182,6 +184,7 @@ function BoardCard(props: { board: Board, state: State, busy: boolean, onPrompt:
         {mine && <>
           <button disabled={props.busy || !canReset} onClick={() => props.onPrompt({ kind: 'confirm', title: `复位 ${board.name}`, body: '板子会立即重启。', action: '复位', run: () => api.reset(board.name) })}>复位</button>
           <button disabled={props.busy || !canFastboot} title={slot && !canFastboot ? '这个槽位只能复位' : undefined} onClick={() => props.onPrompt({ kind: 'confirm', title: `${board.name} 进入 fastboot`, body: '板子会重启进入 boot ROM 下载模式。', action: '进入 fastboot', run: () => api.fastboot(board.name) })}>fastboot</button>
+          {!!board.lab?.sdks.length && <button disabled={props.busy || !!board.lab.progress} onClick={() => props.onPrompt({ kind: 'sdkboot', board })}>用 SDK 启动</button>}
           <button disabled={props.busy} onClick={() => props.onRun(next ? `已放锁，交给 ${who(next.holder)}` : '已放锁', () => api.unlock(board.name))}>{next ? `放锁并交给 ${who(next.holder)}` : '放锁'}</button>
         </>}
         {board.lease && !mine && (place >= 0
@@ -909,6 +912,8 @@ function App() {
 
 function PromptDialog({ prompt, onClose, onRun, onIdentity }: { prompt: Prompt, onClose: () => void, onRun: Run, onIdentity: () => void }) {
   const [text, setText] = useState(prompt.kind === 'identity' ? identity.get() : '')
+  const [sdk, setSdk] = useState(prompt.kind === 'sdkboot' ? prompt.board.lab?.sdks[0] ?? '' : '')
+  const [method, setMethod] = useState<'load' | 'download'>('load')
   const value = text.trim()
   const submit = async () => {
     onClose()
@@ -918,12 +923,14 @@ function PromptDialog({ prompt, onClose, onRun, onIdentity }: { prompt: Prompt, 
       case 'steal': return onRun(`已抢到 ${prompt.board.name} 的锁`, () => api.steal(prompt.board.name, value))
       case 'identity': identity.set(value); return onIdentity()
       case 'confirm': return onRun(`${prompt.title}：完成`, prompt.run)
+      // The boot runs for minutes; the card shows its progress, and the result comes as a notice.
+      case 'sdkboot': return onRun(`${prompt.board.name}：${method === 'download' ? '刷机' : '内存启动'} ${sdk} 完成`, () => api.bootSdk(prompt.board.name, sdk, method))
     }
   }
-  const valid = prompt.kind === 'confirm' || (prompt.kind === 'identity' ? value === '' || /^[A-Za-z0-9_.@-]{1,40}$/.test(value) : !!value)
+  const valid = prompt.kind === 'confirm' || (prompt.kind === 'sdkboot' ? !!sdk : false) || (prompt.kind === 'identity' ? value === '' || /^[A-Za-z0-9_.@-]{1,40}$/.test(value) : !!value)
   const board = 'board' in prompt ? prompt.board : null
-  const title = { lock: `拿 ${board?.name} 的锁`, queue: `排队 ${board?.name}`, steal: `抢 ${board?.name} 的锁`, identity: '我是谁', confirm: prompt.kind === 'confirm' ? prompt.title : '' }[prompt.kind]
-  const action = prompt.kind === 'confirm' ? prompt.action : { lock: '拿锁', queue: '排队', steal: '抢锁', identity: '保存' }[prompt.kind]
+  const title = { lock: `拿 ${board?.name} 的锁`, queue: `排队 ${board?.name}`, steal: `抢 ${board?.name} 的锁`, identity: '我是谁', sdkboot: `用 SDK 启动 ${board?.name}`, confirm: prompt.kind === 'confirm' ? prompt.title : '' }[prompt.kind]
+  const action = prompt.kind === 'confirm' ? prompt.action : { lock: '拿锁', queue: '排队', steal: '抢锁', identity: '保存', sdkboot: method === 'download' ? '刷机' : '内存启动' }[prompt.kind]
   const danger = prompt.kind === 'steal' || (prompt.kind === 'confirm' && prompt.danger)
   return (
     <Dialog title={title} onClose={onClose} actions={<>
@@ -948,6 +955,14 @@ function PromptDialog({ prompt, onClose, onRun, onIdentity }: { prompt: Prompt, 
           <label>名字<input autoFocus value={text} onChange={event => setText(event.target.value)} placeholder="字母、数字、. _ - @" /></label>
         </>}
         {prompt.kind === 'confirm' && <p>{prompt.body}</p>}
+        {prompt.kind === 'sdkboot' && <>
+          <p className="muted">板子所在的主机自己去构建服务器取这个 SDK 编好的产物，按 SDK 的启动流程进下载模式、加载或烧录；进度显示在卡片上。由人复位的板子会在卡片上提示你按 RESET。</p>
+          <label>SDK<select value={sdk} onChange={event => setSdk(event.target.value)}>{prompt.board.lab?.sdks.map(item => <option key={item} value={item}>{item}</option>)}</select></label>
+          <label>方式<select value={method} onChange={event => setMethod(event.target.value as 'load' | 'download')}>
+            <option value="load">内存启动（fastboot 加载，不写板子）</option>
+            <option value="download">刷机（烧录到板上存储）</option>
+          </select></label>
+        </>}
       </form>
     </Dialog>
   )

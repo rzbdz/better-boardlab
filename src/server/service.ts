@@ -126,6 +126,8 @@ export class BoardService {
   private readonly labDevices = new Map<string, LabDevice>()
   /** Lab boards whose lab lease could not be made to follow the lock, and the per-board runs doing it. */
   private readonly labLeaseErrors = new Map<string, string>()
+  /** The latest progress line of an SDK boot running on a lab board. */
+  private readonly labProgress = new Map<string, string>()
   /** What a person is asked to do on a lab board while boardd waits on its reset. */
   private readonly labAttention = new Map<string, string>()
   /** Consoles being watched, shared by everyone watching the same chip. */
@@ -179,6 +181,7 @@ export class BoardService {
         heldBy: this.labDevices.get(String(row.name))?.heldBy ?? null, leaseError: this.labLeaseErrors.get(String(row.name)) ?? null,
         attention: this.labAttention.get(String(row.name)) ?? this.labDevices.get(String(row.name))?.attention ?? null,
         canConfirm: !!this.options.labs?.[String(row.lab)]?.confirm,
+        sdks: this.labDevices.get(String(row.name))?.sdks ?? [], progress: this.labProgress.get(String(row.name)) ?? null,
       } : null,
     }))
   }
@@ -918,6 +921,44 @@ export class BoardService {
       } finally { rmSync(download, { force: true }) }
     }
     return { code, download: sha }
+  }
+
+  /**
+   * Boot a lab board with an SDK's build: from RAM (`load`) or by flashing it (`download`). This is the remote download
+   * path: the lab gets the build to the board itself (bsp: the board host pulls it from the build server), so nothing
+   * passes through here. Boards on this machine boot from files (`boot`), through the local download port.
+   */
+  async bootSdk(board: string, caller: { holder: string, token?: string | null }, input: { sdk: string, method?: 'load' | 'download', variant?: string | null }): Promise<string> {
+    const lease = this.authorize(board, caller)
+    const lab = this.labOf(board)
+    if (!lab) throw new BoardError('invalid', `${board} 是本机的板子，没有 SDK 启动方式；用 boardlab boot ${board} <文件>…`)
+    if (!lab.driver.bootSdk) throw new BoardError('invalid', `实验室 ${lab.id} 不能用 SDK 启动板子`)
+    if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/.test(input.sdk)) throw new BoardError('invalid', `SDK 名不合法：${input.sdk}`)
+    if (input.variant && !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/.test(input.variant)) throw new BoardError('invalid', `variant 不合法：${input.variant}`)
+    const method = input.method ?? 'load'
+    const known = this.labDevices.get(board)?.sdks
+    if (known?.length && !known.includes(input.sdk)) throw new BoardError('invalid', `${board} 不能跑 SDK ${input.sdk}（可以：${known.join('、')}）`)
+    const detail = `${input.sdk} ${method === 'download' ? '刷机' : '内存启动'}${input.variant ? ` ${input.variant}` : ''}`
+    const notice = (line: string) => {
+      this.labProgress.set(board, line.replace(/^\s*\[\s*[\d.]+s\]\s*/, '').slice(0, 200))
+      const asked = line.match(/ACTION NEEDED: (.*)$/)
+      if (asked) this.labAttention.set(board, asked[1]!)
+      else if (/: (confirmed by a person|detected )/.test(line)) this.labAttention.delete(board)
+      this.changed(board)
+    }
+    try {
+      const output = await lab.driver.bootSdk(lab.config, lab.device, { sdk: input.sdk, method, variant: input.variant ?? null }, this.labLease(board), notice)
+      this.record(lease.holder, board, method === 'download' ? 'flash' : 'boot', detail, true)
+      return output
+    } catch (error) {
+      this.record(lease.holder, board, method === 'download' ? 'flash' : 'boot', detail, false, (error as Error).message)
+      throw new BoardError('hardware', `${detail}没有成功：${(error as Error).message}`)
+    } finally {
+      this.labProgress.delete(board)
+      this.labAttention.delete(board)
+      this.db.prepare(`UPDATE boards SET mode='unknown' WHERE name=?`).run(board)
+      this.changed(board)
+    }
   }
 
   /** Wait for the stage just started to bring the download port back. */

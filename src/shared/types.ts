@@ -63,6 +63,9 @@ export interface BoardLab {
   /** A person is asked to act on the board (press RESET, …); `boards confirm` tells the lab it is done. */
   attention: string | null
   canConfirm: boolean
+  /** SDKs the lab can boot the board with (`boardlab boot --sdk`), and the line a running one last reported. */
+  sdks: string[]
+  progress: string | null
 }
 
 /**

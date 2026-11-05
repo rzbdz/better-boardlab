@@ -626,8 +626,8 @@ describe('remote labs', () => {
     expect(lab.calls).toEqual(['verify admin ubuntu@bmc.test'])
     const listed = svc.boards().filter(board => board.lab)
     expect(listed.map(board => [board.name, board.lab, board.source, board.soc, board.slot])).toEqual([
-      ['lab1-sub0-0', { id: 'lab1', device: 'sub0-0', online: true, ip: '10.0.0.10', heldBy: null, leaseError: null, attention: null, canConfirm: false }, 'lab', 'k3', null],
-      ['lab1-sub0-1', { id: 'lab1', device: 'sub0-1', online: true, ip: '10.0.0.11', heldBy: null, leaseError: null, attention: null, canConfirm: false }, 'lab', 'k3', null],
+      ['lab1-sub0-0', { id: 'lab1', device: 'sub0-0', online: true, ip: '10.0.0.10', heldBy: null, leaseError: null, attention: null, canConfirm: false, sdks: [], progress: null }, 'lab', 'k3', null],
+      ['lab1-sub0-1', { id: 'lab1', device: 'sub0-1', online: true, ip: '10.0.0.11', heldBy: null, leaseError: null, attention: null, canConfirm: false, sdks: [], progress: null }, 'lab', 'k3', null],
     ])
     expect(listed.map(board => board.chips.map(chip => [chip.serialPath, chip.downloadUsbPath, chip.online, chip.alias]))).toEqual([[['/dev/ttyS_0', '1-2.1', true, null]], [['/dev/ttyS_1', '1-2.2', false, null]]])
     // A board whose system has not reported its model yet keeps the one it had.
@@ -900,6 +900,34 @@ describe('remote labs', () => {
     expect(svc.reapConsoles().watching).toEqual([])
     await svc.openConsole('lab1-sub0-0')
     expect(lab.consoles).toHaveLength(2)
+  })
+
+  it('boots or flashes a lab board with an SDK, the lab fetching the build, under the lock', async () => {
+    class SdkLab extends FakeLab {
+      boots: unknown[] = []
+      async bootSdk(_config: LabConfig, device: string, sdk: { sdk: string, method: string, variant: string | null }, lease: string | null, progress: (line: string) => void) {
+        progress('[   0.0s] boot k3-a with k2-clean [load]: 10 steps')
+        this.boots.push({ device, ...sdk, lease })
+        return 'job boot-7 succeeded in 41s'
+      }
+    }
+    const lab = new SdkLab()
+    lab.listed = lab.listed.map(device => ({ ...device, sdks: ['k2-clean'] }))
+    const { svc } = labService(lab)
+    await enable(svc)
+    expect(svc.board('lab1-sub0-0').lab?.sdks).toEqual(['k2-clean'])
+    await expect(svc.bootSdk('lab1-sub0-0', { holder: 'claude:s1' }, { sdk: 'k2-clean' })).rejects.toThrow(/请先拿/)
+    const { token } = await svc.lock('lab1-sub0-0', 'claude:s1', '启动')
+    const claude = { holder: 'claude:s1', token }
+    await expect(svc.bootSdk('lab1-sub0-0', claude, { sdk: 'other' })).rejects.toThrow(/不能跑 SDK other/)
+    const seen: Array<string | null> = []
+    svc.events.on('event', () => seen.push(svc.board('lab1-sub0-0').lab!.progress))
+    expect(await svc.bootSdk('lab1-sub0-0', claude, { sdk: 'k2-clean', method: 'download' })).toBe('job boot-7 succeeded in 41s')
+    expect(lab.boots).toEqual([{ device: 'sub0-0', sdk: 'k2-clean', method: 'download', variant: null, lease: null }])
+    expect(seen).toContain('boot k3-a with k2-clean [load]: 10 steps')
+    expect(svc.board('lab1-sub0-0').lab?.progress).toBeNull()
+    expect(svc.detail('lab1-sub0-0').actions[0]).toMatchObject({ kind: 'flash', detail: 'k2-clean 刷机', ok: true })
+    await expect(svc.bootSdk('com260', { holder: 'user:troy' }, { sdk: 'k2-clean' })).rejects.toThrow()
   })
 
   it('takes device ranges as names or * patterns', () => {

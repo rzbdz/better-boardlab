@@ -20,6 +20,8 @@ const USAGE = `用法：boardlab <命令> [参数] [--json] [--as <持有人>]�
   send <board>[.<die>] <text> [--wait <正则>] [--timeout 10s] [--raw]
   log <board>[.<die>] [--lines 200]
   stage <board>[.<die>] <固件名>       往内存加载 boardd 自带的固件，例如 minor-board-info
+  boot <board> --sdk <SDK> [--method load|download] [--variant V] | flash <board> --sdk <SDK>
+                                       实验室的板子用 SDK 的产物内存启动或刷机，板子所在主机自己去构建服务器取产物
   boot <board>[.<die>] <固件名|文件>... 按顺序把 FSBL、U-Boot/OpenSBI、内核加载到内存启动，不写板子；
                                        只改内核时：boot <board> fsbl u-boot-opensbi <Image.itb>
   scan [--boards a,b] [--slots 0,1] [--yes]
@@ -309,7 +311,16 @@ export async function main(argv: string[]) {
       const result = await client.stage(need().board, rest[1], need().die, token())
       return out(result, () => console.log(result.output))
     }
+    case 'flash':
     case 'boot': {
+      // With --sdk the lab boots or flashes the board with an SDK's build, fetching it itself (remote download).
+      if (flag('sdk') || command === 'flash') {
+        if (!flag('sdk')) throw new Error('用法：boardlab flash <board> --sdk <SDK> [--variant V]')
+        const method = command === 'flash' || flag('method') === 'download' ? 'download' : 'load'
+        if (!json) console.error(`${need().board}：${method === 'download' ? '刷机' : '内存启动'} ${flag('sdk')}，板子所在主机自己从构建服务器取产物…`)
+        const result = await client.bootSdk(need().board, { sdk: flag('sdk')!, method, variant: flag('variant') }, token())
+        return out(result, () => console.log(result.output))
+      }
       const files = rest.slice(1)
       if (!files.length) throw new Error('缺少启动文件，例如 boardlab boot com260 fsbl u-boot-opensbi Image.itb')
       // Bare names like fsbl are boardd's own firmware; anything with a dot or slash is a file here. A remote boardd

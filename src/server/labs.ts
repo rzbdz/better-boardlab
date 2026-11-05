@@ -15,6 +15,8 @@ export interface LabDevice {
   model: string | null
   /** The machine in the lab the board is attached to, for labs of several hosts. */
   host?: string | null
+  /** The SDKs the lab can boot the board with (`bootSdk`). */
+  sdks?: string[]
   /** The SoC, for a lab that knows it; otherwise boardd guesses it from `model`. */
   soc?: string | null
   /** The lab sees the board's own system running. */
@@ -110,6 +112,11 @@ export interface LabDriver {
   register?(config: LabConfig, finding: LabFinding, name: string): Promise<void>
   /** For a lab that keeps a board registry: forget a board there. boardd only asks while nobody holds it. */
   remove?(config: LabConfig, device: string): Promise<void>
+  /**
+   * For a lab that knows SDKs: boot the board with an SDK's build, from RAM (`load`) or by flashing it (`download`),
+   * the lab fetching the build itself. `progress` gets the lab's progress lines, and a waiting step's instructions.
+   */
+  bootSdk?(config: LabConfig, device: string, sdk: { sdk: string, method: 'load' | 'download', variant: string | null }, lease: string | null, progress: (line: string) => void): Promise<string>
   /** Give the lab lease back once the board has no holder in boardd. */
   unlock?(config: LabConfig, device: string, token: string): Promise<void>
 }

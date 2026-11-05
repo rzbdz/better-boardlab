@@ -40,6 +40,7 @@ export const api = {
   steal: (board: string, reason: string) => call<LockResult>('POST', 'api/steal', { board, reason }),
   reset: (board: string) => call('POST', 'api/reset', { board }),
   confirm: (board: string) => call<{ message: string }>('POST', 'api/confirm', { board }),
+  bootSdk: (board: string, sdk: string, method: 'load' | 'download') => call<{ output: string }>('POST', 'api/boot/sdk', { board, sdk, method }),
   fastboot: (board: string) => call('POST', 'api/fastboot', { board }),
   /** Keystrokes for the online console, sent as they are. */
   input: (board: string, die: string | undefined, data: string) => call('POST', 'api/console/input', { board, die, data }),

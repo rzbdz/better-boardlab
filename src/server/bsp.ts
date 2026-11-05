@@ -35,7 +35,7 @@ interface BspSpec {
 /** A bsp DUT as `bsp --json dut list` reports it (the fields boardd uses). */
 interface BspDut {
   id: string, host: string, board?: string | null, soc?: string | null, usb?: string | null, console?: string | null,
-  stage?: string, console_up?: boolean, lease?: { holder: string, purpose?: string, expires_in_s?: number } | null,
+  stage?: string, console_up?: boolean, sdks?: string[], lease?: { holder: string, purpose?: string, expires_in_s?: number } | null,
   needs_human?: { action: string, message: string, waiting_s: number } | null,
 }
 
@@ -109,7 +109,7 @@ export function bspLab(options: BspOptions = {}): LabDriver {
     async devices(config) {
       const duts = await bsp<BspDut[]>(config, ['dut', 'list'])
       return duts.map((dut): LabDevice => ({
-        name: dut.id, host: dut.host, model: dut.board || null, soc: dut.soc || null,
+        name: dut.id, host: dut.host, sdks: dut.sdks ?? [], model: dut.board || null, soc: dut.soc || null,
         online: false, serialPort: dut.console ? `${dut.host}:${dut.console}` : null,
         // Hosts without console_up predate `bsp dut pipe`; opening the console tells.
         serialConnected: dut.console_up ?? true,
@@ -198,6 +198,13 @@ export function bspLab(options: BspOptions = {}): LabDriver {
       await bsp(config, ['dut', 'add', finding.host, '--spec', JSON.stringify(spec)], 180_000)
     },
     remove: async (config, device) => { await bsp(config, ['dut', 'remove', device]) },
+
+    async bootSdk(config, device, sdk, token, progress) {
+      // The board host pulls the SDK's build from its build server and runs the SDK's boot recipe.
+      const job = await bsp<{ lines?: string[] }>(config, ['dut', 'boot', device, '--sdk', sdk.sdk, '--method', sdk.method,
+        ...(sdk.variant ? ['--variant', sdk.variant] : []), ...lease(token), '--timeout', '3600'], 3_600_000 + 60_000, progress)
+      return (job.lines ?? []).join('\n')
+    },
 
     async lock(config, device, holder: LabHolder) {
       const result = await bsp<{ token: string }>(config, ['dut', 'acquire', device, '--holder', holder.holder, '--purpose', holder.purpose,

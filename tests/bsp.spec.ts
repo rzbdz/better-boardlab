@@ -62,6 +62,7 @@ describe('bsp lab driver', () => {
     expect(await lab.stage(config, '2-1.2', { path: '/tmp/FSBL.bin', sha256: 'x' }, 120_000, { device: 'k3-a', lease: 'T1' })).toBe('stage OKAY')
     expect(await lab.present(config, '2-1.2', { device: 'k3-a', lease: 'T1' })).toBe(true)
     expect(await lab.boot!(config, 'k3-a', [{ path: '/tmp/FSBL.bin', sha256: 'a' }, { path: '/tmp/Image.itb', sha256: 'b' }], 'T1', { firstMs: 8000, laterMs: 3000, waitMs: 20000 })).toBe('[0.0s] file 1/2\n[9.1s] done')
+    await lab.bootSdk!(config, 'k3-a', { sdk: 'k2-clean', method: 'download', variant: null }, 'T1', () => {})
     await lab.unlock!(config, 'k3-a', 'T1')
     await lab.remove!(config, 'k3-a')
     expect(bsp.calls.map(call => call.args.slice(2).join(' '))).toEqual([
@@ -73,6 +74,7 @@ describe('bsp lab driver', () => {
       'dut stage k3-a /tmp/FSBL.bin --lease T1 --timeout 120',
       'dut present k3-a',
       'dut boot k3-a --files /tmp/FSBL.bin /tmp/Image.itb --no-reset --first-wait 8 --later-wait 3 --port-timeout 20 --lease T1 --timeout 1800',
+      'dut boot k3-a --sdk k2-clean --method download --lease T1 --timeout 3600',
       'dut release k3-a --lease T1',
       'dut remove k3-a',
     ])
