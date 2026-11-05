@@ -1508,7 +1508,7 @@ describe('boardd API', () => {
     const svc = service()
     const socketPath = join(dir, 'boardd.sock')
     const port = 38000 + Math.floor(Math.random() * 1000)
-    const running = await serve(svc, { port, hosts: ['127.0.0.2'], socketPath, uiDir: null })
+    const running = await serve(svc, { port, hosts: ['127.0.0.2'], origins: ['https://lab.example.org/'], socketPath, uiDir: null })
     try {
       const agent = new BoardsClient(socketPath, 'claude:s9')
       const lock = await agent.lock('com260', '读日志')
@@ -1526,6 +1526,9 @@ describe('boardd API', () => {
       expect(rebinding).toBe(403)
       const crossSite = await fetch(`http://127.0.0.1:${port}/api/lock`, { method: 'POST', headers: { Origin: 'http://evil.test' }, body: '{}' })
       expect(crossSite.status).toBe(403)
+      // The page served through a reverse proxy at an opted-in origin may write.
+      const proxied = await fetch(`http://127.0.0.1:${port}/api/unqueue`, { method: 'POST', headers: { Origin: 'https://lab.example.org' }, body: JSON.stringify({ board: 'com260' }) })
+      expect(proxied.status).toBe(404)
     } finally { await running.close() }
   })
 })

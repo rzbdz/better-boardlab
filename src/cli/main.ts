@@ -34,7 +34,7 @@ const USAGE = `用法：boards <命令> [参数] [--json] [--as <持有人>]
                                        让实验室找新板子并登记（bsp probe，会复位板子）；--human：没接复位线的板子，
                                        由人按提示逐块进下载模式，实验室把串口和下载口配对
   remove <board> | export              实验室的板子在实验室里登记的，remove 会让实验室忘掉它
-  serve [--port ${DEFAULT_PORT}] [--host <额外监听地址,…>] [--state-dir <dir>]
+  serve [--port ${DEFAULT_PORT}] [--host <额外监听地址,…>] [--origin <反向代理的网页地址,…>] [--state-dir <dir>]
 
 持有人默认是 user:$USER；agent 用 --as claude:<会话> 或环境变量 BOARDS_HOLDER。`
 
@@ -175,7 +175,8 @@ export async function main(argv: string[]) {
     const hosts = (flag('host') ?? process.env.BOARDS_HOSTS)?.split(',').map(host => host.trim()).filter(Boolean)
     // The bsp client: $BOARDS_BSP, else the bsp submodule in this checkout, else `bsp` on PATH.
     const bspBin = process.env.BOARDS_BSP ?? [join(here, '../vendor/bsp-dev-loop/bin/bsp'), join(here, '../../vendor/bsp-dev-loop/bin/bsp')].find(file => existsSync(file))
-    const boardd = await startBoardd({ stateDir, port: flag('port') ? Number(flag('port')) : undefined, hosts, uiDir, firmwareDir, bspBin })
+    const origins = (flag('origin') ?? process.env.BOARDS_ORIGINS)?.split(',').map(origin => origin.trim()).filter(Boolean)
+    const boardd = await startBoardd({ stateDir, port: flag('port') ? Number(flag('port')) : undefined, hosts, origins, uiDir, firmwareDir, bspBin })
     console.log(`boardd 已启动：${boardd.hosts.map(host => `http://${host}:${boardd.port}/`).join('  ')}  socket ${socketPathFor(stateDir)}${uiDir ? '' : '（网页未构建）'}`)
     const stop = async () => { await boardd.close(); process.exit(0) }
     process.on('SIGINT', stop); process.on('SIGTERM', stop)

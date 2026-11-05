@@ -140,6 +140,24 @@ ln -s "$PWD/skills/boards" ~/.claude/skills/boards   # Claude 用的配置目录
 
 Claude 运行时的 PATH 里要有 `~/.local/bin`，才找得到 `boards`。
 
+### 放在反向代理后面
+
+网页的请求都用相对路径，可以挂在别的网站的子路径下（例如 `https://example.org/boardlab/`）。代理把请求转给 boardd 的回环地址，`Host` 写成 boardd 自己的地址，用 `serve --origin https://example.org`（或 `BOARDS_ORIGINS`）让 boardd 接受从这个地址来的写请求。代理做了登录时，可以用 `X-Boards-User` 头把登录名交给 boardd，排队和锁就按这个名字区分。nginx 的例子：
+
+```nginx
+location = /boardlab { return 301 /boardlab/; }
+location /boardlab/ {
+    auth_basic "boardlab";
+    auth_basic_user_file /etc/nginx/boardlab.htpasswd;
+    proxy_pass http://127.0.0.1:38127/;
+    proxy_set_header Host 127.0.0.1:38127;
+    proxy_set_header X-Boards-User $remote_user;
+    proxy_http_version 1.1;
+    proxy_buffering off;              # 事件流和串口输出要实时
+    proxy_read_timeout 1h;
+}
+```
+
 ## 开发
 
 ```sh

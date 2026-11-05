@@ -11,7 +11,11 @@ const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js
 const HOLDER_HEADER = 'x-boards-holder'
 const USER_HEADER = 'x-boards-user'
 
-export interface ServeOptions { port: number, hosts?: string[], socketPath: string, uiDir: string | null }
+/**
+ * `origins` are the addresses the page is also served at through a reverse proxy (`https://example.org`), whose
+ * writes are accepted; the proxy forwards with `Host: 127.0.0.1:<port>`.
+ */
+export interface ServeOptions { port: number, hosts?: string[], origins?: string[], socketPath: string, uiDir: string | null }
 
 type Caller = { holder: string, local: boolean }
 type Handler = (input: { body: any, query: URLSearchParams, caller: Caller, request: IncomingMessage, response: ServerResponse }) => unknown
@@ -152,12 +156,13 @@ export async function serve(service: BoardService, options: ServeOptions): Promi
   const human = `user:${userInfo().username}`
   const hosts = [...new Set(['127.0.0.1', ...(options.hosts ?? [])])]
   const allowed = new Set([...hosts, 'localhost'].map(host => `${host}:${options.port}`))
+  const origins = new Set((options.origins ?? []).map(origin => origin.replace(/\/+$/, '')))
 
   const handle = (request: IncomingMessage, response: ServerResponse) => {
     // Refuse rebinding hosts and cross-site writes.
     if (!allowed.has(request.headers.host ?? '')) return send(response, 403, { error: '不接受这个地址的访问' })
     const origin = request.headers.origin
-    if (request.method !== 'GET' && origin && !allowed.has(origin.replace(/^https?:\/\//, ''))) return send(response, 403, { error: '拒绝跨站请求' })
+    if (request.method !== 'GET' && origin && !allowed.has(origin.replace(/^https?:\/\//, '')) && !origins.has(origin)) return send(response, 403, { error: '拒绝跨站请求' })
     const pathname = new URL(request.url ?? '/', 'http://boardd').pathname
     // People on the page name themselves so several of them can queue for one board; the default is the local user.
     const name = String(request.headers[USER_HEADER] ?? '')

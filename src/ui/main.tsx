@@ -691,7 +691,7 @@ function App() {
 
   useEffect(() => {
     void refresh()
-    const source = new EventSource('/api/events')
+    const source = new EventSource('api/events')
     let timer: number | undefined
     const soon = () => { window.clearTimeout(timer); timer = window.setTimeout(refresh, 150) }
     source.addEventListener('changed', soon)
