@@ -193,6 +193,11 @@ async function pickConsole(client: BoardsClient, holder: string): Promise<{ targ
   }
 }
 
+/** The commands this CLI implements itself; anything else goes to boardd when it is remote. */
+const LOCAL_COMMANDS = new Set(['serve', 'install', 'remote', 'sdk', 'registry', 'bsp', 'list', 'show', 'lock', 'queue', 'unqueue',
+  'unlock', 'steal', 'reset', 'fastboot', 'confirm', 'console', 'send', 'log', 'stage', 'flash', 'boot', 'scan', 'proposals', 'ha',
+  'slot', 'firmware', 'lab', 'slots', 'bind', 'remove', 'export'])
+
 /** picocom's escape: Ctrl-A, then a command key. */
 const ESCAPE = 0x01
 const ESCAPE_HELP = '\r\n*** boardlab console: Ctrl-A Ctrl-X（或 Ctrl-Q）退出，Ctrl-A Ctrl-A 发送 Ctrl-A，Ctrl-A Ctrl-H 显示这段帮助 ***\r\n'
@@ -450,7 +455,7 @@ export async function main(argv: string[]) {
   const json = flags.has('json')
   const flag = (name: string) => { const value = flags.get(name); return typeof value === 'string' ? value : undefined }
   const out = (value: unknown, text: () => void) => json ? console.log(JSON.stringify(value, null, 2)) : text()
-  if (!command || flags.has('help') || command === 'help') return console.log(USAGE)
+  if (!command) return console.log(USAGE)
 
   const stateDir = resolve(flag('state-dir') ?? defaultStateDir())
   if (command === 'install') return installSkill(flag('dir'), flags.has('global') || flags.has('agents'), json)
@@ -464,7 +469,9 @@ export async function main(argv: string[]) {
     // The bsp client: $BOARDS_BSP, else the bsp submodule in this checkout, else `bsp` on PATH.
     const bspBin = process.env.BOARDS_BSP ?? [join(here, '../vendor/bsp-dev-loop/bin/bsp'), join(here, '../../vendor/bsp-dev-loop/bin/bsp')].find(file => existsSync(file))
     const origins = (flag('origin') ?? process.env.BOARDS_ORIGINS)?.split(',').map(origin => origin.trim()).filter(Boolean)
-    const boardd = await startBoardd({ stateDir, port: flag('port') ? Number(flag('port')) : undefined, hosts, origins, uiDir, firmwareDir, bspBin })
+    // boardd runs this same CLI for older clients' unknown commands (POST /api/cli).
+    const cli = process.argv[1] && existsSync(process.argv[1]) ? realpathSync(process.argv[1]) : undefined
+    const boardd = await startBoardd({ stateDir, port: flag('port') ? Number(flag('port')) : undefined, hosts, origins, uiDir, firmwareDir, bspBin, cli })
     console.log(`boardd 已启动：${boardd.hosts.map(host => `http://${host}:${boardd.port}/`).join('  ')}  socket ${socketPathFor(stateDir)}${uiDir ? '' : '（网页未构建）'}`)
     const stop = async () => { await boardd.close(); process.exit(0) }
     process.on('SIGINT', stop); process.on('SIGTERM', stop)
@@ -472,7 +479,8 @@ export async function main(argv: string[]) {
   }
 
   if (command === 'remote') return remoteCommand(rest, flags, json)
-  const transport = flag('state-dir') ? unixTransport(socketPathFor(stateDir)) : defaultTransport(socketPathFor(stateDir))
+  // Run by boardd for a client (BOARDS_PROXIED): always against that boardd's own socket.
+  const transport = flag('state-dir') || process.env.BOARDS_PROXIED ? unixTransport(socketPathFor(stateDir)) : defaultTransport(socketPathFor(stateDir))
   // Through a remote boardd you are the person it knows you as (your login there).
   const holder = flag('as') ?? process.env.BOARDS_HOLDER ?? `user:${transport.person ?? process.env.USER ?? 'unknown'}`
   const client = new BoardsClient(transport, holder)
@@ -482,6 +490,21 @@ export async function main(argv: string[]) {
   const need = () => { if (!target) throw new Error('缺少板名'); return target }
   const token = () => tokens.get(holder, need().board)
 
+  // A remote boardd may be newer than this CLI: its help, and any command this CLI does not know, come from it.
+  const remote = !client.transport.label.startsWith('/')
+  if (remote && !process.env.BOARDS_PROXIED && (command === 'help' || flags.has('help') || !LOCAL_COMMANDS.has(command))) {
+    const args = argv.filter(arg => arg !== '--json' && !arg.startsWith('--as') && arg !== flag('as'))
+    try {
+      const result = await client.proxy(command === 'help' || flags.has('help') ? ['help'] : args, json, (stream, text) => (stream === 'stdout' ? process.stdout : process.stderr).write(text))
+      process.exitCode = result.code
+      return
+    } catch (error) {
+      // An older boardd does not run commands for clients: fall back to what this CLI knows.
+      if (!(error instanceof BoardsApiError && (error.status === 404 || error.status === 501))) throw error
+      if (command === 'help' || flags.has('help')) return console.log(USAGE)
+    }
+  }
+  if (command === 'help' || flags.has('help')) return console.log(USAGE)
   if (command === 'sdk') return sdkCommand(client, argv.slice(argv.indexOf('sdk') + 1), json)
   if (command === 'registry') return registryCommand(client, argv.slice(argv.indexOf('registry') + 1), json)
   if (command === 'bsp') {

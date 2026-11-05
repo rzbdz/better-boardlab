@@ -1818,6 +1818,25 @@ describe('console keys', () => {
   })
 })
 
+describe('commands older clients do not know', () => {
+  it('are run by boardd\'s own CLI for the caller, with the output streamed back', async () => {
+    const svc = service()
+    const cli = join(dir, 'fake-cli.mjs')
+    writeFileSync(cli, "console.log(JSON.stringify({ args: process.argv.slice(2), holder: process.env.BOARDS_HOLDER, proxied: process.env.BOARDS_PROXIED })); console.error('progress'); process.exit(3)\n")
+    const socketPath = join(dir, 'proxy.sock')
+    const running = await serve(svc, { port: 41000 + Math.floor(Math.random() * 1000), socketPath, uiDir: null, cli, stateDir: dir })
+    try {
+      const client = new BoardsClient(socketPath, 'claude:old-cli')
+      const out: string[] = []
+      const result = await client.proxy(['frobnicate', 'bsp-x', '--deep'], true, (stream, text) => out.push(`${stream}:${text.trim()}`))
+      expect(result.code).toBe(3)
+      expect(out).toEqual(['stdout:{"args":["frobnicate","bsp-x","--deep","--json"],"holder":"claude:old-cli","proxied":"1"}', 'stderr:progress'])
+      await expect(client.proxy(['console', 'bsp-x'], false, () => {})).rejects.toThrow(/要在你自己的机器上跑/)
+      await expect(client.proxy(['lock', 'x', '--as', 'user:someone-else'], false, () => {})).rejects.toThrow(/不能带 --as/)
+    } finally { await running.close() }
+  })
+})
+
 describe('boardlab install', () => {
   it('writes the skill into a directory, keeping a SKILL.md that is not boardlab\'s', async () => {
     const target = join(dir, 'work')

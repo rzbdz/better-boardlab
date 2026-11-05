@@ -17,7 +17,7 @@ import { sshShell } from './labs.ts'
 import { SerialMux, startAlias, stopAlias, stopAll } from './serial-mux.ts'
 import { BoardService } from './service.ts'
 
-export async function startBoardd(options: { stateDir: string, port?: number, hosts?: string[], origins?: string[], uiDir?: string | null, firmwareDir?: string, bspBin?: string }) {
+export async function startBoardd(options: { stateDir: string, port?: number, hosts?: string[], origins?: string[], uiDir?: string | null, firmwareDir?: string, bspBin?: string, cli?: string }) {
   const db = openDatabase(join(options.stateDir, 'boards.sqlite'))
   const mux = new SerialMux()
   const sshDir = join(options.stateDir, 'ssh')
@@ -41,7 +41,7 @@ export async function startBoardd(options: { stateDir: string, port?: number, ho
   reaper.unref()
   const port = options.port ?? DEFAULT_PORT
   const uiDir = options.uiDir === undefined ? null : options.uiDir
-  const server = await serve(service, { port, hosts: options.hosts, origins: options.origins, socketPath: socketPathFor(options.stateDir), uiDir: uiDir && existsSync(uiDir) ? uiDir : null })
+  const server = await serve(service, { port, hosts: options.hosts, origins: options.origins, cli: options.cli, stateDir: options.stateDir, socketPath: socketPathFor(options.stateDir), uiDir: uiDir && existsSync(uiDir) ? uiDir : null })
   return {
     service, port, hosts: ['127.0.0.1', ...(options.hosts ?? [])],
     async close() { clearInterval(labSync); clearInterval(reaper); service.stopFollowingLabs(); await server.close(); db.close() },

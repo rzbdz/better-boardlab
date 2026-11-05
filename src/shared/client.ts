@@ -177,11 +177,21 @@ export class BoardsClient {
     return `sha256:${sha256}`
   }
 
+  /** A boardlab command run by boardd's own CLI for this holder (for commands this client does not know). */
+  proxy(args: string[], json: boolean, onOutput: (stream: 'stdout' | 'stderr', text: string) => void) {
+    return this.stream('/api/cli', { args, json }, onOutput)
+  }
+
   /** `bsp sdk <args>` run by boardd for this holder; output arrives as it is written. */
   sdk(args: string[], json: boolean, onOutput: (stream: 'stdout' | 'stderr', text: string) => void, group: 'sdk' | 'catalog' | 'raw' = 'sdk'): Promise<{ code: number, download: string | null }> {
+    return this.stream('/api/sdk', { args, json, group }, onOutput)
+  }
+
+  /** POST a JSON body to a streaming endpoint; output events go to `onOutput` until its exit. */
+  private stream(path: string, payload: unknown, onOutput: (stream: 'stdout' | 'stderr', text: string) => void): Promise<{ code: number, download: string | null }> {
     return new Promise((resolve, reject) => {
-      const body = JSON.stringify({ args, json, group })
-      const req = this.open('POST', '/api/sdk', { 'Content-Type': 'application/json', Accept: 'text/event-stream', 'Content-Length': String(Buffer.byteLength(body)) })
+      const body = JSON.stringify(payload)
+      const req = this.open('POST', path, { 'Content-Type': 'application/json', Accept: 'text/event-stream', 'Content-Length': String(Buffer.byteLength(body)) })
       req.on('response', response => {
         if ((response.statusCode ?? 500) >= 400) {
           const chunks: Buffer[] = []

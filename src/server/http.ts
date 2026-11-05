@@ -1,4 +1,5 @@
 /** HTTP API on 127.0.0.1 for the web page and on a Unix socket for the CLI and DSH plugin. */
+import { spawn } from 'node:child_process'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { chmodSync, createReadStream, existsSync, readFileSync, statSync, unlinkSync } from 'node:fs'
 import { userInfo } from 'node:os'
@@ -16,12 +17,14 @@ const AGENT = /^(user|claude|dsh|workspace):[^\s]{1,120}$/
  * `origins` are the addresses the page is also served at through a reverse proxy (`https://example.org`), whose
  * writes are accepted; the proxy forwards with `Host: 127.0.0.1:<port>`.
  */
-export interface ServeOptions { port: number, hosts?: string[], origins?: string[], socketPath: string, uiDir: string | null }
+export interface ServeOptions { port: number, hosts?: string[], origins?: string[], socketPath: string, uiDir: string | null, cli?: string, stateDir?: string }
+/** What the API needs from how boardd runs: its own CLI (to run commands for older clients) and state directory. */
+type ApiOptions = { cli?: string, stateDir?: string }
 
 type Caller = { holder: string, local: boolean }
 type Handler = (input: { body: any, query: URLSearchParams, caller: Caller, request: IncomingMessage, response: ServerResponse }) => unknown
 
-export function createApi(service: BoardService): (request: IncomingMessage, response: ServerResponse, caller: Caller) => Promise<void> {
+export function createApi(service: BoardService, options: ApiOptions = {}): (request: IncomingMessage, response: ServerResponse, caller: Caller) => Promise<void> {
   const token = (body: any) => typeof body?.token === 'string' ? body.token : null
   const who = (caller: Caller, body: any) => ({ holder: caller.holder, token: token(body) })
   const routes: Record<string, Handler> = {
@@ -73,7 +76,7 @@ export function createApi(service: BoardService): (request: IncomingMessage, res
   }
 
   // Every endpoint, for programs finding their way around (GET /api).
-  const streams = ['GET /api/events', 'GET /api/console', 'POST /api/sdk', 'GET /api/files/<sha256>', 'PUT /api/files/<sha256>']
+  const streams = ['GET /api/events', 'GET /api/console', 'POST /api/sdk', 'POST /api/cli', 'GET /api/files/<sha256>', 'PUT /api/files/<sha256>']
   routes['GET /api'] = () => ({ endpoints: [...Object.keys(routes), ...streams].sort((a, b) => a.split(' ')[1]!.localeCompare(b.split(' ')[1]!)) })
 
   return async (request, response, caller) => {
@@ -81,6 +84,7 @@ export function createApi(service: BoardService): (request: IncomingMessage, res
     if (request.method === 'GET' && url.pathname === '/api/events') return streamEvents(service, response)
     if (request.method === 'GET' && url.pathname === '/api/console') return streamConsole(service, url.searchParams, request, response)
     if (request.method === 'POST' && url.pathname === '/api/sdk') return streamSdk(service, request, response, caller)
+    if (request.method === 'POST' && url.pathname === '/api/cli') return streamCli(request, response, caller, options)
     const file = url.pathname.match(/^\/api\/files\/([0-9a-f]{64})$/)
     if (file) return files(service, file[1]!, url.searchParams.get('name') ?? 'file', request, response, caller)
     const route = routes[`${request.method} ${url.pathname}`]
@@ -159,6 +163,35 @@ function streamEvents(service: BoardService, response: ServerResponse) {
   write('hello', { ok: true })
 }
 
+/**
+ * Commands an older CLI does not know: boardd runs its own CLI with them for the caller, against itself, and streams the
+ * output back, so new commands reach every client without updating it. Commands that only make sense on the caller's
+ * machine (an interactive console, installing, choosing a boardd, running one) are refused.
+ */
+export const CLI_LOCAL_ONLY = new Set(['serve', 'install', 'remote', 'console'])
+async function streamCli(request: IncomingMessage, response: ServerResponse, caller: Caller, options: ApiOptions) {
+  let body: any
+  try { body = await readJson(request) } catch (error) { return send(response, 400, { error: (error as Error).message }) }
+  const args: unknown = body.args
+  if (!Array.isArray(args) || args.some(arg => typeof arg !== 'string')) return send(response, 400, { error: 'args 要是字符串数组' })
+  if (!options.cli || !options.stateDir) return send(response, 501, { error: '这个 boardd 不代跑命令' })
+  const command = (args as string[]).find(arg => !arg.startsWith('-'))
+  if (command && CLI_LOCAL_ONLY.has(command)) return send(response, 400, { error: `boardlab ${command} 要在你自己的机器上跑，请更新本机的 boardlab` })
+  if ((args as string[]).some(arg => arg === '--as' || arg.startsWith('--as=') || arg === '--state-dir' || arg.startsWith('--state-dir='))) {
+    return send(response, 400, { error: '代跑的命令以调用者的身份执行，不能带 --as 或 --state-dir' })
+  }
+  const write = sse(response)
+  const child = spawn(process.execPath, [options.cli, ...(args as string[]), ...(body.json === true ? ['--json'] : [])], {
+    env: { ...process.env, BOARDS_HOLDER: caller.holder, BOARDS_STATE_DIR: options.stateDir, BOARDS_REMOTE: '', BOARDS_PROXIED: '1' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  child.stdout.setEncoding('utf8').on('data', text => write('out', { stream: 'stdout', text }))
+  child.stderr.setEncoding('utf8').on('data', text => write('out', { stream: 'stderr', text }))
+  response.on('close', () => { if (child.exitCode === null) child.kill('SIGTERM') })
+  child.on('close', code => { write('exit', { code: code ?? 1, download: null }); response.end() })
+  child.on('error', error => { write('error', { message: error.message }); response.end() })
+}
+
 /** `boardlab sdk`: the arguments go in as JSON; bsp's output comes back as it is written, then its exit code. */
 async function streamSdk(service: BoardService, request: IncomingMessage, response: ServerResponse, caller: Caller) {
   let body: any
@@ -205,7 +238,7 @@ function serveStatic(uiDir: string, pathname: string, response: ServerResponse) 
 
 /** The page always listens on loopback; extra hosts (such as a Tailscale address) are opt-in. */
 export async function serve(service: BoardService, options: ServeOptions): Promise<{ http: Server[], unix: Server, close(): Promise<void> }> {
-  const api = createApi(service)
+  const api = createApi(service, { cli: options.cli, stateDir: options.stateDir })
   const human = `user:${userInfo().username}`
   const hosts = [...new Set(['127.0.0.1', ...(options.hosts ?? [])])]
   const allowed = new Set([...hosts, 'localhost'].map(host => `${host}:${options.port}`))
