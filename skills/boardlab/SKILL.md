@@ -80,6 +80,7 @@ boardlab registry sdk history sdk-a                 # 谁改的、为什么；ro
 boardlab registry hosts                             # 每台主机拿到的目录版本
 ```
 
+- 板卡主机上的 site 文件（/opt/bsp-dev-loop/site/…）改了不生效：`boardlab registry hosts` 会把它列成 NOT IN EFFECT。要生效就 put 进目录。怀疑主机拿的不是最新版本，`boardlab registry refresh`。
 - 别人在你之后改过同一个文档，put 会报冲突：重新 get、把你的改动做在新版本上再 put，不要 `--force` 盖掉别人的。
 - 校验不过（引用了不存在的服务器、产物或步骤）什么都不会写，按报错改。
 - 新流程没在硬件上验证过，`-m` 里写明；第一次用它刷机前告诉用户。

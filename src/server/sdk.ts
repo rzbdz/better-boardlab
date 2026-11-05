@@ -22,7 +22,7 @@ export const SDK_ACTIONS = new Set(['list', 'show', 'status', 'plan', 'acquire',
 /** The `bsp catalog` actions boardd runs (`boardlab registry sdk`); export writes on this machine and is left out. */
 /** What the raw passthrough refuses: commands that change boardd's own machine rather than the lab. */
 export const RAW_REFUSED = new Set(['remote', 'install'])
-export const CATALOG_ACTIONS = new Set(['list', 'get', 'put', 'recipe', 'rm', 'history', 'rollback', 'import', 'status'])
+export const CATALOG_ACTIONS = new Set(['list', 'get', 'put', 'recipe', 'rm', 'history', 'rollback', 'import', 'status', 'refresh'])
 
 export function bspSdk(options: { bin?: string, stateDir: string }): SdkRunner {
   const bin = options.bin ?? process.env.BOARDS_BSP ?? 'bsp'

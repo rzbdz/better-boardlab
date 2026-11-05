@@ -406,9 +406,11 @@ async function sdkCommand(client: BoardsClient, raw: string[], json: boolean) {
 async function registryCommand(client: BoardsClient, raw: string[], json: boolean) {
   const [what, ...rest] = raw.filter(arg => arg !== '--json')
   if (what === 'hosts') return runCatalog(client, ['status'], json)
+  if (what === 'refresh') return runCatalog(client, ['refresh'], json)
   if (what !== 'sdk' || !rest.length || rest[0] === 'help' || rest[0] === '--help') {
     console.log(`用法：
-  boardlab registry hosts                              板卡主机，以及各自拿到的 SDK 目录版本
+  boardlab registry hosts                              板卡主机、各自拿到的 SDK 目录版本，以及被目录盖住、没有生效的本地改动
+  boardlab registry refresh                            清掉所有缓存的目录副本（boardd 这边和每台主机），马上重新拿，列出每台主机的版本
   boardlab registry sdk list [--kind sdk|family|server|workspace]
   boardlab registry sdk get <sdk> [-o 文件]            文档（YAML）；-o 写到文件，第一行记着版本号，改完原样 put 回去
   boardlab registry sdk put <sdk> -f 文件 [--check] [-m 说明] [--force]
