@@ -10,6 +10,36 @@ boardlab 是一套开发板管理平台，包含服务 boardd、命令行 `board
 
 远程实验室的板子只通过实验室自己的后台接口和它的跳板机接触，见「远程实验室」。
 
+## 整体架构
+
+部署只有三类机器：
+
+| 类别 | 跑什么 | 例子 |
+| --- | --- | --- |
+| 开发机（编译机） | 只有 `boardlab` 命令行和 skill（`scripts/install-client.sh`），连到中心的 boardd | 构建服务器、笔记本 |
+| 中心 boardd | boardd（锁、排队、网页、API）、bsp 命令行、bsp 主机 registry；所有 agent 和人的请求都到这里 | sw1 |
+| 板卡主机 | 本机主机：boardd 自己机器上的板子（Home Assistant 槽位、本机 USB 和串口）；远程主机：各处的 bsp-hostd，向 registry 上报自己的地址 | bsp 板卡主机 |
+
+```mermaid
+flowchart LR
+  dev["开发机<br/>boardlab CLI · agent"] -- "ssh 隧道或 HTTP" --> boardd
+  web["网页"] --> boardd
+  subgraph center["中心 boardd"]
+    boardd["boardd<br/>锁 · 排队 · 控制台 · 扫描"]
+    local["本机下载口和槽位<br/>（HA、脚本、fastboot）"]
+    bsp["bsp 命令行<br/>（实验室 bsp 的驱动）"]
+    registry["bsp registry"]
+    boardd --> local
+    boardd --> bsp
+  end
+  bsp -- "HTTP / ssh" --> hosts["远程板卡主机<br/>bsp-hostd"]
+  hosts -- "上报地址" --> registry
+  bsp -- "ssh（bsp sdk）" --> build["构建服务器上的 SDK 源码树"]
+  hosts -- "取 SDK 产物" --> build
+```
+
+板子的来源是可插拔的驱动（`src/server/labs.ts` 的 `LabDriver`）：本机的 Home Assistant/脚本槽位，BMC 机架，bsp。驱动声明自己能做什么——列板子、租约、复位、下载模式、串口、往下载口加载文件、整套启动、扫描（提出改动建议）、登记、列空闲端口、用端口登记板子、用 SDK 启动——网页和命令行只显示驱动能做的。下载和 fastboot 分两条路：本机下载口（boardd 自己跑 fastboot），远程下载口（实验室驱动，bsp 经 bsp 命令行）。开发机只配一个 boardd 地址，不需要知道有哪些主机。
+
 ## 模型
 
 - **槽位**：控制器上的一路，含一个复位实体（`switch.*`，`turn_on` 产生复位脉冲）和一个 fastboot 实体（`button.*`）。控制器以外的板子可以用自定义槽位，见下文。

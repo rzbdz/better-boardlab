@@ -1,11 +1,11 @@
 ---
 name: boardlab
-description: 通过 boardlab CLI 使用实验室开发板：先拿锁，再复位、fastboot、看串口、发命令、往内存加载 boardd 自带的固件，用 fastboot 内存启动或 TFTP 启动内核和固件，用完放锁。要操作开发板、在板子上启动编好的内核、看板子串口输出或找出哪块板接在哪个口上时使用。
+description: 通过 boardlab CLI 使用实验室开发板和 SDK：先拿锁，再复位、fastboot、看串口、发命令；在构建服务器上租 SDK 源码树、编译、改代码（boardlab sdk）；用 SDK 的产物或本机文件内存启动、刷机；用完放锁。要操作开发板、编译并在板子上验证内核或固件、看板子串口输出、找新接上的板子时使用。
 ---
 
 # 开发板（boardlab）
 
-所有开发板都由本机的 boardd 统一管理。人、Claude 和 DSH 遵守同一套锁规则；不要绕过它直接用 `smtty`、`serial-mux`、`fastboot` 或 Home Assistant。
+所有开发板都由中心的 boardd 统一管理（这台机器上的 `boardlab` 已经连到它，`boardlab remote show` 可以看）。人、Claude 和 DSH 遵守同一套锁规则；不要绕过它直接用 `smtty`、`serial-mux`、`fastboot`、Home Assistant 或 `bsp`：板子在哪台主机、怎么连，只有 boardd 知道，你这边不需要也不应该配置。
 
 ## 身份
 
@@ -38,6 +38,38 @@ boardlab unlock com260                       # 锁没有时间限制，用完一
 - `lab.heldBy` 不为空表示有人直接在 bsp 里租着这块板，拿锁会失败；要等就 `boardlab queue`。
 - 多芯片板用 `<board>.<die>` 指定芯片，例如 `boardlab send evb.die1 ...`。
 - 每条命令都支持 `--json`，解析结果用它。
+
+## SDK：编译、改代码、启动
+
+SDK 源码树在构建服务器上，也通过 boardlab 用（boardd 那边的 bsp 执行，用法和 `bsp sdk` 一样，`boardlab sdk help` 列出全部）：
+
+```sh
+boardlab sdk list                                   # 有哪些 SDK、在哪台构建服务器
+boardlab sdk acquire k2-clean --task fix-usb        # 租源码树：切到任务分支 bsp/fix-usb；用完一定 release
+boardlab sdk exec k2-clean -- git -C linux-6.18 log --oneline -3
+boardlab sdk get k2-clean linux-6.18/drivers/usb/x.c -o x.c     # 取到本机改
+boardlab sdk put k2-clean linux-6.18/drivers/usb/x.c x.c        # 改完写回（要持有租约）
+boardlab sdk build k2-clean kernel                  # 编译，输出实时显示，退出码就是结果
+boardlab sdk release k2-clean
+```
+
+编好以后在板子上验证，不用把产物拷来拷去：
+
+```sh
+boardlab lock bsp-k3-deb1-32g --for "验证 fix-usb"
+boardlab boot bsp-k3-deb1-32g --sdk k2-clean        # 内存启动：板子所在主机自己去构建服务器取产物
+boardlab flash bsp-k3-deb1-32g --sdk k2-clean       # 要烧录到板子上时才用；先说明原因
+boardlab log bsp-k3-deb1-32g --lines 300            # 看串口确认真的起来了
+boardlab unlock bsp-k3-deb1-32g
+```
+
+- `boardlab show <board> --json` 里 `lab.sdks` 是这块板能跑的 SDK；不在里面的不要硬启动。
+- 本机文件（例如自己打的 FIT）照样 `boardlab boot <board> fsbl u-boot-opensbi ./Image.itb`，文件会自动传过去。
+
+## 新接上的板子
+
+- `boardlab slots bsp` 列出 bsp 主机上还没有板子用的串口和下载口；`boardlab bind bsp --host <主机> --console <串口> --usb <下载口>` 把它们登记成一块由人复位的板子（临时调试用，默认名 `tmp-<主机>-<串口>`，用完 `boardlab remove`）。
+- `boardlab lab discover bsp [--human --host <主机>]` 让实验室自己找新板子，会复位板子，只在用户要求时运行；找到的是改动建议，`boardlab proposals apply <id> [--name <板名>]` 才登记。
 
 ## 规则
 
