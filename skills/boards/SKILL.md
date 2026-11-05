@@ -33,11 +33,15 @@ boards unlock com260                       # 锁没有时间限制，用完一�
 - 自定义槽位上没有 fastboot 脚本的板子只能复位，`boards fastboot` 会报「只能复位」；不要为此去改槽位脚本，脚本由用户维护。
 - 认板子只看 `boards list` 和扫描结果，不要猜 `/dev/ttyUSBn`。
 - `boards list` 里标着 `[实验室 <名字> <设备>]` 的板子在远程实验室（例如 `bs01dcma-sub0-0`），命令完全一样，`boot` 给的仍是本机的绝对路径，boardd 会传到实验室的跳板机。实验室的板子别人也可能在实验室后台直接用，串口没有输入闸门；看到不是你发的输入或复位，停下来告诉用户。
+- 实验室 `bsp` 的板子（`bsp-<dut>`，例如 `bsp-k3-deb1-32g`）在 bsp 管理的板卡主机上。拿锁时 boardd 同时替你持有 bsp 的租约，所以只用 `boards` 命令操作它们，不要再用 `bsp dut acquire/reset/boot` 去动同一块板。要在构建服务器上租 SDK 源码树、编译、改代码，用 `bsp sdk …` 和 bsp 的 skill；编出来的文件拷到本机后照常 `boards boot`。
+- 卡片或 `boards show --json` 里 `lab.attention` 不为空时，板子在等人按 RESET 之类的操作（由人复位的板子）：复位、boot 放到后台跑，把提示原样告诉用户，用户说做完了再 `boards confirm <board>`。不要自己猜着确认。
+- `lab.heldBy` 不为空表示有人直接在 bsp 里租着这块板，拿锁会失败；要等就 `boards queue`。
 - 多芯片板用 `<board>.<die>` 指定芯片，例如 `boards send evb.die1 ...`。
 - 每条命令都支持 `--json`，解析结果用它。
 
 ## 规则
 
+- `boards lab discover <实验室>` 会让实验室复位没人用的板子去找新板，只在用户要求时运行。
 - 扫描（`boards scan --yes`）会逐个切换槽位上的板子，并重启所有串口守护进程。只要有任何一块板被拿着锁，boardd 就拒绝扫描；不要为了扫描去放别人的锁。
 - 烧录、擦除、修改板上的持久配置（`saveenv`、写 EEPROM 等）可以在持锁时做，结论里写明做了什么、用的什么镜像。
 - 抢别人的锁只有人能做，你只能请用户处理。
