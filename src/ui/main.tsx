@@ -269,7 +269,6 @@ function liveConsole(board: string, die: string | undefined): LiveConsole {
     if (data) chain = chain.then(() => api.input(board, die, data)).then(() => {}, error => onError((error as Error).message))
   }
   term.onData(data => {
-    if (!live.mine) return
     pending += data
     window.clearTimeout(timer)
     timer = window.setTimeout(flush, 8)
@@ -344,7 +343,7 @@ function Console({ board, state, onClose, onError }: { board: Board, state: Stat
       <header>
         <div className="title">
           <h3>{board.name}</h3>
-          <span className="muted" data-testid="console-status"><span className={`dot ${status === 'live' ? 'dot-ok' : 'dot-off'}`} />{label}{mine ? ' · 直接输入' : ' · 只读（拿到锁后可以输入）'}</span>
+          <span className="muted" data-testid="console-status"><span className={`dot ${status === 'live' ? 'dot-ok' : 'dot-off'}`} />{label} · 直接输入{board.lease && !mine ? `（锁在 ${who(board.lease.holder)} 手里，你的输入会和它的混在一起）` : ''}</span>
         </div>
         {dies.length > 1 && (
           <select value={die} onChange={event => setDie(event.target.value)} aria-label="芯片">

@@ -44,7 +44,7 @@ export function createApi(service: BoardService): (request: IncomingMessage, res
     'POST /api/reset': async ({ body, caller }) => { await service.reset(required(body.board, 'board'), who(caller, body)); return { ok: true } },
     'POST /api/confirm': async ({ body, caller }) => ({ message: await service.confirm(required(body.board, 'board'), caller.holder, typeof body.note === 'string' ? body.note : '') }),
     'POST /api/fastboot': async ({ body, caller }) => { await service.fastboot(required(body.board, 'board'), who(caller, body)); return { ok: true } },
-    'POST /api/console/input': async ({ body, caller }) => { await service.input(required(body.board, 'board'), who(caller, body), { die: body.die, data: String(body.data ?? '') }); return { ok: true } },
+    'POST /api/console/input': async ({ body, caller }) => { await service.input(required(body.board, 'board'), who(caller, body), { die: body.die, data: String(body.data ?? ''), human: body.human === true }); return { ok: true } },
     'POST /api/send': ({ body, caller }) => service.send(required(body.board, 'board'), who(caller, body), { die: body.die, text: String(body.text ?? ''), newline: body.newline, wait: body.wait, timeoutMs: body.timeoutMs }),
     'POST /api/stage': async ({ body, caller }) => ({ output: await service.stage(required(body.board, 'board'), who(caller, body), { die: body.die, firmware: required(body.firmware, 'firmware') }) }),
     'POST /api/boot/sdk': async ({ body, caller }) => ({ output: await service.bootSdk(required(body.board, 'board'), who(caller, body), { sdk: required(body.sdk, 'sdk'), method: body.method === 'download' ? 'download' : 'load', variant: optional(body.variant) }) }),

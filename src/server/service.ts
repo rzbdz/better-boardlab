@@ -689,8 +689,10 @@ export class BoardService {
    * session per board, chip and lock kept open while typing goes on, so keystrokes are not each a new connection
    * (for a lab that would be a new login). Output is read from the console stream.
    */
-  async input(board: string, caller: { holder: string, token?: string | null }, input: { die?: string, data: string }): Promise<void> {
-    const lease = this.authorize(board, caller)
+  async input(board: string, caller: { holder: string, token?: string | null }, input: { die?: string, data: string, human?: boolean }): Promise<void> {
+    // People at a console type without the lock, so a person can always step in next to an agent; agents need it.
+    const asHuman = !!input.human && isHuman(caller.holder)
+    const lease = asHuman ? { id: `human:${caller.holder}`, holder: caller.holder } : this.authorize(board, caller)
     if (!input.data) return
     if (input.data.length > 64 * 1024) throw new BoardError('invalid', '一次输入太多')
     const chip = this.chip(board, input.die)
@@ -704,7 +706,8 @@ export class BoardService {
       this.typing.set(key, entry)
       const forget = () => { if (this.typing.get(key) === entry) { this.typing.delete(key); if (entry!.timer) clearTimeout(entry!.timer) } }
       opening.then(session => session.onClose(forget), forget)
-      this.record(lease.holder, board, 'console-input', chip.die, true)
+      const held = this.heldLease(board)
+      this.record(lease.holder, board, 'console-input', asHuman ? `${chip.die}（人，不查锁${held && held.holder !== caller.holder ? `；锁在 ${held.holder} 手里` : ''}）` : chip.die, true)
     }
     let session: MuxSession
     try { session = await entry.session }
@@ -721,7 +724,8 @@ export class BoardService {
     const held = this.heldLease(board)?.id
     for (const [key, entry] of this.typing) {
       const [name, , lease] = key.split('\0')
-      if (name !== board || lease === held) continue
+      // A person's typing session does not depend on the lock; it ends when they stop typing.
+      if (name !== board || lease === held || lease?.startsWith('human:')) continue
       this.typing.delete(key)
       if (entry.timer) clearTimeout(entry.timer)
       void entry.session.then(session => session.close(), () => {})

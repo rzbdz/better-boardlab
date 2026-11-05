@@ -43,7 +43,8 @@ export const api = {
   bootSdk: (board: string, sdk: string, method: 'load' | 'download') => call<{ output: string }>('POST', 'api/boot/sdk', { board, sdk, method }),
   fastboot: (board: string) => call('POST', 'api/fastboot', { board }),
   /** Keystrokes for the online console, sent as they are. */
-  input: (board: string, die: string | undefined, data: string) => call('POST', 'api/console/input', { board, die, data }),
+  // People on the page type without the lock (agents use the CLI and need it).
+  input: (board: string, die: string | undefined, data: string) => call('POST', 'api/console/input', { board, die, data, human: true }),
   // Fire and forget: the console stream already shows the output, so the request does not wait for any.
   send: (board: string, die: string | undefined, text: string) => call<SendResult>('POST', 'api/send', { board, die, text, newline: true, timeoutMs: 0 }),
   scan: (slots: number[]) => call<Scan>('POST', 'api/scan', { slots, confirmed: true }),
