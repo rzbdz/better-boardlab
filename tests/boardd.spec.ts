@@ -611,8 +611,8 @@ describe('remote labs', () => {
     expect(lab.calls).toEqual(['verify admin ubuntu@bmc.test'])
     const listed = svc.boards().filter(board => board.lab)
     expect(listed.map(board => [board.name, board.lab, board.source, board.soc, board.slot])).toEqual([
-      ['lab1-sub0-0', { id: 'lab1', device: 'sub0-0', online: true, ip: '10.0.0.10', heldBy: null, leaseError: null }, 'lab', 'k3', null],
-      ['lab1-sub0-1', { id: 'lab1', device: 'sub0-1', online: true, ip: '10.0.0.11', heldBy: null, leaseError: null }, 'lab', 'k3', null],
+      ['lab1-sub0-0', { id: 'lab1', device: 'sub0-0', online: true, ip: '10.0.0.10', heldBy: null, leaseError: null, attention: null, canConfirm: false }, 'lab', 'k3', null],
+      ['lab1-sub0-1', { id: 'lab1', device: 'sub0-1', online: true, ip: '10.0.0.11', heldBy: null, leaseError: null, attention: null, canConfirm: false }, 'lab', 'k3', null],
     ])
     expect(listed.map(board => board.chips.map(chip => [chip.serialPath, chip.downloadUsbPath, chip.online, chip.alias]))).toEqual([[['/dev/ttyS_0', '1-2.1', true, null]], [['/dev/ttyS_1', '1-2.2', false, null]]])
     // A board whose system has not reported its model yet keeps the one it had.
@@ -814,6 +814,31 @@ describe('remote labs', () => {
     await svc.syncLab('lab1')
     expect(svc.boards().map(board => board.name)).not.toContain('lab1-sub0-9')
     expect(lab.calls.filter(call => !call.startsWith('verify'))).toEqual(['discover human lab-9', 'remove sub0-9'])
+  })
+
+  it('shows what a person must do while a lab board\'s reset waits for them, and lets them confirm', async () => {
+    class HumanLab extends FakeLab {
+      release: (() => void) | null = null
+      async reset(_config: LabConfig, _device: string, _lease?: string | null, notice?: (message: string | null) => void) {
+        notice?.('press RESET on slot-1')
+        await new Promise<void>(resolve => { this.release = resolve })
+        notice?.(null)
+      }
+      async confirm(_config: LabConfig, device: string, note: string) { this.calls.push(`confirm ${device} ${note}`); this.release?.(); return '已确认「reset」' }
+    }
+    const lab = new HumanLab()
+    const { svc } = labService(lab)
+    await enable(svc)
+    const { token } = await svc.lock('lab1-sub0-0', 'claude:s1', '调试')
+    const reset = svc.reset('lab1-sub0-0', { holder: 'claude:s1', token })
+    await new Promise(resolve => setTimeout(resolve, 5))
+    expect(svc.board('lab1-sub0-0').lab).toMatchObject({ attention: 'press RESET on slot-1', canConfirm: true })
+    // The person at the board confirms; they need not hold the lock.
+    expect(await svc.confirm('lab1-sub0-0', 'user:troy', '按了')).toBe('已确认「reset」')
+    await reset
+    expect(svc.board('lab1-sub0-0').lab?.attention).toBeNull()
+    expect(lab.calls.at(-1)).toBe('confirm sub0-0 按了')
+    await expect(svc.confirm('com260', 'user:troy')).rejects.toThrow(/没有在等人操作/)
   })
 
   it('takes device ranges as names or * patterns', () => {

@@ -36,6 +36,7 @@ export function createApi(service: BoardService): (request: IncomingMessage, res
     'POST /api/unqueue': ({ body, caller }) => { service.unqueue(required(body.board, 'board'), caller.holder); return { ok: true } },
     'POST /api/steal': ({ body, caller }) => service.steal(required(body.board, 'board'), caller.holder, String(body.reason ?? '')),
     'POST /api/reset': async ({ body, caller }) => { await service.reset(required(body.board, 'board'), who(caller, body)); return { ok: true } },
+    'POST /api/confirm': async ({ body, caller }) => ({ message: await service.confirm(required(body.board, 'board'), caller.holder, typeof body.note === 'string' ? body.note : '') }),
     'POST /api/fastboot': async ({ body, caller }) => { await service.fastboot(required(body.board, 'board'), who(caller, body)); return { ok: true } },
     'POST /api/send': ({ body, caller }) => service.send(required(body.board, 'board'), who(caller, body), { die: body.die, text: String(body.text ?? ''), newline: body.newline, wait: body.wait, timeoutMs: body.timeoutMs }),
     'POST /api/stage': async ({ body, caller }) => ({ output: await service.stage(required(body.board, 'board'), who(caller, body), { die: body.die, firmware: required(body.firmware, 'firmware') }) }),

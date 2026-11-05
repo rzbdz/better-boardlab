@@ -74,6 +74,12 @@ export function bspLab(options: BspOptions = {}): LabDriver {
     throw new Error(`bsp ${args.slice(0, 2).join(' ')} 失败${result.code === null ? '（超时或没能运行）' : `（退出码 ${result.code}）`}${text ? `：${text}` : ''}`)
   }
   const lease = (token: string | null | undefined) => token ? ['--lease', token] : []
+  /** Progress lines of a reset: what a person is asked to do, and when it is done. */
+  const attention = (notice?: (message: string | null) => void) => notice && ((line: string) => {
+    const asked = line.match(/ACTION NEEDED: (.*)$/)
+    if (asked) notice(asked[1]!)
+    else if (/: (confirmed by a person|detected )/.test(line)) notice(null)
+  })
 
   return {
     kind: 'bsp 板卡主机',
@@ -103,11 +109,17 @@ export function bspLab(options: BspOptions = {}): LabDriver {
         serialConnected: dut.console_up ?? true,
         downloadUsbPath: dut.usb ? dut.usb.replace(/^usb:/, '') : null, ip: null,
         heldBy: dut.lease && !dut.lease.holder.startsWith(HOLDER_PREFIX) ? dut.lease.holder : null,
+        attention: dut.needs_human?.message ?? null,
       }))
     },
 
-    reset: async (config, device, token) => { await bsp(config, ['dut', 'reset', device, '--no-fdl', ...lease(token), '--timeout', '1800'], RESET_TIMEOUT_MS) },
-    fastboot: async (config, device, token) => { await bsp(config, ['dut', 'reset', device, ...lease(token), '--timeout', '1800'], RESET_TIMEOUT_MS) },
+    // A board reset by a person makes bsp print what to do (`ACTION NEEDED: …`) and wait for `bsp dut confirm`.
+    reset: async (config, device, token, notice) => { await bsp(config, ['dut', 'reset', device, '--no-fdl', ...lease(token), '--timeout', '1800'], RESET_TIMEOUT_MS, attention(notice)) },
+    fastboot: async (config, device, token, notice) => { await bsp(config, ['dut', 'reset', device, ...lease(token), '--timeout', '1800'], RESET_TIMEOUT_MS, attention(notice)) },
+    confirm: async (config, device, note) => {
+      const result = await bsp<{ confirmed: string, waited_s: number }>(config, ['dut', 'confirm', device, ...(note ? [note] : [])])
+      return `已确认「${result.confirmed}」（等了 ${result.waited_s} 秒）`
+    },
 
     async console(config, device) {
       const child = start([...global(config), 'dut', 'pipe', device], env(config))

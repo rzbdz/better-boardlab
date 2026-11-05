@@ -103,6 +103,8 @@ export class BoardService {
   private readonly labDevices = new Map<string, LabDevice>()
   /** Lab boards whose lab lease could not be made to follow the lock, and the per-board runs doing it. */
   private readonly labLeaseErrors = new Map<string, string>()
+  /** What a person is asked to do on a lab board while boardd waits on its reset. */
+  private readonly labAttention = new Map<string, string>()
   private readonly labRuns = new Map<string, Promise<void>>()
   private readonly labWaiting = new Map<string, Promise<void>>()
   /** Discoveries by lab: the latest progress line, and whether one is still running. */
@@ -148,6 +150,8 @@ export class BoardService {
         id: String(row.lab), device: String(row.lab_device),
         online: !!this.labDevices.get(String(row.name))?.online, ip: this.labDevices.get(String(row.name))?.ip ?? null,
         heldBy: this.labDevices.get(String(row.name))?.heldBy ?? null, leaseError: this.labLeaseErrors.get(String(row.name)) ?? null,
+        attention: this.labAttention.get(String(row.name)) ?? this.labDevices.get(String(row.name))?.attention ?? null,
+        canConfirm: !!this.options.labs?.[String(row.lab)]?.confirm,
       } : null,
     }))
   }
@@ -475,14 +479,19 @@ export class BoardService {
     let detail: string, act: () => Promise<string | null | void>
     if (lab) {
       detail = `${lab.id} ${lab.device}`
-      act = async () => {
-        if (kind === 'reset') return lab.driver.reset(lab.config, lab.device, this.labLease(target))
+      const notice = (message: string | null) => {
+        if (message) this.labAttention.set(target, message); else this.labAttention.delete(target)
+        this.changed(target)
+      }
+      const run = async () => {
+        if (kind === 'reset') return lab.driver.reset(lab.config, lab.device, this.labLease(target), notice)
         // A lab that tells the download port only once it appears hands it back here.
-        const port = await lab.driver.fastboot(lab.config, lab.device, this.labLease(target))
+        const port = await lab.driver.fastboot(lab.config, lab.device, this.labLease(target), notice)
         if (!port) return null
         this.upsertChip(target, 'die0', { download_usb_path: port })
         return `下载口 ${port}`
       }
+      act = () => run().finally(() => { if (this.labAttention.delete(target)) this.changed(target) })
     } else {
       const slot = this.slotOf(target)
       if (kind === 'fastboot' && !slot.canFastboot) {
@@ -513,6 +522,21 @@ export class BoardService {
     if (result.timedOut) throw new BoardError('hardware', `脚本超过 ${SCRIPT_TIMEOUT_MS / 1000} 秒没有结束，已终止${tail ? `：${tail}` : ''}`)
     if (result.code !== 0) throw new BoardError('hardware', `脚本退出码 ${result.code ?? '未知'}${tail ? `：${tail}` : ''}`)
     return tail || null
+  }
+
+  /** Tell a lab that the action a waiting reset asked a person for is done. Whoever is at the board may confirm. */
+  async confirm(board: string, actor: string, note = ''): Promise<string> {
+    const lab = this.labOf(board)
+    if (!lab?.driver.confirm) throw new BoardError('invalid', `${board} 没有在等人操作的复位`)
+    let message: string
+    try { message = await lab.driver.confirm(lab.config, lab.device, note) }
+    catch (error) {
+      this.record(actor, board, 'confirm', note || null, false, (error as Error).message)
+      throw new BoardError('hardware', (error as Error).message)
+    }
+    this.record(actor, board, 'confirm', note || null, true, message)
+    this.changed(board)
+    return message
   }
 
   reset(target: string, caller: { holder: string, token?: string | null }) { return this.control(target, caller, 'reset') }

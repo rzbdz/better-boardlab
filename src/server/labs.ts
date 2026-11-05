@@ -25,6 +25,8 @@ export interface LabDevice {
   ip: string | null
   /** Who holds the board in the lab itself, when that is not boardd (someone using the lab directly). */
   heldBy?: string | null
+  /** What a person is asked to do on the board right now (press RESET, …), for labs with boards reset by hand. */
+  attention?: string | null
 }
 
 /**
@@ -57,13 +59,18 @@ export interface LabDriver {
   defaultJump(url: URL): string
   verify(config: LabConfig): Promise<string>
   devices(config: LabConfig): Promise<LabDevice[]>
-  /** `lease` is the board's lab lease token, for labs that keep leases of their own (see `lock`). */
-  reset(config: LabConfig, device: string, lease?: string | null): Promise<void>
+  /**
+   * `lease` is the board's lab lease token, for labs that keep leases of their own (see `lock`). A board a person
+   * resets makes the call wait for them; `notice` gets what they are asked to do, and null once it is done.
+   */
+  reset(config: LabConfig, device: string, lease?: string | null, notice?: (message: string | null) => void): Promise<void>
   /**
    * Restart the board into its boot ROM's download mode. A lab that only learns which download port is the board's by
    * watching it appear returns that port.
    */
-  fastboot(config: LabConfig, device: string, lease?: string | null): Promise<string | void>
+  fastboot(config: LabConfig, device: string, lease?: string | null, notice?: (message: string | null) => void): Promise<string | void>
+  /** Tell the lab that the person did what a waiting reset asked of them. */
+  confirm?(config: LabConfig, device: string, note: string): Promise<string>
   /** `history: false` skips the console's backlog when only new output matters, as for input. */
   console(config: LabConfig, device: string, options?: { history?: boolean }): Promise<MuxSession>
   /** Load a file into RAM through the download port on the jump host and let it run. Never flashes. */

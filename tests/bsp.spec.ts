@@ -81,6 +81,18 @@ describe('bsp lab driver', () => {
     expect(probe.calls[0]!.args.slice(2)).toEqual(['probe', '--yes'])
     await bspLab({ run: probe.run }).discover!(config, { human: true, host: 'h1' }, () => {})
     expect(probe.calls[1]!.args.slice(2)).toEqual(['-r', 'h1', 'probe', '--yes', '--human'])
+    // A board a person resets: bsp's progress lines become the notice on its card.
+    const notices: Array<string | null> = []
+    const human = bspLab({ run: async (args, { onStderr }) => {
+      if (args.includes('confirm')) return ok({ confirmed: 'reset', waited_s: 4.2 })
+      onStderr?.('slot-1 @ h1: reset needs a person, job reset-1 (confirm with `bsp dut confirm slot-1`)')
+      onStderr?.('[   0.0s] ACTION NEEDED: press RESET on slot-1 (board-x)')
+      onStderr?.('[   4.2s] reset: confirmed by a person')
+      return ok({ status: 'succeeded' })
+    } })
+    await human.reset(config, 'slot-1', 'T', message => notices.push(message))
+    expect(notices).toEqual(['press RESET on slot-1 (board-x)', null])
+    expect(await human.confirm!(config, 'slot-1', '')).toBe('已确认「reset」（等了 4.2 秒）')
     const broken = bspLab({ run: async () => ({ code: null, stdout: '', stderr: 'spawn bsp ENOENT' }) })
     await expect(broken.devices(config)).rejects.toThrow('bsp dut list 失败（超时或没能运行）：spawn bsp ENOENT')
   })

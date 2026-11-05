@@ -222,3 +222,6 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--layer);padding:
   .toasts{bottom:16px;left:16px;right:16px;align-items:stretch}
   main{padding-top:14px}
 }
+
+.attention { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, orange 18%, transparent); border: 1px solid color-mix(in srgb, orange 50%, transparent); }
+.attention button { margin-left: auto; }

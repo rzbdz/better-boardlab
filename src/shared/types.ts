@@ -60,6 +60,9 @@ export interface BoardLab {
   heldBy: string | null
   /** Why the lab's own lease does not follow the board's lock, when it does not. */
   leaseError: string | null
+  /** A person is asked to act on the board (press RESET, …); `boards confirm` tells the lab it is done. */
+  attention: string | null
+  canConfirm: boolean
 }
 
 /**

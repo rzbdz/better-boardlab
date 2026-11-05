@@ -36,6 +36,7 @@ export const api = {
   unlock: (board: string) => call('POST', '/api/unlock', { board }),
   steal: (board: string, reason: string) => call<LockResult>('POST', '/api/steal', { board, reason }),
   reset: (board: string) => call('POST', '/api/reset', { board }),
+  confirm: (board: string) => call<{ message: string }>('POST', '/api/confirm', { board }),
   fastboot: (board: string) => call('POST', '/api/fastboot', { board }),
   // Fire and forget: the console stream already shows the output, so the request does not wait for any.
   send: (board: string, die: string | undefined, text: string) => call<SendResult>('POST', '/api/send', { board, die, text, newline: true, timeoutMs: 0 }),

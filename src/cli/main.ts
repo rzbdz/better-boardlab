@@ -16,6 +16,7 @@ const USAGE = `用法：boards <命令> [参数] [--json] [--as <持有人>]
   unqueue <board> | unlock <board>
   steal <board> --reason <原因>         仅限人
   reset <board> | fastboot <board>     需要持有锁
+  confirm <board> [<备注>]             由人复位的板子：照提示按了 RESET 之后告诉实验室（不需要锁）
   console <board>[.<die>]              只读串口输出（Ctrl-C 退出）
   send <board>[.<die>] <text> [--wait <正则>] [--timeout 10s] [--raw]
   log <board>[.<die>] [--lines 200]
@@ -231,6 +232,7 @@ export async function main(argv: string[]) {
     }
     case 'reset': await client.reset(need().board, token()); return out({ ok: true }, () => console.log(`${need().board} 已复位`))
     case 'fastboot': await client.fastboot(need().board, token()); return out({ ok: true }, () => console.log(`${need().board} 已进入 fastboot`))
+    case 'confirm': { const result = await client.confirm(need().board, rest.slice(1).join(' ')); return out(result, () => console.log(result.message)) }
     case 'console': return streamConsole(client, need().board, need().die)
     case 'send': {
       const text = rest[1]
