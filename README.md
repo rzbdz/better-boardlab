@@ -152,7 +152,7 @@ boards remote set https://example.org/boardlab/ --user <名字> --password-stdin
 boards list
 ```
 
-设置存在 `~/.config/boards/remote.json`（权限 600），也可以用环境变量 `BOARDS_REMOTE`（加 `BOARDS_USER`、`BOARDS_PASSWORD`）临时指定；`boards remote show` 看当前用的是哪个，`boards remote clear` 改回本机。远程时你在 boardd 那边是 `user:<登录名>`（ssh 方式是 `--user` 或本机的 `$USER`），agent 照常用 `BOARDS_HOLDER=claude:<会话>`，代表的就是这个人。远程拿到的锁凭证存在 `~/.config/boards/tokens.json`。
+设置存在 `~/.config/boards/remote.json`（权限 600），也可以用环境变量 `BOARDS_REMOTE`（加 `BOARDS_USER`、`BOARDS_PASSWORD`）临时指定；`boards remote show` 看当前用的是哪个，`boards remote clear` 改回本机。远程时你在 boardd 那边是 `user:<登录名>`（ssh 方式是 `--user` 或本机的 `$USER`），agent 照常用 `BOARDS_HOLDER=claude:<会话>`，代表的就是这个人。远程拿到的锁凭证存在 `~/.config/boards/tokens.json`。`boards boot` 给的本机文件会先传到 boardd（`PUT /api/files/<sha256>`，按内容核对，同一个文件只传一次，3 天没用的删掉），再按 sha256 启动，所以在构建服务器上编完直接 `boards boot <板子> fsbl u-boot-opensbi ./Image.itb` 就行。
 
 ### 放在反向代理后面
 

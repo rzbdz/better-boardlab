@@ -71,6 +71,8 @@ export function createApi(service: BoardService): (request: IncomingMessage, res
     const url = new URL(request.url ?? '/', 'http://boardd')
     if (request.method === 'GET' && url.pathname === '/api/events') return streamEvents(service, response)
     if (request.method === 'GET' && url.pathname === '/api/console') return streamConsole(service, url.searchParams, request, response)
+    const file = url.pathname.match(/^\/api\/files\/([0-9a-f]{64})$/)
+    if (file) return files(service, file[1]!, url.searchParams.get('name') ?? 'file', request, response, caller)
     const route = routes[`${request.method} ${url.pathname}`]
     response.setHeader('Cache-Control', 'no-store')
     if (!route) return void send(response, 404, { error: '没有这个接口' })
@@ -83,6 +85,19 @@ export function createApi(service: BoardService): (request: IncomingMessage, res
       if (error instanceof BoardError) send(response, STATUS[error.code], { error: error.message, code: error.code })
       else send(response, 500, { error: (error as Error).message })
     }
+  }
+}
+
+/** Boot files from remote CLIs: GET says whether boardd has one, PUT sends it (the body is the file). */
+async function files(service: BoardService, sha256: string, name: string, request: IncomingMessage, response: ServerResponse, caller: Caller) {
+  try {
+    if (request.method === 'GET') return send(response, 200, { sha256, present: !!service.sentFile(sha256) })
+    if (request.method !== 'PUT') return send(response, 405, { error: '只能 GET 或 PUT' })
+    send(response, 200, await service.putFile(caller.holder, sha256, name, request))
+  } catch (error) {
+    request.resume()
+    if (error instanceof BoardError) send(response, STATUS[error.code], { error: error.message, code: error.code })
+    else send(response, 500, { error: (error as Error).message })
   }
 }
 

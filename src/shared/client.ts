@@ -1,12 +1,13 @@
 /** Typed boardd client over its Unix socket, shared by the CLI and the DSH plugin. */
 import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { createReadStream, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
 import { request as httpRequest, type ClientRequest } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import type { Socket } from 'node:net'
 import { Duplex } from 'node:stream'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import type {
   BoardDetail, HaDiscovery, HaSettings, Lease, LockResult, Scan, SendResult, Slot, State,
 } from './types.ts'
@@ -145,6 +146,34 @@ export class BoardsClient {
       if (payload) req.write(payload)
       req.end()
     })
+  }
+
+  /** Send a local file for `boot`, unless boardd has it already; returns the `sha256:<hex>` boot takes for it. */
+  async sendFile(path: string, onSent?: (size: number) => void): Promise<string> {
+    const hasher = createHash('sha256')
+    for await (const chunk of createReadStream(path)) hasher.update(chunk)
+    const sha256 = hasher.digest('hex')
+    const have = await this.call<{ present: boolean }>('GET', `/api/files/${sha256}`)
+    if (!have.present) {
+      const size = statSync(path).size
+      await new Promise<void>((resolve, reject) => {
+        const req = this.open('PUT', `/api/files/${sha256}?name=${encodeURIComponent(basename(path))}`, { 'Content-Type': 'application/octet-stream', 'Content-Length': String(size) })
+        req.on('response', response => {
+          const chunks: Buffer[] = []
+          response.on('data', chunk => chunks.push(chunk))
+          response.on('end', () => {
+            if ((response.statusCode ?? 500) < 400) return resolve()
+            let message = Buffer.concat(chunks).toString('utf8')
+            try { message = JSON.parse(message).error ?? message } catch {}
+            reject(new BoardsApiError(response.statusCode ?? 500, `传 ${path} 失败：${message}`, null))
+          })
+        })
+        req.on('error', reject)
+        createReadStream(path).pipe(req)
+      })
+      onSent?.(size)
+    }
+    return `sha256:${sha256}`
   }
 
   state() { return this.call<State>('GET', '/api/state') }

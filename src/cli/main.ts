@@ -285,8 +285,15 @@ export async function main(argv: string[]) {
     case 'boot': {
       const files = rest.slice(1)
       if (!files.length) throw new Error('缺少启动文件，例如 boards boot com260 fsbl u-boot-opensbi Image.itb')
-      // Bare names like fsbl are boardd's own firmware; anything with a dot or slash is a file here.
-      const result = await client.boot(need().board, files.map(file => /^[a-z0-9][a-z0-9-]*$/.test(file) ? file : resolve(file)), need().die, token())
+      // Bare names like fsbl are boardd's own firmware; anything with a dot or slash is a file here. A remote boardd
+      // cannot read this machine's files, so they are sent to it first (once per content).
+      const remote = !client.transport.label.startsWith('/')
+      const args = await Promise.all(files.map(async file => {
+        if (/^[a-z0-9][a-z0-9-]*$/.test(file)) return file
+        if (!remote) return resolve(file)
+        return client.sendFile(resolve(file), size => { if (!json) console.error(`已传 ${file}（${size} 字节）`) })
+      }))
+      const result = await client.boot(need().board, args, need().die, token())
       return out(result, () => console.log(result.output))
     }
     case 'scan': {

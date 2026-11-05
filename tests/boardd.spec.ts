@@ -134,7 +134,7 @@ class Bench {
         },
       },
       scanTiming: { windowMs: 20, quietMs: 5, settleMaxMs: 60, minorMs: 20, rounds: 2 },
-      firmwareDir: join(dir, 'firmware'),
+      firmwareDir: join(dir, 'firmware'), filesDir: join(dir, 'files'),
     }
   }
 }
@@ -1567,6 +1567,15 @@ describe('remote boards CLI', () => {
       const web = new BoardsClient(webTransport(`http://127.0.0.1:${port + 1}/boardlab/`, { user: 'alice', password: 'pw' }), 'user:alice')
       const mine = await web.lock('com260', '网页登录')
       expect(mine.lease!.holder).toBe('user:alice')
+      // Boot files from the remote machine are sent once, checked, and booted by their sha256.
+      const kernel = join(dir, 'Image.itb')
+      writeFileSync(kernel, 'remote kernel FIT')
+      const ref = await web.sendFile(kernel)
+      expect(ref).toBe(`sha256:${sha('remote kernel FIT')}`)
+      expect(await web.sendFile(kernel)).toBe(ref)
+      expect(svc.sentFile(sha('remote kernel FIT'))!.path).toMatch(/Image\.itb$/)
+      const wrong = await fetch(`http://127.0.0.1:${port + 1}/boardlab/api/files/${sha('other')}`, { method: 'PUT', headers: { Authorization: `Basic ${Buffer.from('alice:pw').toString('base64')}` }, body: 'remote kernel FIT' })
+      expect(wrong.status).toBe(400)
       await web.unlock('com260', mine.token)
       await expect(new BoardsClient(webTransport(`http://127.0.0.1:${port + 1}/boardlab`, { user: 'alice', password: 'no' })).state()).rejects.toThrow(/要登录/)
       await expect(new BoardsClient(webTransport(`http://127.0.0.1:${port + 1}/boardlab`, { user: 'alice', password: 'pw' }), 'user:bob').state()).rejects.toMatchObject({ status: 403 })

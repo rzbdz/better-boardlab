@@ -25,7 +25,7 @@ export async function startBoardd(options: { stateDir: string, port?: number, ho
     db, ha: homeAssistant,
     mux: { open: (alias, token) => mux.open(alias, { token }), gate: (alias, gate) => mux.gate(alias, gate), online: alias => mux.daemons().some(daemon => daemon.alias === alias && !!daemon.device), stopAll: () => stopAll(mux), start: (adapter, alias) => startAlias(mux, adapter, alias), stop: alias => stopAlias(mux, alias) },
     hardware: { usb: () => listUsb(), serialAdapters: () => listSerialAdapters(), fastboot: fastbootTool, scripts: scriptRunner },
-    firmwareDir: options.firmwareDir,
+    firmwareDir: options.firmwareDir, filesDir: join(options.stateDir, 'files'),
     labs: { bs01dcma: spacemitBmc(sshShell(sshDir)), tq: fireflyAbmc(sshShell(sshDir)), bsp: bspLab({ bin: options.bspBin }) },
   })
   // Pick up controller changes made in HA while boardd was down.

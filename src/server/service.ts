@@ -1,8 +1,8 @@
 /** boardd's authority: inventory, leases, controls and scans. Every hardware action goes through a held lease. */
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
-import { readFileSync } from 'node:fs'
-import { basename, isAbsolute } from 'node:path'
+import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync } from 'node:fs'
+import { basename, isAbsolute, join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import type {
   Action, Board, BoardDetail, BoardEvent, BoardMode, Chip, Firmware, HaDiscovery, HaSettings, LabSettings, Lease, LockResult,
@@ -53,6 +53,8 @@ export interface ServiceOptions {
   bootTiming?: BootTiming
   /** firmware/: firmware.json and the files it lists. */
   firmwareDir?: string
+  /** Where boot files sent by remote CLIs are kept, by sha256. */
+  filesDir?: string
   /** Remote labs boardd knows how to drive, by id; each is enabled and given access on the page. */
   labs?: Record<string, LabDriver>
 }
@@ -677,9 +679,16 @@ export class BoardService {
     const chip = input.die ? target.chips.find(item => item.die === input.die) : target.chips[0]
     if (!chip?.downloadUsbPath) throw new BoardError('invalid', `${board} 没有登记下载口`)
     if (!input.files.length) throw new BoardError('invalid', '要按顺序给出启动文件，例如 fsbl u-boot-opensbi /path/Image.itb')
-    // A bare name is one of boardd's own firmware files; anything else is a file on this machine.
+    // A bare name is one of boardd's own firmware files, `sha256:<hex>` a file a remote CLI sent (see putFile), and
+    // anything else a file on this machine.
     const files = input.files.map(path => {
       if (FIRMWARE_NAME.test(path)) { const firmware = this.verifiedFirmware(path, target.soc); return { path: firmware.path, sha256: firmware.sha256 } }
+      const sent = path.match(/^sha256:([0-9a-f]{64})$/)
+      if (sent) {
+        const stored = this.sentFile(sent[1]!)
+        if (!stored) throw new BoardError('invalid', `boardd 这里没有 sha256 ${sent[1]!.slice(0, 12)}… 的文件，先传上来`)
+        return stored
+      }
       if (!isAbsolute(path)) throw new BoardError('invalid', `启动文件要用绝对路径或 boardd 自带固件的名字：${path}`)
       let data: Buffer
       try { data = readFileSync(path) } catch { throw new BoardError('invalid', `读不到启动文件：${path}`) }
@@ -721,6 +730,60 @@ export class BoardService {
     this.db.prepare(`UPDATE boards SET mode='unknown' WHERE name=?`).run(board)
     this.changed(board)
     return [...files.map((file, index) => `${index + 1}. ${file.path} sha256 ${file.sha256}`), ...outputs].join('\n')
+  }
+
+  /** A file a remote CLI sent, by its sha256, with the name it was sent under. */
+  sentFile(sha256: string): { path: string, sha256: string } | null {
+    if (!this.options.filesDir || !/^[0-9a-f]{64}$/.test(sha256)) return null
+    const dir = join(this.options.filesDir, sha256)
+    const name = existsSync(dir) ? readdirSync(dir).find(item => !item.endsWith('.part')) : undefined
+    if (!name) return null
+    const path = join(dir, name)
+    // Kept files stay as long as they are used; others go after a few days.
+    const now = new Date(this.now())
+    try { utimesSync(path, now, now) } catch {}
+    return { path, sha256 }
+  }
+
+  /**
+   * Keep a file a remote CLI sends for `boot`, under its sha256: the content is checked against it as it arrives, and
+   * a file already here is not stored twice. Files unused for three days are removed.
+   */
+  async putFile(actor: string, sha256: string, name: string, body: AsyncIterable<Buffer>, limit = 1024 * 1024 * 1024): Promise<{ sha256: string, size: number, stored: boolean }> {
+    if (!this.options.filesDir) throw new BoardError('invalid', '这个 boardd 不接收文件')
+    if (!/^[0-9a-f]{64}$/.test(sha256)) throw new BoardError('invalid', `sha256 不对：${sha256}`)
+    const safe = basename(name || 'file').replace(/[^A-Za-z0-9._+-]/g, '_').replace(/^\.+/, '_').slice(0, 120) || 'file'
+    const existing = this.sentFile(sha256)
+    if (existing) { for await (const _ of body) {} return { sha256, size: statSync(existing.path).size, stored: false } }
+    for (const old of existsSync(this.options.filesDir) ? readdirSync(this.options.filesDir) : []) {
+      const dir = join(this.options.filesDir, old)
+      try { if (this.now() - statSync(dir).mtimeMs > 3 * 86_400_000 && !readdirSync(dir).some(file => this.now() - statSync(join(dir, file)).mtimeMs < 3 * 86_400_000)) rmSync(dir, { recursive: true, force: true }) } catch {}
+    }
+    const dir = join(this.options.filesDir, sha256)
+    mkdirSync(dir, { recursive: true, mode: 0o700 })
+    const part = join(dir, `${safe}.${randomUUID()}.part`)
+    const hasher = createHash('sha256')
+    let size = 0
+    const out = createWriteStream(part, { mode: 0o600 })
+    try {
+      for await (const chunk of body) {
+        size += chunk.length
+        if (size > limit) throw new BoardError('invalid', `文件太大（超过 ${limit / 1024 / 1024} MB）`)
+        hasher.update(chunk)
+        if (!out.write(chunk)) await new Promise<void>(resolve => out.once('drain', () => resolve()))
+      }
+      await new Promise<void>((resolve, reject) => out.end((error?: Error | null) => error ? reject(error) : resolve()))
+      const got = hasher.digest('hex')
+      if (got !== sha256) throw new BoardError('invalid', `传上来的文件和 sha256 对不上（收到 ${size} 字节，sha256 ${got.slice(0, 12)}…）`)
+      if (!size) throw new BoardError('invalid', '文件是空的')
+      renameSync(part, join(dir, safe))
+    } catch (error) {
+      out.destroy()
+      rmSync(part, { force: true })
+      throw error
+    }
+    this.record(actor, null, 'file', `${safe} ${sha256.slice(0, 12)}`, true, `${size} 字节`)
+    return { sha256, size, stored: true }
   }
 
   /** Wait for the stage just started to bring the download port back. */
