@@ -17,7 +17,9 @@ const USAGE = `用法：boardlab <命令> [参数] [--json] [--as <持有人>]�
   steal <board> --reason <原因>         仅限人
   reset <board> | fastboot <board>     需要持有锁
   confirm <board> [<备注>]             由人复位的板子：照提示按了 RESET 之后告诉实验室（不需要锁）
-  console <board>[.<die>]              串口终端：拿着锁时可以直接输入（Ctrl-C 也发给板子），Ctrl-A Ctrl-X 退出（同 picocom）
+  console <board>[.<die>] [--human]    串口终端：拿着锁时可以直接输入（Ctrl-C 也发给板子），Ctrl-A Ctrl-X 退出（同 picocom）；
+                                       --human：人在键盘前，不查锁直接输入（agent 不要用）
+  console -i                           用方向键选串口，再确认是不是人
   send <board>[.<die>] <text> [--wait <正则>] [--timeout 10s] [--raw]
   log <board>[.<die>] [--lines 200]
   stage <board>[.<die>] <固件名>       往内存加载 boardd 自带的固件，例如 minor-board-info
@@ -54,9 +56,10 @@ interface Args { positional: string[], flags: Map<string, string | true> }
 export function parseArgs(argv: string[]): Args {
   const positional: string[] = []
   const flags = new Map<string, string | true>()
-  const booleans = new Set(['json', 'wait', 'yes', 'raw', 'all', 'confirm', 'token-stdin', 'password-stdin', 'help', 'human', 'agents'])
+  const booleans = new Set(['json', 'wait', 'yes', 'raw', 'all', 'confirm', 'token-stdin', 'password-stdin', 'help', 'human', 'agents', 'interactive'])
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!
+    if (arg === '-i') { flags.set('interactive', true); continue }
     if (!arg.startsWith('--')) { positional.push(arg); continue }
     const [name, inline] = arg.slice(2).split(/=(.*)/s, 2) as [string, string | undefined]
     // `lock --wait` is a switch; `send --wait <pattern>` takes the pattern.
@@ -134,6 +137,59 @@ async function confirm(question: string): Promise<boolean> {
   return /^y(es)?$/i.test(answer.trim())
 }
 
+/**
+ * `boardlab console -i`: choose a console with the arrow keys (or j/k, or its number), Enter to open, q to cancel;
+ * then say whether a person is typing (a person types without the lock).
+ */
+async function pickConsole(client: BoardsClient, holder: string): Promise<{ target: { board: string, die: string | undefined }, human: boolean } | null> {
+  if (!process.stdin.isTTY || !process.stdout.isTTY) throw new Error('console -i 要在终端里用；不在终端时写 boardlab console <板子>')
+  const state = await client.state()
+  const items = state.boards.flatMap(board => board.chips.map(chip => ({
+    target: { board: board.name, die: board.chips.length > 1 ? chip.die : undefined } as { board: string, die: string | undefined },
+    label: `${board.name}${board.chips.length > 1 ? `.${chip.die}` : ''}`,
+    where: board.lab ? `${chip.serialPath ?? board.lab.device}` : (chip.serialPath ?? '-'),
+    who: board.lease ? `${board.lease.holder} 在用（${board.lease.purpose}）` : board.lab?.heldBy ? `实验室里 ${board.lab.heldBy} 在用` : '空闲',
+    online: chip.online || !!board.lab,
+  })))
+  if (!items.length) throw new Error('没有板子')
+  const width = Math.max(...items.map(item => item.label.length))
+  let at = 0
+  const out = process.stdout
+  const draw = (first = false) => {
+    if (!first) out.write(`\x1b[${items.length + 2}A`)
+    out.write('\x1b[2K选串口（↑↓ 或 j/k 移动，回车打开，q 取消）\r\n')
+    items.forEach((item, index) => out.write(`\x1b[2K${index === at ? '\x1b[7m❯' : ' '} ${String(index + 1).padStart(2)}. ${item.label.padEnd(width)}  ${item.where}  ${item.who}${item.online ? '' : '  （串口不在线）'}\x1b[0m\r\n`))
+    out.write('\x1b[2K\r\n')
+  }
+  const key = () => new Promise<string>(resolve => process.stdin.once('data', data => resolve(data.toString('utf8'))))
+  process.stdin.setRawMode(true)
+  process.stdin.resume()
+  try {
+    draw(true)
+    let typed = ''
+    for (;;) {
+      const k = await key()
+      if (k === 'q' || k === '\x03' || k === '\x1b') return null
+      if (k === '\x1b[A' || k === 'k') { at = (at + items.length - 1) % items.length; typed = '' }
+      else if (k === '\x1b[B' || k === 'j') { at = (at + 1) % items.length; typed = '' }
+      else if (/^\d$/.test(k)) { typed += k; const n = Number(typed); if (n >= 1 && n <= items.length) at = n - 1; else typed = k }
+      else if (k === '\r' || k === '\n') break
+      draw()
+    }
+    const chosen = items[at]!
+    const lease = (await client.board(chosen.target.board)).board.lease
+    if (lease?.holder === holder) return { target: chosen.target, human: false }
+    if (!holder.startsWith('user:')) return { target: chosen.target, human: false }
+    out.write(`${chosen.label}：${lease ? `锁在 ${lease.holder} 手里，` : ''}你是人在键盘前操作吗？是的话不查锁、直接输入 [y/N] `)
+    const answer = await key()
+    out.write(`${answer.trim() || 'N'}\r\n`)
+    return { target: chosen.target, human: /^y/i.test(answer) }
+  } finally {
+    process.stdin.setRawMode(false)
+    process.stdin.pause()
+  }
+}
+
 /** picocom's escape: Ctrl-A, then a command key. */
 const ESCAPE = 0x01
 const ESCAPE_HELP = '\r\n*** boardlab console: Ctrl-A Ctrl-X（或 Ctrl-Q）退出，Ctrl-A Ctrl-A 发送 Ctrl-A，Ctrl-A Ctrl-H 显示这段帮助 ***\r\n'
@@ -168,7 +224,8 @@ export function consoleKeys(): (chunk: Buffer) => { send: Buffer, quit: boolean,
  * what you type goes to the board as you type it while you hold the lock (Ctrl-C too), and Ctrl-A Ctrl-X leaves, as in
  * picocom. Without a terminal it only prints the output, until interrupted.
  */
-function streamConsole(client: BoardsClient, board: string, die: string | undefined, token: string | null, mine: boolean): Promise<void> {
+function streamConsole(client: BoardsClient, board: string, die: string | undefined, token: string | null, mine: boolean, human = false): Promise<void> {
+  const canType = mine || human
   const tty = process.stdin.isTTY && process.stdout.isTTY
   const path = `/api/console?raw=1&board=${encodeURIComponent(board)}${die ? `&die=${encodeURIComponent(die)}` : ''}`
   return new Promise((resolve, reject) => {
@@ -202,7 +259,7 @@ function streamConsole(client: BoardsClient, board: string, die: string | undefi
           const value = JSON.parse(data)
           if (event === 'history') {
             process.stdout.write((value as string[]).join(eol) + eol)
-            if (tty) process.stdout.write(`\r\n*** ${board}${die ? `.${die}` : ''}：${mine ? '直接输入' : '只读（拿锁后才能输入）'}，Ctrl-A Ctrl-X 退出 ***\r\n`)
+            if (tty) process.stdout.write(`\r\n*** ${board}${die ? `.${die}` : ''}：${mine ? '直接输入' : human ? '直接输入（人，不查锁）' : '只读（拿锁后才能输入，人可以加 --human）'}，Ctrl-A Ctrl-X 退出 ***\r\n`)
           } else if (event === 'output') process.stdout.write(value)
           else if (event === 'closed') process.stdout.write(`${eol}[串口关闭：${value}]${eol}`)
         }
@@ -222,7 +279,7 @@ function streamConsole(client: BoardsClient, board: string, die: string | undefi
       sending = true
       const data = pending.toString('utf8')
       pending = Buffer.alloc(0)
-      try { await client.input(board, { die, data, token }) }
+      try { await client.input(board, { die, data, token, human: human && !mine }) }
       catch (error) {
         if (!warned) { process.stdout.write(`\r\n*** 输入没有送到：${(error as Error).message} ***\r\n`); warned = true }
       } finally { sending = false; void flush() }
@@ -231,7 +288,7 @@ function streamConsole(client: BoardsClient, board: string, die: string | undefi
       const { send, quit, help } = keys(chunk)
       if (help) process.stdout.write(ESCAPE_HELP)
       if (send.length) {
-        if (!mine) { if (!warned) { process.stdout.write('\r\n*** 只读：先 boardlab lock 这块板才能输入；Ctrl-A Ctrl-X 退出 ***\r\n'); warned = true } }
+        if (!canType) { if (!warned) { process.stdout.write('\r\n*** 只读：先 boardlab lock 这块板才能输入（人可以用 --human 直接输入）；Ctrl-A Ctrl-X 退出 ***\r\n'); warned = true } }
         else { pending = Buffer.concat([pending, send]); void flush() }
       }
       if (quit) { process.stdout.write('\r\n*** 已退出串口 ***\r\n'); finish() }
@@ -411,9 +468,18 @@ export async function main(argv: string[]) {
     case 'fastboot': await client.fastboot(need().board, token()); return out({ ok: true }, () => console.log(`${need().board} 已进入 fastboot`))
     case 'confirm': { const result = await client.confirm(need().board, rest.slice(1).join(' ')); return out(result, () => console.log(result.message)) }
     case 'console': {
+      let picked = target
+      let human = flags.has('human')
+      if (flags.has('interactive') || !target) {
+        const choice = await pickConsole(client, holder)
+        if (!choice) return
+        picked = choice.target
+        human = choice.human
+      }
+      if (human && !holder.startsWith('user:')) throw new Error(`--human 只给人用；现在的身份是 ${holder}（agent 要先 boardlab lock）`)
       // People who locked the board on the page hold it by name, without a token here.
-      const lease = (await client.board(need().board)).board.lease
-      return streamConsole(client, need().board, need().die, token(), lease?.holder === holder)
+      const lease = (await client.board(picked!.board)).board.lease
+      return streamConsole(client, picked!.board, picked!.die, tokens.get(holder, picked!.board), lease?.holder === holder, human)
     }
     case 'send': {
       const text = rest[1]

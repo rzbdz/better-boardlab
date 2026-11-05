@@ -516,6 +516,21 @@ describe('console and firmware', () => {
     expect(svc.detail('com260').actions.filter(action => action.kind === 'console-input')).toHaveLength(2)
   })
 
+  it('lets a person type without the lock, never an agent, and still passes the gate', async () => {
+    const bench = new Bench([])
+    const svc = service(bench)
+    const { token } = await svc.lock('com260', 'claude:s1', '跑测试')
+    await svc.syncGates('com260')
+    await expect(svc.input('com260', { holder: 'claude:s2' }, { data: 'x', human: true })).rejects.toThrow(/正被 claude:s1 使用/)
+    await svc.input('com260', { holder: 'user:troy' }, { data: '\x03', human: true })
+    expect(bench.sent).toEqual([{ alias: 'com260', data: '\x03' }])
+    expect(svc.detail('com260').actions.find(action => action.kind === 'console-input')?.detail).toBe('die0（人，不查锁；锁在 claude:s1 手里）')
+    // The person's typing session outlives the agent's lock.
+    svc.unlock('com260', { holder: 'claude:s1', token })
+    await svc.input('com260', { holder: 'user:troy' }, { data: 'y', human: true })
+    expect(bench.sent.at(-1)).toEqual({ alias: 'com260', data: 'y' })
+  })
+
   it('only stages its own firmware whose content still matches firmware.json', async () => {
     const bench = new Bench([])
     const svc = service(bench)
