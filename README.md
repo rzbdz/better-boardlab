@@ -152,6 +152,12 @@ boards remote set https://example.org/boardlab/ --user <名字> --password-stdin
 boards list
 ```
 
+装到一台机器上用 `scripts/install-client.sh`（在这个仓库里、构建过以后运行）：它装 `boards`（目标机的 Node 低于 24 时带一份过去，目标机不用联网）、连上 boardd、把 `boards` skill 装进找得到的 agent skill 目录；`--with-bsp` 再装 bsp 命令行和 bsp 的 skill（做 SDK 用），并在 bsp skill 开头说明板子要通过 boardlab 用。只通 ssh 的网络里，`--grant <管理员>@<boardd 主机>` 把目标机的 ssh 公钥加给 boardd 主机上的隧道账号（默认 `boardlab`），这把钥匙只能转发到 boardd 的端口，不能登录：
+
+```sh
+scripts/install-client.sh me@build-server --remote ssh://boardlab@boardd-host --grant root@boardd-host --with-bsp --site ~/.config/bsp/site
+```
+
 设置存在 `~/.config/boards/remote.json`（权限 600），也可以用环境变量 `BOARDS_REMOTE`（加 `BOARDS_USER`、`BOARDS_PASSWORD`）临时指定；`boards remote show` 看当前用的是哪个，`boards remote clear` 改回本机。远程时你在 boardd 那边是 `user:<登录名>`（ssh 方式是 `--user` 或本机的 `$USER`），agent 照常用 `BOARDS_HOLDER=claude:<会话>`，代表的就是这个人。远程拿到的锁凭证存在 `~/.config/boards/tokens.json`。`boards boot` 给的本机文件会先传到 boardd（`PUT /api/files/<sha256>`，按内容核对，同一个文件只传一次，3 天没用的删掉），再按 sha256 启动，所以在构建服务器上编完直接 `boards boot <板子> fsbl u-boot-opensbi ./Image.itb` 就行。
 
 ### 放在反向代理后面
