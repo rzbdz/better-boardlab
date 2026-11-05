@@ -125,7 +125,8 @@ export class BoardsClient {
   call<T>(method: 'GET' | 'POST', path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
     const payload = body === undefined ? undefined : JSON.stringify(body)
     return new Promise((resolve, reject) => {
-      const req = this.open(method, path, payload ? { 'Content-Type': 'application/json' } : {})
+      // A length rather than chunks: proxies in front of boardd (a site's hub) may read only sized bodies.
+      const req = this.open(method, path, payload ? { 'Content-Type': 'application/json', 'Content-Length': String(Buffer.byteLength(payload)) } : {})
       signal?.addEventListener('abort', () => req.destroy(new Error('已取消')), { once: true })
       req.on('response', response => {
         const chunks: Buffer[] = []
@@ -179,7 +180,8 @@ export class BoardsClient {
   /** `bsp sdk <args>` run by boardd for this holder; output arrives as it is written. */
   sdk(args: string[], json: boolean, onOutput: (stream: 'stdout' | 'stderr', text: string) => void): Promise<{ code: number, download: string | null }> {
     return new Promise((resolve, reject) => {
-      const req = this.open('POST', '/api/sdk', { 'Content-Type': 'application/json', Accept: 'text/event-stream' })
+      const body = JSON.stringify({ args, json })
+      const req = this.open('POST', '/api/sdk', { 'Content-Type': 'application/json', Accept: 'text/event-stream', 'Content-Length': String(Buffer.byteLength(body)) })
       req.on('response', response => {
         if ((response.statusCode ?? 500) >= 400) {
           const chunks: Buffer[] = []
@@ -206,7 +208,7 @@ export class BoardsClient {
         response.on('end', () => { if (!done) reject(new Error('boardd 在 sdk 命令结束前断开了')) })
       })
       req.on('error', reject)
-      req.end(JSON.stringify({ args, json }))
+      req.end(body)
     })
   }
 

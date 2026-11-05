@@ -1679,6 +1679,8 @@ describe('remote boards CLI', () => {
     // The proxy in front of boardd's page, under /boardlab, with a login: what a site's proxy does.
     const proxy = createHttpServer((req, res) => {
       if (req.headers.authorization !== `Basic ${Buffer.from('alice:pw').toString('base64')}`) { res.writeHead(401); return res.end() }
+      // Like a site's hub, take only sized bodies.
+      if (req.method !== 'GET' && req.headers['transfer-encoding'] === 'chunked') { res.writeHead(411); return res.end() }
       const upstream = request({ host: '127.0.0.1', port, method: req.method, path: req.url!.replace(/^\/boardlab/, ''),
         headers: { ...req.headers, host: `127.0.0.1:${port}`, 'x-boards-user': 'alice' } }, answer => { res.writeHead(answer.statusCode!, answer.headers); answer.pipe(res) })
       req.pipe(upstream)
