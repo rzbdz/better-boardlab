@@ -6,7 +6,7 @@ import { connect as netConnect, createServer, type Server, type Socket as NetSoc
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { BoardsClient, sshTransport, webTransport } from '../src/shared/client.ts'
-import { main, parseArgs } from '../src/cli/main.ts'
+import { consoleKeys, main, parseArgs } from '../src/cli/main.ts'
 import { openDatabase } from '../src/server/db.ts'
 import { groupEntities, homeAssistant, type HaClient } from '../src/server/ha.ts'
 import { readFirmware } from '../src/server/firmware.ts'
@@ -1753,6 +1753,20 @@ describe('SDK work through boardd', () => {
       await expect(client.sdk(['probe'], false, () => {})).rejects.toThrow(/不支持的 sdk 操作/)
       expect(svc.history().actions.filter(action => action.kind === 'sdk').map(action => action.detail)).toEqual(['get sdk-a init/main.c -o', 'put sdk-a init/main.c', 'build sdk-a kernel'])
     } finally { await running.close() }
+  })
+})
+
+describe('console keys', () => {
+  it('reads keys the way picocom does: Ctrl-A Ctrl-X leaves, Ctrl-C goes to the board', () => {
+    const keys = consoleKeys()
+    expect(keys(Buffer.from('ls\x03'))).toEqual({ send: Buffer.from('ls\x03'), quit: false, help: false })
+    expect(keys(Buffer.from('\x01\x01a'))).toEqual({ send: Buffer.from('\x01a'), quit: false, help: false })
+    expect(keys(Buffer.from('\x01\x08'))).toEqual({ send: Buffer.alloc(0), quit: false, help: true })
+    // The escape can arrive in one chunk and its command in the next.
+    expect(keys(Buffer.from('x\x01'))).toEqual({ send: Buffer.from('x'), quit: false, help: false })
+    expect(keys(Buffer.from('\x18ignored'))).toEqual({ send: Buffer.alloc(0), quit: true, help: false })
+    expect(consoleKeys()(Buffer.from('\x01\x11')).quit).toBe(true)
+    expect(consoleKeys()(Buffer.from('\x1d')).send).toEqual(Buffer.from('\x1d'))
   })
 })
 

@@ -17,7 +17,7 @@ const USAGE = `用法：boardlab <命令> [参数] [--json] [--as <持有人>]�
   steal <board> --reason <原因>         仅限人
   reset <board> | fastboot <board>     需要持有锁
   confirm <board> [<备注>]             由人复位的板子：照提示按了 RESET 之后告诉实验室（不需要锁）
-  console <board>[.<die>]              只读串口输出（Ctrl-C 退出）
+  console <board>[.<die>]              串口终端：拿着锁时可以直接输入（Ctrl-C 也发给板子），Ctrl-A Ctrl-X 退出（同 picocom）
   send <board>[.<die>] <text> [--wait <正则>] [--timeout 10s] [--raw]
   log <board>[.<die>] [--lines 200]
   stage <board>[.<die>] <固件名>       往内存加载 boardd 自带的固件，例如 minor-board-info
@@ -134,17 +134,61 @@ async function confirm(question: string): Promise<boolean> {
   return /^y(es)?$/i.test(answer.trim())
 }
 
-function streamConsole(client: BoardsClient, board: string, die?: string): Promise<void> {
-  const path = `/api/console?board=${encodeURIComponent(board)}${die ? `&die=${encodeURIComponent(die)}` : ''}`
+/** picocom's escape: Ctrl-A, then a command key. */
+const ESCAPE = 0x01
+const ESCAPE_HELP = '\r\n*** boardlab console: Ctrl-A Ctrl-X（或 Ctrl-Q）退出，Ctrl-A Ctrl-A 发送 Ctrl-A，Ctrl-A Ctrl-H 显示这段帮助 ***\r\n'
+
+/**
+ * Keys typed into an interactive console, read the way picocom reads them: Ctrl-A starts a command — Ctrl-X or Ctrl-Q
+ * leaves, Ctrl-A sends a Ctrl-A, Ctrl-H shows help — and everything else, Ctrl-C included, goes to the board.
+ */
+export function consoleKeys(): (chunk: Buffer) => { send: Buffer, quit: boolean, help: boolean } {
+  let armed = false
+  return chunk => {
+    const send: number[] = []
+    let quit = false, help = false
+    for (const byte of chunk) {
+      if (quit) break
+      if (armed) {
+        armed = false
+        if (byte === 0x18 || byte === 0x11) quit = true
+        else if (byte === ESCAPE) send.push(ESCAPE)
+        else if (byte === 0x08 || byte === 0x7f || byte === 0x3f) help = true
+        continue
+      }
+      if (byte === ESCAPE) armed = true
+      else send.push(byte)
+    }
+    return { send: Buffer.from(send), quit, help }
+  }
+}
+
+/**
+ * `boardlab console`: the chip's serial console as a terminal. Output streams as the board writes it; on a terminal,
+ * what you type goes to the board as you type it while you hold the lock (Ctrl-C too), and Ctrl-A Ctrl-X leaves, as in
+ * picocom. Without a terminal it only prints the output, until interrupted.
+ */
+function streamConsole(client: BoardsClient, board: string, die: string | undefined, token: string | null, mine: boolean): Promise<void> {
+  const tty = process.stdin.isTTY && process.stdout.isTTY
+  const path = `/api/console?raw=1&board=${encodeURIComponent(board)}${die ? `&die=${encodeURIComponent(die)}` : ''}`
   return new Promise((resolve, reject) => {
     const req = client.open('GET', path)
+    let done = false
+    const finish = (error?: Error) => {
+      if (done) return
+      done = true
+      if (tty) { process.stdin.setRawMode(false); process.stdin.pause() }
+      req.destroy()
+      if (error) reject(error); else resolve()
+    }
     req.on('response', response => {
       if (response.statusCode !== 200) {
         let text = ''
         response.on('data', chunk => { text += chunk })
-        response.on('end', () => reject(new Error(JSON.parse(text).error ?? text)))
+        response.on('end', () => { let message = text; try { message = JSON.parse(text).error ?? text } catch {} ; finish(new Error(message)) })
         return
       }
+      const eol = tty ? '\r\n' : '\n'
       let buffer = ''
       response.setEncoding('utf8')
       response.on('data', chunk => {
@@ -156,16 +200,42 @@ function streamConsole(client: BoardsClient, board: string, die?: string): Promi
           const data = block.match(/^data: (.*)$/m)?.[1]
           if (!data) continue
           const value = JSON.parse(data)
-          if (event === 'history') process.stdout.write((value as string[]).join('\n') + '\n')
-          else if (event === 'output') process.stdout.write(value)
-          else if (event === 'closed') process.stdout.write(`\n[串口关闭：${value}]\n`)
+          if (event === 'history') {
+            process.stdout.write((value as string[]).join(eol) + eol)
+            if (tty) process.stdout.write(`\r\n*** ${board}${die ? `.${die}` : ''}：${mine ? '直接输入' : '只读（拿锁后才能输入）'}，Ctrl-A Ctrl-X 退出 ***\r\n`)
+          } else if (event === 'output') process.stdout.write(value)
+          else if (event === 'closed') process.stdout.write(`${eol}[串口关闭：${value}]${eol}`)
         }
       })
-      response.on('end', resolve)
+      response.on('end', () => finish())
     })
-    req.on('error', reject)
-    process.once('SIGINT', () => { req.destroy(); resolve() })
+    req.on('error', error => finish(error))
     req.end()
+    if (!tty) { process.once('SIGINT', () => finish()); return }
+    // Raw mode: Ctrl-C is a key for the board, not a signal for us.
+    process.stdin.setRawMode(true)
+    process.stdin.resume()
+    const keys = consoleKeys()
+    let pending = Buffer.alloc(0), sending = false, warned = false
+    const flush = async () => {
+      if (sending || !pending.length) return
+      sending = true
+      const data = pending.toString('utf8')
+      pending = Buffer.alloc(0)
+      try { await client.input(board, { die, data, token }) }
+      catch (error) {
+        if (!warned) { process.stdout.write(`\r\n*** 输入没有送到：${(error as Error).message} ***\r\n`); warned = true }
+      } finally { sending = false; void flush() }
+    }
+    process.stdin.on('data', (chunk: Buffer) => {
+      const { send, quit, help } = keys(chunk)
+      if (help) process.stdout.write(ESCAPE_HELP)
+      if (send.length) {
+        if (!mine) { if (!warned) { process.stdout.write('\r\n*** 只读：先 boardlab lock 这块板才能输入；Ctrl-A Ctrl-X 退出 ***\r\n'); warned = true } }
+        else { pending = Buffer.concat([pending, send]); void flush() }
+      }
+      if (quit) { process.stdout.write('\r\n*** 已退出串口 ***\r\n'); finish() }
+    })
   })
 }
 
@@ -340,7 +410,11 @@ export async function main(argv: string[]) {
     case 'reset': await client.reset(need().board, token()); return out({ ok: true }, () => console.log(`${need().board} 已复位`))
     case 'fastboot': await client.fastboot(need().board, token()); return out({ ok: true }, () => console.log(`${need().board} 已进入 fastboot`))
     case 'confirm': { const result = await client.confirm(need().board, rest.slice(1).join(' ')); return out(result, () => console.log(result.message)) }
-    case 'console': return streamConsole(client, need().board, need().die)
+    case 'console': {
+      // People who locked the board on the page hold it by name, without a token here.
+      const lease = (await client.board(need().board)).board.lease
+      return streamConsole(client, need().board, need().die, token(), lease?.holder === holder)
+    }
     case 'send': {
       const text = rest[1]
       if (text === undefined) throw new Error('缺少要发送的内容')

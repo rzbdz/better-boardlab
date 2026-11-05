@@ -238,6 +238,8 @@ export class BoardsClient {
   confirm(board: string, note?: string) { return this.call<{ message: string }>('POST', '/api/confirm', { board, note }) }
   fastboot(board: string, token?: string | null) { return this.call<{ ok: true }>('POST', '/api/fastboot', { board, token }) }
   send(board: string, input: { die?: string, text: string, newline?: boolean, wait?: string, timeoutMs?: number, token?: string | null }) { return this.call<SendResult>('POST', '/api/send', { board, ...input }) }
+  /** Keystrokes for the board's console, sent as they are (needs the lock). */
+  input(board: string, input: { die?: string, data: string, token?: string | null }) { return this.call<{ ok: true }>('POST', '/api/console/input', { board, ...input }) }
   log(board: string, die?: string, lines = 200) { return this.call<{ lines: string[] }>('GET', `/api/log?board=${encodeURIComponent(board)}${die ? `&die=${encodeURIComponent(die)}` : ''}&lines=${lines}`) }
   stage(board: string, firmware: string, die?: string, token?: string | null) { return this.call<{ output: string }>('POST', '/api/stage', { board, firmware, die, token }) }
   boot(board: string, files: string[], die?: string, token?: string | null) { return this.call<{ output: string }>('POST', '/api/boot', { board, files, die, token }) }
