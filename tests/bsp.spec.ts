@@ -77,8 +77,10 @@ describe('bsp lab driver', () => {
       'dut remove k3-a',
     ])
     const probe = fakeBsp(() => ok({ results: { h1: {} }, added: [{ host: 'h1', dut: 'slot-2' }] }))
-    expect(await bspLab({ run: probe.run }).discover!(config)).toBe('登记了 1 块：slot-2@h1')
+    expect(await bspLab({ run: probe.run }).discover!(config, {}, () => {})).toBe('登记了 1 块：slot-2@h1')
     expect(probe.calls[0]!.args.slice(2)).toEqual(['probe', '--yes'])
+    await bspLab({ run: probe.run }).discover!(config, { human: true, host: 'h1' }, () => {})
+    expect(probe.calls[1]!.args.slice(2)).toEqual(['-r', 'h1', 'probe', '--yes', '--human'])
     const broken = bspLab({ run: async () => ({ code: null, stdout: '', stderr: 'spawn bsp ENOENT' }) })
     await expect(broken.devices(config)).rejects.toThrow('bsp dut list 失败（超时或没能运行）：spawn bsp ENOENT')
   })

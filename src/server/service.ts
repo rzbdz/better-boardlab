@@ -12,7 +12,7 @@ import { transaction } from './db.ts'
 import { readFirmware } from './firmware.ts'
 import type { HaClient, HaConfig } from './ha.ts'
 import { adapterPortName, stageAndContinue, type FastbootRunner, type ScriptRunner, type SerialAdapter, type UsbDevice } from './hardware.ts'
-import { BMC_ABOUT, BMC_FIELDS, DEVICE_PATTERN, deviceFilter, JUMP, type LabConfig, type LabDevice, type LabDriver } from './labs.ts'
+import { BMC_ABOUT, BMC_FIELDS, DEVICE_PATTERN, deviceFilter, JUMP, type LabConfig, type LabDevice, type LabDiscovery, type LabDriver } from './labs.ts'
 import { formatToml, type TomlTable } from './toml.ts'
 import { runScan, ScanCancelled, type ScanTiming } from './scan.ts'
 import type { MuxSession } from './serial-mux.ts'
@@ -105,6 +105,8 @@ export class BoardService {
   private readonly labLeaseErrors = new Map<string, string>()
   private readonly labRuns = new Map<string, Promise<void>>()
   private readonly labWaiting = new Map<string, Promise<void>>()
+  /** Discoveries by lab: the latest progress line, and whether one is still running. */
+  private readonly discoveries = new Map<string, { running: boolean, line: string, at: string }>()
 
   constructor(private readonly options: ServiceOptions) {
     this.db = options.db
@@ -843,7 +845,7 @@ export class BoardService {
       const url = get('url')
       const fields = driver.fields ?? BMC_FIELDS
       return {
-        id, kind: driver.kind, about: driver.about ?? BMC_ABOUT, fields, canDiscover: !!driver.discover, canRemove: !!driver.remove, enabled: get('enabled') === '1', url, username: get('username'), hasPassword: !!get('password'),
+        id, kind: driver.kind, about: driver.about ?? BMC_ABOUT, fields, canDiscover: !!driver.discover, canRemove: !!driver.remove, discovery: this.discoveries.get(id) ?? null, enabled: get('enabled') === '1', url, username: get('username'), hasPassword: !!get('password'),
         jump: get('jump'), defaultJump: url && fields.jump ? driver.defaultJump(new URL(url)) : null, devices: get('devices'),
         verifiedAt: get('verified_at'), verifyOk: flag('verify_ok'), verifyMessage: get('verify_message'),
         syncedAt: get('synced_at'), syncOk: flag('sync_ok'), syncMessage: get('sync_message'),
@@ -913,7 +915,7 @@ export class BoardService {
    * Have a lab look for new boards and register them, then list its boards again. Finding boards can reset them, so
    * it needs confirmation and none of the lab's boards may be held, here or in the lab.
    */
-  async discoverLab(actor: string, id: string, confirmed: boolean): Promise<{ message: string }> {
+  async discoverLab(actor: string, id: string, confirmed: boolean, options: LabDiscovery = {}): Promise<{ message: string }> {
     const driver = this.labDriver(id)
     if (!driver.discover) throw new BoardError('invalid', `实验室 ${id} 不能自己发现板子`)
     if (!confirmed) throw new BoardError('forbidden', '发现板子可能复位实验室里的板子，需要用户确认')
@@ -922,13 +924,20 @@ export class BoardService {
     if (held) throw new BoardError('locked', `${String(held.board)} 正被 ${String(held.holder)} 使用，发现板子会复位板子，未开始`)
     const outside = [...this.labDevices].find(([name, device]) => name.startsWith(`${id}-`) && device.heldBy)
     if (outside) throw new BoardError('locked', `${outside[0]} 在实验室里正被 ${outside[1].heldBy} 使用，发现板子会复位板子，未开始`)
+    if (this.discoveries.get(id)?.running) throw new BoardError('conflict', `实验室 ${id} 已经在发现板子`)
+    if (options.host && !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/.test(options.host)) throw new BoardError('invalid', `主机名不合法：${options.host}`)
+    const report = (line: string, running = true) => { this.discoveries.set(id, { running, line, at: this.iso() }); this.changed(null) }
+    report(options.human ? `开始人工发现${options.host ? `（${options.host}）` : ''}：按提示逐块让未登记的板子进下载模式` : '开始发现板子')
+    const detail = `${id}${options.human ? ` 人工${options.host ? ` ${options.host}` : ''}` : ''}`
     let message: string
-    try { message = await driver.discover(config) }
+    try { message = await driver.discover(config, { human: !!options.human, host: options.host ?? null }, line => report(line)) }
     catch (error) {
-      this.record(actor, null, 'lab-discover', id, false, (error as Error).message)
+      report(`失败：${(error as Error).message}`, false)
+      this.record(actor, null, 'lab-discover', detail, false, (error as Error).message)
       throw new BoardError('hardware', (error as Error).message)
     }
-    this.record(actor, null, 'lab-discover', id, true, message)
+    report(message, false)
+    this.record(actor, null, 'lab-discover', detail, true, message)
     await this.syncLab(id, actor).catch(() => {})
     this.changed(null)
     return { message }

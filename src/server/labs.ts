@@ -27,6 +27,12 @@ export interface LabDevice {
   heldBy?: string | null
 }
 
+/**
+ * How a lab looks for boards: by itself (pulsing reset lines), or with a person resetting each unregistered board into
+ * download mode on one `host` while the lab pairs consoles with download ports.
+ */
+export interface LabDiscovery { human?: boolean, host?: string | null }
+
 /** A board's lease in the lab, held for whoever holds its lock in boardd. */
 export interface LabHolder { holder: string, purpose: string, token: string | null }
 
@@ -79,7 +85,7 @@ export interface LabDriver {
    * For a lab that can find boards itself: look for new boards and register them in the lab, returning what it found.
    * It may reset boards, so boardd only runs it on a person's confirmation while none of the lab's boards is held.
    */
-  discover?(config: LabConfig): Promise<string>
+  discover?(config: LabConfig, options: LabDiscovery, progress: (line: string) => void): Promise<string>
   /** For a lab that keeps a board registry: forget a board there. boardd only asks while nobody holds it. */
   remove?(config: LabConfig, device: string): Promise<void>
   /** Give the lab lease back once the board has no holder in boardd. */

@@ -787,7 +787,10 @@ describe('remote labs', () => {
 
   it('lets a lab with its own registry find new boards and forget them, only while none is held', async () => {
     class RegistryLab extends FakeLab {
-      async discover() { this.listed.push({ ...this.listed[0]!, name: 'sub0-9', heldBy: null }); this.calls.push('discover'); return '登记了 1 块：sub0-9' }
+      async discover(_config: LabConfig, options: { human?: boolean, host?: string | null }, progress: (line: string) => void) {
+        progress('ACTION NEEDED (board 1): put ONE unregistered board into download mode')
+        this.listed.push({ ...this.listed[0]!, name: 'sub0-9', heldBy: null }); this.calls.push(`discover ${options.human ? `human ${options.host}` : 'gpio'}`); return '登记了 1 块：sub0-9'
+      }
       async remove(_config: LabConfig, device: string) { this.listed = this.listed.filter(item => item.name !== device); this.calls.push(`remove ${device}`) }
     }
     const lab = new RegistryLab()
@@ -799,13 +802,18 @@ describe('remote labs', () => {
     await expect(svc.discoverLab('user:troy', 'lab1', true)).rejects.toThrow(/lab1-sub0-0 正被 claude:s1 使用/)
     await expect(svc.removeBoard('user:troy', 'lab1-sub0-0')).rejects.toThrow(/正被 claude:s1 使用/)
     svc.unlock('lab1-sub0-0', { holder: 'claude:s1', token })
-    expect(await svc.discoverLab('user:troy', 'lab1', true)).toEqual({ message: '登记了 1 块：sub0-9' })
+    const seen: string[] = []
+    svc.events.on('event', () => { const line = svc.labSettings()[0]!.discovery?.line; if (line && seen.at(-1) !== line) seen.push(line) })
+    expect(await svc.discoverLab('user:troy', 'lab1', true, { human: true, host: 'lab-9' })).toEqual({ message: '登记了 1 块：sub0-9' })
+    expect(seen.slice(0, 2)).toEqual(['开始人工发现（lab-9）：按提示逐块让未登记的板子进下载模式', 'ACTION NEEDED (board 1): put ONE unregistered board into download mode'])
+    expect(svc.labSettings()[0]!.discovery).toMatchObject({ running: false, line: '登记了 1 块：sub0-9' })
+    await expect(svc.discoverLab('user:troy', 'lab1', true, { human: true, host: 'bad host' })).rejects.toThrow(/主机名不合法/)
     expect(svc.boards().map(board => board.name)).toContain('lab1-sub0-9')
     await svc.removeBoard('user:troy', 'lab1-sub0-9')
     expect(svc.boards().map(board => board.name)).not.toContain('lab1-sub0-9')
     await svc.syncLab('lab1')
     expect(svc.boards().map(board => board.name)).not.toContain('lab1-sub0-9')
-    expect(lab.calls.filter(call => !call.startsWith('verify'))).toEqual(['discover', 'remove sub0-9'])
+    expect(lab.calls.filter(call => !call.startsWith('verify'))).toEqual(['discover human lab-9', 'remove sub0-9'])
   })
 
   it('takes device ranges as names or * patterns', () => {

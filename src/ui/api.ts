@@ -49,6 +49,6 @@ export const api = {
   // The password goes only when typed; leaving it empty keeps the stored one.
   configureLab: (input: { id: string, enabled: boolean, url: string, username: string, password?: string, jump: string, devices: string }) => call<LabSettings>('POST', '/api/labs', { ...input, password: input.password || undefined }),
   testLab: (id: string) => call<LabSettings>('POST', '/api/labs/test', { id }),
-  discoverLab: (id: string) => call<{ message: string }>('POST', '/api/labs/discover', { id, confirmed: true }),
+  discoverLab: (id: string, options: { human?: boolean, host?: string } = {}) => call<{ message: string }>('POST', '/api/labs/discover', { id, confirmed: true, ...options }),
   removeBoard: (name: string) => call('POST', '/api/boards/remove', { name }),
 }

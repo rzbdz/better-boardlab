@@ -19,7 +19,8 @@ const RESET_TIMEOUT_MS = 30 * 60_000
 const BOOT_TIMEOUT_MS = 30 * 60_000
 
 export interface BspResult { code: number | null, stdout: string, stderr: string }
-export type BspRunner = (args: string[], options: { env: NodeJS.ProcessEnv, timeoutMs: number }) => Promise<BspResult>
+/** `onStderr` gets the progress lines bsp prints while it works. */
+export type BspRunner = (args: string[], options: { env: NodeJS.ProcessEnv, timeoutMs: number, onStderr?: (line: string) => void }) => Promise<BspResult>
 /** Starts `bsp … dut pipe`; its stdin and stdout are the pipe. */
 export type BspSpawner = (args: string[], env: NodeJS.ProcessEnv) => { stream: Duplex, stderr: () => string }
 
@@ -34,10 +35,18 @@ interface BspDut {
 
 export function bspLab(options: BspOptions = {}): LabDriver {
   const bin = options.bin ?? process.env.BOARDS_BSP ?? 'bsp'
-  const run: BspRunner = options.run ?? ((args, { env, timeoutMs }) => new Promise(resolve => {
-    execFile(bin, args, { env, timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
+  const run: BspRunner = options.run ?? ((args, { env, timeoutMs, onStderr }) => new Promise(resolve => {
+    const child = execFile(bin, args, { env, timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
       resolve({ code: error ? (typeof error.code === 'number' ? error.code : null) : 0, stdout, stderr: stderr || (error && !stdout ? error.message : '') })
     })
+    if (onStderr) {
+      let partial = ''
+      child.stderr?.on('data', chunk => {
+        const lines = (partial + chunk).split('\n')
+        partial = lines.pop() ?? ''
+        for (const line of lines) if (line.trim()) onStderr(line.trim())
+      })
+    }
   }))
   const start: BspSpawner = options.spawn ?? ((args, env) => {
     const child = spawn(bin, args, { env, stdio: ['pipe', 'pipe', 'pipe'] })
@@ -54,8 +63,8 @@ export function bspLab(options: BspOptions = {}): LabDriver {
   const env = (config: LabConfig): NodeJS.ProcessEnv => ({
     ...process.env, ...(config.url ? { BSP_REGISTRY: config.url } : {}), ...(config.password ? { BSP_TOKEN: config.password } : {}),
   })
-  const bsp = async <T>(config: LabConfig, args: string[], timeoutMs = TIMEOUT_MS): Promise<T> => {
-    const result = await run([...global(config), ...args], { env: env(config), timeoutMs })
+  const bsp = async <T>(config: LabConfig, args: string[], timeoutMs = TIMEOUT_MS, onStderr?: (line: string) => void): Promise<T> => {
+    const result = await run([...global(config), ...args], { env: env(config), timeoutMs, onStderr })
     let envelope: { ok: boolean, result?: T, error?: { code?: string, message?: string, hint?: string } } | null = null
     try { envelope = JSON.parse(result.stdout) } catch {}
     if (envelope?.ok) return envelope.result as T
@@ -137,9 +146,13 @@ export function bspLab(options: BspOptions = {}): LabDriver {
       return (job.lines ?? []).join('\n')
     },
 
-    async discover(config) {
+    async discover(config, discovery, progress) {
       // bsp probe pulses free reset lines on every selected host, watches consoles and USB, and registers what it finds.
-      const found = await bsp<{ results: Record<string, unknown>, added: Array<{ host: string, dut: string }> }>(config, ['probe', '--yes'], BOOT_TIMEOUT_MS)
+      // With a person resetting the boards it runs on one host, which its global -r picks.
+      const args = discovery.human
+        ? [...(discovery.host ? ['-r', discovery.host] : []), 'probe', '--yes', '--human']
+        : ['probe', '--yes']
+      const found = await bsp<{ results: Record<string, unknown>, added: Array<{ host: string, dut: string }> }>(config, args, BOOT_TIMEOUT_MS, progress)
       const hosts = Object.keys(found.results ?? {})
       if (!found.added.length) return `bsp probe 在 ${hosts.join('、') || '（没有主机完成）'} 上没有发现新板子`
       return `登记了 ${found.added.length} 块：${found.added.map(item => `${item.dut}@${item.host}`).join('、')}`

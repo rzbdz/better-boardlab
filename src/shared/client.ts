@@ -67,7 +67,7 @@ export class BoardsClient {
   removeScriptSlot(slot: number) { return this.call<{ ok: true }>('POST', '/api/slots/script/remove', { slot }) }
   configureHa(url: string, token?: string) { return this.call<HaSettings>('POST', '/api/ha', { url, token }) }
   testHa() { return this.call<HaSettings>('POST', '/api/ha/test') }
-  discoverLab(id: string) { return this.call<{ message: string }>('POST', '/api/labs/discover', { id, confirmed: true }) }
+  discoverLab(id: string, options: { human?: boolean, host?: string } = {}) { return this.call<{ message: string }>('POST', '/api/labs/discover', { id, confirmed: true, ...options }) }
   removeBoard(name: string) { return this.call<{ ok: true }>('POST', '/api/boards/remove', { name }) }
   exportToml() { return this.call<string>('GET', '/api/export.toml') }
 }

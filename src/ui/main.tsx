@@ -478,6 +478,9 @@ function SettingsTab(props: { state: State, onPrompt: (prompt: Prompt) => void, 
 /** A remote lab: whether boardd uses it, and the access its boards are reached with. */
 function LabSection({ lab, onRun, onPrompt }: { lab: LabSettings, onRun: Run, onPrompt: (prompt: Prompt) => void }) {
   const fields = lab.fields
+  const [host, setHost] = useState('')
+  // Finding boards can take many minutes; it runs on in boardd and reports its progress here.
+  const discover = (options: { human?: boolean, host?: string }) => { void api.discoverLab(lab.id, options).catch(() => {}); return Promise.resolve() }
   const [enabled, setEnabled] = useState(lab.enabled)
   const [url, setUrl] = useState(lab.url ?? '')
   const [username, setUsername] = useState(lab.username ?? '')
@@ -505,8 +508,13 @@ function LabSection({ lab, onRun, onPrompt }: { lab: LabSettings, onRun: Run, on
         <div className="actions span">
           <button className="primary">{enabled ? '保存并列出板子' : '保存'}</button>
           <button type="button" disabled={!lab.enabled} onClick={() => onRun('已重新验证', () => api.testLab(lab.id))}>重新验证并刷新</button>
-          {lab.canDiscover && <button type="button" disabled={!lab.enabled} onClick={() => onPrompt({ kind: 'confirm', title: `在实验室 ${lab.id} 发现板子`, body: '实验室会自己找新接上的板子并登记（bsp 是 bsp probe：逐个拉复位线、看串口和 USB），可能复位实验室里没人用的板子。有板子被拿着锁时不会开始。', action: '开始发现', danger: true, run: () => api.discoverLab(lab.id) })}>发现板子</button>}
+          {lab.canDiscover && <button type="button" disabled={!lab.enabled || !!lab.discovery?.running} onClick={() => onPrompt({ kind: 'confirm', title: `在实验室 ${lab.id} 发现板子`, body: '实验室会自己找新接上的板子并登记（bsp 是 bsp probe：逐个拉没用过的复位线、看串口和 USB），可能复位实验室里没人用的板子。有板子被拿着锁时不会开始。', action: '开始发现', danger: true, run: () => discover({}) })}>发现板子</button>}
         </div>
+        {lab.canDiscover && lab.enabled && <div className="actions span">
+          <input value={host} onChange={event => setHost(event.target.value)} placeholder="主机名，例如 usbtest-master" aria-label="人工发现的主机" />
+          <button type="button" disabled={!!lab.discovery?.running || !host.trim()} onClick={() => onPrompt({ kind: 'confirm', title: `在 ${host.trim()} 上人工发现板子`, body: '给没接复位线的板子用：开始后按这里显示的提示，一次只让一块还没登记的板子进下载模式（按 RESET，下载模式不是默认的板子同时按住 BOOT），实验室把有反应的串口和新出现的下载口配成一对，登记成由人复位的板子。一轮里什么都没发生就结束。', action: '开始', run: () => discover({ human: true, host: host.trim() }) })}>人工复位发现</button>
+        </div>}
+        {lab.discovery && <p className={`span ${lab.discovery.running ? 'warn' : 'muted'}`} data-testid={`lab-${lab.id}-discovery`}>{lab.discovery.running ? '发现中：' : '上次发现：'}{lab.discovery.line} · {time(lab.discovery.at)}</p>}
         {lab.enabled && lab.verifiedAt && <p className={`span ${lab.verifyOk ? 'muted' : 'warn'}`} data-testid={`lab-${lab.id}-verify`}>{lab.verifyMessage} · {time(lab.verifiedAt)}</p>}
         {lab.enabled && lab.syncedAt && <p className={`span ${lab.syncOk ? 'muted' : 'warn'}`} data-testid={`lab-${lab.id}-sync`}>{lab.syncMessage} · {time(lab.syncedAt)}</p>}
       </form>

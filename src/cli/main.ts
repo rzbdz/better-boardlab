@@ -29,7 +29,9 @@ const USAGE = `用法：boards <命令> [参数] [--json] [--as <持有人>]
                                        自定义槽位；没有 fastboot 脚本就只能复位
   slot remove <n>
   firmware                             列出 boardd 自带的固件（仓库的 firmware/）
-  lab discover <实验室> [--yes]         让实验室自己找新板子并登记（例如 bsp probe，会复位板子）
+  lab discover <实验室> [--yes] [--human [--host <主机>]]
+                                       让实验室找新板子并登记（bsp probe，会复位板子）；--human：没接复位线的板子，
+                                       由人按提示逐块进下载模式，实验室把串口和下载口配对
   remove <board> | export              实验室的板子在实验室里登记的，remove 会让实验室忘掉它
   serve [--port ${DEFAULT_PORT}] [--host <额外监听地址,…>] [--state-dir <dir>]
 
@@ -40,7 +42,7 @@ interface Args { positional: string[], flags: Map<string, string | true> }
 export function parseArgs(argv: string[]): Args {
   const positional: string[] = []
   const flags = new Map<string, string | true>()
-  const booleans = new Set(['json', 'wait', 'yes', 'raw', 'all', 'confirm', 'token-stdin', 'help'])
+  const booleans = new Set(['json', 'wait', 'yes', 'raw', 'all', 'confirm', 'token-stdin', 'help', 'human'])
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!
     if (!arg.startsWith('--')) { positional.push(arg); continue }
@@ -318,7 +320,7 @@ export async function main(argv: string[]) {
     case 'lab': {
       if (rest[0] !== 'discover' || !rest[1]) throw new Error('lab 子命令：discover <实验室>')
       if (!flags.has('yes') && !(await confirm(`发现板子可能复位实验室 ${rest[1]} 里的板子。继续？`))) throw new Error('发现板子需要确认（交互确认或 --yes）')
-      const result = await client.discoverLab(rest[1])
+      const result = await client.discoverLab(rest[1], { human: flags.has('human'), host: flag('host') })
       return out(result, () => console.log(result.message))
     }
     case 'remove': await client.removeBoard(need().board); return out({ ok: true }, () => console.log(`已移除 ${need().board}`))
