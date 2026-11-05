@@ -36,11 +36,14 @@ export async function startBoardd(options: { stateDir: string, port?: number, ho
   void service.syncLabs()
   const labSync = setInterval(() => void service.syncLabs(), LAB_SYNC_MS)
   labSync.unref()
+  // Console sessions whose viewers went away without closing them are closed here.
+  const reaper = setInterval(() => service.reapConsoles(), 30_000)
+  reaper.unref()
   const port = options.port ?? DEFAULT_PORT
   const uiDir = options.uiDir === undefined ? null : options.uiDir
   const server = await serve(service, { port, hosts: options.hosts, origins: options.origins, socketPath: socketPathFor(options.stateDir), uiDir: uiDir && existsSync(uiDir) ? uiDir : null })
   return {
     service, port, hosts: ['127.0.0.1', ...(options.hosts ?? [])],
-    async close() { clearInterval(labSync); await server.close(); db.close() },
+    async close() { clearInterval(labSync); clearInterval(reaper); await server.close(); db.close() },
   }
 }

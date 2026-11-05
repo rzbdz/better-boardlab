@@ -80,6 +80,22 @@ const BOOT_TIMING: BootTiming = { firstMs: 8_000, laterMs: 3_000, waitMs: 20_000
 const BOOT_STAGE_TIMEOUT_MS = 120_000
 /** A console nobody typed into for this long gives its session back. */
 const TYPING_IDLE_MS = 60_000
+/** A watched console stays open this long after its last viewer leaves, so switching back to it is instant. */
+const WATCH_IDLE_MS = 30_000
+/** How much recent output a watched console keeps for viewers who arrive later. */
+const WATCH_LINES = 2_000
+
+interface ConsoleWatch {
+  key: string
+  session: Promise<MuxSession>
+  lines: string[]
+  partial: string
+  outputs: Set<(data: Buffer) => void>
+  closes: Set<(reason: string) => void>
+  viewers: number
+  idle: ReturnType<typeof setTimeout> | null
+  lastSeen: number
+}
 
 const HOLDER = /^(user|claude|dsh|workspace):[^\s]{1,120}$/
 const BOARD_NAME = /^[A-Za-z0-9_.-]{1,64}$/
@@ -112,6 +128,8 @@ export class BoardService {
   private readonly labLeaseErrors = new Map<string, string>()
   /** What a person is asked to do on a lab board while boardd waits on its reset. */
   private readonly labAttention = new Map<string, string>()
+  /** Consoles being watched, shared by everyone watching the same chip. */
+  private readonly watches = new Map<string, ConsoleWatch>()
   /** Consoles being typed into, by board, chip and lease. */
   private readonly typing = new Map<string, { session: Promise<MuxSession>, timer: ReturnType<typeof setTimeout> | null }>()
   private readonly labRuns = new Map<string, Promise<void>>()
@@ -571,10 +589,80 @@ export class BoardService {
   }
 
   /** Read-only console stream. Returns the session's history; the caller closes the session when done. */
+  /**
+   * Watch a chip's console. Everyone watching one chip shares one session to it (for a lab board, one connection to the
+   * lab): it keeps the recent output, so a new viewer starts with the backlog, and closes a while after the last viewer
+   * leaves. Close the returned session to leave; input never goes through it.
+   */
   async openConsole(board: string, die?: string): Promise<MuxSession> {
     const chip = this.chip(board, die)
-    const lab = this.labOf(board)
-    return lab ? lab.driver.console(lab.config, lab.device, { history: true }) : this.options.mux.open(chip.alias!)
+    const key = `${board}\0${chip.die}`
+    let watch = this.watches.get(key)
+    if (!watch) {
+      const lab = this.labOf(board)
+      const opening = lab ? lab.driver.console(lab.config, lab.device, { history: true }) : this.options.mux.open(chip.alias!)
+      const created: ConsoleWatch = { key, session: opening, lines: [], partial: '', outputs: new Set(), closes: new Set(), viewers: 0, idle: null, lastSeen: this.now() }
+      watch = created
+      this.watches.set(key, created)
+      opening.then(session => {
+        created.lines = session.history.slice(-WATCH_LINES)
+        session.onOutput(data => {
+          const text = created.partial + data.toString('utf8')
+          const parts = text.split('\n')
+          created.partial = parts.pop() ?? ''
+          if (parts.length) created.lines = [...created.lines, ...parts.map(line => line.replace(/\r$/, ''))].slice(-WATCH_LINES)
+          created.outputs.forEach(fn => fn(data))
+        })
+        session.onClose(reason => { this.dropWatch(created); created.closes.forEach(fn => fn(reason)) })
+      }, () => this.dropWatch(created))
+    }
+    const shared = watch
+    const session = await shared.session
+    shared.viewers++
+    shared.lastSeen = this.now()
+    if (shared.idle) { clearTimeout(shared.idle); shared.idle = null }
+    const outputs = new Set<(data: Buffer) => void>(), closes = new Set<(reason: string) => void>()
+    const relay = (data: Buffer) => outputs.forEach(fn => fn(data))
+    const ended = (reason: string) => closes.forEach(fn => fn(reason))
+    shared.outputs.add(relay)
+    shared.closes.add(ended)
+    let left = false
+    return {
+      hello: session.hello,
+      history: [...shared.lines, ...(shared.partial ? [shared.partial] : [])],
+      send: () => { throw new BoardError('invalid', '看串口的连接不能输入；输入要拿锁走 /api/console/input') },
+      onOutput: fn => { outputs.add(fn); return () => outputs.delete(fn) },
+      onClose: fn => { closes.add(fn) },
+      close: () => {
+        if (left) return
+        left = true
+        shared.outputs.delete(relay)
+        shared.closes.delete(ended)
+        shared.viewers--
+        shared.lastSeen = this.now()
+        if (shared.viewers <= 0 && this.watches.get(key) === shared) shared.idle = setTimeout(() => this.dropWatch(shared), WATCH_IDLE_MS)
+        shared.idle?.unref?.()
+      },
+    }
+  }
+
+  private dropWatch(watch: ConsoleWatch) {
+    if (watch.idle) { clearTimeout(watch.idle); watch.idle = null }
+    if (this.watches.get(watch.key) !== watch) return
+    this.watches.delete(watch.key)
+    void watch.session.then(session => session.close(), () => {})
+  }
+
+  /**
+   * Close console sessions nobody uses any more: watches whose viewers left without saying so, and typing sessions
+   * past their idle time. boardd runs it on a timer, so a viewer that vanished never leaves a connection behind.
+   */
+  reapConsoles() {
+    const now = this.now()
+    for (const watch of [...this.watches.values()]) {
+      if (watch.viewers <= 0 && now - watch.lastSeen > WATCH_IDLE_MS) this.dropWatch(watch)
+    }
+    return { watching: [...this.watches.values()].map(watch => ({ console: watch.key.replace('\0', '.'), viewers: watch.viewers })), typing: this.typing.size }
   }
 
   async log(board: string, die?: string, lines = 200): Promise<string[]> {

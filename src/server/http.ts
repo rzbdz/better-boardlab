@@ -28,6 +28,7 @@ export function createApi(service: BoardService): (request: IncomingMessage, res
     'GET /api/state': ({ caller }) => service.state(caller.holder),
     'GET /api/board': ({ query }) => service.detail(required(query.get('name'), 'name')),
     'GET /api/history': () => service.history(),
+    'GET /api/consoles': () => service.reapConsoles(),
     'GET /api/scan': ({ query }) => service.scan(required(query.get('id'), 'id')),
     'GET /api/scan/evidence': ({ query }) => service.evidence(required(query.get('id'), 'id')),
     'GET /api/log': async ({ query }) => ({ lines: (await service.log(required(query.get('board'), 'board'), query.get('die') ?? undefined, Number(query.get('lines') ?? 200))).map(stripAnsi) }),
@@ -181,7 +182,11 @@ async function streamConsole(service: BoardService, query: URLSearchParams, requ
   const decoder = new TextDecoder()
   session.onOutput(data => write('output', clean(decoder.decode(data, { stream: true }))))
   session.onClose(reason => { write('closed', reason); response.end() })
-  request.on('close', () => session.close())
+  // A viewer that vanished (a proxy keeping the connection, a sleeping laptop) is noticed when a ping cannot be written.
+  const check = setInterval(() => { if (response.destroyed || !response.writable) { clearInterval(check); session.close() } }, 20_000)
+  const leave = () => { clearInterval(check); session.close() }
+  request.on('close', leave)
+  response.on('close', leave)
 }
 
 function serveStatic(uiDir: string, pathname: string, response: ServerResponse) {

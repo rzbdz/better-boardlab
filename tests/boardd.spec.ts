@@ -878,6 +878,30 @@ describe('remote labs', () => {
     await expect(svc.confirm('com260', 'user:troy')).rejects.toThrow(/没有在等人操作/)
   })
 
+  it('shares one console session among its viewers and closes it once they are gone', async () => {
+    let clock = 1_000_000
+    const lab = new FakeLab()
+    const bench = new Bench([])
+    const svc = new BoardService({ ...bench.options(openDatabase(join(dir, 'watch.sqlite'))), labs: { lab1: lab }, now: () => clock })
+    await enable(svc)
+    const a = await svc.openConsole('lab1-sub0-0')
+    const b = await svc.openConsole('lab1-sub0-0')
+    expect(lab.consoles).toHaveLength(1)
+    expect(svc.reapConsoles().watching).toEqual([{ console: 'lab1-sub0-0.die0', viewers: 2 }])
+    a.close(); a.close()
+    expect(svc.reapConsoles().watching).toEqual([{ console: 'lab1-sub0-0.die0', viewers: 1 }])
+    b.close()
+    // A viewer coming back soon reuses the session; one long gone has it closed by the reaper.
+    const again = await svc.openConsole('lab1-sub0-0')
+    expect(lab.consoles).toHaveLength(1)
+    expect(again.history).toEqual(['[sub0-0] k3 login:'])
+    again.close()
+    clock += 60_000
+    expect(svc.reapConsoles().watching).toEqual([])
+    await svc.openConsole('lab1-sub0-0')
+    expect(lab.consoles).toHaveLength(2)
+  })
+
   it('takes device ranges as names or * patterns', () => {
     const range = deviceFilter('sub0-* sub2-1,sub3.*')
     expect(['sub0-0', 'sub0-1', 'sub2-1', 'sub2-0', 'sub3.x', 'sub3-0', 'sub10-0'].filter(range)).toEqual(['sub0-0', 'sub0-1', 'sub2-1', 'sub3.x'])
