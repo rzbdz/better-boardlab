@@ -30,8 +30,8 @@ const USAGE = `用法：boards <命令> [参数] [--json] [--as <持有人>]
   slot remove <n>
   firmware                             列出 boardd 自带的固件（仓库的 firmware/）
   lab discover <实验室> [--yes] [--human [--host <主机>]]
-                                       让实验室找新板子并登记（bsp probe，会复位板子）；--human：没接复位线的板子，
-                                       由人按提示逐块进下载模式，实验室把串口和下载口配对
+                                       让实验室找新板子（bsp probe，会复位板子），找到的列成改动建议，用 proposals apply
+                                       登记（--name 改名）；--human：没接复位线的板子，由人按提示逐块进下载模式
   remove <board> | export              实验室的板子在实验室里登记的，remove 会让实验室忘掉它
   serve [--port ${DEFAULT_PORT}] [--host <额外监听地址,…>] [--origin <反向代理的网页地址,…>] [--state-dir <dir>]
 
@@ -319,7 +319,7 @@ export async function main(argv: string[]) {
       const decision = rest[0]
       if (decision !== 'apply' && decision !== 'reject') {
         return out(state.proposals, () => state.proposals.length
-          ? state.proposals.forEach(item => console.log(`${item.id.slice(0, 8)}  [${item.slot}] ${item.summary}`))
+          ? state.proposals.forEach(item => console.log(`${item.id.slice(0, 8)}  ${item.change.lab ? `[实验室 ${String(item.change.lab)}] 建议名 ${String(item.change.name)}，` : `[${item.slot}] `}${item.summary}`))
           : console.log('没有待确认的改动建议'))
       }
       const ids = flags.has('all') ? state.proposals.map(item => item.id) : rest.slice(1).map(prefix => {
@@ -362,7 +362,7 @@ export async function main(argv: string[]) {
       if (rest[0] !== 'discover' || !rest[1]) throw new Error('lab 子命令：discover <实验室>')
       if (!flags.has('yes') && !(await confirm(`发现板子可能复位实验室 ${rest[1]} 里的板子。继续？`))) throw new Error('发现板子需要确认（交互确认或 --yes）')
       const result = await client.discoverLab(rest[1], { human: flags.has('human'), host: flag('host') })
-      return out(result, () => console.log(result.message))
+      return out(result, () => console.log(`${result.message}${result.proposals ? '\n用 boards proposals 查看，boards proposals apply <id> [--name <板名>] 登记' : ''}`))
     }
     case 'remove': await client.removeBoard(need().board); return out({ ok: true }, () => console.log(`已移除 ${need().board}`))
     case 'export': return process.stdout.write(await client.exportToml())

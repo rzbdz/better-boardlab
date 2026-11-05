@@ -13,6 +13,8 @@ export interface LabConfig { url: string, username: string, password: string, ju
 export interface LabDevice {
   name: string
   model: string | null
+  /** The machine in the lab the board is attached to, for labs of several hosts. */
+  host?: string | null
   /** The SoC, for a lab that knows it; otherwise boardd guesses it from `model`. */
   soc?: string | null
   /** The lab sees the board's own system running. */
@@ -34,6 +36,9 @@ export interface LabDevice {
  * download mode on one `host` while the lab pairs consoles with download ports.
  */
 export interface LabDiscovery { human?: boolean, host?: string | null }
+
+/** A board a lab's scan found: what it suggests calling it, a line for people, and what registering it takes. */
+export interface LabFinding { host: string | null, name: string, summary: string, warnings: string[], detail: unknown }
 
 /** A board's lease in the lab, held for whoever holds its lock in boardd. */
 export interface LabHolder { holder: string, purpose: string, token: string | null }
@@ -89,10 +94,13 @@ export interface LabDriver {
    */
   boot?(config: LabConfig, device: string, files: Array<{ path: string, sha256: string }>, lease: string | null, timing: { firstMs: number, laterMs: number, waitMs: number }): Promise<string>
   /**
-   * For a lab that can find boards itself: look for new boards and register them in the lab, returning what it found.
-   * It may reset boards, so boardd only runs it on a person's confirmation while none of the lab's boards is held.
+   * For a lab that can find boards itself: look for new boards and report them without registering anything; a person
+   * reviews them as proposals, and applying one calls `register`. It may reset boards, so boardd only runs it on a
+   * person's confirmation while none of the lab's boards is held.
    */
-  discover?(config: LabConfig, options: LabDiscovery, progress: (line: string) => void): Promise<string>
+  discover?(config: LabConfig, options: LabDiscovery, progress: (line: string) => void): Promise<{ message: string, found: LabFinding[] }>
+  /** Register a board a scan found, under `name` (the lab's own name for it). */
+  register?(config: LabConfig, finding: LabFinding, name: string): Promise<void>
   /** For a lab that keeps a board registry: forget a board there. boardd only asks while nobody holds it. */
   remove?(config: LabConfig, device: string): Promise<void>
   /** Give the lab lease back once the board has no holder in boardd. */

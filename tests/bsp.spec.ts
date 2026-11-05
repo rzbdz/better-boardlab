@@ -76,11 +76,17 @@ describe('bsp lab driver', () => {
       'dut release k3-a --lease T1',
       'dut remove k3-a',
     ])
-    const probe = fakeBsp(() => ok({ results: { h1: {} }, added: [{ host: 'h1', dut: 'slot-2' }] }))
-    expect(await bspLab({ run: probe.run }).discover!(config, {}, () => {})).toBe('登记了 1 块：slot-2@h1')
-    expect(probe.calls[0]!.args.slice(2)).toEqual(['probe', '--yes'])
+    const spec = { id: 'k3-board', board: 'deb1', soc: 'k3', console: { alias: 'ttyUSB3' }, fastboot: { usb: 'usb:2-1.3' }, control: { backend: 'human' } }
+    const probe = fakeBsp(args => args.includes('add') ? ok({}) : ok({ results: { h1: { proposals: [{ spec, warnings: ['no download-mode signature seen'] }] } }, added: [] }))
+    const found = await bspLab({ run: probe.run }).discover!(config, {}, () => {})
+    expect(found.message).toBe('h1 上发现 1 块新板子，到「扫描」确认后登记')
+    expect(found.found).toEqual([{ host: 'h1', name: 'k3-board', warnings: ['no download-mode signature seen'], detail: spec,
+      summary: 'h1 上的新板子：deb1（k3），串口 ttyUSB3，下载口 usb:2-1.3，由人复位' }])
+    expect(probe.calls[0]!.args.slice(2)).toEqual(['probe'])
     await bspLab({ run: probe.run }).discover!(config, { human: true, host: 'h1' }, () => {})
-    expect(probe.calls[1]!.args.slice(2)).toEqual(['-r', 'h1', 'probe', '--yes', '--human'])
+    expect(probe.calls[1]!.args.slice(2)).toEqual(['-r', 'h1', 'probe', '--human'])
+    await bspLab({ run: probe.run }).register!(config, found.found[0]!, 'slot-3')
+    expect(probe.calls[2]!.args.slice(2)).toEqual(['dut', 'add', 'h1', '--spec', JSON.stringify({ ...spec, id: 'slot-3' })])
     // A board a person resets: bsp's progress lines become the notice on its card.
     const notices: Array<string | null> = []
     const human = bspLab({ run: async (args, { onStderr }) => {

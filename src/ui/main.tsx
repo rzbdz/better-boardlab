@@ -390,7 +390,7 @@ function ScanTab(props: { state: State, onPrompt: (prompt: Prompt) => void, onRu
   return (
     <div className="columns">
       <div className="stack">
-        <Section title="一键扫描">
+        {state.slots.length > 0 && <Section title="一键扫描">
           <p className="muted">逐个槽位按 fastboot，记录响应的串口和新出现的下载口；K3 板子往内存加载 minor-board-info 读型号，最后复位恢复正常启动。只能复位的槽位改按复位，靠启动输出认串口，读不到型号，应用建议时要填板名。扫描前会停掉所有 serial-mux 守护进程重新监听。不烧录、不擦除、不改板上配置。</p>
           <fieldset className="toggles" disabled={running} aria-label="扫描范围">
             {state.slots.map(slot => (
@@ -413,7 +413,8 @@ function ScanTab(props: { state: State, onPrompt: (prompt: Prompt) => void, onRu
                   run: () => api.scan(selected),
                 })}>开始扫描</button>}
           </div>
-        </Section>
+        </Section>}
+        {state.labs.filter(lab => lab.enabled && lab.canDiscover).map(lab => <LabScan key={lab.id} lab={lab} state={state} onPrompt={props.onPrompt} />)}
         <ProposalList proposals={state.proposals} onRun={props.onRun} />
       </div>
       <div className="stack">
@@ -443,6 +444,33 @@ function ScanTab(props: { state: State, onPrompt: (prompt: Prompt) => void, onRu
   )
 }
 
+/**
+ * A lab that finds boards itself (bsp: `bsp probe`). What it finds joins the proposals below; nothing is registered
+ * until a person applies it.
+ */
+function LabScan({ lab, state, onPrompt }: { lab: LabSettings, state: State, onPrompt: (prompt: Prompt) => void }) {
+  const [host, setHost] = useState(lab.hosts[0] ?? '')
+  const held = state.boards.filter(board => board.lab?.id === lab.id && (board.lease || board.lab.heldBy))
+  // Finding boards can take many minutes; it runs on in boardd and reports its progress here.
+  const discover = (options: { human?: boolean, host?: string }) => { void api.discoverLab(lab.id, options).catch(() => {}); return Promise.resolve() }
+  const running = !!lab.discovery?.running
+  return (
+    <Section title={`实验室 ${lab.id} · 发现板子`} extra={running ? <Pill tone="mine">进行中</Pill> : null}>
+      <p className="muted">{lab.kind}。找到的板子先列成下面的改动建议，确认（可以改名）后才登记到实验室里。</p>
+      {held.length > 0 && <p className="warn">{held.map(board => `${board.name} 正被 ${who(board.lease?.holder ?? board.lab!.heldBy!)} 使用`).join('；')}。发现板子会复位板子，有板子被用着时不会开始。</p>}
+      <div className="actions">
+        <button className="primary" disabled={running || held.length > 0} onClick={() => onPrompt({ kind: 'confirm', title: `在实验室 ${lab.id} 发现板子`, body: '逐个拉还没用过的复位线、看串口和 USB（bsp probe），会复位接在这些线上的板子。', action: '开始发现', danger: true, run: () => discover({}) })}>发现接了复位线的板子</button>
+      </div>
+      <div className="actions">
+        <input list={`hosts-${lab.id}`} value={host} onChange={event => setHost(event.target.value)} placeholder="主机名" aria-label="人工发现的主机" />
+        <datalist id={`hosts-${lab.id}`}>{lab.hosts.map(item => <option key={item} value={item} />)}</datalist>
+        <button disabled={running || held.length > 0 || !host.trim()} onClick={() => onPrompt({ kind: 'confirm', title: `在 ${host.trim()} 上人工发现板子`, body: '给没接复位线的板子用：开始后按这里显示的提示，一次只让一块还没登记的板子进下载模式（按 RESET，下载模式不是默认的板子同时按住 BOOT），实验室把有反应的串口和新出现的下载口配成一对。一轮里什么都没发生就结束。', action: '开始', run: () => discover({ human: true, host: host.trim() }) })}>人工复位发现</button>
+      </div>
+      {lab.discovery && <p className={lab.discovery.running ? 'warn' : 'muted'} data-testid={`lab-${lab.id}-discovery`}>{lab.discovery.running ? '进行中：' : '上次：'}{lab.discovery.line} · {time(lab.discovery.at)}</p>}
+    </Section>
+  )
+}
+
 /** A new board on a slot that can only reset has no product to be named after, so the person names it. */
 const needsName = (item: Proposal) => item.kind === 'new-board' && !item.change.name
 
@@ -463,14 +491,14 @@ function ProposalList({ proposals, onRun }: { proposals: Proposal[], onRun: Run 
           <li key={item.id}>
             <span className="kind">{KIND[item.kind]}</span>
             <span className="grow">{shortenLinks(item.summary)}</span>
-            {needsName(item) && (
+            {(needsName(item) || !!item.change.lab) && (
               <input className="board-name" value={names[item.id] ?? ''} onChange={event => setNames({ ...names, [item.id]: event.target.value })}
-                placeholder="板名，例如 mijia-dev" aria-label={`槽位 ${item.slot} 的板名`} />
+                placeholder={item.change.lab ? String(item.change.name) : '板名，例如 mijia-dev'} aria-label={item.change.lab ? '实验室里的板名' : `槽位 ${item.slot} 的板名`} />
             )}
             <span className="actions">
               <button onClick={() => onRun('已拒绝', () => api.proposals([item.id], 'reject'))}>拒绝</button>
               <button className="primary" disabled={needsName(item) && !names[item.id]?.trim()}
-                onClick={() => onRun('已应用', () => api.proposals([item.id], 'apply', needsName(item) ? { [item.id]: names[item.id]!.trim() } : undefined))}>应用</button>
+                onClick={() => onRun('已应用', () => api.proposals([item.id], 'apply', names[item.id]?.trim() ? { [item.id]: names[item.id]!.trim() } : undefined))}>应用</button>
             </span>
           </li>
         ))}
@@ -525,9 +553,6 @@ function SettingsTab(props: { state: State, onPrompt: (prompt: Prompt) => void, 
 /** A remote lab: whether boardd uses it, and the access its boards are reached with. */
 function LabSection({ lab, onRun, onPrompt }: { lab: LabSettings, onRun: Run, onPrompt: (prompt: Prompt) => void }) {
   const fields = lab.fields
-  const [host, setHost] = useState('')
-  // Finding boards can take many minutes; it runs on in boardd and reports its progress here.
-  const discover = (options: { human?: boolean, host?: string }) => { void api.discoverLab(lab.id, options).catch(() => {}); return Promise.resolve() }
   const [enabled, setEnabled] = useState(lab.enabled)
   const [url, setUrl] = useState(lab.url ?? '')
   const [username, setUsername] = useState(lab.username ?? '')
@@ -555,13 +580,8 @@ function LabSection({ lab, onRun, onPrompt }: { lab: LabSettings, onRun: Run, on
         <div className="actions span">
           <button className="primary">{enabled ? '保存并列出板子' : '保存'}</button>
           <button type="button" disabled={!lab.enabled} onClick={() => onRun('已重新验证', () => api.testLab(lab.id))}>重新验证并刷新</button>
-          {lab.canDiscover && <button type="button" disabled={!lab.enabled || !!lab.discovery?.running} onClick={() => onPrompt({ kind: 'confirm', title: `在实验室 ${lab.id} 发现板子`, body: '实验室会自己找新接上的板子并登记（bsp 是 bsp probe：逐个拉没用过的复位线、看串口和 USB），可能复位实验室里没人用的板子。有板子被拿着锁时不会开始。', action: '开始发现', danger: true, run: () => discover({}) })}>发现板子</button>}
+
         </div>
-        {lab.canDiscover && lab.enabled && <div className="actions span">
-          <input value={host} onChange={event => setHost(event.target.value)} placeholder="主机名，例如 usbtest-master" aria-label="人工发现的主机" />
-          <button type="button" disabled={!!lab.discovery?.running || !host.trim()} onClick={() => onPrompt({ kind: 'confirm', title: `在 ${host.trim()} 上人工发现板子`, body: '给没接复位线的板子用：开始后按这里显示的提示，一次只让一块还没登记的板子进下载模式（按 RESET，下载模式不是默认的板子同时按住 BOOT），实验室把有反应的串口和新出现的下载口配成一对，登记成由人复位的板子。一轮里什么都没发生就结束。', action: '开始', run: () => discover({ human: true, host: host.trim() }) })}>人工复位发现</button>
-        </div>}
-        {lab.discovery && <p className={`span ${lab.discovery.running ? 'warn' : 'muted'}`} data-testid={`lab-${lab.id}-discovery`}>{lab.discovery.running ? '发现中：' : '上次发现：'}{lab.discovery.line} · {time(lab.discovery.at)}</p>}
         {lab.enabled && lab.verifiedAt && <p className={`span ${lab.verifyOk ? 'muted' : 'warn'}`} data-testid={`lab-${lab.id}-verify`}>{lab.verifyMessage} · {time(lab.verifiedAt)}</p>}
         {lab.enabled && lab.syncedAt && <p className={`span ${lab.syncOk ? 'muted' : 'warn'}`} data-testid={`lab-${lab.id}-sync`}>{lab.syncMessage} · {time(lab.syncedAt)}</p>}
       </form>
@@ -756,7 +776,7 @@ function App() {
     <div className="app">
       <header className="top">
         <div className="brand"><span className="logo" aria-hidden="true" /><h1>开发板管理平台</h1></div>
-        <Tabs label="页面" className="nav" value={tab} onChange={setTab} items={TABS.filter(([key]) => key !== 'scan' || !state || state.slots.length > 0 || state.boards.some(board => !board.lab)).map(([key, label]) => ({
+        <Tabs label="页面" className="nav" value={tab} onChange={setTab} items={TABS.filter(([key]) => key !== 'scan' || !state || state.slots.length > 0 || state.boards.some(board => !board.lab) || state.labs.some(lab => lab.enabled && lab.canDiscover)).map(([key, label]) => ({
           key, label: <>{label}{key === 'scan' && state?.proposals.length ? <span className="count">{state.proposals.length}</span> : null}</>,
         }))} />
         <button className="me" onClick={() => setPrompt({ kind: 'identity' })} title="修改我的名字" data-testid="identity">

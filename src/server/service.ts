@@ -12,7 +12,7 @@ import { transaction } from './db.ts'
 import { readFirmware } from './firmware.ts'
 import type { HaClient, HaConfig } from './ha.ts'
 import { adapterPortName, stageAndContinue, type FastbootRunner, type ScriptRunner, type SerialAdapter, type UsbDevice } from './hardware.ts'
-import { BMC_ABOUT, BMC_FIELDS, DEVICE_PATTERN, deviceFilter, JUMP, type LabConfig, type LabDevice, type LabDiscovery, type LabDriver } from './labs.ts'
+import { BMC_ABOUT, BMC_FIELDS, DEVICE_PATTERN, deviceFilter, JUMP, type LabConfig, type LabDevice, type LabDiscovery, type LabDriver, type LabFinding } from './labs.ts'
 import { formatToml, type TomlTable } from './toml.ts'
 import { runScan, ScanCancelled, type ScanTiming } from './scan.ts'
 import type { MuxSession } from './serial-mux.ts'
@@ -986,7 +986,7 @@ export class BoardService {
       const url = get('url')
       const fields = driver.fields ?? BMC_FIELDS
       return {
-        id, kind: driver.kind, about: driver.about ?? BMC_ABOUT, fields, canDiscover: !!driver.discover, canRemove: !!driver.remove, discovery: this.discoveries.get(id) ?? null, enabled: get('enabled') === '1', url, username: get('username'), hasPassword: !!get('password'),
+        id, kind: driver.kind, about: driver.about ?? BMC_ABOUT, fields, canDiscover: !!driver.discover, canRemove: !!driver.remove, hosts: [...new Set([...this.labDevices].filter(([name]) => name.startsWith(`${id}-`)).map(([, device]) => device.host).filter((host): host is string => !!host))].sort(), discovery: this.discoveries.get(id) ?? null, enabled: get('enabled') === '1', url, username: get('username'), hasPassword: !!get('password'),
         jump: get('jump'), defaultJump: url && fields.jump ? driver.defaultJump(new URL(url)) : null, devices: get('devices'),
         verifiedAt: get('verified_at'), verifyOk: flag('verify_ok'), verifyMessage: get('verify_message'),
         syncedAt: get('synced_at'), syncOk: flag('sync_ok'), syncMessage: get('sync_message'),
@@ -1056,7 +1056,7 @@ export class BoardService {
    * Have a lab look for new boards and register them, then list its boards again. Finding boards can reset them, so
    * it needs confirmation and none of the lab's boards may be held, here or in the lab.
    */
-  async discoverLab(actor: string, id: string, confirmed: boolean, options: LabDiscovery = {}): Promise<{ message: string }> {
+  async discoverLab(actor: string, id: string, confirmed: boolean, options: LabDiscovery = {}): Promise<{ message: string, proposals: number }> {
     const driver = this.labDriver(id)
     if (!driver.discover) throw new BoardError('invalid', `实验室 ${id} 不能自己发现板子`)
     if (!confirmed) throw new BoardError('forbidden', '发现板子可能复位实验室里的板子，需要用户确认')
@@ -1070,18 +1070,28 @@ export class BoardService {
     const report = (line: string, running = true) => { this.discoveries.set(id, { running, line, at: this.iso() }); this.changed(null) }
     report(options.human ? `开始人工发现${options.host ? `（${options.host}）` : ''}：按提示逐块让未登记的板子进下载模式` : '开始发现板子')
     const detail = `${id}${options.human ? ` 人工${options.host ? ` ${options.host}` : ''}` : ''}`
-    let message: string
-    try { message = await driver.discover(config, { human: !!options.human, host: options.host ?? null }, line => report(line)) }
+    let result: { message: string, found: LabFinding[] }
+    try { result = await driver.discover(config, { human: !!options.human, host: options.host ?? null }, line => report(line)) }
     catch (error) {
       report(`失败：${(error as Error).message}`, false)
       this.record(actor, null, 'lab-discover', detail, false, (error as Error).message)
       throw new BoardError('hardware', (error as Error).message)
     }
-    report(message, false)
-    this.record(actor, null, 'lab-discover', detail, true, message)
-    await this.syncLab(id, actor).catch(() => {})
+    // What the lab found waits as proposals, like a local scan's, until a person applies them; a new scan of the lab
+    // replaces its earlier ones.
+    const scanId = `lab:${id}:${randomUUID()}`
+    transaction(this.db, () => {
+      this.db.prepare(`UPDATE proposals SET status='rejected' WHERE status='pending' AND scan_id LIKE ?`).run(`lab:${id}:%`)
+      for (const finding of result.found) {
+        const summary = finding.summary + (finding.warnings.length ? `（注意：${finding.warnings.join('；')}）` : '')
+        this.db.prepare(`INSERT INTO proposals(id, scan_id, kind, board, slot, summary, change, status) VALUES(?,?,?,?,?,?,?,'pending')`)
+          .run(randomUUID(), scanId, 'new-board', null, null, summary, JSON.stringify({ lab: id, name: finding.name, finding }))
+      }
+    })
+    report(result.message, false)
+    this.record(actor, null, 'lab-discover', detail, true, result.message)
     this.changed(null)
-    return { message }
+    return { message: result.message, proposals: result.found.length }
   }
 
   /** List every enabled lab's boards again; a lab that cannot be read keeps what it had. */
@@ -1419,7 +1429,7 @@ export class BoardService {
     const insert = (kind: ProposalKind, board: string | null, slot: number, summary: string, change: Record<string, unknown>) =>
       this.db.prepare(`INSERT INTO proposals(id, scan_id, kind, board, slot, summary, change, status) VALUES(?,?,?,?,?,?,?,'pending')`)
         .run(randomUUID(), scanId, kind, board, slot, summary, JSON.stringify(change))
-    this.db.prepare(`UPDATE proposals SET status='rejected' WHERE status='pending'`).run()
+    this.db.prepare(`UPDATE proposals SET status='rejected' WHERE status='pending' AND scan_id NOT LIKE 'lab:%'`).run()
     const resetOnly = new Set(this.slots().filter(slot => !slot.canFastboot).map(slot => slot.slot))
     for (const row of rows) {
       if (!row.chips.length) continue
@@ -1478,8 +1488,12 @@ export class BoardService {
    * from the boards as they stand once every proposal in the batch is applied.
    */
   async resolveProposals(actor: string, ids: string[], decision: 'apply' | 'reject', given: Record<string, string> = {}) {
-    const pending = this.db.prepare(`SELECT * FROM proposals WHERE status='pending'`).all().map(toProposal).filter(item => ids.includes(item.id))
-    if (!pending.length) throw new BoardError('not-found', '没有待处理的改动建议')
+    const all = this.db.prepare(`SELECT * FROM proposals WHERE status='pending'`).all().map(toProposal).filter(item => ids.includes(item.id))
+    if (!all.length) throw new BoardError('not-found', '没有待处理的改动建议')
+    const fromLabs = all.filter(item => typeof item.change.lab === 'string')
+    if (fromLabs.length) await this.resolveLabProposals(actor, fromLabs, decision, given)
+    const pending = all.filter(item => typeof item.change.lab !== 'string')
+    if (!pending.length) return
     const names = new Map<string, string>()
     if (decision === 'apply') {
       const taken = new Set(this.boards().map(board => board.name))
@@ -1517,6 +1531,33 @@ export class BoardService {
     for (const name of new Set(names.values())) failures.push(...await this.bindConsoles(name))
     this.changed(null)
     if (failures.length) throw new BoardError('hardware', `建议已应用，但有串口没能启动：${failures.join('；')}`)
+  }
+
+  /** Proposals from a lab's scan: applying registers each board in the lab, under the name given or suggested. */
+  private async resolveLabProposals(actor: string, proposals: Proposal[], decision: 'apply' | 'reject', given: Record<string, string>) {
+    const failures: string[] = []
+    const labs = new Set<string>()
+    for (const proposal of proposals) {
+      const id = String(proposal.change.lab)
+      const name = (given[proposal.id] ?? String(proposal.change.name)).trim()
+      if (decision === 'apply') {
+        const driver = this.labDriver(id)
+        if (!driver.register) throw new BoardError('invalid', `实验室 ${id} 不能登记板子`)
+        if (!DEVICE_PATTERN.test(name) || name.includes('*')) throw new BoardError('invalid', `板名不合法：${name}（只能用字母、数字、点、横线和下划线）`)
+        try { await driver.register(this.labConfig(id), proposal.change.finding as LabFinding, name) }
+        catch (error) {
+          failures.push(`${name}：${(error as Error).message}`)
+          this.record(actor, `${id}-${name}`, 'proposal-apply', proposal.summary, false, (error as Error).message)
+          continue
+        }
+        labs.add(id)
+      }
+      this.db.prepare('UPDATE proposals SET status=? WHERE id=?').run(decision === 'apply' ? 'applied' : 'rejected', proposal.id)
+      this.record(actor, decision === 'apply' ? `${id}-${name}` : null, `proposal-${decision}`, proposal.summary, true)
+    }
+    for (const id of labs) await this.syncLab(id, actor).catch(() => {})
+    this.changed(null)
+    if (failures.length) throw new BoardError('hardware', `有板子没能登记：${failures.join('；')}`)
   }
 
   /** Inventory changes only; serial-mux names are set afterwards for the boards as they end up. */

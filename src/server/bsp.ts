@@ -26,6 +26,12 @@ export type BspSpawner = (args: string[], env: NodeJS.ProcessEnv) => { stream: D
 
 export interface BspOptions { bin?: string, run?: BspRunner, spawn?: BspSpawner }
 
+/** A DUT spec as bsp probe proposes it (`bsp dut add` takes it back). */
+interface BspSpec {
+  id: string, board?: string, soc?: string | null, console?: { alias?: string, device?: string }, fastboot?: { usb?: string },
+  control?: { backend?: string, reset?: { pin?: string } }
+}
+
 /** A bsp DUT as `bsp --json dut list` reports it (the fields boardd uses). */
 interface BspDut {
   id: string, host: string, board?: string | null, soc?: string | null, usb?: string | null, console?: string | null,
@@ -103,7 +109,7 @@ export function bspLab(options: BspOptions = {}): LabDriver {
     async devices(config) {
       const duts = await bsp<BspDut[]>(config, ['dut', 'list'])
       return duts.map((dut): LabDevice => ({
-        name: dut.id, model: dut.board || null, soc: dut.soc || null,
+        name: dut.id, host: dut.host, model: dut.board || null, soc: dut.soc || null,
         online: false, serialPort: dut.console ? `${dut.host}:${dut.console}` : null,
         // Hosts without console_up predate `bsp dut pipe`; opening the console tells.
         serialConnected: dut.console_up ?? true,
@@ -159,15 +165,21 @@ export function bspLab(options: BspOptions = {}): LabDriver {
     },
 
     async discover(config, discovery, progress) {
-      // bsp probe pulses free reset lines on every selected host, watches consoles and USB, and registers what it finds.
-      // With a person resetting the boards it runs on one host, which its global -r picks.
-      const args = discovery.human
-        ? [...(discovery.host ? ['-r', discovery.host] : []), 'probe', '--yes', '--human']
-        : ['probe', '--yes']
-      const found = await bsp<{ results: Record<string, unknown>, added: Array<{ host: string, dut: string }> }>(config, args, BOOT_TIMEOUT_MS, progress)
-      const hosts = Object.keys(found.results ?? {})
-      if (!found.added.length) return `bsp probe 在 ${hosts.join('、') || '（没有主机完成）'} 上没有发现新板子`
-      return `登记了 ${found.added.length} 块：${found.added.map(item => `${item.dut}@${item.host}`).join('、')}`
+      // bsp probe pulses free reset lines on every selected host (or, with a person resetting the boards, works on one
+      // host), watches consoles and USB, and proposes what it finds; without --yes it registers nothing.
+      const args = discovery.human ? [...(discovery.host ? ['-r', discovery.host] : []), 'probe', '--human'] : ['probe']
+      const out = await bsp<{ results: Record<string, { proposals?: Array<{ spec: BspSpec, warnings?: string[] }>, unmatched_consoles?: unknown[] }> }>(config, args, BOOT_TIMEOUT_MS, progress)
+      const found = Object.entries(out.results ?? {}).flatMap(([host, result]) => (result.proposals ?? []).map(({ spec, warnings }) => ({
+        host, name: spec.id, warnings: warnings ?? [], detail: spec,
+        summary: `${host} 上的新板子：${spec.board || '型号未知'}${spec.soc ? `（${spec.soc}）` : ''}，串口 ${spec.console?.alias ?? spec.console?.device ?? '?'}，下载口 ${spec.fastboot?.usb ?? '?'}，${spec.control?.backend === 'human' ? '由人复位' : `复位线 ${spec.control?.reset?.pin ?? '?'}`}`,
+      })))
+      const hosts = Object.keys(out.results ?? {})
+      return { found, message: found.length ? `${hosts.join('、')} 上发现 ${found.length} 块新板子，到「扫描」确认后登记` : `bsp probe 在 ${hosts.join('、') || '（没有主机完成）'} 上没有发现新板子` }
+    },
+    async register(config, finding, name) {
+      const spec = { ...(finding.detail as BspSpec), id: name }
+      if (!finding.host) throw new Error('不知道这块板子在哪台 bsp 主机上')
+      await bsp(config, ['dut', 'add', finding.host, '--spec', JSON.stringify(spec)], 180_000)
     },
     remove: async (config, device) => { await bsp(config, ['dut', 'remove', device]) },
 

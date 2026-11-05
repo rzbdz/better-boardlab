@@ -110,6 +110,8 @@ export interface LabSettings {
   /** The lab can look for new boards itself (`discoverLab`), and forget boards (`removeBoard`). */
   canDiscover: boolean
   canRemove: boolean
+  /** The lab's machines its boards are on, as of its last listing. */
+  hosts: string[]
   /** The latest line of a discovery that is running, or how the last one ended. */
   discovery: { running: boolean, line: string, at: string } | null
   enabled: boolean

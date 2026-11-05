@@ -804,7 +804,11 @@ describe('remote labs', () => {
     class RegistryLab extends FakeLab {
       async discover(_config: LabConfig, options: { human?: boolean, host?: string | null }, progress: (line: string) => void) {
         progress('ACTION NEEDED (board 1): put ONE unregistered board into download mode')
-        this.listed.push({ ...this.listed[0]!, name: 'sub0-9', heldBy: null }); this.calls.push(`discover ${options.human ? `human ${options.host}` : 'gpio'}`); return '登记了 1 块：sub0-9'
+        this.calls.push(`discover ${options.human ? `human ${options.host}` : 'gpio'}`)
+        return { message: '发现 1 块新板子', found: [{ host: 'lab-9', name: 'k3-board', summary: 'lab-9 上的新板子', warnings: [], detail: { console: 'c9' } }] }
+      }
+      async register(_config: LabConfig, finding: { detail: unknown }, name: string) {
+        this.listed.push({ ...this.listed[0]!, name, heldBy: null }); this.calls.push(`register ${name} ${JSON.stringify(finding.detail)}`)
       }
       async remove(_config: LabConfig, device: string) { this.listed = this.listed.filter(item => item.name !== device); this.calls.push(`remove ${device}`) }
     }
@@ -819,16 +823,23 @@ describe('remote labs', () => {
     svc.unlock('lab1-sub0-0', { holder: 'claude:s1', token })
     const seen: string[] = []
     svc.events.on('event', () => { const line = svc.labSettings()[0]!.discovery?.line; if (line && seen.at(-1) !== line) seen.push(line) })
-    expect(await svc.discoverLab('user:troy', 'lab1', true, { human: true, host: 'lab-9' })).toEqual({ message: '登记了 1 块：sub0-9' })
+    expect(await svc.discoverLab('user:troy', 'lab1', true, { human: true, host: 'lab-9' })).toEqual({ message: '发现 1 块新板子', proposals: 1 })
     expect(seen.slice(0, 2)).toEqual(['开始人工发现（lab-9）：按提示逐块让未登记的板子进下载模式', 'ACTION NEEDED (board 1): put ONE unregistered board into download mode'])
-    expect(svc.labSettings()[0]!.discovery).toMatchObject({ running: false, line: '登记了 1 块：sub0-9' })
+    expect(svc.labSettings()[0]!.discovery).toMatchObject({ running: false, line: '发现 1 块新板子' })
+    // Nothing is registered until the proposal is applied, under the name the person gives.
+    expect(svc.boards().map(board => board.name)).not.toContain('lab1-sub0-9')
+    const [proposal] = svc.state('user:troy').proposals
+    expect(proposal).toMatchObject({ kind: 'new-board', summary: 'lab-9 上的新板子', change: { lab: 'lab1', name: 'k3-board' } })
+    await expect(svc.resolveProposals('user:troy', [proposal!.id], 'apply', { [proposal!.id]: 'bad name' })).rejects.toThrow(/板名不合法/)
+    await svc.resolveProposals('user:troy', [proposal!.id], 'apply', { [proposal!.id]: 'sub0-9' })
+    expect(svc.state('user:troy').proposals).toEqual([])
     await expect(svc.discoverLab('user:troy', 'lab1', true, { human: true, host: 'bad host' })).rejects.toThrow(/主机名不合法/)
     expect(svc.boards().map(board => board.name)).toContain('lab1-sub0-9')
     await svc.removeBoard('user:troy', 'lab1-sub0-9')
     expect(svc.boards().map(board => board.name)).not.toContain('lab1-sub0-9')
     await svc.syncLab('lab1')
     expect(svc.boards().map(board => board.name)).not.toContain('lab1-sub0-9')
-    expect(lab.calls.filter(call => !call.startsWith('verify'))).toEqual(['discover human lab-9', 'remove sub0-9'])
+    expect(lab.calls.filter(call => !call.startsWith('verify'))).toEqual(['discover human lab-9', 'register sub0-9 {"console":"c9"}', 'remove sub0-9'])
   })
 
   it('shows what a person must do while a lab board\'s reset waits for them, and lets them confirm', async () => {
