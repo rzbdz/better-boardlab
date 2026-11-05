@@ -169,7 +169,7 @@ Claude 用的 `boardlab` 命令和 skill 要装到它能找到的地方：
 ```sh
 ln -s "$PWD/dist/cli.js" ~/.local/bin/boardlab
 ln -s boardlab ~/.local/bin/boards              # 别名
-ln -s "$PWD/skills/boardlab" ~/.claude/skills/boardlab   # Claude 用的配置目录不是 ~/.claude 时换成那个目录
+cd <agent 工作的目录> && boardlab install          # 把 skill 写成当前目录的 SKILL.md（--agents 改装进 agent 的 skill 目录）
 ```
 
 Claude 运行时的 PATH 里要有 `~/.local/bin`，才找得到 `boardlab`。
@@ -192,7 +192,7 @@ boardlab remote set https://example.org/boardlab/ --user <名字> --password-std
 boardlab list
 ```
 
-装到一台机器上用 `scripts/install-client.sh`（在这个仓库里、构建过以后运行）：它装 `boardlab`（目标机的 Node 低于 24 时带一份过去，目标机不用联网）、连上 boardd、把 `boardlab` skill 装进找得到的 agent skill 目录。开发机上不装 bsp：板子和 SDK 都经 boardlab，bsp 命令行只在 boardd 所在机器上。只通 ssh 的网络里，`--grant <管理员>@<boardd 主机>` 把目标机的 ssh 公钥加给 boardd 主机上的隧道账号（默认 `boardlab`），这把钥匙只能转发到 boardd 的端口，不能登录：
+装到一台机器上用 `scripts/install-client.sh`（在这个仓库里、构建过以后运行）：它装 `boardlab`（目标机的 Node 低于 24 时带一份过去，目标机不用联网）、连上 boardd。skill 由 agent 工作的目录自己装：在那个目录里运行 `boardlab install`，写出 `SKILL.md`（和 bsp install 一样；原来的 SKILL.md 不是 boardlab 的会备份成 SKILL.md.bak）。开发机上不装 bsp：板子和 SDK 都经 boardlab，bsp 命令行只在 boardd 所在机器上。只通 ssh 的网络里，`--grant <管理员>@<boardd 主机>` 把目标机的 ssh 公钥加给 boardd 主机上的隧道账号（默认 `boardlab`），这把钥匙只能转发到 boardd 的端口，不能登录：
 
 ```sh
 scripts/install-client.sh me@build-server --remote ssh://boardlab@boardd-host --grant root@boardd-host

@@ -13,7 +13,7 @@
 #
 # Installs to ~/.local/share/boardlab, with ~/.local/bin/boardlab and the alias ~/.local/bin/boards. boardlab needs
 # Node >= 24; a target without it gets one under ~/.local/share/boardlab/node (fetched here, so the target needs no
-# internet). The skill goes into every agent skill directory found (Claude Code, opencode, hermes).
+# internet). Agents get the skill where they work: `boardlab install` writes it into the current directory.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 TARGET=${1:?usage: scripts/install-client.sh <user@host|local> --remote <url> [--user NAME] [--grant ADMIN@HOST]}
@@ -75,11 +75,5 @@ if [[ $REMOTE == http* && -n $USER_NAME ]]; then
 else
   on "~/.local/bin/boardlab remote set '$REMOTE' ${USER_NAME:+--user '$USER_NAME'}"
 fi
-
-SKILLS='for d in ~/.claude/skills ~/.config/opencode/skill ~/.hermes/skills/embedded; do [ -d "$(dirname $d)" ] || continue; mkdir -p $d; echo $d; done'
-DIRS=$(on "$SKILLS")
-[[ -n $DIRS ]] || DIRS=$(on 'mkdir -p ~/.claude/skills; echo ~/.claude/skills')
-# The skill was called `boards` before the CLI was renamed boardlab.
-for d in $DIRS; do on "rm -rf $d/boards $d/boardlab && cp -r ~/.local/share/boardlab/skills/boardlab $d/boardlab && echo 'installed boardlab -> $d/boardlab'"; done
 
 echo "==> done: on $TARGET run \`boardlab list\` (~/.local/bin must be on PATH)"

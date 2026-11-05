@@ -1,5 +1,6 @@
 /** boardlab CLI. Talks to boardd over its Unix socket; `boardlab serve` runs boardd itself. */
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 import { fileURLToPath } from 'node:url'
@@ -41,6 +42,8 @@ const USAGE = `用法：boardlab <命令> [参数] [--json] [--as <持有人>]�
   remove <board> | export              实验室的板子在实验室里登记的，remove 会让实验室忘掉它
   serve [--port ${DEFAULT_PORT}] [--host <额外监听地址,…>] [--origin <反向代理的网页地址,…>] [--state-dir <dir>]
 
+  install [--dir <目录>] [--agents]    把随 boardlab 安装的 skill 写到当前目录（SKILL.md 和它用到的文件），给在这里工作的 agent 用；
+                                       --agents 改为装进这台机器的 agent skill 目录（Claude Code、opencode、hermes）
   remote set <ssh://user@host | https://host/boardlab/> [--user <名字>] [--password-stdin] | remote show | remote clear
                                        用别的机器上的 boardd（只通 ssh 的网络用 ssh://）；也可以设 BOARDS_REMOTE
 
@@ -51,7 +54,7 @@ interface Args { positional: string[], flags: Map<string, string | true> }
 export function parseArgs(argv: string[]): Args {
   const positional: string[] = []
   const flags = new Map<string, string | true>()
-  const booleans = new Set(['json', 'wait', 'yes', 'raw', 'all', 'confirm', 'token-stdin', 'password-stdin', 'help', 'human'])
+  const booleans = new Set(['json', 'wait', 'yes', 'raw', 'all', 'confirm', 'token-stdin', 'password-stdin', 'help', 'human', 'agents'])
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!
     if (!arg.startsWith('--')) { positional.push(arg); continue }
@@ -166,6 +169,48 @@ function streamConsole(client: BoardsClient, board: string, die?: string): Promi
   })
 }
 
+/** Agent skill directories, by agent: Claude Code, opencode, hermes. */
+const SKILL_DIRS = ['.claude/skills', '.config/opencode/skill', '.hermes/skills/embedded']
+
+/**
+ * `boardlab install [--dir DIR]`: write the boardlab skill that ships with this CLI into the current directory (or DIR),
+ * as SKILL.md with the files it refers to, for agents working there. A SKILL.md that is not boardlab's is kept as
+ * SKILL.md.bak. `--agents` puts it into this machine's agent skill directories instead (Claude Code, opencode, hermes).
+ */
+function installSkill(dir: string | undefined, agents: boolean, json: boolean) {
+  const here = dirname(fileURLToPath(import.meta.url))
+  // dist/cli.js and src/cli/main.ts both sit two levels below the checkout or install directory.
+  const source = [join(here, '../skills/boardlab'), join(here, '../../skills/boardlab')].find(path => existsSync(join(path, 'SKILL.md')))
+  if (!source) throw new Error(`找不到随 boardlab 一起安装的 skill（${join(here, '../skills/boardlab')}）；重新安装 boardlab`)
+  const installed: string[] = []
+  let backup: string | null = null
+  if (agents) {
+    const home = process.env.HOME ?? homedir()
+    const targets = SKILL_DIRS.map(path => join(home, path)).filter(path => existsSync(dirname(path)))
+    if (!targets.length) targets.push(join(home, '.claude/skills'))
+    for (const target of targets) {
+      mkdirSync(target, { recursive: true })
+      rmSync(join(target, 'boards'), { recursive: true, force: true })
+      rmSync(join(target, 'boardlab'), { recursive: true, force: true })
+      cpSync(source, join(target, 'boardlab'), { recursive: true })
+      installed.push(join(target, 'boardlab'))
+    }
+  } else {
+    const target = resolve(dir ?? '.')
+    mkdirSync(target, { recursive: true })
+    const skill = join(target, 'SKILL.md')
+    if (existsSync(skill) && !/^name: boardlab$/m.test(readFileSync(skill, 'utf8'))) {
+      backup = `${skill}.bak`
+      cpSync(skill, backup)
+    }
+    cpSync(source, target, { recursive: true })
+    installed.push(skill)
+  }
+  if (json) return console.log(JSON.stringify({ installed, backup }))
+  for (const path of installed) console.log(`已安装 boardlab skill -> ${path}`)
+  if (backup) console.log(`原来的 SKILL.md 不是 boardlab 的，备份到 ${backup}`)
+}
+
 /** `boardlab remote set <url> [--user U] [--password-stdin]`, `boardlab remote show`, `boardlab remote clear`. */
 async function remoteCommand(rest: string[], flags: Map<string, string | true>, json: boolean) {
   const file = remoteConfigPath()
@@ -221,6 +266,7 @@ export async function main(argv: string[]) {
   if (!command || flags.has('help') || command === 'help') return console.log(USAGE)
 
   const stateDir = resolve(flag('state-dir') ?? defaultStateDir())
+  if (command === 'install') return installSkill(flag('dir'), flags.has('agents'), json)
   if (command === 'serve') {
     const { startBoardd } = await import('../server/main.ts')
     const here = dirname(fileURLToPath(import.meta.url))

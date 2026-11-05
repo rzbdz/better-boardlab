@@ -6,7 +6,7 @@ import { connect as netConnect, createServer, type Server, type Socket as NetSoc
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { BoardsClient, sshTransport, webTransport } from '../src/shared/client.ts'
-import { parseArgs } from '../src/cli/main.ts'
+import { main, parseArgs } from '../src/cli/main.ts'
 import { openDatabase } from '../src/server/db.ts'
 import { groupEntities, homeAssistant, type HaClient } from '../src/server/ha.ts'
 import { readFirmware } from '../src/server/firmware.ts'
@@ -1751,6 +1751,20 @@ describe('SDK work through boardd', () => {
       await expect(client.sdk(['probe'], false, () => {})).rejects.toThrow(/不支持的 sdk 操作/)
       expect(svc.history().actions.filter(action => action.kind === 'sdk').map(action => action.detail)).toEqual(['get sdk-a init/main.c -o', 'put sdk-a init/main.c', 'build sdk-a kernel'])
     } finally { await running.close() }
+  })
+})
+
+describe('boardlab install', () => {
+  it('writes the skill into a directory, keeping a SKILL.md that is not boardlab\'s', async () => {
+    const target = join(dir, 'work')
+    mkdirSync(target)
+    writeFileSync(join(target, 'SKILL.md'), '# another tool')
+    const log = console.log
+    console.log = () => {}
+    try { await main(['install', '--dir', target]) } finally { console.log = log }
+    expect(readFileSync(join(target, 'SKILL.md'), 'utf8')).toMatch(/^name: boardlab$/m)
+    expect(readFileSync(join(target, 'SKILL.md.bak'), 'utf8')).toBe('# another tool')
+    expect(existsSync(join(target, 'boot.md'))).toBe(true)
   })
 })
 
