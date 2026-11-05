@@ -494,6 +494,15 @@ export class BoardService {
     }
   }
 
+  /** Ask a person to act on a lab board, or stop asking (null); the page is told at once, to pop up and notify. */
+  private setAttention(board: string, message: string | null) {
+    const before = this.labAttention.get(board) ?? null
+    if (message) this.labAttention.set(board, message); else this.labAttention.delete(board)
+    if (before === message) return
+    this.emit({ type: 'attention', board, message, holder: this.heldLease(board)?.holder ?? null })
+    this.changed(board)
+  }
+
   /** The lab lease token boardd holds for a lab board, for labs that check it. */
   private labLease(board: string): string | null {
     return str(this.db.prepare('SELECT lab_token FROM boards WHERE name=?').get(board)?.lab_token)
@@ -526,8 +535,7 @@ export class BoardService {
     if (lab) {
       detail = `${lab.id} ${lab.device}`
       const notice = (message: string | null) => {
-        if (message) this.labAttention.set(target, message); else this.labAttention.delete(target)
-        this.changed(target)
+        this.setAttention(target, message)
       }
       const run = async () => {
         if (kind === 'reset') return lab.driver.reset(lab.config, lab.device, this.labLease(target), notice)
@@ -537,7 +545,7 @@ export class BoardService {
         this.upsertChip(target, 'die0', { download_usb_path: port })
         return `下载口 ${port}`
       }
-      act = () => run().finally(() => { if (this.labAttention.delete(target)) this.changed(target) })
+      act = () => run().finally(() => this.setAttention(target, null))
     } else {
       const slot = this.slotOf(target)
       if (kind === 'fastboot' && !slot.canFastboot) {
@@ -964,8 +972,8 @@ export class BoardService {
     const notice = (line: string) => {
       this.labProgress.set(board, line.replace(/^\s*\[\s*[\d.]+s\]\s*/, '').slice(0, 200))
       const asked = line.match(/ACTION NEEDED: (.*)$/)
-      if (asked) this.labAttention.set(board, asked[1]!)
-      else if (/: (confirmed by a person|detected )/.test(line)) this.labAttention.delete(board)
+      if (asked) this.setAttention(board, asked[1]!)
+      else if (/: (confirmed by a person|detected )/.test(line)) this.setAttention(board, null)
       this.changed(board)
     }
     try {
@@ -977,7 +985,7 @@ export class BoardService {
       throw new BoardError('hardware', `${detail}没有成功：${(error as Error).message}`)
     } finally {
       this.labProgress.delete(board)
-      this.labAttention.delete(board)
+      this.setAttention(board, null)
       this.db.prepare(`UPDATE boards SET mode='unknown' WHERE name=?`).run(board)
       this.changed(board)
     }
@@ -1458,7 +1466,14 @@ export class BoardService {
       kept = this.dropLabBoards(id, name => !listed.has(name))
     })
     for (const name of [...this.labDevices.keys()]) if (name.startsWith(`${id}-`) && !listed.has(name)) this.labDevices.delete(name)
-    for (const device of devices) if (listed.has(`${id}-${device.name}`)) this.labDevices.set(`${id}-${device.name}`, device)
+    for (const device of devices) {
+      const name = `${id}-${device.name}`
+      if (!listed.has(name)) continue
+      const before = this.labDevices.get(name)?.attention ?? null
+      this.labDevices.set(name, device)
+      // A reset started outside boardd that waits for a person shows up in the listing; tell the page too.
+      if ((device.attention ?? null) !== before && !this.labAttention.has(name)) this.emit({ type: 'attention', board: name, message: device.attention ?? null, holder: this.heldLease(name)?.holder ?? null })
+    }
     const message = [
       `列出 ${listed.size} 块（实验室共 ${all.length} 台${range ? `，范围 ${range}` : ''}）`,
       ...(clashes.length ? [`和已有的板子重名，没有列出：${clashes.join(', ')}`] : []),

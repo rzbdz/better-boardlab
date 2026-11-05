@@ -239,3 +239,7 @@ input[type=checkbox],input[type=radio]{width:auto;height:auto;padding:0;margin:0
 .scan-mode p{margin:0;font-size:12.5px;line-height:1.5}
 .scan-mode .actions{margin-top:auto;padding-top:6px;flex-wrap:nowrap}
 .scan-mode .actions select,.scan-mode .actions .host-input{flex:1;min-width:0;width:auto}
+.attention-panel{position:fixed;z-index:30;left:50%;transform:translateX(-50%);top:64px;width:min(560px,calc(100vw - 32px));display:flex;flex-direction:column;gap:8px;padding:12px;border-radius:12px;background:var(--bg);border:2px solid color-mix(in srgb,orange 70%,transparent);box-shadow:0 12px 40px rgb(0 0 0/.18)}
+.attention-item{display:flex;gap:12px;align-items:center}
+.attention-item p{margin:2px 0 0;font-size:13px}
+.attention-item .actions{flex-wrap:nowrap}

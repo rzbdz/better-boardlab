@@ -887,6 +887,8 @@ describe('remote labs', () => {
     const { svc } = labService(lab)
     await enable(svc)
     const { token } = await svc.lock('lab1-sub0-0', 'claude:s1', '调试')
+    const told: unknown[] = []
+    svc.events.on('event', event => { if (event.type === 'attention') told.push(event) })
     const reset = svc.reset('lab1-sub0-0', { holder: 'claude:s1', token })
     await new Promise(resolve => setTimeout(resolve, 5))
     expect(svc.board('lab1-sub0-0').lab).toMatchObject({ attention: 'press RESET on slot-1', canConfirm: true })
@@ -894,6 +896,10 @@ describe('remote labs', () => {
     expect(await svc.confirm('lab1-sub0-0', 'user:troy', '按了')).toBe('已确认「reset」')
     await reset
     expect(svc.board('lab1-sub0-0').lab?.attention).toBeNull()
+    expect(told).toEqual([
+      { type: 'attention', board: 'lab1-sub0-0', message: 'press RESET on slot-1', holder: 'claude:s1' },
+      { type: 'attention', board: 'lab1-sub0-0', message: null, holder: 'claude:s1' },
+    ])
     expect(lab.calls.at(-1)).toBe('confirm sub0-0 按了')
     await expect(svc.confirm('com260', 'user:troy')).rejects.toThrow(/没有在等人操作/)
   })
