@@ -230,3 +230,4 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--layer);padding:
 .card-console:hover { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, #3b82f6) 40%, transparent); }
 .console .xterm-host { flex: 1; min-height: 0; padding: 6px; background: #11151c; overflow: hidden; }
 .console .xterm-host .xterm { height: 100%; }
+.console .xterm-host .xterm-box { height: 100%; }
