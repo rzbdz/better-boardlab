@@ -1,6 +1,6 @@
 /** boardlab CLI. Talks to boardd over its Unix socket; `boardlab serve` runs boardd itself. */
-import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { homedir } from 'node:os'
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 import { fileURLToPath } from 'node:url'
@@ -38,6 +38,7 @@ const USAGE = `用法：boardlab <命令> [参数] [--json] [--as <持有人>]�
                                        让实验室找新板子（bsp probe，会复位板子），找到的列成改动建议，用 proposals apply
                                        登记（--name 改名）；--human：没接复位线的板子，由人按提示逐块进下载模式
   sdk <操作> …                         SDK：在构建服务器上租源码树、编译、读写文件、跑命令（boardd 那边的 bsp sdk 执行，见 boardlab sdk help）
+  registry sdk <操作> … | registry hosts  SDK 目录（SDK、启动和刷机流程、构建服务器）：看、改、回滚，改动推到各板卡主机（见 boardlab registry help）
   slots <实验室>                        实验室里还没有板子用的串口和下载口（新接上的线），按主机列出
   bind <实验室> --host <主机> --console <串口> --usb <下载口> [--name <板名>]
                                        用空闲的串口和下载口登记一块由人复位的板子，临时调试用；默认名 tmp-<主机>-<串口>
@@ -396,6 +397,50 @@ async function sdkCommand(client: BoardsClient, raw: string[], json: boolean) {
   process.exitCode = result.code
 }
 
+/**
+ * `boardlab registry sdk <bsp catalog arguments>`: the SDK catalog the registry keeps and hands to every board host —
+ * SDKs with their load and flash recipes, build servers, families. Run by boardd's bsp; `-f FILE` is sent from here,
+ * `get -o FILE` comes back here. `boardlab registry hosts` shows the hosts and the catalog revision each has.
+ */
+async function registryCommand(client: BoardsClient, raw: string[], json: boolean) {
+  const [what, ...rest] = raw.filter(arg => arg !== '--json')
+  if (what === 'hosts') return runCatalog(client, ['status'], json)
+  if (what !== 'sdk' || !rest.length || rest[0] === 'help' || rest[0] === '--help') {
+    console.log(`用法：
+  boardlab registry hosts                              板卡主机，以及各自拿到的 SDK 目录版本
+  boardlab registry sdk list [--kind sdk|family|server|workspace]
+  boardlab registry sdk get <sdk> [-o 文件]            文档（YAML）；-o 写到文件，第一行记着版本号，改完原样 put 回去
+  boardlab registry sdk put <sdk> -f 文件 [--check] [-m 说明] [--force]
+                                                       新增或修改；整个目录带着这个改动加载、所有 ready 的启动流程都排一遍，不通过就不写
+  boardlab registry sdk recipe <sdk> load|download -f 文件 [--check] [-m 说明]
+                                                       只改一个启动方式（load 内存启动 / download 刷机）：步骤列表，或 {status, steps, notes, variants}
+  boardlab registry sdk rm <sdk> --base <版本> | history <sdk> | rollback <sdk> <版本> | import | status
+  文档也可以是 family/<id>、server/<id>、workspace/<id>。改动立刻推到各板卡主机，不用重启；谁改的、为什么，都记在 history 里。`)
+    return
+  }
+  return runCatalog(client, rest, json)
+}
+
+async function runCatalog(client: BoardsClient, raw: string[], json: boolean) {
+  const args = [...raw]
+  // A file given with -f is sent to boardd first (stdin is read here for -f -).
+  const file = args.findIndex((arg, index) => index > 0 && ['-f', '--file'].includes(args[index - 1]!))
+  if (file >= 0) {
+    let path = resolve(args[file]!)
+    if (args[file] === '-') {
+      path = join(mkdtempSync(join(tmpdir(), 'boardlab-')), 'stdin.yaml')
+      writeFileSync(path, readFileSync(0))
+    }
+    args[file] = `@${await client.sendFile(path)}`
+  }
+  const out = args.findIndex((arg, index) => index > 0 && ['-o', '--output'].includes(args[index - 1]!))
+  const target = out >= 0 ? resolve(args[out]!) : null
+  if (out >= 0) args[out] = '@download'
+  const result = await client.sdk(args, json, (stream, text) => (stream === 'stdout' ? process.stdout : process.stderr).write(text), 'catalog')
+  if (target && result.download) await client.fetchFile(result.download, target)
+  process.exitCode = result.code
+}
+
 export async function main(argv: string[]) {
   const { positional, flags } = parseArgs(argv)
   const [command, ...rest] = positional
@@ -435,6 +480,7 @@ export async function main(argv: string[]) {
   const token = () => tokens.get(holder, need().board)
 
   if (command === 'sdk') return sdkCommand(client, argv.slice(argv.indexOf('sdk') + 1), json)
+  if (command === 'registry') return registryCommand(client, argv.slice(argv.indexOf('registry') + 1), json)
   switch (command) {
     case 'list': { const state = await client.state(); return out(state, () => printState(state)) }
     case 'show': {

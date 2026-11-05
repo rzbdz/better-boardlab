@@ -66,6 +66,24 @@ boardlab unlock bsp-board-1
 - `boardlab show <board> --json` 里 `lab.sdks` 是这块板能跑的 SDK；不在里面的不要硬启动。
 - 本机文件（例如自己打的 FIT）照样 `boardlab boot <board> fsbl u-boot-opensbi ./Image.itb`，文件会自动传过去。
 
+## 给 SDK 加启动或刷机方法
+
+SDK 的定义（构建服务器、路径、组件、产物、load 内存启动和 download 刷机两套步骤）在中心的 SDK 目录里，改了会马上推到每台板卡主机。**不要去改任何机器上的 yaml 文件**（板卡主机的 site、本机的 ~/.config/bsp）：那些副本不会生效，下次部署还会被覆盖。
+
+```sh
+boardlab registry sdk get sdk-a -o sdk-a.yaml       # 第一行记着版本号，别删
+# 编辑 sdk-a.yaml
+boardlab registry sdk put sdk-a -f sdk-a.yaml --check                       # 只校验：整个目录带着改动加载、所有流程排一遍
+boardlab registry sdk put sdk-a -f sdk-a.yaml -m "加 download：按厂商 fastboot_flash.sh 逐分区烧"
+boardlab registry sdk recipe sdk-a download -f steps.yaml -m "…"            # 只改一套步骤
+boardlab registry sdk history sdk-a                 # 谁改的、为什么；rollback sdk-a <版本> 回到旧版
+boardlab registry hosts                             # 每台主机拿到的目录版本
+```
+
+- 别人在你之后改过同一个文档，put 会报冲突：重新 get、把你的改动做在新版本上再 put，不要 `--force` 盖掉别人的。
+- 校验不过（引用了不存在的服务器、产物或步骤）什么都不会写，按报错改。
+- 新流程没在硬件上验证过，`-m` 里写明；第一次用它刷机前告诉用户。
+
 ## 新接上的板子
 
 - `boardlab slots bsp` 列出 bsp 主机上还没有板子用的串口和下载口；`boardlab bind bsp --host <主机> --console <串口> --usb <下载口>` 把它们登记成一块由人复位的板子（临时调试用，默认名 `tmp-<主机>-<串口>`，用完 `boardlab remove`）。

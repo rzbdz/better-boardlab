@@ -164,7 +164,7 @@ async function streamSdk(service: BoardService, request: IncomingMessage, respon
   response.on('close', () => { if (!response.writableFinished) abort.abort() })
   const write = sse(response)
   try {
-    const result = await service.sdk(caller.holder, body.args, { json: body.json === true, signal: abort.signal, onOutput: (stream, text) => write('out', { stream, text }) })
+    const result = await service.sdk(caller.holder, body.args, { json: body.json === true, group: body.group === 'catalog' ? 'catalog' : 'sdk', signal: abort.signal, onOutput: (stream, text) => write('out', { stream, text }) })
     write('exit', result)
   } catch (error) {
     write('error', { message: (error as Error).message })

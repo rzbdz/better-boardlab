@@ -178,9 +178,9 @@ export class BoardsClient {
   }
 
   /** `bsp sdk <args>` run by boardd for this holder; output arrives as it is written. */
-  sdk(args: string[], json: boolean, onOutput: (stream: 'stdout' | 'stderr', text: string) => void): Promise<{ code: number, download: string | null }> {
+  sdk(args: string[], json: boolean, onOutput: (stream: 'stdout' | 'stderr', text: string) => void, group: 'sdk' | 'catalog' = 'sdk'): Promise<{ code: number, download: string | null }> {
     return new Promise((resolve, reject) => {
-      const body = JSON.stringify({ args, json })
+      const body = JSON.stringify({ args, json, group })
       const req = this.open('POST', '/api/sdk', { 'Content-Type': 'application/json', Accept: 'text/event-stream', 'Content-Length': String(Buffer.byteLength(body)) })
       req.on('response', response => {
         if ((response.statusCode ?? 500) >= 400) {
