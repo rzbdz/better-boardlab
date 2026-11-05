@@ -501,6 +501,21 @@ describe('console and firmware', () => {
     await expect(svc.send('com260', { holder: 'user:troy' }, { text: 'x' })).rejects.toThrow(/请先拿/)
   })
 
+  it('types into a console as a terminal does, over one session per lock, passing the gate', async () => {
+    const bench = new Bench([])
+    const svc = service(bench)
+    await expect(svc.input('com260', { holder: 'claude:s1' }, { data: 'l' })).rejects.toThrow(/请先拿/)
+    const { token } = await svc.lock('com260', 'claude:s1', '交互')
+    await svc.syncGates('com260')
+    for (const data of ['l', 's', '\r', '\x03']) await svc.input('com260', { holder: 'claude:s1', token }, { data })
+    expect(bench.sent).toEqual(['l', 's', '\r', '\x03'].map(data => ({ alias: 'com260', data })))
+    expect(svc.detail('com260').actions.filter(action => action.kind === 'console-input')).toHaveLength(1)
+    svc.unlock('com260', { holder: 'claude:s1', token })
+    const again = await svc.lock('com260', 'claude:s1', '交互')
+    await svc.input('com260', { holder: 'claude:s1', token: again.token }, { data: 'x' })
+    expect(svc.detail('com260').actions.filter(action => action.kind === 'console-input')).toHaveLength(2)
+  })
+
   it('only stages its own firmware whose content still matches firmware.json', async () => {
     const bench = new Bench([])
     const svc = service(bench)

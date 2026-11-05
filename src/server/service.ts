@@ -73,6 +73,8 @@ const FIRMWARE_NAME = /^[a-z0-9][a-z0-9-]*$/
 const BOOT_TIMING: BootTiming = { firstMs: 8_000, laterMs: 3_000, waitMs: 20_000, pollMs: 500 }
 /** A kernel FIT is tens of MB. */
 const BOOT_STAGE_TIMEOUT_MS = 120_000
+/** A console nobody typed into for this long gives its session back. */
+const TYPING_IDLE_MS = 60_000
 
 const HOLDER = /^(user|claude|dsh|workspace):[^\s]{1,120}$/
 const BOARD_NAME = /^[A-Za-z0-9_.-]{1,64}$/
@@ -105,6 +107,8 @@ export class BoardService {
   private readonly labLeaseErrors = new Map<string, string>()
   /** What a person is asked to do on a lab board while boardd waits on its reset. */
   private readonly labAttention = new Map<string, string>()
+  /** Consoles being typed into, by board, chip and lease. */
+  private readonly typing = new Map<string, { session: Promise<MuxSession>, timer: ReturnType<typeof setTimeout> | null }>()
   private readonly labRuns = new Map<string, Promise<void>>()
   private readonly labWaiting = new Map<string, Promise<void>>()
   /** Discoveries by lab: the latest progress line, and whether one is still running. */
@@ -368,6 +372,8 @@ export class BoardService {
 
   private end(lease: Pick<Lease, 'id'>, status: Lease['status'], reason: string) {
     this.db.prepare('UPDATE leases SET status=?, ended_at=?, end_reason=? WHERE id=?').run(status, this.iso(), reason, lease.id)
+    const board = this.db.prepare('SELECT board FROM leases WHERE id=?').get(lease.id)
+    if (board) queueMicrotask(() => this.closeTyping(String(board.board)))
   }
 
   /**
@@ -566,6 +572,50 @@ export class BoardService {
     const session = await this.openConsole(board, die)
     session.close()
     return session.history.slice(-lines)
+  }
+
+  /**
+   * Type into a chip's console under the board's lease, as a terminal does: the bytes go out as they are, through one
+   * session per board, chip and lock kept open while typing goes on, so keystrokes are not each a new connection
+   * (for a lab that would be a new login). Output is read from the console stream.
+   */
+  async input(board: string, caller: { holder: string, token?: string | null }, input: { die?: string, data: string }): Promise<void> {
+    const lease = this.authorize(board, caller)
+    if (!input.data) return
+    if (input.data.length > 64 * 1024) throw new BoardError('invalid', '一次输入太多')
+    const chip = this.chip(board, input.die)
+    const gate = this.heldLease(board)?.gateToken ?? null
+    const key = `${board}\0${chip.die}\0${lease.id}`
+    let entry = this.typing.get(key)
+    if (!entry) {
+      const lab = this.labOf(board)
+      const opening = lab ? lab.driver.console(lab.config, lab.device, { history: false }) : this.options.mux.open(chip.alias!, gate)
+      entry = { session: opening, timer: null }
+      this.typing.set(key, entry)
+      const forget = () => { if (this.typing.get(key) === entry) { this.typing.delete(key); if (entry!.timer) clearTimeout(entry!.timer) } }
+      opening.then(session => session.onClose(forget), forget)
+      this.record(lease.holder, board, 'console-input', chip.die, true)
+    }
+    let session: MuxSession
+    try { session = await entry.session }
+    catch (error) { throw new BoardError('hardware', `打不开 ${board}.${chip.die} 的串口：${(error as Error).message}`) }
+    session.send(Buffer.from(input.data, 'utf8'))
+    if (entry.timer) clearTimeout(entry.timer)
+    const current = entry
+    current.timer = setTimeout(() => { if (this.typing.get(key) === current) this.typing.delete(key); session.close() }, TYPING_IDLE_MS)
+    current.timer.unref?.()
+  }
+
+  /** Close the typing sessions of locks that ended. */
+  private closeTyping(board: string) {
+    const held = this.heldLease(board)?.id
+    for (const [key, entry] of this.typing) {
+      const [name, , lease] = key.split('\0')
+      if (name !== board || lease === held) continue
+      this.typing.delete(key)
+      if (entry.timer) clearTimeout(entry.timer)
+      void entry.session.then(session => session.close(), () => {})
+    }
   }
 
   /** Send text to a chip's console under the board's lease and optionally wait for a pattern. */

@@ -2,6 +2,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { Action, Board, Chip, LabSettings, Lease, Proposal, Scan, ScanRow, Slot, State } from '../shared/types.ts'
+import { FitAddon } from '@xterm/addon-fit'
+import { Terminal } from '@xterm/xterm'
 import { api, identity } from './api.ts'
 
 type Tab = 'boards' | 'scan' | 'settings' | 'history'
@@ -29,7 +31,7 @@ const ACTIONS: Record<string, string> = {
   send: '串口输入', stage: '加载镜像', boot: '内存启动', scan: '开始扫描', 'scan-end': '扫描结束',
   'scan-cancel': '取消扫描', 'proposal-apply': '应用建议', 'proposal-reject': '拒绝建议', 'ha-config': '配置 HA', 'ha-test': '验证 HA',
   'slots-confirm': '确认槽位', 'slots-sync': '同步槽位', 'slot-save': '保存自定义槽位', 'slot-remove': '删除自定义槽位', image: '登记镜像', 'image-remove': '移除镜像', add: '登记板子', remove: '移除板子', edit: '编辑板子',
-  'lab-config': '配置实验室', 'lab-test': '验证实验室', 'lab-sync': '实验室板子变动', 'lab-lease': '实验室租约', 'lab-discover': '实验室发现板子', confirm: '确认人工操作',
+  'lab-config': '配置实验室', 'lab-test': '验证实验室', 'lab-sync': '实验室板子变动', 'lab-lease': '实验室租约', 'lab-discover': '实验室发现板子', confirm: '确认人工操作', 'console-input': '串口交互',
 }
 const MODE: Record<Board['mode'], string> = { unknown: '状态未知', normal: '已复位', resetting: '复位中', fastboot: 'fastboot 模式' }
 const KIND: Record<Proposal['kind'], string> = { 'new-board': '新板', 'replace-board': '换板', 'serial-moved': '串口', 'download-moved': '下载口', 'product-changed': '型号', 'slot-empty': '空槽位' }
@@ -129,12 +131,15 @@ function BoardCard(props: { board: Board, state: State, busy: boolean, onPrompt:
   const mine = board.lease?.holder === state.you
   const place = board.waiters.findIndex(waiter => waiter.holder === state.you)
   const slot = state.slots.find(item => item.slot === board.slot)
-  const online = board.chips.some(chip => chip.online)
+  // A lab's listing can be a minute old, so its boards' consoles are offered and the lab is asked on opening.
+  const online = board.chips.some(chip => chip.online) || (!!board.lab && board.chips.length > 0)
   const next = board.waiters[0]
   const canReset = board.lab ? true : !!slot?.canReset
   const canFastboot = board.lab ? true : !!slot?.canFastboot
   return (
-    <article className={`card ${mine ? 'card-mine' : ''}`} data-board={board.name}>
+    <article className={`card ${mine ? 'card-mine' : ''} ${online ? 'card-console' : ''}`} data-board={board.name}
+      title={online ? '点卡片打开串口' : undefined}
+      onClick={event => { if (online && !(event.target as HTMLElement).closest('button, a, input, select, textarea, label')) props.onConsole(board) }}>
       <header className="card-head">
         <div className="title">
           <span className="slot-tag">{board.lab ? `实验室 ${board.lab.id} · ${board.lab.device}` : <>槽位 {board.slot ?? '—'}{slot?.label ? ` · ${slot.label}` : ''}</>}</span>
@@ -190,46 +195,61 @@ function BoardCard(props: { board: Board, state: State, busy: boolean, onPrompt:
   )
 }
 
+/**
+ * The online console: a terminal on the chip's serial port. Output streams from boardd; while you hold the lock, what you
+ * type goes to the board as you type it, through boardd, the same way for boards here and in labs.
+ */
 function Console({ board, state, onClose, onError }: { board: Board, state: State, onClose: () => void, onError: (text: string) => void }) {
-  const dies = board.chips.filter(chip => chip.online)
+  const dies = board.chips.filter(chip => chip.online || board.lab)
   const [die, setDie] = useState(dies[0]?.die)
-  const [text, setText] = useState('')
   const [status, setStatus] = useState<'connecting' | 'live' | 'closed' | 'retry'>('connecting')
-  const output = useRef<HTMLPreElement>(null)
+  const host = useRef<HTMLDivElement>(null)
   const mine = board.lease?.holder === state.you
+  const mineRef = useRef(mine)
+  mineRef.current = mine
   useEffect(() => {
-    const pre = output.current!
-    pre.textContent = ''
+    const term = new Terminal({ convertEol: false, cursorBlink: true, fontSize: 13, scrollback: 20_000, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', theme: { background: '#11151c' } })
+    const fit = new FitAddon()
+    term.loadAddon(fit)
+    term.open(host.current!)
+    const resize = () => { try { fit.fit() } catch {} }
+    resize()
+    const observer = new ResizeObserver(resize)
+    observer.observe(host.current!)
     setStatus('connecting')
-    const append = (chunk: string) => {
-      const stick = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 8
-      pre.textContent = (pre.textContent + chunk).slice(-200_000)
-      if (stick) pre.scrollTop = pre.scrollHeight
-    }
-    const source = new EventSource(`/api/console?board=${encodeURIComponent(board.name)}${die ? `&die=${encodeURIComponent(die)}` : ''}`)
-    source.addEventListener('history', event => { append(JSON.parse((event as MessageEvent).data).join('\n') + '\n'); setStatus('live') })
-    source.addEventListener('output', event => append(JSON.parse((event as MessageEvent).data)))
+    const source = new EventSource(`api/console?raw=1&board=${encodeURIComponent(board.name)}${die ? `&die=${encodeURIComponent(die)}` : ''}`)
+    source.addEventListener('history', event => {
+      term.reset()
+      term.write((JSON.parse((event as MessageEvent).data) as string[]).join('\r\n') + '\r\n')
+      setStatus('live')
+    })
+    source.addEventListener('output', event => term.write(JSON.parse((event as MessageEvent).data)))
     source.addEventListener('closed', () => setStatus('closed'))
     source.onerror = () => setStatus('retry')
-    return () => source.close()
-  }, [board.name, die])
-  // The input clears at once and lines go out in the order typed; the console stream shows the board's answer.
-  const sending = useRef(Promise.resolve())
-  const submit = () => {
-    const line = text
-    setText('')
-    sending.current = sending.current.then(() => api.send(board.name, die, line)).then(() => {}, error => {
-      onError((error as Error).message)
-      setText(current => current || line)
+    // Keystrokes go out in order, a few milliseconds' worth at a time.
+    let pending = '', timer: number | undefined, chain = Promise.resolve()
+    const flush = () => {
+      const data = pending
+      pending = ''
+      if (!data) return
+      chain = chain.then(() => api.input(board.name, die, data)).then(() => {}, error => onError((error as Error).message))
+    }
+    const typed = term.onData(data => {
+      if (!mineRef.current) return
+      pending += data
+      window.clearTimeout(timer)
+      timer = window.setTimeout(flush, 8)
     })
-  }
+    term.focus()
+    return () => { typed.dispose(); window.clearTimeout(timer); flush(); source.close(); observer.disconnect(); term.dispose() }
+  }, [board.name, die, onError])
   const label = { connecting: '连接中…', live: '实时', closed: '串口已关闭', retry: '连接中断，重试中…' }[status]
   return (
     <aside className="console" aria-label="串口控制台">
       <header>
         <div className="title">
           <h3>{board.name}</h3>
-          <span className="muted" data-testid="console-status"><span className={`dot ${status === 'live' ? 'dot-ok' : 'dot-off'}`} />{label}{mine ? '' : ' · 只读'}</span>
+          <span className="muted" data-testid="console-status"><span className={`dot ${status === 'live' ? 'dot-ok' : 'dot-off'}`} />{label}{mine ? ' · 直接输入' : ' · 只读（拿到锁后可以输入）'}</span>
         </div>
         {dies.length > 1 && (
           <select value={die} onChange={event => setDie(event.target.value)} aria-label="芯片">
@@ -238,12 +258,7 @@ function Console({ board, state, onClose, onError }: { board: Board, state: Stat
         )}
         <button className="icon" onClick={onClose} aria-label="关闭控制台">×</button>
       </header>
-      <pre ref={output} className="terminal" data-testid="console-output" />
-      <form onSubmit={event => { event.preventDefault(); submit() }}>
-        <input value={text} onChange={event => setText(event.target.value)} disabled={!mine}
-          placeholder={mine ? '输入命令，回车发送' : '拿到锁后才能输入'} aria-label="串口输入" />
-        <button className="primary" disabled={!mine}>发送</button>
-      </form>
+      <div ref={host} className="terminal xterm-host" data-testid="console-output" />
     </aside>
   )
 }

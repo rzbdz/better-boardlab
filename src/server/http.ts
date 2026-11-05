@@ -38,6 +38,7 @@ export function createApi(service: BoardService): (request: IncomingMessage, res
     'POST /api/reset': async ({ body, caller }) => { await service.reset(required(body.board, 'board'), who(caller, body)); return { ok: true } },
     'POST /api/confirm': async ({ body, caller }) => ({ message: await service.confirm(required(body.board, 'board'), caller.holder, typeof body.note === 'string' ? body.note : '') }),
     'POST /api/fastboot': async ({ body, caller }) => { await service.fastboot(required(body.board, 'board'), who(caller, body)); return { ok: true } },
+    'POST /api/console/input': async ({ body, caller }) => { await service.input(required(body.board, 'board'), who(caller, body), { die: body.die, data: String(body.data ?? '') }); return { ok: true } },
     'POST /api/send': ({ body, caller }) => service.send(required(body.board, 'board'), who(caller, body), { die: body.die, text: String(body.text ?? ''), newline: body.newline, wait: body.wait, timeoutMs: body.timeoutMs }),
     'POST /api/stage': async ({ body, caller }) => ({ output: await service.stage(required(body.board, 'board'), who(caller, body), { die: body.die, firmware: required(body.firmware, 'firmware') }) }),
     'POST /api/boot': async ({ body, caller }) => {
@@ -128,9 +129,11 @@ async function streamConsole(service: BoardService, query: URLSearchParams, requ
   try { session = await service.openConsole(query.get('board') ?? '', query.get('die') ?? undefined) }
   catch (error) { return send(response, error instanceof BoardError ? STATUS[error.code] : 502, { error: (error as Error).message }) }
   const write = sse(response)
-  write('history', session.history.slice(-500).map(stripAnsi))
+  // `raw=1` keeps escape sequences for a terminal emulator; otherwise the text is cleaned for plain display.
+  const clean = query.get('raw') === '1' ? (text: string) => text : stripAnsi
+  write('history', session.history.slice(-500).map(clean))
   const decoder = new TextDecoder()
-  session.onOutput(data => write('output', stripAnsi(decoder.decode(data, { stream: true }))))
+  session.onOutput(data => write('output', clean(decoder.decode(data, { stream: true }))))
   session.onClose(reason => { write('closed', reason); response.end() })
   request.on('close', () => session.close())
 }

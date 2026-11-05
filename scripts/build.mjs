@@ -7,4 +7,5 @@ await build({ entryPoints: { cli: 'src/cli/main.ts', client: 'src/shared/client.
 await chmod('dist/cli.js', 0o755)
 await build({ entryPoints: ['src/ui/main.tsx'], outfile: 'dist/ui/main.js', bundle: true, format: 'esm', platform: 'browser', target: 'es2022', minify: true, sourcemap: true, define: { 'process.env.NODE_ENV': '"production"' } })
 for (const file of ['index.html', 'styles.css']) await copyFile(`src/ui/${file}`, `dist/ui/${file}`)
+await copyFile('node_modules/@xterm/xterm/css/xterm.css', 'dist/ui/xterm.css')
 console.log('Built the boards CLI, its client and the web page.')

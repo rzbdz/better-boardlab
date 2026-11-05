@@ -225,3 +225,8 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--layer);padding:
 
 .attention { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 8px 10px; border-radius: 8px; background: color-mix(in srgb, orange 18%, transparent); border: 1px solid color-mix(in srgb, orange 50%, transparent); }
 .attention button { margin-left: auto; }
+
+.card-console { cursor: pointer; }
+.card-console:hover { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, #3b82f6) 40%, transparent); }
+.console .xterm-host { flex: 1; min-height: 0; padding: 6px; background: #11151c; overflow: hidden; }
+.console .xterm-host .xterm { height: 100%; }

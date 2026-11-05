@@ -38,6 +38,8 @@ export const api = {
   reset: (board: string) => call('POST', '/api/reset', { board }),
   confirm: (board: string) => call<{ message: string }>('POST', '/api/confirm', { board }),
   fastboot: (board: string) => call('POST', '/api/fastboot', { board }),
+  /** Keystrokes for the online console, sent as they are. */
+  input: (board: string, die: string | undefined, data: string) => call('POST', 'api/console/input', { board, die, data }),
   // Fire and forget: the console stream already shows the output, so the request does not wait for any.
   send: (board: string, die: string | undefined, text: string) => call<SendResult>('POST', '/api/send', { board, die, text, newline: true, timeoutMs: 0 }),
   scan: (slots: number[]) => call<Scan>('POST', '/api/scan', { slots, confirmed: true }),
