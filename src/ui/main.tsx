@@ -290,9 +290,12 @@ function Console({ board, state, onClose, onError }: { board: Board, state: Stat
 
 function BoardsTab(props: { state: State, busy: boolean, onPrompt: (prompt: Prompt) => void, onRun: Run, onConsole: (board: string) => void, onTab: (tab: Tab) => void }) {
   const { state } = props
-  const [view, setView] = useState<string>('boards')
   const boards = state.boards.filter(board => !board.lab).sort((a, b) => (a.slot ?? Infinity) - (b.slot ?? Infinity))
   const labs = state.labs.filter(lab => lab.enabled || state.boards.some(board => board.lab?.id === lab.id))
+  // A boardd that drives no hardware of its own (only labs, as on a server next to bsp hosts) shows only its labs.
+  const local = state.slots.length > 0 || boards.length > 0
+  const [picked, setView] = useState<string | null>(null)
+  const view = picked ?? (local || !labs.length ? 'boards' : `lab:${labs[0]!.id}`)
   const shown = view.startsWith('lab:') ? state.boards.filter(board => board.lab?.id === view.slice(4)) : boards
   const empty = state.slots.filter(slot => !state.boards.some(board => board.slot === slot.slot))
   const using = state.boards.filter(board => board.lease?.holder === state.you).length
@@ -310,9 +313,9 @@ function BoardsTab(props: { state: State, busy: boolean, onPrompt: (prompt: Prom
     <>
       <div className="toolbar">
         <Tabs label="槽位" value={view} onChange={setView} items={[
-          { key: 'boards', label: <>有效槽位<span className="num">{boards.length}</span></> },
+          ...(local ? [{ key: 'boards', label: <>本机槽位<span className="num">{boards.length}</span></> }] : []),
           ...labs.map(lab => ({ key: `lab:${lab.id}`, label: <>实验室 {lab.id}<span className="num">{state.boards.filter(board => board.lab?.id === lab.id).length}</span></> })),
-          { key: 'empty', label: <>空槽位<span className="num">{empty.length}</span></> },
+          ...(local ? [{ key: 'empty', label: <>空槽位<span className="num">{empty.length}</span></> }] : []),
         ]} />
         <div className="summary">
           <span><b>{using}</b> 块你在使用</span>
@@ -753,7 +756,7 @@ function App() {
     <div className="app">
       <header className="top">
         <div className="brand"><span className="logo" aria-hidden="true" /><h1>开发板管理平台</h1></div>
-        <Tabs label="页面" className="nav" value={tab} onChange={setTab} items={TABS.map(([key, label]) => ({
+        <Tabs label="页面" className="nav" value={tab} onChange={setTab} items={TABS.filter(([key]) => key !== 'scan' || !state || state.slots.length > 0 || state.boards.some(board => !board.lab)).map(([key, label]) => ({
           key, label: <>{label}{key === 'scan' && state?.proposals.length ? <span className="count">{state.proposals.length}</span> : null}</>,
         }))} />
         <button className="me" onClick={() => setPrompt({ kind: 'identity' })} title="修改我的名字" data-testid="identity">
