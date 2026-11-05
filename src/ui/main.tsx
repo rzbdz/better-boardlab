@@ -29,7 +29,7 @@ const ACTIONS: Record<string, string> = {
   send: '串口输入', stage: '加载镜像', boot: '内存启动', scan: '开始扫描', 'scan-end': '扫描结束',
   'scan-cancel': '取消扫描', 'proposal-apply': '应用建议', 'proposal-reject': '拒绝建议', 'ha-config': '配置 HA', 'ha-test': '验证 HA',
   'slots-confirm': '确认槽位', 'slots-sync': '同步槽位', 'slot-save': '保存自定义槽位', 'slot-remove': '删除自定义槽位', image: '登记镜像', 'image-remove': '移除镜像', add: '登记板子', remove: '移除板子', edit: '编辑板子',
-  'lab-config': '配置实验室', 'lab-test': '验证实验室', 'lab-sync': '实验室板子变动',
+  'lab-config': '配置实验室', 'lab-test': '验证实验室', 'lab-sync': '实验室板子变动', 'lab-lease': '实验室租约',
 }
 const MODE: Record<Board['mode'], string> = { unknown: '状态未知', normal: '已复位', resetting: '复位中', fastboot: 'fastboot 模式' }
 const KIND: Record<Proposal['kind'], string> = { 'new-board': '新板', 'replace-board': '换板', 'serial-moved': '串口', 'download-moved': '下载口', 'product-changed': '型号', 'slot-empty': '空槽位' }
@@ -141,7 +141,7 @@ function BoardCard(props: { board: Board, state: State, busy: boolean, onPrompt:
           <h3>{board.name}</h3>
           <p className="sub">{board.product ?? '型号未知'}{board.soc ? ` · ${board.soc.toUpperCase()}` : ''} · {MODE[board.mode]}{board.lab?.online ? ` · 系统在线${board.lab.ip ? ` ${board.lab.ip}` : ''}` : ''}</p>
         </div>
-        {!board.lease ? <Pill tone="ok">空闲</Pill> : mine ? <Pill tone="mine">你在使用</Pill> : <Pill tone="warn">使用中</Pill>}
+        {!board.lease && board.lab?.heldBy ? <Pill tone="warn">实验室占用</Pill> : !board.lease ? <Pill tone="ok">空闲</Pill> : mine ? <Pill tone="mine">你在使用</Pill> : <Pill tone="warn">使用中</Pill>}
       </header>
 
       <ul className="chips">
@@ -149,6 +149,8 @@ function BoardCard(props: { board: Board, state: State, busy: boolean, onPrompt:
         {!board.chips.length && <li className="muted">没有登记串口</li>}
       </ul>
 
+      {board.lab?.heldBy && !board.lease && <p className="warn">实验室里正被 {board.lab.heldBy} 直接使用，拿锁要排队</p>}
+      {board.lab?.leaseError && <p className="warn">实验室租约没有跟上锁：{board.lab.leaseError}</p>}
       {board.lease && (
         <div className="holder">
           <div className="line"><span className="label">使用者</span><b>{who(board.lease.holder)}</b><span className="muted">自 {time(board.lease.startedAt)}</span></div>
@@ -166,7 +168,8 @@ function BoardCard(props: { board: Board, state: State, busy: boolean, onPrompt:
       )}
 
       <footer className="actions">
-        {!board.lease && <button className="primary" disabled={props.busy} onClick={() => props.onPrompt({ kind: 'lock', board })}>拿锁</button>}
+        {!board.lease && !board.lab?.heldBy && <button className="primary" disabled={props.busy} onClick={() => props.onPrompt({ kind: 'lock', board })}>拿锁</button>}
+        {!board.lease && board.lab?.heldBy && place < 0 && <button className="primary" disabled={props.busy} onClick={() => props.onPrompt({ kind: 'queue', board })}>排队</button>}
         {mine && <>
           <button disabled={props.busy || !canReset} onClick={() => props.onPrompt({ kind: 'confirm', title: `复位 ${board.name}`, body: '板子会立即重启。', action: '复位', run: () => api.reset(board.name) })}>复位</button>
           <button disabled={props.busy || !canFastboot} title={slot && !canFastboot ? '这个槽位只能复位' : undefined} onClick={() => props.onPrompt({ kind: 'confirm', title: `${board.name} 进入 fastboot`, body: '板子会重启进入 boot ROM 下载模式。', action: '进入 fastboot', run: () => api.fastboot(board.name) })}>fastboot</button>

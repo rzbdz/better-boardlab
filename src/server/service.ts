@@ -101,6 +101,10 @@ export class BoardService {
   private readonly gateRuns = new Map<string, Promise<void>>()
   /** What each lab board's lab said about it at the last listing, by board name. */
   private readonly labDevices = new Map<string, LabDevice>()
+  /** Lab boards whose lab lease could not be made to follow the lock, and the per-board runs doing it. */
+  private readonly labLeaseErrors = new Map<string, string>()
+  private readonly labRuns = new Map<string, Promise<void>>()
+  private readonly labWaiting = new Map<string, Promise<void>>()
 
   constructor(private readonly options: ServiceOptions) {
     this.db = options.db
@@ -141,6 +145,7 @@ export class BoardService {
       lab: row.lab ? {
         id: String(row.lab), device: String(row.lab_device),
         online: !!this.labDevices.get(String(row.name))?.online, ip: this.labDevices.get(String(row.name))?.ip ?? null,
+        heldBy: this.labDevices.get(String(row.name))?.heldBy ?? null, leaseError: this.labLeaseErrors.get(String(row.name)) ?? null,
       } : null,
     }))
   }
@@ -246,9 +251,12 @@ export class BoardService {
         return { lease, token, gateToken, queued: null }
       }
       const queue = this.queue(target)
-      if (!held && !queue.length) return { ...this.grant(target, holder, purpose), queued: null }
+      // Someone using a lab board in the lab itself holds it as much as a lock here does.
+      const outside = held ? null : this.labDevices.get(target)?.heldBy ?? null
+      if (!held && !outside && !queue.length) return { ...this.grant(target, holder, purpose), queued: null }
       if (mode === 'none') {
-        throw new BoardError('locked', held ? `${target} 正被 ${held.holder} 使用（${held.purpose}）${queue.length ? `，${queue.length} 人排队` : ''}` : `${target} 有 ${queue.length} 人排队`)
+        throw new BoardError('locked', held ? `${target} 正被 ${held.holder} 使用（${held.purpose}）${queue.length ? `，${queue.length} 人排队` : ''}`
+          : outside ? `${target} 在实验室里正被 ${outside} 使用${queue.length ? `，${queue.length} 人排队` : ''}` : `${target} 有 ${queue.length} 人排队`)
       }
       const mine = queue.find(waiter => waiter.holder === holder)
       if (mine) return mode === 'join' ? { lease: null, token: null, gateToken: null, queued: { position: queue.indexOf(mine) + 1 } } : { waiter: mine.id }
@@ -259,7 +267,19 @@ export class BoardService {
     })
     this.changed(target)
     if (!('waiter' in result)) {
-      if (result.lease) void this.syncGates(target)
+      if (result.lease) {
+        void this.syncGates(target)
+        // A lock on a board in a lab with leases holds the lab's lease too; if the lab refuses, so does boardd.
+        await this.followLab(target)
+        const refused = this.labLeaseErrors.get(target)
+        if (refused && this.heldLease(target)?.id === result.lease.id) {
+          this.end(result.lease, 'released', `实验室拒绝：${refused}`)
+          this.record(holder, target, 'lock', purpose, false, refused)
+          this.labLeaseErrors.delete(target)
+          this.changed(target)
+          throw new BoardError('locked', `实验室没有让出 ${target}：${refused}`)
+        }
+      }
       return result
     }
     const id = result.waiter
@@ -285,7 +305,7 @@ export class BoardService {
   /** Hand a free board to the first in its queue. */
   private promote(target: string) {
     const granted = transaction(this.db, () => {
-      if (this.heldLease(target)) return null
+      if (this.heldLease(target) || this.labDevices.get(target)?.heldBy) return null
       const waiter = this.queue(target)[0]
       if (!waiter) return null
       this.db.prepare('DELETE FROM lease_waiters WHERE id=?').run(waiter.id)
@@ -297,6 +317,7 @@ export class BoardService {
     this.emit({ type: 'lease-granted', board: target, holder: granted.lease.holder })
     this.changed(target)
     void this.syncGates(target)
+    void this.followLab(target)
   }
 
   /** The caller's held lease. A token proves it; humans may instead be matched by their own holder name. */
@@ -316,6 +337,7 @@ export class BoardService {
     this.changed(target)
     this.promote(target)
     void this.syncGates(target)
+    void this.followLab(target)
   }
 
   /** People may take a lock from its holder with a recorded reason; the queue keeps its order. */
@@ -334,6 +356,7 @@ export class BoardService {
     if (result.previous) this.emit({ type: 'lease-stolen', board: target, from: result.previous, by: holder, reason })
     this.changed(target)
     void this.syncGates(target)
+    void this.followLab(target)
     return { lease: result.lease, token: result.token, gateToken: result.gateToken, queued: null }
   }
 
@@ -376,6 +399,56 @@ export class BoardService {
     if (changed) this.changed(name)
   }
 
+  /**
+   * Make a lab board's lab lease follow its lock: held for the lock's holder (renewed, and renamed on handover or
+   * steal) while the board is locked, given back when it is free. Runs queue per board; failures are kept and shown.
+   */
+  followLab(board: string): Promise<void> {
+    // A run still waiting to start will read the lock as it is by then, so asking again joins it.
+    const waiting = this.labWaiting.get(board)
+    if (waiting) return waiting
+    const run = (this.labRuns.get(board) ?? Promise.resolve()).then(() => { this.labWaiting.delete(board); return this.applyLab(board) }).catch(() => {})
+    this.labWaiting.set(board, run)
+    this.labRuns.set(board, run)
+    void run.then(() => { if (this.labRuns.get(board) === run) this.labRuns.delete(board) })
+    return run
+  }
+
+  private async applyLab(board: string) {
+    let lab: ReturnType<BoardService['labOf']>
+    try { lab = this.labOf(board) } catch { return }
+    if (!lab?.driver.lock) return
+    const row = this.db.prepare('SELECT lab_token FROM boards WHERE name=?').get(board)
+    if (!row) return
+    const token = str(row.lab_token)
+    const held = this.heldLease(board)
+    const before = this.labLeaseErrors.get(board) ?? null
+    let error: string | null = null
+    if (held) {
+      const who = { holder: `boardlab:${held.holder}`, purpose: held.purpose }
+      try {
+        let next: string
+        // A lease that ran out while boardd was away is taken again rather than renewed.
+        try { next = await lab.driver.lock(lab.config, lab.device, { ...who, token }) }
+        catch (error) { if (!token) throw error; next = await lab.driver.lock(lab.config, lab.device, { ...who, token: null }) }
+        if (next !== token) this.db.prepare('UPDATE boards SET lab_token=? WHERE name=?').run(next, board)
+      } catch (failure) { error = (failure as Error).message }
+    } else if (token && lab.driver.unlock) {
+      try { await lab.driver.unlock(lab.config, lab.device, token) } catch {}
+      this.db.prepare('UPDATE boards SET lab_token=NULL WHERE name=?').run(board)
+    }
+    if (error) this.labLeaseErrors.set(board, error); else this.labLeaseErrors.delete(board)
+    if (error !== before) {
+      if (error) this.record('boardd', board, 'lab-lease', lab.id, false, error)
+      this.changed(board)
+    }
+  }
+
+  /** The lab lease token boardd holds for a lab board, for labs that check it. */
+  private labLease(board: string): string | null {
+    return str(this.db.prepare('SELECT lab_token FROM boards WHERE name=?').get(board)?.lab_token)
+  }
+
   // ---------- controls ----------
 
   private haConfig(): HaConfig {
@@ -401,9 +474,9 @@ export class BoardService {
     if (lab) {
       detail = `${lab.id} ${lab.device}`
       act = async () => {
-        if (kind === 'reset') return lab.driver.reset(lab.config, lab.device)
+        if (kind === 'reset') return lab.driver.reset(lab.config, lab.device, this.labLease(target))
         // A lab that tells the download port only once it appears hands it back here.
-        const port = await lab.driver.fastboot(lab.config, lab.device)
+        const port = await lab.driver.fastboot(lab.config, lab.device, this.labLease(target))
         if (!port) return null
         this.upsertChip(target, 'die0', { download_usb_path: port })
         return `下载口 ${port}`
@@ -570,7 +643,10 @@ export class BoardService {
 
   private downloadPort(board: string): DownloadPort {
     const lab = this.labOf(board)
-    if (lab) return { stage: (usbPath, file, timeoutMs) => lab.driver.stage(lab.config, usbPath, file, timeoutMs), present: usbPath => lab.driver.present(lab.config, usbPath) }
+    if (lab) {
+      const target = () => ({ device: lab.device, lease: this.labLease(board) })
+      return { stage: (usbPath, file, timeoutMs) => lab.driver.stage(lab.config, usbPath, file, timeoutMs, target()), present: usbPath => lab.driver.present(lab.config, usbPath, target()) }
+    }
     const hardware = this.options.hardware
     return {
       stage: (usbPath, file, timeoutMs) => stageAndContinue(hardware.fastboot, usbPath, file.path, timeoutMs),
@@ -873,6 +949,11 @@ export class BoardService {
     status(true, message)
     if (listing() !== before) this.record(actor, null, 'lab-sync', id, true, message)
     if (listing() !== before || known() !== beforeStatus) this.changed(null)
+    // Keep lab leases alive, and hand boards someone let go of in the lab to whoever queued for them here.
+    for (const name of listed) {
+      if (this.heldLease(name)) await this.followLab(name)
+      else if (this.queue(name).length) this.promote(name)
+    }
   }
 
   /** Take a lab's boards that `drop` names off the list, except held ones, which are returned. */

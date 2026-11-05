@@ -611,8 +611,8 @@ describe('remote labs', () => {
     expect(lab.calls).toEqual(['verify admin ubuntu@bmc.test'])
     const listed = svc.boards().filter(board => board.lab)
     expect(listed.map(board => [board.name, board.lab, board.source, board.soc, board.slot])).toEqual([
-      ['lab1-sub0-0', { id: 'lab1', device: 'sub0-0', online: true, ip: '10.0.0.10' }, 'lab', 'k3', null],
-      ['lab1-sub0-1', { id: 'lab1', device: 'sub0-1', online: true, ip: '10.0.0.11' }, 'lab', 'k3', null],
+      ['lab1-sub0-0', { id: 'lab1', device: 'sub0-0', online: true, ip: '10.0.0.10', heldBy: null, leaseError: null }, 'lab', 'k3', null],
+      ['lab1-sub0-1', { id: 'lab1', device: 'sub0-1', online: true, ip: '10.0.0.11', heldBy: null, leaseError: null }, 'lab', 'k3', null],
     ])
     expect(listed.map(board => board.chips.map(chip => [chip.serialPath, chip.downloadUsbPath, chip.online, chip.alias]))).toEqual([[['/dev/ttyS_0', '1-2.1', true, null]], [['/dev/ttyS_1', '1-2.2', false, null]]])
     // A board whose system has not reported its model yet keeps the one it had.
@@ -704,6 +704,64 @@ describe('remote labs', () => {
     await svc.send('lab1-sub0-0', { holder: 'claude:s1', token }, { text: 'uname -a', wait: 'root@k3' })
     await svc.log('lab1-sub0-0')
     expect(lab.consoles).toEqual([{ device: 'sub0-0', history: false }, { device: 'sub0-0', history: true }])
+  })
+
+  it('holds the lab\'s own lease while a lab board is locked, renamed on handover and given back when free', async () => {
+    /** A lab with leases of its own, like bsp: tokens per board, refused while someone else holds it. */
+    class LeasedLab extends FakeLab {
+      leases = new Map<string, { holder: string, token: string }>()
+      seq = 0
+      leaseCalls: string[] = []
+      async lock(_config: LabConfig, device: string, who: { holder: string, purpose: string, token: string | null }) {
+        const held = this.leases.get(device)
+        if (held && held.token !== who.token) throw new Error(`leased by ${held.holder}`)
+        const token = held?.token ?? `t${++this.seq}`
+        this.leases.set(device, { holder: who.holder, token })
+        this.leaseCalls.push(`lock ${device} ${who.holder} ${who.token ?? '-'}`)
+        return token
+      }
+      async unlock(_config: LabConfig, device: string, token: string) {
+        if (this.leases.get(device)?.token === token) this.leases.delete(device)
+        this.leaseCalls.push(`unlock ${device} ${token}`)
+      }
+      leaseSeen: Array<string | null | undefined> = []
+      async reset(config: LabConfig, device: string, lease?: string | null) { this.leaseSeen.push(lease); return super.reset(config, device) }
+    }
+    const lab = new LeasedLab()
+    const { svc } = labService(lab)
+    await enable(svc)
+    const alice = await svc.lock('lab1-sub0-0', 'claude:alice', '调试')
+    expect(lab.leases.get('sub0-0')).toEqual({ holder: 'boardlab:claude:alice', token: 't1' })
+    await svc.reset('lab1-sub0-0', { holder: 'claude:alice', token: alice.token })
+    expect(lab.leaseSeen).toEqual(['t1'])
+    // The lease is renewed at every sync and follows the lock to whoever queued for it.
+    await svc.syncLab('lab1')
+    await svc.lock('lab1-sub0-0', 'user:bob', '排队', { queue: 'join' })
+    svc.unlock('lab1-sub0-0', { holder: 'claude:alice', token: alice.token })
+    await svc.followLab('lab1-sub0-0')
+    expect(lab.leases.get('sub0-0')).toEqual({ holder: 'boardlab:user:bob', token: 't1' })
+    svc.unlock('lab1-sub0-0', { holder: 'user:bob' })
+    await svc.followLab('lab1-sub0-0')
+    expect(lab.leases.has('sub0-0')).toBe(false)
+    expect(lab.leaseCalls).toEqual(['lock sub0-0 boardlab:claude:alice -', 'lock sub0-0 boardlab:claude:alice t1', 'lock sub0-0 boardlab:user:bob t1', 'unlock sub0-0 t1'])
+    // Someone holding a board in the lab itself: boardd refuses the lock, queues, and grants it once they let go.
+    lab.leases.set('sub0-1', { holder: 'panjunzhong', token: 'theirs' })
+    lab.listed[1]!.heldBy = 'panjunzhong'
+    await svc.syncLab('lab1')
+    expect(svc.board('lab1-sub0-1').lab?.heldBy).toBe('panjunzhong')
+    await expect(svc.lock('lab1-sub0-1', 'claude:alice', '调试')).rejects.toThrow(/在实验室里正被 panjunzhong 使用/)
+    expect((await svc.lock('lab1-sub0-1', 'claude:alice', '调试', { queue: 'join' })).queued).toEqual({ position: 1 })
+    lab.leases.delete('sub0-1')
+    lab.listed[1]!.heldBy = null
+    await svc.syncLab('lab1')
+    await svc.followLab('lab1-sub0-1')
+    expect(svc.board('lab1-sub0-1').lease?.holder).toBe('claude:alice')
+    expect(lab.leases.get('sub0-1')?.holder).toBe('boardlab:claude:alice')
+    // A lab that refuses the lease (taken in the lab meanwhile, not yet listed) refuses the lock too.
+    lab.leases.set('sub1-0', { holder: 'someone', token: 'x' })
+    await enable(svc, { devices: '' })
+    await expect(svc.lock('lab1-sub1-0', 'user:carol', '调试')).rejects.toThrow(/实验室没有让出 lab1-sub1-0：leased by someone/)
+    expect(svc.board('lab1-sub1-0').lease).toBeNull()
   })
 
   it('takes device ranges as names or * patterns', () => {

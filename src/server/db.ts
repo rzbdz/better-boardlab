@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { chmodSync, mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 
-const SCHEMA_VERSION = 4
+const SCHEMA_VERSION = 5
 
 export function openDatabase(file: string): DatabaseSync {
   mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
@@ -74,6 +74,8 @@ export function openDatabase(file: string): DatabaseSync {
   // Version 4 adds boards listed from remote labs, with the lab's own name for each.
   addColumn('boards', 'lab', 'TEXT')
   addColumn('boards', 'lab_device', 'TEXT')
+  // Version 5 keeps the token of the lease boardd holds in a lab that has leases of its own.
+  addColumn('boards', 'lab_token', 'TEXT')
   db.exec(`PRAGMA user_version=${SCHEMA_VERSION}`)
   return db
 }

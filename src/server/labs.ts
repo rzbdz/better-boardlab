@@ -21,7 +21,12 @@ export interface LabDevice {
   /** Its download port on the jump host, in the `3-2.3` form `fastboot -s usb:` takes. */
   downloadUsbPath: string | null
   ip: string | null
+  /** Who holds the board in the lab itself, when that is not boardd (someone using the lab directly). */
+  heldBy?: string | null
 }
+
+/** A board's lease in the lab, held for whoever holds its lock in boardd. */
+export interface LabHolder { holder: string, purpose: string, token: string | null }
 
 /** The settings a BMC-style lab takes: its web address, an account, and the jump host next to the boards. */
 export const BMC_FIELDS: LabFields = {
@@ -44,18 +49,27 @@ export interface LabDriver {
   defaultJump(url: URL): string
   verify(config: LabConfig): Promise<string>
   devices(config: LabConfig): Promise<LabDevice[]>
-  reset(config: LabConfig, device: string): Promise<void>
+  /** `lease` is the board's lab lease token, for labs that keep leases of their own (see `lock`). */
+  reset(config: LabConfig, device: string, lease?: string | null): Promise<void>
   /**
    * Restart the board into its boot ROM's download mode. A lab that only learns which download port is the board's by
    * watching it appear returns that port.
    */
-  fastboot(config: LabConfig, device: string): Promise<string | void>
+  fastboot(config: LabConfig, device: string, lease?: string | null): Promise<string | void>
   /** `history: false` skips the console's backlog when only new output matters, as for input. */
   console(config: LabConfig, device: string, options?: { history?: boolean }): Promise<MuxSession>
   /** Load a file into RAM through the download port on the jump host and let it run. Never flashes. */
-  stage(config: LabConfig, usbPath: string, file: { path: string, sha256: string }, timeoutMs?: number): Promise<string>
+  stage(config: LabConfig, usbPath: string, file: { path: string, sha256: string }, timeoutMs?: number, target?: { device: string, lease: string | null }): Promise<string>
   /** Whether the download port is enumerated on the jump host. */
-  present(config: LabConfig, usbPath: string): Promise<boolean>
+  present(config: LabConfig, usbPath: string, target?: { device: string, lease: string | null }): Promise<boolean>
+  /**
+   * For a lab with leases of its own: take or renew the board's lease for the holder of its boardd lock, and return
+   * its token. Given the token of the lease boardd already holds, the lease is kept and only renamed to the new holder.
+   * boardd calls it when a lock is taken, handed over or stolen, and again at every lab sync to keep the lease alive.
+   */
+  lock?(config: LabConfig, device: string, holder: LabHolder): Promise<string>
+  /** Give the lab lease back once the board has no holder in boardd. */
+  unlock?(config: LabConfig, device: string, token: string): Promise<void>
 }
 
 /** `user@host` or `user@host:port`. */

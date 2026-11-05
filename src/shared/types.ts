@@ -56,6 +56,10 @@ export interface BoardLab {
   /** The lab sees the board's own system running, as of its last listing. */
   online: boolean
   ip: string | null
+  /** Someone holds the board in the lab itself, outside boardd; locking waits until they let go. */
+  heldBy: string | null
+  /** Why the lab's own lease does not follow the board's lock, when it does not. */
+  leaseError: string | null
 }
 
 /**
