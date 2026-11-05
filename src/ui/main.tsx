@@ -559,7 +559,9 @@ function LabPorts({ lab, onRun }: { lab: string, onRun: Run }) {
  * until a person applies it.
  */
 function LabScan({ lab, state, onPrompt }: { lab: LabSettings, state: State, onPrompt: (prompt: Prompt) => void }) {
-  const [host, setHost] = useState(lab.hosts[0] ?? '')
+  const [picked, setHost] = useState<string | null>(null)
+  // The lab's hosts can arrive after the page first draws; until one is picked, the first is the choice.
+  const host = picked ?? lab.hosts[0] ?? ''
   const held = state.boards.filter(board => board.lab?.id === lab.id && (board.lease || board.lab.heldBy))
   // Finding boards can take many minutes; it runs on in boardd and reports its progress here.
   const discover = (options: { human?: boolean, host?: string }) => { void api.discoverLab(lab.id, options).catch(() => {}); return Promise.resolve() }
@@ -572,8 +574,10 @@ function LabScan({ lab, state, onPrompt }: { lab: LabSettings, state: State, onP
         <button className="primary" disabled={running || held.length > 0} onClick={() => onPrompt({ kind: 'confirm', title: `在实验室 ${lab.id} 发现板子`, body: '逐个拉还没用过的复位线、看串口和 USB（bsp probe），会复位接在这些线上的板子。', action: '开始发现', danger: true, run: () => discover({}) })}>发现接了复位线的板子</button>
       </div>
       <div className="actions">
-        <input list={`hosts-${lab.id}`} value={host} onChange={event => setHost(event.target.value)} placeholder="主机名" aria-label="人工发现的主机" />
-        <datalist id={`hosts-${lab.id}`}>{lab.hosts.map(item => <option key={item} value={item} />)}</datalist>
+        {/* A list input filters its suggestions by what is typed, so a filled-in host hid every other one. */}
+        {lab.hosts.length
+          ? <select value={host} onChange={event => setHost(event.target.value)} aria-label="人工发现的主机">{lab.hosts.map(item => <option key={item} value={item}>{item}</option>)}</select>
+          : <input value={host} onChange={event => setHost(event.target.value)} placeholder="主机名" aria-label="人工发现的主机" />}
         <button disabled={running || held.length > 0 || !host.trim()} onClick={() => onPrompt({ kind: 'confirm', title: `在 ${host.trim()} 上人工发现板子`, body: '给没接复位线的板子用：开始后按这里显示的提示，一次只让一块还没登记的板子进下载模式（按 RESET，下载模式不是默认的板子同时按住 BOOT），实验室把有反应的串口和新出现的下载口配成一对。一轮里什么都没发生就结束。', action: '开始', run: () => discover({ human: true, host: host.trim() }) })}>人工复位发现</button>
       </div>
       {lab.discovery && <p className={lab.discovery.running ? 'warn' : 'muted'} data-testid={`lab-${lab.id}-discovery`}>{lab.discovery.running ? '进行中：' : '上次：'}{lab.discovery.line} · {time(lab.discovery.at)}</p>}
