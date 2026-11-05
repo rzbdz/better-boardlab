@@ -604,7 +604,7 @@ describe('remote labs', () => {
   it('lists a lab\'s boards in its device range once enabled, and never reports the password', async () => {
     const { svc, lab } = labService()
     expect(svc.labSettings()).toMatchObject([{ id: 'lab1', kind: '测试 BMC', enabled: false, hasPassword: false }])
-    await expect(enable(svc, { password: null })).rejects.toThrow(/先填地址、账号和密码/)
+    await expect(enable(svc, { password: null })).rejects.toThrow(/先填密码/)
     const settings = await enable(svc)
     expect(settings).toMatchObject({ enabled: true, url: 'http://bmc.test:8080/dashboard/modules', username: 'admin', hasPassword: true, jump: null, defaultJump: 'ubuntu@bmc.test', devices: 'sub0-*', verifyOk: true, syncOk: true })
     expect(settings.syncMessage).toBe('列出 2 块（实验室共 3 台，范围 sub0-*）')

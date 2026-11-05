@@ -4,6 +4,7 @@
  */
 import { execFile, spawn } from 'node:child_process'
 import { Duplex } from 'node:stream'
+import type { LabFields } from '../shared/types.ts'
 import type { MuxSession } from './serial-mux.ts'
 
 export interface LabConfig { url: string, username: string, password: string, jump: string }
@@ -22,9 +23,23 @@ export interface LabDevice {
   ip: string | null
 }
 
+/** The settings a BMC-style lab takes: its web address, an account, and the jump host next to the boards. */
+export const BMC_FIELDS: LabFields = {
+  url: { label: '后台地址', placeholder: 'http://bmc.example:8080', required: true },
+  username: { label: '账号', placeholder: null, required: true },
+  password: { label: '密码', placeholder: '后台密码', required: true },
+  jump: { label: '跳板机', placeholder: 'user@host', required: false },
+}
+
+export const BMC_ABOUT = '开启后 boardd 从实验室后台列出板子，每分钟刷新一次。复位、fastboot 和串口走后台接口，boot、stage 在跳板机上跑 fastboot，命令和本地板子一样。'
+
 export interface LabDriver {
   /** What kind of lab this is, shown on the page. */
   kind: string
+  /** Which access settings the driver uses and what they mean to it; BMC_FIELDS when left out. */
+  fields?: LabFields
+  /** A line for the settings page on how its boards are reached; a BMC lab's when left out. */
+  about?: string
   /** The jump host to use when none is set, from the lab's address. */
   defaultJump(url: URL): string
   verify(config: LabConfig): Promise<string>

@@ -89,9 +89,17 @@ export interface HaSettings {
  * A remote lab boardd can use. Its boards are listed from the lab once it is enabled; the password, like the HA token,
  * is write-only.
  */
+/** One of a lab's access settings as its driver uses it. */
+export interface LabField { label: string, placeholder: string | null, required: boolean }
+/** The access settings a lab's driver uses, by key; keys it leaves out are hidden. */
+export type LabFields = Partial<Record<'url' | 'username' | 'password' | 'jump', LabField>>
+
 export interface LabSettings {
   id: string
   kind: string
+  /** What using the lab involves, from its driver. */
+  about: string
+  fields: LabFields
   enabled: boolean
   url: string | null
   username: string | null

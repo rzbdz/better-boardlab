@@ -473,6 +473,7 @@ function SettingsTab(props: { state: State, onPrompt: (prompt: Prompt) => void, 
 
 /** A remote lab: whether boardd uses it, and the access its boards are reached with. */
 function LabSection({ lab, onRun }: { lab: LabSettings, onRun: Run }) {
+  const fields = lab.fields
   const [enabled, setEnabled] = useState(lab.enabled)
   const [url, setUrl] = useState(lab.url ?? '')
   const [username, setUsername] = useState(lab.username ?? '')
@@ -486,16 +487,16 @@ function LabSection({ lab, onRun }: { lab: LabSettings, onRun: Run }) {
   const status = !lab.enabled ? <Pill tone="warn">未开启</Pill> : lab.verifiedAt ? <Pill tone={lab.verifyOk ? 'ok' : 'err'}>{lab.verifyOk ? '连接正常' : '连接失败'}</Pill> : null
   return (
     <Section title={`实验室 ${lab.id}`} extra={status}>
-      <p className="muted">{lab.kind}。开启后 boardd 从实验室后台列出板子，每分钟刷新一次。复位、fastboot 和串口走后台接口，boot、stage 在跳板机上跑 fastboot，命令和本地板子一样。</p>
+      <p className="muted">{lab.kind}。{lab.about}</p>
       <form className="form-grid" onSubmit={event => { event.preventDefault(); void save() }}>
         <label className="switch span"><input type="checkbox" checked={enabled} onChange={event => setEnabled(event.target.checked)} />开启 {lab.id} 实验室</label>
-        <label>后台地址<input value={url} onChange={event => setUrl(event.target.value)} placeholder="http://bmc.example:8080" required={enabled} /></label>
-        <label>账号<input value={username} onChange={event => setUsername(event.target.value)} autoComplete="off" required={enabled} /></label>
-        <label>密码
+        {fields.url && <label>{fields.url.label}<input value={url} onChange={event => setUrl(event.target.value)} placeholder={fields.url.placeholder ?? undefined} required={enabled && fields.url.required} /></label>}
+        {fields.username && <label>{fields.username.label}<input value={username} onChange={event => setUsername(event.target.value)} placeholder={fields.username.placeholder ?? undefined} autoComplete="off" required={enabled && fields.username.required} /></label>}
+        {fields.password && <label>{fields.password.label}
           <input type="password" value={password} onChange={event => setPassword(event.target.value)} autoComplete="new-password"
-            placeholder={lab.hasPassword ? '已保存（不显示，留空则不修改）' : '后台密码'} required={enabled && !lab.hasPassword} />
-        </label>
-        <label>跳板机<input value={jump} onChange={event => setJump(event.target.value)} placeholder={lab.defaultJump ? `留空用 ${lab.defaultJump}` : 'user@host'} /></label>
+            placeholder={lab.hasPassword ? '已保存（不显示，留空则不修改）' : fields.password.placeholder ?? undefined} required={enabled && fields.password.required && !lab.hasPassword} />
+        </label>}
+        {fields.jump && <label>{fields.jump.label}<input value={jump} onChange={event => setJump(event.target.value)} placeholder={lab.defaultJump ? `留空用 ${lab.defaultJump}` : fields.jump.placeholder ?? undefined} /></label>}
         <label className="span">只用这些板子<input value={devices} onChange={event => setDevices(event.target.value)} placeholder="留空列出全部；例如 sub0-* sub1-*" /></label>
         <div className="actions span">
           <button className="primary">{enabled ? '保存并列出板子' : '保存'}</button>

@@ -12,7 +12,7 @@ import { transaction } from './db.ts'
 import { readFirmware } from './firmware.ts'
 import type { HaClient, HaConfig } from './ha.ts'
 import { adapterPortName, stageAndContinue, type FastbootRunner, type ScriptRunner, type SerialAdapter, type UsbDevice } from './hardware.ts'
-import { DEVICE_PATTERN, deviceFilter, JUMP, type LabConfig, type LabDevice, type LabDriver } from './labs.ts'
+import { BMC_ABOUT, BMC_FIELDS, DEVICE_PATTERN, deviceFilter, JUMP, type LabConfig, type LabDevice, type LabDriver } from './labs.ts'
 import { formatToml, type TomlTable } from './toml.ts'
 import { runScan, ScanCancelled, type ScanTiming } from './scan.ts'
 import type { MuxSession } from './serial-mux.ts'
@@ -719,12 +719,21 @@ export class BoardService {
     return driver
   }
 
+  private labFields(id: string) { return this.labDriver(id).fields ?? BMC_FIELDS }
+
+  /** The required settings the lab is missing, by label. */
+  private labMissing(id: string, values: Record<string, string | null>): string[] {
+    return Object.entries(this.labFields(id)).filter(([key, field]) => field?.required && !values[key]).map(([, field]) => field!.label)
+  }
+
   private labConfig(id: string): LabConfig {
     const get = (key: string) => this.setting(`lab.${id}.${key}`)
     if (get('enabled') !== '1') throw new BoardError('invalid', `实验室 ${id} 没有开启`)
     const url = get('url'), username = get('username'), password = get('password')
-    if (!url || !username || !password) throw new BoardError('invalid', `实验室 ${id} 的地址、账号或密码没有填`)
-    return { url, username, password, jump: get('jump') ?? this.labDriver(id).defaultJump(new URL(url)) }
+    const missing = this.labMissing(id, { url, username, password })
+    if (missing.length) throw new BoardError('invalid', `实验室 ${id} 的${missing.join('、')}没有填`)
+    const jump = get('jump') ?? (url && this.labFields(id).jump ? this.labDriver(id).defaultJump(new URL(url)) : '')
+    return { url: url ?? '', username: username ?? '', password: password ?? '', jump }
   }
 
   /** The lab a board sits in, with what reaching it takes; null for a board on this machine. */
@@ -740,9 +749,10 @@ export class BoardService {
       const get = (key: string) => this.setting(`lab.${id}.${key}`)
       const flag = (key: string) => { const value = get(key); return value === null ? null : value === '1' }
       const url = get('url')
+      const fields = driver.fields ?? BMC_FIELDS
       return {
-        id, kind: driver.kind, enabled: get('enabled') === '1', url, username: get('username'), hasPassword: !!get('password'),
-        jump: get('jump'), defaultJump: url ? driver.defaultJump(new URL(url)) : null, devices: get('devices'),
+        id, kind: driver.kind, about: driver.about ?? BMC_ABOUT, fields, enabled: get('enabled') === '1', url, username: get('username'), hasPassword: !!get('password'),
+        jump: get('jump'), defaultJump: url && fields.jump ? driver.defaultJump(new URL(url)) : null, devices: get('devices'),
         verifiedAt: get('verified_at'), verifyOk: flag('verify_ok'), verifyMessage: get('verify_message'),
         syncedAt: get('synced_at'), syncOk: flag('sync_ok'), syncMessage: get('sync_message'),
       }
@@ -770,7 +780,8 @@ export class BoardService {
     if (bad) throw new BoardError('invalid', `设备范围里有不合法的名字：${bad}（只能用字母、数字、点、横线、下划线和 *）`)
     const username = input.username?.trim() || null
     const password = input.password || this.setting(key('password'))
-    if (input.enabled && (!url || !username || !password)) throw new BoardError('invalid', '开启实验室要先填地址、账号和密码')
+    const missing = this.labMissing(id, { url, username, password })
+    if (input.enabled && missing.length) throw new BoardError('invalid', `开启实验室要先填${missing.join('、')}`)
     if (!input.enabled) {
       const held = this.db.prepare(`SELECT leases.board, leases.holder FROM leases JOIN boards ON boards.name = leases.board WHERE boards.lab=? AND leases.status='held' LIMIT 1`).get(id)
       if (held) throw new BoardError('locked', `${String(held.board)} 正被 ${String(held.holder)} 使用，放锁以后才能关掉实验室`)
