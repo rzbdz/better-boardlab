@@ -1,6 +1,7 @@
 /** Minimal serial-mux client: length-prefixed JSON over the daemon's Unix socket. */
 import { execFile } from 'node:child_process'
 import { connect, type Socket } from 'node:net'
+import type { Duplex } from 'node:stream'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -76,45 +77,9 @@ export class SerialMux {
 
   /** Non-interactive session: it never claims terminal-query ownership. `token` passes the daemon's input gate. */
   open(alias: string, options: { token?: string | null, timeoutMs?: number } = {}): Promise<MuxSession> {
-    const timeoutMs = options.timeoutMs ?? 5000
     const path = this.socketPath(alias)
     if (!existsSync(path)) return Promise.reject(new Error(`serial-mux 没有运行 ${alias}`))
-    return new Promise((resolve, reject) => {
-      const socket: Socket = connect(path)
-      const decoder = new FrameDecoder()
-      const outputs = new Set<(data: Buffer) => void>()
-      const closes: Array<(reason: string) => void> = []
-      let hello: MuxHello | null = null
-      let settled = false
-      const timer = setTimeout(() => fail(new Error(`serial-mux ${alias} 握手超时`)), timeoutMs)
-      const fail = (error: Error) => { if (!settled) { settled = true; clearTimeout(timer); socket.destroy(); reject(error) } }
-      socket.on('connect', () => socket.write(encodeMessage({ type: 'hello', interactive: false, ...(options.token ? { token: options.token } : {}) })))
-      socket.on('error', error => fail(new Error(`serial-mux ${alias}：${error.message}`)))
-      socket.on('close', () => { fail(new Error(`serial-mux ${alias} 关闭了连接`)); closes.forEach(fn => fn('closed')) })
-      socket.on('data', chunk => {
-        let messages: Array<Record<string, unknown>>
-        try { messages = decoder.push(chunk) } catch (error) { socket.destroy(); return fail(error as Error) }
-        for (const message of messages) {
-          if (message.type === 'hello_ack') hello = { alias: String(message.alias), device: (message.device as string) ?? null, baud: Number(message.baud), transport: String(message.transport) }
-          else if (message.type === 'history' && hello && !settled) {
-            settled = true
-            clearTimeout(timer)
-            resolve({
-              hello,
-              history: (message.lines as string[]) ?? [],
-              send: data => socket.write(encodeMessage({ type: 'input', data: Buffer.from(data).toString('base64') })),
-              onOutput: listener => { outputs.add(listener); return () => outputs.delete(listener) },
-              onClose: listener => { closes.push(listener) },
-              close: () => socket.end(),
-            })
-          } else if (message.type === 'output') {
-            const data = Buffer.from(String(message.data), 'base64')
-            outputs.forEach(fn => fn(data))
-          } else if (message.type === 'error' && !settled) fail(new Error(`serial-mux ${alias}：${message.message}`))
-          else if (message.type === 'serial_lost') closes.forEach(fn => fn(`serial lost: ${message.reason}`))
-        }
-      })
-    })
+    return muxSession(connect(path), alias, options)
   }
 
   /**
@@ -156,6 +121,50 @@ export class SerialMux {
       })
     })
   }
+}
+
+/**
+ * A serial-mux session over a stream that speaks its protocol: the daemon's Unix socket, or a pipe to a daemon on
+ * another machine (`bsp dut pipe`). Closing the session ends the stream.
+ */
+export function muxSession(stream: Duplex, name: string, options: { token?: string | null, timeoutMs?: number } = {}): Promise<MuxSession> {
+  const timeoutMs = options.timeoutMs ?? 5000
+  return new Promise((resolve, reject) => {
+    const decoder = new FrameDecoder()
+    const outputs = new Set<(data: Buffer) => void>()
+    const closes: Array<(reason: string) => void> = []
+    let hello: MuxHello | null = null
+    let settled = false, closed = false
+    const timer = setTimeout(() => fail(new Error(`serial-mux ${name} 握手超时`)), timeoutMs)
+    const fail = (error: Error) => { if (!settled) { settled = true; clearTimeout(timer); stream.destroy(); reject(error) } }
+    const end = (reason: string) => { if (closed) return; closed = true; closes.forEach(fn => fn(reason)) }
+    stream.write(encodeMessage({ type: 'hello', interactive: false, ...(options.token ? { token: options.token } : {}) }))
+    stream.on('error', error => { fail(new Error(`serial-mux ${name}：${error.message}`)); end(error.message) })
+    stream.on('close', () => { fail(new Error(`serial-mux ${name} 关闭了连接`)); end('closed') })
+    stream.on('data', (chunk: Buffer) => {
+      let messages: Array<Record<string, unknown>>
+      try { messages = decoder.push(chunk) } catch (error) { stream.destroy(); return fail(error as Error) }
+      for (const message of messages) {
+        if (message.type === 'hello_ack') hello = { alias: String(message.alias), device: (message.device as string) ?? null, baud: Number(message.baud), transport: String(message.transport) }
+        else if (message.type === 'history' && hello && !settled) {
+          settled = true
+          clearTimeout(timer)
+          resolve({
+            hello,
+            history: (message.lines as string[]) ?? [],
+            send: data => { stream.write(encodeMessage({ type: 'input', data: Buffer.from(data).toString('base64') })) },
+            onOutput: listener => { outputs.add(listener); return () => outputs.delete(listener) },
+            onClose: listener => { closes.push(listener) },
+            close: () => { stream.end(); stream.destroy() },
+          })
+        } else if (message.type === 'output') {
+          const data = Buffer.from(String(message.data), 'base64')
+          outputs.forEach(fn => fn(data))
+        } else if (message.type === 'error' && !settled) fail(new Error(`serial-mux ${name}：${message.message}`))
+        else if (message.type === 'serial_lost') end(`serial lost: ${message.reason}`)
+      }
+    })
+  })
 }
 
 export type SerialMuxRunner = (args: string[]) => Promise<void>
