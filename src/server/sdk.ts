@@ -10,7 +10,8 @@ import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 
 export type SdkStream = 'stdout' | 'stderr'
-export type SdkGroup = 'sdk' | 'catalog'
+/** sdk and catalog run `bsp sdk|catalog …`; raw runs any `bsp …` command. */
+export type SdkGroup = 'sdk' | 'catalog' | 'raw'
 export interface SdkRunner {
   /** Run `bsp [--json] <group> <args>` for `holder` (group sdk, or catalog for the registry's SDK catalog); resolves with its exit code. */
   run(args: string[], options: { holder: string, json: boolean, group?: SdkGroup, onOutput: (stream: SdkStream, text: string) => void, signal?: AbortSignal }): Promise<number>
@@ -19,6 +20,8 @@ export interface SdkRunner {
 /** The `bsp sdk` actions boardd runs; everything else bsp has stays on this machine. */
 export const SDK_ACTIONS = new Set(['list', 'show', 'status', 'plan', 'acquire', 'release', 'build', 'jobs', 'job', 'exec', 'get', 'put'])
 /** The `bsp catalog` actions boardd runs (`boardlab registry sdk`); export writes on this machine and is left out. */
+/** What the raw passthrough refuses: commands that change boardd's own machine rather than the lab. */
+export const RAW_REFUSED = new Set(['remote', 'install'])
 export const CATALOG_ACTIONS = new Set(['list', 'get', 'put', 'recipe', 'rm', 'history', 'rollback', 'import', 'status'])
 
 export function bspSdk(options: { bin?: string, stateDir: string }): SdkRunner {
@@ -27,9 +30,11 @@ export function bspSdk(options: { bin?: string, stateDir: string }): SdkRunner {
     run: (args, { holder, json, group = 'sdk', onOutput, signal }) => new Promise(resolve => {
       const dir = join(options.stateDir, 'bsp-holders', createHash('sha256').update(holder).digest('hex').slice(0, 16))
       mkdirSync(dir, { recursive: true, mode: 0o700 })
-      const child = spawn(bin, [...(json ? ['--json'] : []), group, ...args], {
-        // BSP_CONFIG names the holder's own configuration directory: bsp keeps lease tokens next to it.
-        env: { ...process.env, BSP_CONFIG: join(dir, 'remotes.json'), BSP_HOLDER: `boardlab:${holder}`, PYTHONUNBUFFERED: '1' },
+      const child = spawn(bin, [...(json ? ['--json'] : []), ...(group === 'raw' ? [] : [group]), ...args], {
+        // BSP_CONFIG names the holder's own configuration directory: bsp keeps lease tokens next to it. Leases taken
+        // through the raw passthrough are `bsp:<holder>`, which boardd sees as someone using the board in bsp (its own
+        // leases are boardlab:<holder>).
+        env: { ...process.env, BSP_CONFIG: join(dir, 'remotes.json'), BSP_HOLDER: `${group === 'raw' ? 'bsp' : 'boardlab'}:${holder}`, PYTHONUNBUFFERED: '1' },
         stdio: ['ignore', 'pipe', 'pipe'],
       })
       const stop = () => child.kill('SIGTERM')

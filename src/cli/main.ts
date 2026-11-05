@@ -38,6 +38,7 @@ const USAGE = `用法：boardlab <命令> [参数] [--json] [--as <持有人>]�
                                        让实验室找新板子（bsp probe，会复位板子），找到的列成改动建议，用 proposals apply
                                        登记（--name 改名）；--human：没接复位线的板子，由人按提示逐块进下载模式
   sdk <操作> …                         SDK：在构建服务器上租源码树、编译、读写文件、跑命令（boardd 那边的 bsp sdk 执行，见 boardlab sdk help）
+  bsp <bsp 命令> …                     任何 bsp 命令，在 boardd 那边执行（本机不用装 bsp），例如 boardlab bsp hosts
   registry sdk <操作> … | registry hosts  SDK 目录（SDK、启动和刷机流程、构建服务器）：看、改、回滚，改动推到各板卡主机（见 boardlab registry help）
   slots <实验室>                        实验室里还没有板子用的串口和下载口（新接上的线），按主机列出
   bind <实验室> --host <主机> --console <串口> --usb <下载口> [--name <板名>]
@@ -481,6 +482,14 @@ export async function main(argv: string[]) {
 
   if (command === 'sdk') return sdkCommand(client, argv.slice(argv.indexOf('sdk') + 1), json)
   if (command === 'registry') return registryCommand(client, argv.slice(argv.indexOf('registry') + 1), json)
+  if (command === 'bsp') {
+    // Any bsp command, run by boardd's bsp: the whole lab without installing or configuring bsp here.
+    const args = argv.slice(argv.indexOf('bsp') + 1).filter(arg => arg !== '--json')
+    if (!args.length) return console.log('用法：boardlab bsp <bsp 的命令和参数>，例如 boardlab bsp hosts、boardlab bsp dut status <dut>、boardlab bsp job get <id> -r <主机>\n经 boardd 那边的 bsp 执行；拿板子请用 boardlab lock（直接在 bsp 里租的板子在 boardlab 里显示为实验室占用）。')
+    const result = await client.sdk(args, json, (stream, text) => (stream === 'stdout' ? process.stdout : process.stderr).write(text), 'raw')
+    process.exitCode = result.code
+    return
+  }
   switch (command) {
     case 'list': { const state = await client.state(); return out(state, () => printState(state)) }
     case 'show': {

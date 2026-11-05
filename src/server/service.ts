@@ -16,7 +16,7 @@ import { BMC_ABOUT, BMC_FIELDS, DEVICE_PATTERN, deviceFilter, JUMP, type LabConf
 import { formatToml, type TomlTable } from './toml.ts'
 import { runScan, ScanCancelled, type ScanTiming } from './scan.ts'
 import type { MuxSession } from './serial-mux.ts'
-import { CATALOG_ACTIONS, SDK_ACTIONS, type SdkGroup, type SdkRunner, type SdkStream } from './sdk.ts'
+import { CATALOG_ACTIONS, RAW_REFUSED, SDK_ACTIONS, type SdkGroup, type SdkRunner, type SdkStream } from './sdk.ts'
 
 export class BoardError extends Error {
   constructor(readonly code: 'not-found' | 'invalid' | 'locked' | 'forbidden' | 'conflict' | 'hardware', message: string) { super(message) }
@@ -906,8 +906,14 @@ export class BoardService {
   async sdk(holder: string, args: string[], options: { json: boolean, group?: SdkGroup, onOutput: (stream: SdkStream, text: string) => void, signal?: AbortSignal }): Promise<{ code: number, download: string | null }> {
     if (!this.options.sdk) throw new BoardError('invalid', '这个 boardd 没有 bsp 命令行，不能做 SDK 操作')
     const group = options.group ?? 'sdk'
-    const allowed = group === 'catalog' ? CATALOG_ACTIONS : SDK_ACTIONS
-    if (!allowed.has(args[0] ?? '')) throw new BoardError('invalid', `不支持的 ${group === 'catalog' ? 'registry sdk' : 'sdk'} 操作：${args[0] ?? '（空）'}（可用：${[...allowed].join('、')}）`)
+    if (group === 'raw') {
+      const words = args.filter(arg => !arg.startsWith('-'))
+      if (!words.length) throw new BoardError('invalid', '要给 bsp 命令，例如 boardlab bsp hosts')
+      if (RAW_REFUSED.has(words[0]!) || (words[0] === 'catalog' && words[1] === 'export')) throw new BoardError('forbidden', `bsp ${words[0]} 会改 boardd 所在机器自己的配置，不能经 boardlab 跑`)
+    } else {
+      const allowed = group === 'catalog' ? CATALOG_ACTIONS : SDK_ACTIONS
+      if (!allowed.has(args[0] ?? '')) throw new BoardError('invalid', `不支持的 ${group === 'catalog' ? 'registry sdk' : 'sdk'} 操作：${args[0] ?? '（空）'}（可用：${[...allowed].join('、')}）`)
+    }
     let download: string | null = null
     const mapped = args.map((arg, index) => {
       const sent = arg.match(/^@sha256:([0-9a-f]{64})$/)
@@ -925,7 +931,7 @@ export class BoardService {
       return arg
     })
     const code = await this.options.sdk.run(mapped, { holder, ...options, group })
-    this.record(holder, null, group === 'catalog' ? 'catalog' : 'sdk', args.filter(arg => !arg.startsWith('@')).join(' ').slice(0, 200), code === 0, code ? `退出码 ${code}` : null)
+    this.record(holder, null, group === 'catalog' ? 'catalog' : group === 'raw' ? 'bsp' : 'sdk', args.filter(arg => !arg.startsWith('@')).join(' ').slice(0, 200), code === 0, code ? `退出码 ${code}` : null)
     let sha: string | null = null
     if (download) {
       try {

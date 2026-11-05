@@ -72,6 +72,10 @@ export function createApi(service: BoardService): (request: IncomingMessage, res
     'POST /api/board': ({ body, caller }) => { service.updateBoard(caller.holder, required(body.name, 'name'), { notes: body.notes, slot: body.slot }); return { ok: true } },
   }
 
+  // Every endpoint, for programs finding their way around (GET /api).
+  const streams = ['GET /api/events', 'GET /api/console', 'POST /api/sdk', 'GET /api/files/<sha256>', 'PUT /api/files/<sha256>']
+  routes['GET /api'] = () => ({ endpoints: [...Object.keys(routes), ...streams].sort((a, b) => a.split(' ')[1]!.localeCompare(b.split(' ')[1]!)) })
+
   return async (request, response, caller) => {
     const url = new URL(request.url ?? '/', 'http://boardd')
     if (request.method === 'GET' && url.pathname === '/api/events') return streamEvents(service, response)
@@ -164,7 +168,7 @@ async function streamSdk(service: BoardService, request: IncomingMessage, respon
   response.on('close', () => { if (!response.writableFinished) abort.abort() })
   const write = sse(response)
   try {
-    const result = await service.sdk(caller.holder, body.args, { json: body.json === true, group: body.group === 'catalog' ? 'catalog' : 'sdk', signal: abort.signal, onOutput: (stream, text) => write('out', { stream, text }) })
+    const result = await service.sdk(caller.holder, body.args, { json: body.json === true, group: body.group === 'catalog' || body.group === 'raw' ? body.group : 'sdk', signal: abort.signal, onOutput: (stream, text) => write('out', { stream, text }) })
     write('exit', result)
   } catch (error) {
     write('error', { message: (error as Error).message })

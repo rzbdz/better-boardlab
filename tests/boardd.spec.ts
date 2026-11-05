@@ -1770,6 +1770,12 @@ describe('SDK work through boardd', () => {
       await client.sdk(['recipe', 'k2-asr', 'download', '-f', `@${ref}`], false, () => {}, 'catalog')
       expect(runs.at(-1)).toMatchObject({ args: ['recipe', 'k2-asr', 'download', '-f', svc.sentFile(sha('patched main.c'))!.path], group: 'catalog' })
       await expect(client.sdk(['export', '--dir', '/tmp/x'], false, () => {}, 'catalog')).rejects.toThrow(/不支持的 registry sdk 操作/)
+      // Any bsp command goes through, except those that change boardd's own machine.
+      await client.sdk(['-r', 'h1', 'dut', 'status', 'k3-a'], true, () => {}, 'raw')
+      expect(runs.at(-1)).toMatchObject({ args: ['-r', 'h1', 'dut', 'status', 'k3-a'], json: true, group: 'raw' })
+      await expect(client.sdk(['remote', 'add', 'x', 'http://x'], false, () => {}, 'raw')).rejects.toThrow(/boardd 所在机器自己的配置/)
+      await expect(client.sdk(['catalog', 'export', '--dir', '/'], false, () => {}, 'raw')).rejects.toThrow(/boardd 所在机器自己的配置/)
+      expect((await client.call<{ endpoints: string[] }>('GET', '/api')).endpoints).toContain('POST /api/sdk')
       expect(svc.history().actions.filter(action => action.kind === 'sdk').map(action => action.detail)).toEqual(['get sdk-a init/main.c -o', 'put sdk-a init/main.c', 'build sdk-a kernel'])
     } finally { await running.close() }
   })
