@@ -181,14 +181,19 @@ async function streamCli(request: IncomingMessage, response: ServerResponse, cal
     return send(response, 400, { error: '代跑的命令以调用者的身份执行，不能带 --as 或 --state-dir' })
   }
   const write = sse(response)
-  const child = spawn(process.execPath, [options.cli, ...(args as string[]), ...(body.json === true ? ['--json'] : [])], {
+  // The same Node flags as boardd itself (on some CPUs it needs --no-sparkplug to run at all).
+  const child = spawn(process.execPath, [...process.execArgv, options.cli, ...(args as string[]), ...(body.json === true ? ['--json'] : [])], {
     env: { ...process.env, BOARDS_HOLDER: caller.holder, BOARDS_STATE_DIR: options.stateDir, BOARDS_REMOTE: '', BOARDS_PROXIED: '1' },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
   child.stdout.setEncoding('utf8').on('data', text => write('out', { stream: 'stdout', text }))
   child.stderr.setEncoding('utf8').on('data', text => write('out', { stream: 'stderr', text }))
   response.on('close', () => { if (child.exitCode === null) child.kill('SIGTERM') })
-  child.on('close', code => { write('exit', { code: code ?? 1, download: null }); response.end() })
+  child.on('close', (code, signal) => {
+    if (signal) write('out', { stream: 'stderr', text: `boardd 那边的命令被信号 ${signal} 结束了\n` })
+    write('exit', { code: code ?? 1, download: null })
+    response.end()
+  })
   child.on('error', error => { write('error', { message: error.message }); response.end() })
 }
 
