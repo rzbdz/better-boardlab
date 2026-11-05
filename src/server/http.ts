@@ -58,6 +58,7 @@ export function createApi(service: BoardService): (request: IncomingMessage, res
     'POST /api/slots/script': ({ body, caller }) => service.saveScriptSlot(caller.holder, { slot: Number(body.slot), label: typeof body.label === 'string' ? body.label : null, resetScript: String(body.resetScript ?? ''), fastbootScript: typeof body.fastbootScript === 'string' ? body.fastbootScript : null }),
     'POST /api/slots/script/remove': ({ body, caller }) => { service.removeScriptSlot(caller.holder, Number(body.slot)); return { ok: true } },
     'POST /api/ha': ({ body, caller }) => service.configureHa(caller.holder, { url: required(body.url, 'url'), token: body.token }),
+    'POST /api/ha/enabled': ({ body, caller }) => service.setHaEnabled(caller.holder, body.enabled === true),
     'POST /api/ha/test': ({ caller }) => service.testHa(caller.holder),
     'POST /api/labs': ({ body, caller }) => service.configureLab(caller.holder, required(body.id, 'id'), {
       enabled: body.enabled === true, url: optional(body.url), username: optional(body.username), password: optional(body.password), jump: optional(body.jump), devices: optional(body.devices),

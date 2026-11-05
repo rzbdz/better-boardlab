@@ -629,8 +629,10 @@ function SettingsTab(props: { state: State, onPrompt: (prompt: Prompt) => void, 
   const [token, setToken] = useState('')
   return (
     <div className="stack narrow">
-      <Section title="Home Assistant" extra={state.ha.verifiedAt && <Pill tone={state.ha.verifyOk ? 'ok' : 'err'}>{state.ha.verifyOk ? '连接正常' : '连接失败'}</Pill>}>
-        <form className="form-grid" onSubmit={event => { event.preventDefault(); void props.onRun('已保存', async () => { await api.configureHa(url, token); setToken('') }) }}>
+      <Section title="Home Assistant" extra={!state.ha.enabled ? <Pill tone="warn">未开启</Pill> : state.ha.verifiedAt && <Pill tone={state.ha.verifyOk ? 'ok' : 'err'}>{state.ha.verifyOk ? '连接正常' : '连接失败'}</Pill>}>
+        <label className="switch"><input type="checkbox" checked={state.ha.enabled} onChange={event => { const on = event.target.checked; void props.onRun(on ? '已开启 Home Assistant' : '已关闭 Home Assistant', () => api.setHaEnabled(on)) }} />用本机的 Home Assistant 控制器（复位开关和 fastboot 按钮）</label>
+        {!state.ha.enabled && <p className="muted">关闭时 boardd 不读也不按 HA 控制器，它的槽位不显示；登记在这些槽位上的板子还在，但不能复位。只用实验室（例如 bsp）时关掉。</p>}
+        {state.ha.enabled && <form className="form-grid" onSubmit={event => { event.preventDefault(); void props.onRun('已保存', async () => { await api.configureHa(url, token); setToken('') }) }}>
           <label>地址<input value={url} onChange={event => setUrl(event.target.value)} placeholder="http://homeassistant.local:8123" required /></label>
           <label>长期访问令牌
             <input type="password" value={token} onChange={event => setToken(event.target.value)} autoComplete="off"
@@ -641,7 +643,7 @@ function SettingsTab(props: { state: State, onPrompt: (prompt: Prompt) => void, 
             <button type="button" disabled={!state.ha.hasToken} onClick={() => props.onRun('验证完成', () => api.testHa())}>重新验证</button>
             {state.ha.verifiedAt && <span className={state.ha.verifyOk ? 'muted' : 'warn'} data-testid="ha-status">{state.ha.verifyOk ? '连接正常' : '连接失败'}：{state.ha.verifyMessage} · {time(state.ha.verifiedAt)}{state.ha.verifyOk ? ` · 控制器 ${state.slots.filter(slot => slot.kind === 'ha').length} 个槽位` : ''}</span>}
           </div>
-        </form>
+        </form>}
       </Section>
 
       {state.labs.map(lab => <LabSection key={lab.id} lab={lab} onRun={props.onRun} onPrompt={props.onPrompt} />)}

@@ -1228,6 +1228,24 @@ describe('Firefly aBMC', () => {
 })
 
 describe('Home Assistant setup', () => {
+  it('can be switched off: its slots go away and it is never pressed, until it is on again', async () => {
+    const bench = new Bench([{ slot: 1, serial: [], usb: [] }])
+    const svc = service(bench)
+    expect(svc.haSettings().enabled).toBe(true)
+    const { token } = await svc.lock('com260', 'claude:s1', '复位')
+    expect(() => svc.setHaEnabled('user:troy', false)).toThrow(/com260 正被 claude:s1 使用/)
+    svc.unlock('com260', { holder: 'claude:s1', token })
+    expect(svc.setHaEnabled('user:troy', false)).toMatchObject({ enabled: false })
+    expect(svc.slots()).toEqual([])
+    expect(svc.board('com260').slot).toBe(1)
+    const again = await svc.lock('com260', 'claude:s1', '复位')
+    await expect(svc.reset('com260', { holder: 'claude:s1', token: again.token })).rejects.toThrow(/Home Assistant 已关闭/)
+    expect(bench.calls).toEqual([])
+    svc.unlock('com260', { holder: 'claude:s1', token: again.token })
+    expect(svc.setHaEnabled('user:troy', true).enabled).toBe(true)
+    expect(svc.slots().map(slot => slot.slot)).toEqual([0, 1])
+  })
+
   it('groups controller entities into slots', () => {
     const found = groupEntities([
       { entity_id: 'switch.ctrl_board_1_reset', device_id: 'd' },

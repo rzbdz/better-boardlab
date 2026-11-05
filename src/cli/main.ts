@@ -26,7 +26,7 @@ const USAGE = `用法：boardlab <命令> [参数] [--json] [--as <持有人>]�
                                        只改内核时：boot <board> fsbl u-boot-opensbi <Image.itb>
   scan [--boards a,b] [--slots 0,1] [--yes]
   proposals [apply|reject] [<id>...|--all] [--name <板名>]   只能复位的槽位上的新板子要用 --name 起名
-  ha set <url> [--token-stdin] | ha test   验证通过后自动从 HA 同步槽位
+  ha set <url> [--token-stdin] | ha test | ha on | ha off   验证通过后自动从 HA 同步槽位；off 不再用 HA 控制器、隐藏它的槽位
   slot set <n> --reset-script <文件|-> [--fastboot-script <文件>] [--label <名称>]
                                        自定义槽位；没有 fastboot 脚本就只能复位
   slot remove <n>
@@ -378,8 +378,9 @@ export async function main(argv: string[]) {
         const result = await client.configureHa(rest[1], secret)
         return out(result, () => console.log(result.verifyOk ? `已连接：${result.verifyMessage}` : `保存了，但验证失败：${result.verifyMessage}`))
       }
+      if (sub === 'on' || sub === 'off') { const result = await client.setHaEnabled(sub === 'on'); return out(result, () => console.log(`Home Assistant 已${result.enabled ? '开启' : '关闭'}`)) }
       if (sub === 'test') { const result = await client.testHa(); return out(result, () => console.log(result.verifyOk ? `正常：${result.verifyMessage}` : `失败：${result.verifyMessage}`)) }
-      throw new Error('ha 子命令：set、test')
+      throw new Error('ha 子命令：set、test、on、off')
     }
     case 'slot': {
       const sub = rest[0]

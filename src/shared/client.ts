@@ -247,6 +247,7 @@ export class BoardsClient {
   saveScriptSlot(input: { slot: number, label?: string | null, resetScript: string, fastbootScript?: string | null }) { return this.call<Slot>('POST', '/api/slots/script', input) }
   removeScriptSlot(slot: number) { return this.call<{ ok: true }>('POST', '/api/slots/script/remove', { slot }) }
   configureHa(url: string, token?: string) { return this.call<HaSettings>('POST', '/api/ha', { url, token }) }
+  setHaEnabled(enabled: boolean) { return this.call<HaSettings>('POST', '/api/ha/enabled', { enabled }) }
   testHa() { return this.call<HaSettings>('POST', '/api/ha/test') }
   discoverLab(id: string, options: { human?: boolean, host?: string } = {}) { return this.call<{ message: string, proposals: number }>('POST', '/api/labs/discover', { id, confirmed: true, ...options }) }
   labSlots(id: string) { return this.call<LabSlots[]>('GET', `/api/labs/slots?id=${encodeURIComponent(id)}`) }

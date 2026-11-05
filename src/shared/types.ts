@@ -88,6 +88,8 @@ export interface Slot {
 }
 
 export interface HaSettings {
+  /** boardd uses the Home Assistant controller; off, its slots are hidden and never pressed (boards stay listed). */
+  enabled: boolean
   url: string | null
   hasToken: boolean
   verifiedAt: string | null

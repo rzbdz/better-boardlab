@@ -209,7 +209,8 @@ export class BoardService {
   }
 
   slots(): Slot[] {
-    return this.db.prepare('SELECT * FROM slots ORDER BY slot').all().map(row => {
+    // A switched-off Home Assistant controller's slots are not offered (script slots are).
+    return this.db.prepare('SELECT * FROM slots ORDER BY slot').all().filter(row => row.kind === 'script' || this.haEnabled()).map(row => {
       const kind = row.kind === 'script' ? 'script' : 'ha'
       const resetScript = str(row.reset_script), fastbootScript = str(row.fastboot_script)
       const resetEntity = str(row.reset_entity), fastbootEntity = str(row.fastboot_entity)
@@ -495,6 +496,7 @@ export class BoardService {
 
   private haConfig(): HaConfig {
     const url = this.setting('ha.url'), token = this.setting('ha.token')
+    if (!this.haEnabled()) throw new BoardError('invalid', 'Home Assistant 已关闭（在「设置」里开启）')
     if (!url || !token) throw new BoardError('invalid', '还没有配置 Home Assistant')
     return { url, token }
   }
@@ -504,6 +506,7 @@ export class BoardService {
     const slot = match ? Number(match[1]) : this.board(target).slot
     if (slot === null) throw new BoardError('invalid', `${target} 没有对应的控制槽位`)
     const found = this.slots().find(item => item.slot === slot)
+    if (!found && !this.haEnabled() && this.db.prepare(`SELECT 1 FROM slots WHERE slot=? AND kind='ha'`).get(slot)) throw new BoardError('invalid', `槽位 ${slot} 在 Home Assistant 控制器上，Home Assistant 已关闭（在「设置」里开启）`)
     if (!found) throw new BoardError('not-found', `没有槽位 ${slot}`)
     return found
   }
@@ -1009,9 +1012,29 @@ export class BoardService {
     else this.db.prepare('INSERT INTO settings(key, value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key, value)
   }
 
+  /** Home Assistant is on unless someone switched it off (so boardds set up before the switch keep using it). */
+  haEnabled(): boolean { return this.setting('ha.enabled') !== '0' }
+
+  /**
+   * Switch Home Assistant on or off. Off, boardd neither reads nor presses its controller and hides its slots; boards
+   * registered on them stay listed but cannot be reset until it is on again. Script slots are not affected.
+   */
+  setHaEnabled(actor: string, enabled: boolean): HaSettings {
+    if (!enabled) {
+      const held = this.db.prepare(`SELECT boards.name, leases.holder FROM boards JOIN slots ON slots.slot = boards.slot JOIN leases ON leases.board = boards.name WHERE slots.kind='ha' AND leases.status='held' LIMIT 1`).get()
+      if (held) throw new BoardError('locked', `${String(held.name)} 正被 ${String(held.holder)} 使用，放锁以后才能关掉 Home Assistant`)
+    }
+    this.setSetting('ha.enabled', enabled ? '1' : '0')
+    this.record(actor, null, 'ha-config', enabled ? '开启' : '关闭', true)
+    this.changed(null)
+    if (enabled && this.setting('ha.url') && this.setting('ha.token')) void this.syncSlots(actor).catch(() => {})
+    return this.haSettings()
+  }
+
   haSettings(): HaSettings {
     const ok = this.setting('ha.verify_ok')
     return {
+      enabled: this.haEnabled(),
       url: this.setting('ha.url'), hasToken: !!this.setting('ha.token'), verifiedAt: this.setting('ha.verified_at'),
       verifyOk: ok === null ? null : ok === '1', verifyMessage: this.setting('ha.verify_message'),
     }
@@ -1482,7 +1505,7 @@ export class BoardService {
   async startScan(holder: string, input: { slots?: number[], boards?: string[], confirmed: boolean }): Promise<Scan> {
     if (!input.confirmed) throw new BoardError('forbidden', '扫描会复位并切换板子，需要用户确认')
     if (this.scanAbort) throw new BoardError('conflict', '已有扫描在进行')
-    if (this.setting('ha.url') && this.setting('ha.token')) await this.syncSlots(holder).catch(() => {})
+    if (this.haEnabled() && this.setting('ha.url') && this.setting('ha.token')) await this.syncSlots(holder).catch(() => {})
     const known = this.slots()
     let scope = input.slots?.length ? input.slots : known.map(slot => slot.slot)
     if (input.boards?.length) scope = input.boards.map(name => this.slotOf(name).slot)

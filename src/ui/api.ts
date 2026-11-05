@@ -52,6 +52,7 @@ export const api = {
   saveScriptSlot: (input: { slot: number, label: string, resetScript: string, fastbootScript: string }) => call<Slot>('POST', 'api/slots/script', input),
   removeScriptSlot: (slot: number) => call('POST', 'api/slots/script/remove', { slot }),
   configureHa: (url: string, token?: string) => call<HaSettings>('POST', 'api/ha', { url, token: token || undefined }),
+  setHaEnabled: (enabled: boolean) => call<HaSettings>('POST', 'api/ha/enabled', { enabled }),
   testHa: () => call<HaSettings>('POST', 'api/ha/test'),
   // The password goes only when typed; leaving it empty keeps the stored one.
   configureLab: (input: { id: string, enabled: boolean, url: string, username: string, password?: string, jump: string, devices: string }) => call<LabSettings>('POST', 'api/labs', { ...input, password: input.password || undefined }),

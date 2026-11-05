@@ -30,7 +30,7 @@ export async function startBoardd(options: { stateDir: string, port?: number, ho
     labs: { bs01dcma: spacemitBmc(sshShell(sshDir)), tq: fireflyAbmc(sshShell(sshDir)), bsp: bspLab({ bin: options.bspBin }) },
   })
   // Pick up controller changes made in HA while boardd was down.
-  if (service.haSettings().hasToken) void service.syncSlots().catch(() => {})
+  if (service.haSettings().enabled && service.haSettings().hasToken) void service.syncSlots().catch(() => {})
   // Boards keep their consoles across reboots and scans boardd did not live to finish.
   void service.restoreConsoles().catch(() => {})
   void service.syncLabs()
