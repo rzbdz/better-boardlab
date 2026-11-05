@@ -1,7 +1,7 @@
 /** Typed boardd client over its Unix socket, shared by the CLI and the DSH plugin. */
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { createReadStream, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
+import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
 import { request as httpRequest, type ClientRequest } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import type { Socket } from 'node:net'
@@ -174,6 +174,56 @@ export class BoardsClient {
       onSent?.(size)
     }
     return `sha256:${sha256}`
+  }
+
+  /** `bsp sdk <args>` run by boardd for this holder; output arrives as it is written. */
+  sdk(args: string[], json: boolean, onOutput: (stream: 'stdout' | 'stderr', text: string) => void): Promise<{ code: number, download: string | null }> {
+    return new Promise((resolve, reject) => {
+      const req = this.open('POST', '/api/sdk', { 'Content-Type': 'application/json', Accept: 'text/event-stream' })
+      req.on('response', response => {
+        if ((response.statusCode ?? 500) >= 400) {
+          const chunks: Buffer[] = []
+          response.on('data', chunk => chunks.push(chunk))
+          response.on('end', () => { let message = Buffer.concat(chunks).toString('utf8'); try { message = JSON.parse(message).error ?? message } catch {} ; reject(new BoardsApiError(response.statusCode ?? 500, message, null)) })
+          return
+        }
+        let buffer = '', done = false
+        response.setEncoding('utf8')
+        response.on('data', chunk => {
+          buffer += chunk
+          let index
+          while ((index = buffer.indexOf('\n\n')) >= 0) {
+            const block = buffer.slice(0, index); buffer = buffer.slice(index + 2)
+            const event = block.match(/^event: (.*)$/m)?.[1]
+            const data = block.match(/^data: (.*)$/m)?.[1]
+            if (!data) continue
+            const value = JSON.parse(data)
+            if (event === 'out') onOutput(value.stream, value.text)
+            else if (event === 'exit') { done = true; resolve(value) }
+            else if (event === 'error') { done = true; reject(new BoardsApiError(400, value.message, null)) }
+          }
+        })
+        response.on('end', () => { if (!done) reject(new Error('boardd 在 sdk 命令结束前断开了')) })
+      })
+      req.on('error', reject)
+      req.end(JSON.stringify({ args, json }))
+    })
+  }
+
+  /** Save a file boardd holds (a `boards sdk get -o` result) to `path`. */
+  fetchFile(sha256: string, path: string): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const req = this.open('GET', `/api/files/${sha256}?download=1`)
+      req.on('response', response => {
+        if ((response.statusCode ?? 500) >= 400) { response.resume(); return reject(new BoardsApiError(response.statusCode ?? 500, `取不回文件 ${sha256.slice(0, 12)}…`, null)) }
+        const out = createWriteStream(path)
+        response.pipe(out)
+        out.on('finish', () => resolve())
+        out.on('error', reject)
+      })
+      req.on('error', reject)
+      req.end()
+    })
   }
 
   state() { return this.call<State>('GET', '/api/state') }

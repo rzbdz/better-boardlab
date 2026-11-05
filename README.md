@@ -142,6 +142,10 @@ ln -s "$PWD/skills/boards" ~/.claude/skills/boards   # Claude 用的配置目录
 
 Claude 运行时的 PATH 里要有 `~/.local/bin`，才找得到 `boards`。
 
+### SDK：在构建服务器上开发
+
+`boards sdk <操作> …` 由 boardd 那边的 bsp 执行（`bsp sdk …`，用 boardd 所在机器的 bsp site 和它到构建服务器的 ssh），开发机上不用装 bsp、不用配 site：租源码树（`acquire --task`、`release`）、编译（`build`，输出实时传回）、跑命令（`exec -- …`）、读写文件（`get … -o 本机文件`、`put … 本机文件`，文件经 boardd 中转）。每个持有人在 boardd 上有自己的 bsp 配置目录，SDK 租约凭证互不相混。boardd 所在用户要能免密 ssh 到 site 里写的构建服务器账号。
+
 ### 在别的机器上用 boards
 
 boardd 跑在一台机器上（例如 sw1），别的机器（构建服务器、笔记本）上的 `boards` 命令行可以远程用它，命令和本机完全一样：

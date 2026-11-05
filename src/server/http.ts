@@ -1,6 +1,6 @@
 /** HTTP API on 127.0.0.1 for the web page and on a Unix socket for the CLI and DSH plugin. */
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
-import { chmodSync, existsSync, readFileSync, unlinkSync } from 'node:fs'
+import { chmodSync, createReadStream, existsSync, readFileSync, statSync, unlinkSync } from 'node:fs'
 import { userInfo } from 'node:os'
 import { extname, join } from 'node:path'
 import type { BoardEvent } from '../shared/types.ts'
@@ -73,6 +73,7 @@ export function createApi(service: BoardService): (request: IncomingMessage, res
     const url = new URL(request.url ?? '/', 'http://boardd')
     if (request.method === 'GET' && url.pathname === '/api/events') return streamEvents(service, response)
     if (request.method === 'GET' && url.pathname === '/api/console') return streamConsole(service, url.searchParams, request, response)
+    if (request.method === 'POST' && url.pathname === '/api/sdk') return streamSdk(service, request, response, caller)
     const file = url.pathname.match(/^\/api\/files\/([0-9a-f]{64})$/)
     if (file) return files(service, file[1]!, url.searchParams.get('name') ?? 'file', request, response, caller)
     const route = routes[`${request.method} ${url.pathname}`]
@@ -93,6 +94,12 @@ export function createApi(service: BoardService): (request: IncomingMessage, res
 /** Boot files from remote CLIs: GET says whether boardd has one, PUT sends it (the body is the file). */
 async function files(service: BoardService, sha256: string, name: string, request: IncomingMessage, response: ServerResponse, caller: Caller) {
   try {
+    if (request.method === 'GET' && new URL(request.url ?? '/', 'http://boardd').searchParams.get('download') === '1') {
+      const file = service.sentFile(sha256)
+      if (!file) return send(response, 404, { error: '没有这个文件' })
+      response.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': String(statSync(file.path).size) })
+      return void createReadStream(file.path).pipe(response)
+    }
     if (request.method === 'GET') return send(response, 200, { sha256, present: !!service.sentFile(sha256) })
     if (request.method !== 'PUT') return send(response, 405, { error: '只能 GET 或 PUT' })
     send(response, 200, await service.putFile(caller.holder, sha256, name, request))
@@ -143,6 +150,23 @@ function streamEvents(service: BoardService, response: ServerResponse) {
   service.events.on('event', listener)
   response.on('close', () => service.events.off('event', listener))
   write('hello', { ok: true })
+}
+
+/** `boards sdk`: the arguments go in as JSON; bsp's output comes back as it is written, then its exit code. */
+async function streamSdk(service: BoardService, request: IncomingMessage, response: ServerResponse, caller: Caller) {
+  let body: any
+  try { body = await readJson(request) } catch (error) { return send(response, 400, { error: (error as Error).message }) }
+  if (!Array.isArray(body.args) || body.args.some((arg: unknown) => typeof arg !== 'string')) return send(response, 400, { error: 'args 要是字符串数组' })
+  const abort = new AbortController()
+  response.on('close', () => { if (!response.writableFinished) abort.abort() })
+  const write = sse(response)
+  try {
+    const result = await service.sdk(caller.holder, body.args, { json: body.json === true, signal: abort.signal, onOutput: (stream, text) => write('out', { stream, text }) })
+    write('exit', result)
+  } catch (error) {
+    write('error', { message: (error as Error).message })
+  }
+  response.end()
 }
 
 /** Read-only console stream. Input always goes through /api/send under a lease. */

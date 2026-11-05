@@ -32,6 +32,7 @@ const USAGE = `用法：boards <命令> [参数] [--json] [--as <持有人>]
   lab discover <实验室> [--yes] [--human [--host <主机>]]
                                        让实验室找新板子（bsp probe，会复位板子），找到的列成改动建议，用 proposals apply
                                        登记（--name 改名）；--human：没接复位线的板子，由人按提示逐块进下载模式
+  sdk <操作> …                         SDK：在构建服务器上租源码树、编译、读写文件、跑命令（boardd 那边的 bsp sdk 执行，见 boards sdk help）
   slots <实验室>                        实验室里还没有板子用的串口和下载口（新接上的线），按主机列出
   bind <实验室> --host <主机> --console <串口> --usb <下载口> [--name <板名>]
                                        用空闲的串口和下载口登记一块由人复位的板子，临时调试用；默认名 tmp-<主机>-<串口>
@@ -187,6 +188,28 @@ async function remoteCommand(rest: string[], flags: Map<string, string | true>, 
   return json ? console.log(JSON.stringify({ url, user: config?.user ?? null })) : console.log(url ? `远程 boardd：${url}${config?.user ? `（${config.user}）` : ''}${process.env.BOARDS_REMOTE ? '（来自 BOARDS_REMOTE）' : ''}` : '用本机的 boardd')
 }
 
+/**
+ * `boards sdk <bsp sdk arguments>`: SDK work on the build servers, run by boardd's bsp. Local files given to `put` are
+ * sent first, and `get -o FILE` comes back into FILE. Global options (--json, --as) go before `sdk`.
+ */
+async function sdkCommand(client: BoardsClient, raw: string[], json: boolean) {
+  const args = [...raw]
+  if (!args.length || args[0] === 'help' || args[0] === '--help') {
+    console.log(`用法：boards sdk <操作> …，和 bsp sdk 一样（由 boardd 那边的 bsp 执行）：
+  list | show <sdk> | status <sdk> | plan <sdk> [<组件>] [--boot load|download]
+  acquire <sdk> --task <名字> | release <sdk> | build <sdk> <组件> [--clean] [--no-wait] | jobs <sdk> | job <sdk> <id> [--follow]
+  exec <sdk> [--cwd DIR] -- <命令> | get <sdk> <路径> [-o 本机文件] | put <sdk> <路径> <本机文件>`)
+    return
+  }
+  if (args[0] === 'put' && args[3] && args[3] !== '-') args[3] = `@${await client.sendFile(resolve(args[3]))}`
+  const out = args.findIndex((arg, index) => index > 0 && ['-o', '--output'].includes(args[index - 1]!))
+  const target = out >= 0 ? resolve(args[out]!) : null
+  if (out >= 0) args[out] = '@download'
+  const result = await client.sdk(args, json, (stream, text) => (stream === 'stdout' ? process.stdout : process.stderr).write(text))
+  if (target && result.download) await client.fetchFile(result.download, target)
+  process.exitCode = result.code
+}
+
 export async function main(argv: string[]) {
   const { positional, flags } = parseArgs(argv)
   const [command, ...rest] = positional
@@ -224,6 +247,7 @@ export async function main(argv: string[]) {
   const need = () => { if (!target) throw new Error('缺少板名'); return target }
   const token = () => tokens.get(holder, need().board)
 
+  if (command === 'sdk') return sdkCommand(client, argv.slice(argv.indexOf('sdk') + 1), json)
   switch (command) {
     case 'list': { const state = await client.state(); return out(state, () => printState(state)) }
     case 'show': {

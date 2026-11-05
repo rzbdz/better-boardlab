@@ -1,0 +1,40 @@
+/**
+ * SDK work through boardd: `boards sdk …` runs `bsp sdk …` here, where the bsp CLI and its site live, so the machines
+ * people and agents work on need nothing but `boards`. bsp drives the build servers over ssh as the site says; boardd
+ * only runs it and streams its output back. Each holder has their own bsp configuration directory, so the SDK lease
+ * tokens bsp remembers are theirs alone.
+ */
+import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
+
+export type SdkStream = 'stdout' | 'stderr'
+export interface SdkRunner {
+  /** Run `bsp [--json] sdk <args>` for `holder`; resolves with its exit code. */
+  run(args: string[], options: { holder: string, json: boolean, onOutput: (stream: SdkStream, text: string) => void, signal?: AbortSignal }): Promise<number>
+}
+
+/** The `bsp sdk` actions boardd runs; everything else bsp has stays on this machine. */
+export const SDK_ACTIONS = new Set(['list', 'show', 'status', 'plan', 'acquire', 'release', 'build', 'jobs', 'job', 'exec', 'get', 'put'])
+
+export function bspSdk(options: { bin?: string, stateDir: string }): SdkRunner {
+  const bin = options.bin ?? process.env.BOARDS_BSP ?? 'bsp'
+  return {
+    run: (args, { holder, json, onOutput, signal }) => new Promise(resolve => {
+      const dir = join(options.stateDir, 'bsp-holders', createHash('sha256').update(holder).digest('hex').slice(0, 16))
+      mkdirSync(dir, { recursive: true, mode: 0o700 })
+      const child = spawn(bin, [...(json ? ['--json'] : []), 'sdk', ...args], {
+        // BSP_CONFIG names the holder's own configuration directory: bsp keeps lease tokens next to it.
+        env: { ...process.env, BSP_CONFIG: join(dir, 'remotes.json'), BSP_HOLDER: `boardlab:${holder}`, PYTHONUNBUFFERED: '1' },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+      const stop = () => child.kill('SIGTERM')
+      signal?.addEventListener('abort', stop, { once: true })
+      child.stdout.setEncoding('utf8').on('data', text => onOutput('stdout', text))
+      child.stderr.setEncoding('utf8').on('data', text => onOutput('stderr', text))
+      child.on('error', error => { onOutput('stderr', `bsp 没能运行：${error.message}\n`); resolve(127) })
+      child.on('close', code => { signal?.removeEventListener('abort', stop); resolve(code ?? 1) })
+    }),
+  }
+}

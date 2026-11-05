@@ -1,7 +1,7 @@
 /** boardd's authority: inventory, leases, controls and scans. Every hardware action goes through a held lease. */
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { EventEmitter } from 'node:events'
-import { createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync } from 'node:fs'
+import { createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync } from 'node:fs'
 import { basename, isAbsolute, join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import type {
@@ -16,6 +16,7 @@ import { BMC_ABOUT, BMC_FIELDS, DEVICE_PATTERN, deviceFilter, JUMP, type LabConf
 import { formatToml, type TomlTable } from './toml.ts'
 import { runScan, ScanCancelled, type ScanTiming } from './scan.ts'
 import type { MuxSession } from './serial-mux.ts'
+import { SDK_ACTIONS, type SdkRunner, type SdkStream } from './sdk.ts'
 
 export class BoardError extends Error {
   constructor(readonly code: 'not-found' | 'invalid' | 'locked' | 'forbidden' | 'conflict' | 'hardware', message: string) { super(message) }
@@ -55,6 +56,8 @@ export interface ServiceOptions {
   firmwareDir?: string
   /** Where boot files sent by remote CLIs are kept, by sha256. */
   filesDir?: string
+  /** SDK work on build servers (`boards sdk`), when boardd has a bsp CLI. */
+  sdk?: SdkRunner
   /** Remote labs boardd knows how to drive, by id; each is enabled and given access on the page. */
   labs?: Record<string, LabDriver>
 }
@@ -788,6 +791,45 @@ export class BoardService {
     }
     this.record(actor, null, 'file', `${safe} ${sha256.slice(0, 12)}`, true, `${size} 字节`)
     return { sha256, size, stored: true }
+  }
+
+  /**
+   * `boards sdk <args>`: run `bsp sdk <args>` for the caller. Arguments `@sha256:<hex>` stand for a file the CLI sent
+   * (for `put`); `-o @download` has the output saved here and handed back as a sent file (for `get`), whose sha256 the
+   * result carries.
+   */
+  async sdk(holder: string, args: string[], options: { json: boolean, onOutput: (stream: SdkStream, text: string) => void, signal?: AbortSignal }): Promise<{ code: number, download: string | null }> {
+    if (!this.options.sdk) throw new BoardError('invalid', '这个 boardd 没有 bsp 命令行，不能做 SDK 操作')
+    if (!SDK_ACTIONS.has(args[0] ?? '')) throw new BoardError('invalid', `不支持的 sdk 操作：${args[0] ?? '（空）'}（可用：${[...SDK_ACTIONS].join('、')}）`)
+    let download: string | null = null
+    const mapped = args.map((arg, index) => {
+      const sent = arg.match(/^@sha256:([0-9a-f]{64})$/)
+      if (sent) {
+        const file = this.sentFile(sent[1]!)
+        if (!file) throw new BoardError('invalid', `boardd 这里没有 sha256 ${sent[1]!.slice(0, 12)}… 的文件，先传上来`)
+        return file.path
+      }
+      if (arg === '@download' && ['-o', '--output'].includes(args[index - 1] ?? '')) {
+        if (!this.options.filesDir) throw new BoardError('invalid', '这个 boardd 不接收文件')
+        mkdirSync(join(this.options.filesDir, 'tmp'), { recursive: true, mode: 0o700 })
+        download = join(this.options.filesDir, 'tmp', randomUUID())
+        return download
+      }
+      return arg
+    })
+    const code = await this.options.sdk.run(mapped, { holder, ...options })
+    this.record(holder, null, 'sdk', args.filter(arg => !arg.startsWith('@')).join(' ').slice(0, 200), code === 0, code ? `退出码 ${code}` : null)
+    let sha: string | null = null
+    if (download) {
+      try {
+        if (code === 0 && existsSync(download)) {
+          const name = basename(String(args[2] ?? 'file'))
+          const stored = await this.putFile(holder, createHash('sha256').update(readFileSync(download)).digest('hex'), name, createReadStream(download))
+          sha = stored.sha256
+        }
+      } finally { rmSync(download, { force: true }) }
+    }
+    return { code, download: sha }
   }
 
   /** Wait for the stage just started to bring the download port back. */

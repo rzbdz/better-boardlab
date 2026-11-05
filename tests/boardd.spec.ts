@@ -1609,6 +1609,46 @@ describe('remote boards CLI', () => {
   })
 })
 
+describe('SDK work through boardd', () => {
+  it('runs bsp sdk for the caller, streams its output, and carries files both ways', async () => {
+    const runs: Array<{ args: string[], holder: string, json: boolean }> = []
+    const sdk = {
+      async run(args: string[], options: { holder: string, json: boolean, onOutput: (stream: 'stdout' | 'stderr', text: string) => void }) {
+        runs.push({ args, holder: options.holder, json: options.json })
+        if (args[0] === 'build') { options.onOutput('stderr', 'CC init/main.o\n'); options.onOutput('stdout', 'build ok\n'); return 0 }
+        if (args[0] === 'put') { options.onOutput('stdout', readFileSync(args[3]!, 'utf8')); return 0 }
+        if (args[0] === 'get') { writeFileSync(args[args.indexOf('-o') + 1]!, 'remote main.c'); return 0 }
+        return 2
+      },
+    }
+    const bench = new Bench([])
+    const svc = new BoardService({ ...bench.options(openDatabase(join(dir, 'sdk.sqlite'))), sdk })
+    const port = 40000 + Math.floor(Math.random() * 1000)
+    const running = await serve(svc, { port, socketPath: join(dir, 'sdk.sock'), uiDir: null })
+    try {
+      const client = new BoardsClient(join(dir, 'sdk.sock'), 'claude:snode-1')
+      const out: string[] = []
+      expect(await client.sdk(['build', 'k2-clean', 'kernel'], false, (stream, text) => out.push(`${stream}:${text}`))).toEqual({ code: 0, download: null })
+      expect(out).toEqual(['stderr:CC init/main.o\n', 'stdout:build ok\n'])
+      expect(runs[0]).toEqual({ args: ['build', 'k2-clean', 'kernel'], holder: 'claude:snode-1', json: false })
+      // put: the local file is sent first and stands in as @sha256:<hex>.
+      const local = join(dir, 'main.c')
+      writeFileSync(local, 'patched main.c')
+      const ref = await client.sendFile(local)
+      const echoed: string[] = []
+      await client.sdk(['put', 'k2-clean', 'init/main.c', `@${ref}`], false, (_stream, text) => echoed.push(text))
+      expect(echoed).toEqual(['patched main.c'])
+      // get -o: saved on boardd's side, handed back by sha256 and fetched.
+      const got = await client.sdk(['get', 'k2-clean', 'init/main.c', '-o', '@download'], false, () => {})
+      expect(got.download).toBe(sha('remote main.c'))
+      await client.fetchFile(got.download!, join(dir, 'fetched.c'))
+      expect(readFileSync(join(dir, 'fetched.c'), 'utf8')).toBe('remote main.c')
+      await expect(client.sdk(['probe'], false, () => {})).rejects.toThrow(/不支持的 sdk 操作/)
+      expect(svc.history().actions.filter(action => action.kind === 'sdk').map(action => action.detail)).toEqual(['get k2-clean init/main.c -o', 'put k2-clean init/main.c', 'build k2-clean kernel'])
+    } finally { await running.close() }
+  })
+})
+
 describe('CLI arguments', () => {
   it('reads the pattern after send --wait, while lock --wait stays a switch', () => {
     const send = parseArgs(['send', 'com260', 'printenv ethaddr', '--wait', '=> ', '--timeout', '10s'])
