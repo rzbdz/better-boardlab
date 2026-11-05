@@ -1771,6 +1771,23 @@ describe('SDK work through boardd', () => {
   })
 })
 
+describe('boardlab install -g', () => {
+  it('injects the skill into every installed agent, replacing older copies', async () => {
+    const home = join(dir, 'home')
+    for (const path of ['.claude/skills/boards', '.codex', '.config/opencode']) mkdirSync(join(home, path), { recursive: true })
+    const was = process.env.HOME
+    process.env.HOME = home
+    const lines: string[] = []
+    const log = console.log
+    console.log = (line: string) => lines.push(line)
+    try { await main(['install', '-g']) } finally { console.log = log; process.env.HOME = was }
+    for (const path of ['.claude/skills', '.codex/skills', '.config/opencode/skill']) expect(readFileSync(join(home, path, 'boardlab/SKILL.md'), 'utf8')).toMatch(/^name: boardlab$/m)
+    expect(existsSync(join(home, '.claude/skills/boards'))).toBe(false)
+    expect(existsSync(join(home, '.hermes'))).toBe(false)
+    expect(lines.at(-1)).toBe('覆盖了旧版本：Claude Code')
+  })
+})
+
 describe('console keys', () => {
   it('reads keys the way picocom does: Ctrl-A Ctrl-X leaves, Ctrl-C goes to the board', () => {
     const keys = consoleKeys()

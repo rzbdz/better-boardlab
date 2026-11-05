@@ -169,7 +169,8 @@ Claude 用的 `boardlab` 命令和 skill 要装到它能找到的地方：
 ```sh
 ln -s "$PWD/dist/cli.js" ~/.local/bin/boardlab
 ln -s boardlab ~/.local/bin/boards              # 别名
-cd <agent 工作的目录> && boardlab install          # 把 skill 写成当前目录的 SKILL.md（--agents 改装进 agent 的 skill 目录）
+cd <agent 工作的目录> && boardlab install          # 把 skill 写成当前目录的 SKILL.md
+boardlab install -g                              # 或者装进每个装了的 agent 的 skill 目录（Claude Code、codex、opencode、hermes），覆盖旧版本
 ```
 
 Claude 运行时的 PATH 里要有 `~/.local/bin`，才找得到 `boardlab`。
