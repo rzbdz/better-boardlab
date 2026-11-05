@@ -1,10 +1,9 @@
 /** boards CLI. Talks to boardd over its Unix socket; `boards serve` runs boardd itself. */
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
-import { request } from 'node:http'
 import { dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline/promises'
 import { fileURLToPath } from 'node:url'
-import { BoardsApiError, BoardsClient, DEFAULT_PORT, defaultStateDir, socketPathFor } from '../shared/client.ts'
+import { BoardsApiError, BoardsClient, DEFAULT_PORT, defaultStateDir, defaultTransport, remoteConfigPath, socketPathFor, transportFor, unixTransport, type RemoteConfig } from '../shared/client.ts'
 import type { Board, Scan, State } from '../shared/types.ts'
 
 const USAGE = `用法：boards <命令> [参数] [--json] [--as <持有人>]
@@ -36,6 +35,9 @@ const USAGE = `用法：boards <命令> [参数] [--json] [--as <持有人>]
   remove <board> | export              实验室的板子在实验室里登记的，remove 会让实验室忘掉它
   serve [--port ${DEFAULT_PORT}] [--host <额外监听地址,…>] [--origin <反向代理的网页地址,…>] [--state-dir <dir>]
 
+  remote set <ssh://user@host | https://host/boardlab/> [--user <名字>] [--password-stdin] | remote show | remote clear
+                                       用别的机器上的 boardd（只通 ssh 的网络用 ssh://）；也可以设 BOARDS_REMOTE
+
 持有人默认是 user:$USER；agent 用 --as claude:<会话> 或环境变量 BOARDS_HOLDER。`
 
 interface Args { positional: string[], flags: Map<string, string | true> }
@@ -43,7 +45,7 @@ interface Args { positional: string[], flags: Map<string, string | true> }
 export function parseArgs(argv: string[]): Args {
   const positional: string[] = []
   const flags = new Map<string, string | true>()
-  const booleans = new Set(['json', 'wait', 'yes', 'raw', 'all', 'confirm', 'token-stdin', 'help', 'human'])
+  const booleans = new Set(['json', 'wait', 'yes', 'raw', 'all', 'confirm', 'token-stdin', 'password-stdin', 'help', 'human'])
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!
     if (!arg.startsWith('--')) { positional.push(arg); continue }
@@ -126,7 +128,8 @@ async function confirm(question: string): Promise<boolean> {
 function streamConsole(client: BoardsClient, board: string, die?: string): Promise<void> {
   const path = `/api/console?board=${encodeURIComponent(board)}${die ? `&die=${encodeURIComponent(die)}` : ''}`
   return new Promise((resolve, reject) => {
-    const req = request({ socketPath: client.socketPath, path, headers: client.holder ? { 'x-boards-holder': client.holder } : {} }, response => {
+    const req = client.open('GET', path)
+    req.on('response', response => {
       if (response.statusCode !== 200) {
         let text = ''
         response.on('data', chunk => { text += chunk })
@@ -157,6 +160,30 @@ function streamConsole(client: BoardsClient, board: string, die?: string): Promi
   })
 }
 
+/** `boards remote set <url> [--user U] [--password-stdin]`, `boards remote show`, `boards remote clear`. */
+async function remoteCommand(rest: string[], flags: Map<string, string | true>, json: boolean) {
+  const file = remoteConfigPath()
+  const sub = rest[0]
+  if (sub === 'set') {
+    const url = rest[1]
+    if (!url) throw new Error('用法：boards remote set <ssh://user@host | https://host/boardlab/> [--user <名字>] [--password-stdin]')
+    const user = typeof flags.get('user') === 'string' ? flags.get('user') as string : undefined
+    const password = flags.has('password-stdin') ? readFileSync(0, 'utf8').trim() : undefined
+    const config: RemoteConfig = { url, ...(user ? { user } : {}), ...(password ? { password } : {}) }
+    transportFor(config)
+    mkdirSync(dirname(file), { recursive: true, mode: 0o700 })
+    writeFileSync(file, JSON.stringify(config, null, 2), { mode: 0o600 })
+    chmodSync(file, 0o600)
+    const state = await new BoardsClient(transportFor(config)).state()
+    return json ? console.log(JSON.stringify({ url, user: user ?? null, boards: state.boards.length })) : console.log(`已连上 ${url}：${state.boards.length} 块板子，你是 ${state.you}`)
+  }
+  if (sub === 'clear') { if (existsSync(file)) writeFileSync(file, '{}', { mode: 0o600 }); return console.log('已改回本机的 boardd') }
+  let config: RemoteConfig | null = null
+  try { config = JSON.parse(readFileSync(file, 'utf8')) } catch {}
+  const url = process.env.BOARDS_REMOTE ?? config?.url ?? null
+  return json ? console.log(JSON.stringify({ url, user: config?.user ?? null })) : console.log(url ? `远程 boardd：${url}${config?.user ? `（${config.user}）` : ''}${process.env.BOARDS_REMOTE ? '（来自 BOARDS_REMOTE）' : ''}` : '用本机的 boardd')
+}
+
 export async function main(argv: string[]) {
   const { positional, flags } = parseArgs(argv)
   const [command, ...rest] = positional
@@ -183,9 +210,13 @@ export async function main(argv: string[]) {
     return
   }
 
-  const holder = flag('as') ?? process.env.BOARDS_HOLDER ?? `user:${process.env.USER ?? 'unknown'}`
-  const client = new BoardsClient(socketPathFor(stateDir), holder)
-  const tokens = new TokenStore(join(stateDir, 'cli-tokens.json'))
+  if (command === 'remote') return remoteCommand(rest, flags, json)
+  const transport = flag('state-dir') ? unixTransport(socketPathFor(stateDir)) : defaultTransport(socketPathFor(stateDir))
+  // Through a remote boardd you are the person it knows you as (your login there).
+  const holder = flag('as') ?? process.env.BOARDS_HOLDER ?? `user:${transport.person ?? process.env.USER ?? 'unknown'}`
+  const client = new BoardsClient(transport, holder)
+  // A remote boardd's lease tokens are kept with this user's configuration, not in a state directory.
+  const tokens = new TokenStore(client.transport.label.startsWith('/') ? join(stateDir, 'cli-tokens.json') : join(dirname(remoteConfigPath()), 'tokens.json'))
   const target = rest[0] ? splitTarget(rest[0]) : null
   const need = () => { if (!target) throw new Error('缺少板名'); return target }
   const token = () => tokens.get(holder, need().board)

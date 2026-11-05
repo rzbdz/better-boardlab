@@ -5,7 +5,7 @@ import { createServer as createHttpServer, request } from 'node:http'
 import { connect as netConnect, createServer, type Server, type Socket as NetSocket } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { BoardsClient } from '../src/shared/client.ts'
+import { BoardsClient, sshTransport, webTransport } from '../src/shared/client.ts'
 import { parseArgs } from '../src/cli/main.ts'
 import { openDatabase } from '../src/server/db.ts'
 import { groupEntities, homeAssistant, type HaClient } from '../src/server/ha.ts'
@@ -1535,6 +1535,46 @@ describe('boardd API', () => {
       const proxied = await fetch(`http://127.0.0.1:${port}/api/unqueue`, { method: 'POST', headers: { Origin: 'https://lab.example.org' }, body: JSON.stringify({ board: 'com260' }) })
       expect(proxied.status).toBe(404)
     } finally { await running.close() }
+  })
+})
+
+describe('remote boards CLI', () => {
+  it('reaches a boardd elsewhere through an ssh tunnel and through a proxy with a login, as agents of the person', async () => {
+    const svc = service()
+    const port = 39000 + Math.floor(Math.random() * 1000)
+    const running = await serve(svc, { port, socketPath: join(dir, 'boardd.sock'), uiDir: null, origins: ['http://127.0.0.1:' + (port + 1)] })
+    // A fake `ssh … -W 127.0.0.1:<port> host` that opens the tunnel locally.
+    const bin = join(dir, 'bin')
+    mkdirSync(bin)
+    writeFileSync(join(bin, 'ssh'), `#!${process.execPath}\nconst [h, p] = process.argv[process.argv.indexOf('-W') + 1].split(':')\nconst s = require('node:net').connect(Number(p), h)\nprocess.stdin.pipe(s); s.pipe(process.stdout); s.on('close', () => process.exit(0))\n`, { mode: 0o755 })
+    const path = process.env.PATH
+    process.env.PATH = `${bin}:${path}`
+    // The proxy in front of boardd's page, under /boardlab, with a login: what sw1's hub does.
+    const proxy = createHttpServer((req, res) => {
+      if (req.headers.authorization !== `Basic ${Buffer.from('alice:pw').toString('base64')}`) { res.writeHead(401); return res.end() }
+      const upstream = request({ host: '127.0.0.1', port, method: req.method, path: req.url!.replace(/^\/boardlab/, ''),
+        headers: { ...req.headers, host: `127.0.0.1:${port}`, 'x-boards-user': 'alice' } }, answer => { res.writeHead(answer.statusCode!, answer.headers); answer.pipe(res) })
+      req.pipe(upstream)
+    })
+    await new Promise<void>(resolve => proxy.listen(port + 1, '127.0.0.1', resolve))
+    try {
+      const tunnel = new BoardsClient(sshTransport(`ssh://alice@sw1.example:22?boardd=${port}`, { person: 'alice', controlDir: join(dir, 'ssh') }), 'claude:snode-1')
+      const lock = await tunnel.lock('com260', '远程调试')
+      expect(lock.lease!.holder).toBe('claude:snode-1')
+      expect((await tunnel.state()).you).toBe('claude:snode-1')
+      await tunnel.unlock('com260', lock.token)
+
+      const web = new BoardsClient(webTransport(`http://127.0.0.1:${port + 1}/boardlab/`, { user: 'alice', password: 'pw' }), 'user:alice')
+      const mine = await web.lock('com260', '网页登录')
+      expect(mine.lease!.holder).toBe('user:alice')
+      await web.unlock('com260', mine.token)
+      await expect(new BoardsClient(webTransport(`http://127.0.0.1:${port + 1}/boardlab`, { user: 'alice', password: 'no' })).state()).rejects.toThrow(/要登录/)
+      await expect(new BoardsClient(webTransport(`http://127.0.0.1:${port + 1}/boardlab`, { user: 'alice', password: 'pw' }), 'user:bob').state()).rejects.toMatchObject({ status: 403 })
+    } finally {
+      process.env.PATH = path
+      proxy.close()
+      await running.close()
+    }
   })
 })
 

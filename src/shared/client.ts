@@ -1,5 +1,10 @@
 /** Typed boardd client over its Unix socket, shared by the CLI and the DSH plugin. */
-import { request } from 'node:http'
+import { spawn } from 'node:child_process'
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { request as httpRequest, type ClientRequest } from 'node:http'
+import { request as httpsRequest } from 'node:https'
+import type { Socket } from 'node:net'
+import { Duplex } from 'node:stream'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type {
@@ -18,16 +23,110 @@ export class BoardsApiError extends Error {
   constructor(readonly status: number, message: string, readonly code: string | null) { super(message) }
 }
 
+/**
+ * Where boardd is: its Unix socket on this machine, or a boardd elsewhere reached through an ssh tunnel to its loopback
+ * port (`ssh://[user@]host[:port]`, for networks that only let ssh through) or through a proxy serving its page
+ * (`http(s)://host/prefix`, with basic auth when the proxy asks for a login).
+ */
+export interface Transport {
+  label: string
+  /** The person a remote boardd sees this client as, when the transport says (its login). */
+  person?: string
+  /** The request to send; `path` starts with /api/. */
+  request(method: string, path: string, headers: Record<string, string>): ClientRequest
+}
+
+export function unixTransport(socketPath: string): Transport {
+  return { label: socketPath, request: (method, path, headers) => httpRequest({ socketPath, method, path, headers }) }
+}
+
+/** `ssh://[user@]host[:port]`: each connection is `ssh -W 127.0.0.1:<boardd port>`, sharing one ssh login for a while. */
+export function sshTransport(url: string, options: { boarddPort?: number, person?: string, controlDir?: string } = {}): Transport {
+  const parsed = new URL(url)
+  const target = `${parsed.username ? `${decodeURIComponent(parsed.username)}@` : ''}${parsed.hostname}`
+  const port = options.boarddPort ?? Number(parsed.searchParams.get('boardd') ?? DEFAULT_PORT)
+  const controlDir = options.controlDir ?? join(process.env.XDG_RUNTIME_DIR ?? join(homedir(), '.cache'), 'boards-ssh')
+  const args = ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', '-o', 'StrictHostKeyChecking=accept-new',
+    '-o', 'ControlMaster=auto', '-o', `ControlPath=${controlDir}/%C`, '-o', 'ControlPersist=300',
+    ...(parsed.port ? ['-p', parsed.port] : []), '-W', `127.0.0.1:${port}`, target]
+  const connect = () => {
+    mkdirSync(controlDir, { recursive: true, mode: 0o700 })
+    const child = spawn('ssh', args, { stdio: ['pipe', 'pipe', 'pipe'] })
+    let stderr = ''
+    child.stderr.on('data', chunk => { stderr = (stderr + chunk).slice(-500) })
+    const stream = Duplex.from({ readable: child.stdout, writable: child.stdin })
+    child.on('error', error => stream.destroy(error))
+    child.on('exit', code => { if (code) stream.destroy(new Error(`ssh ${target} 失败：${stderr.trim() || `退出码 ${code}`}`)) })
+    stream.on('close', () => child.kill())
+    return stream as unknown as Socket
+  }
+  const person = options.person ?? process.env.USER
+  return {
+    label: url, person,
+    request: (method, path, headers) => httpRequest({
+      createConnection: connect, method, path,
+      headers: { Host: `127.0.0.1:${port}`, ...(person ? { 'X-Boards-User': person } : {}), Connection: 'close', ...headers },
+    }),
+  }
+}
+
+/** `http(s)://host[:port]/prefix`: boardd behind the proxy that serves its page, logging in as `user` when given. */
+export function webTransport(url: string, login?: { user: string, password: string }): Transport {
+  const base = new URL(url)
+  const prefix = base.pathname.replace(/\/+$/, '')
+  const send = base.protocol === 'https:' ? httpsRequest : httpRequest
+  const auth = login ? { Authorization: `Basic ${Buffer.from(`${login.user}:${login.password}`).toString('base64')}` } : {}
+  return {
+    label: url, person: login?.user,
+    request: (method, path, headers) => send({
+      protocol: base.protocol, hostname: base.hostname, port: base.port || undefined, method, path: prefix + path,
+      // The proxy accepts writes from its own page's origin.
+      headers: { Origin: base.origin, ...auth, ...headers },
+    }),
+  }
+}
+
+/** What `boards remote set` saves: which boardd this user's CLI talks to. */
+export interface RemoteConfig { url: string, user?: string, password?: string }
+
+export function remoteConfigPath(): string {
+  return join(process.env.XDG_CONFIG_HOME ?? join(homedir(), '.config'), 'boards', 'remote.json')
+}
+
+/** The boardd to use: $BOARDS_REMOTE, else the saved remote, else the local socket. */
+export function defaultTransport(socketPath: string): Transport {
+  let config: RemoteConfig | null = null
+  if (process.env.BOARDS_REMOTE) config = { url: process.env.BOARDS_REMOTE, user: process.env.BOARDS_USER, password: process.env.BOARDS_PASSWORD }
+  else if (existsSync(remoteConfigPath())) {
+    try { config = JSON.parse(readFileSync(remoteConfigPath(), 'utf8')) } catch {}
+  }
+  if (!config?.url) return unixTransport(socketPath)
+  return transportFor(config)
+}
+
+export function transportFor(config: RemoteConfig): Transport {
+  if (config.url.startsWith('ssh://')) return sshTransport(config.url, { person: config.user })
+  if (/^https?:\/\//.test(config.url)) return webTransport(config.url, config.user && config.password ? { user: config.user, password: config.password } : undefined)
+  throw new Error(`远程 boardd 地址要以 ssh://、http:// 或 https:// 开头：${config.url}`)
+}
+
 export class BoardsClient {
-  constructor(readonly socketPath = socketPathFor(defaultStateDir()), readonly holder?: string) {}
+  readonly transport: Transport
+  constructor(target: string | Transport = socketPathFor(defaultStateDir()), readonly holder?: string) {
+    this.transport = typeof target === 'string' ? unixTransport(target) : target
+  }
+
+  /** A raw request with the holder set, for streams the typed calls do not cover. */
+  open(method: 'GET' | 'POST' | 'PUT', path: string, headers: Record<string, string> = {}): ClientRequest {
+    return this.transport.request(method, path, { ...(this.holder ? { 'x-boards-holder': this.holder } : {}), ...headers })
+  }
 
   call<T>(method: 'GET' | 'POST', path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
     const payload = body === undefined ? undefined : JSON.stringify(body)
     return new Promise((resolve, reject) => {
-      const req = request({
-        socketPath: this.socketPath, method, path, signal,
-        headers: { ...(this.holder ? { 'x-boards-holder': this.holder } : {}), ...(payload ? { 'Content-Type': 'application/json' } : {}) },
-      }, response => {
+      const req = this.open(method, path, payload ? { 'Content-Type': 'application/json' } : {})
+      signal?.addEventListener('abort', () => req.destroy(new Error('已取消')), { once: true })
+      req.on('response', response => {
         const chunks: Buffer[] = []
         response.on('data', chunk => chunks.push(chunk))
         response.on('end', () => {
@@ -35,13 +134,14 @@ export class BoardsClient {
           if ((response.statusCode ?? 500) >= 400) {
             let parsed: { error?: string, code?: string } = {}
             try { parsed = JSON.parse(text) } catch {}
+            if (response.statusCode === 401) return reject(new BoardsApiError(401, `${this.transport.label} 要登录：boards remote set <地址> --user <名字> --password-stdin`, 'unauthorized'))
             return reject(new BoardsApiError(response.statusCode ?? 500, parsed.error ?? text, parsed.code ?? null))
           }
           resolve((response.headers['content-type'] ?? '').startsWith('application/json') ? JSON.parse(text) : text as T)
         })
       })
       req.on('error', error => reject((error as NodeJS.ErrnoException).code === 'ENOENT' || (error as NodeJS.ErrnoException).code === 'ECONNREFUSED'
-        ? new BoardsApiError(503, `boardd 没有运行（${this.socketPath}）`, 'unavailable') : error))
+        ? new BoardsApiError(503, `boardd 没有运行（${this.transport.label}）`, 'unavailable') : error))
       if (payload) req.write(payload)
       req.end()
     })

@@ -142,6 +142,18 @@ ln -s "$PWD/skills/boards" ~/.claude/skills/boards   # Claude 用的配置目录
 
 Claude 运行时的 PATH 里要有 `~/.local/bin`，才找得到 `boards`。
 
+### 在别的机器上用 boards
+
+boardd 跑在一台机器上（例如 sw1），别的机器（构建服务器、笔记本）上的 `boards` 命令行可以远程用它，命令和本机完全一样：
+
+```sh
+boards remote set ssh://<你在 sw1 的账号>@sw1.example     # 网络只通 ssh 时：每个连接是 ssh -W 到 boardd 的回环端口
+boards remote set https://example.org/boardlab/ --user <名字> --password-stdin   # 能直接访问网页时，走代理和它的登录
+boards list
+```
+
+设置存在 `~/.config/boards/remote.json`（权限 600），也可以用环境变量 `BOARDS_REMOTE`（加 `BOARDS_USER`、`BOARDS_PASSWORD`）临时指定；`boards remote show` 看当前用的是哪个，`boards remote clear` 改回本机。远程时你在 boardd 那边是 `user:<登录名>`（ssh 方式是 `--user` 或本机的 `$USER`），agent 照常用 `BOARDS_HOLDER=claude:<会话>`，代表的就是这个人。远程拿到的锁凭证存在 `~/.config/boards/tokens.json`。
+
 ### 放在反向代理后面
 
 网页的请求都用相对路径，可以挂在别的网站的子路径下（例如 `https://example.org/boardlab/`）。代理把请求转给 boardd 的回环地址，`Host` 写成 boardd 自己的地址，用 `serve --origin https://example.org`（或 `BOARDS_ORIGINS`）让 boardd 接受从这个地址来的写请求。代理做了登录时，可以用 `X-Boards-User` 头把登录名交给 boardd，排队和锁就按这个名字区分。nginx 的例子：
