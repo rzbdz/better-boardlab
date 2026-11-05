@@ -137,6 +137,15 @@ export function bspLab(options: BspOptions = {}): LabDriver {
       return (job.lines ?? []).join('\n')
     },
 
+    async discover(config) {
+      // bsp probe pulses free reset lines on every selected host, watches consoles and USB, and registers what it finds.
+      const found = await bsp<{ results: Record<string, unknown>, added: Array<{ host: string, dut: string }> }>(config, ['probe', '--yes'], BOOT_TIMEOUT_MS)
+      const hosts = Object.keys(found.results ?? {})
+      if (!found.added.length) return `bsp probe 在 ${hosts.join('、') || '（没有主机完成）'} 上没有发现新板子`
+      return `登记了 ${found.added.length} 块：${found.added.map(item => `${item.dut}@${item.host}`).join('、')}`
+    },
+    remove: async (config, device) => { await bsp(config, ['dut', 'remove', device]) },
+
     async lock(config, device, holder: LabHolder) {
       const result = await bsp<{ token: string }>(config, ['dut', 'acquire', device, '--holder', holder.holder, '--purpose', holder.purpose,
         '--ttl', String(LEASE_TTL_S), ...lease(holder.token)])

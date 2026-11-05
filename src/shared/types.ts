@@ -104,6 +104,9 @@ export interface LabSettings {
   /** What using the lab involves, from its driver. */
   about: string
   fields: LabFields
+  /** The lab can look for new boards itself (`discoverLab`), and forget boards (`removeBoard`). */
+  canDiscover: boolean
+  canRemove: boolean
   enabled: boolean
   url: string | null
   username: string | null

@@ -29,7 +29,8 @@ const USAGE = `用法：boards <命令> [参数] [--json] [--as <持有人>]
                                        自定义槽位；没有 fastboot 脚本就只能复位
   slot remove <n>
   firmware                             列出 boardd 自带的固件（仓库的 firmware/）
-  remove <board> | export
+  lab discover <实验室> [--yes]         让实验室自己找新板子并登记（例如 bsp probe，会复位板子）
+  remove <board> | export              实验室的板子在实验室里登记的，remove 会让实验室忘掉它
   serve [--port ${DEFAULT_PORT}] [--host <额外监听地址,…>] [--state-dir <dir>]
 
 持有人默认是 user:$USER；agent 用 --as claude:<会话> 或环境变量 BOARDS_HOLDER。`
@@ -313,6 +314,12 @@ export async function main(argv: string[]) {
     case 'firmware': {
       const { firmware } = await client.state()
       return out(firmware, () => console.log(firmware.map(item => `${item.soc}\t${item.purpose}\t${item.path}\t${item.sha256.slice(0, 16)}…${item.note ? `\t${item.note}` : ''}`).join('\n') || '没有自带固件'))
+    }
+    case 'lab': {
+      if (rest[0] !== 'discover' || !rest[1]) throw new Error('lab 子命令：discover <实验室>')
+      if (!flags.has('yes') && !(await confirm(`发现板子可能复位实验室 ${rest[1]} 里的板子。继续？`))) throw new Error('发现板子需要确认（交互确认或 --yes）')
+      const result = await client.discoverLab(rest[1])
+      return out(result, () => console.log(result.message))
     }
     case 'remove': await client.removeBoard(need().board); return out({ ok: true }, () => console.log(`已移除 ${need().board}`))
     case 'export': return process.stdout.write(await client.exportToml())

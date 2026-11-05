@@ -171,12 +171,12 @@ describe('inventory', () => {
     expect(svc.state('user:troy')).toMatchObject({ boards: [], slots: [], ha: { url: null, hasToken: false } })
   })
 
-  it('registers boards by hand and exports TOML', () => {
+  it('registers boards by hand and exports TOML', async () => {
     const svc = service()
     expect(svc.board('com260')).toMatchObject({ slot: 1, product: 'k3_com260', soc: 'k3', source: 'manual' })
     expect(() => svc.addBoard('user:troy', { name: 'other', slot: 1 })).toThrow(/槽位 1 已有/)
     expect(svc.exportToml()).toContain('[boards.com260.die0]')
-    svc.removeBoard('user:troy', 'com260')
+    await svc.removeBoard('user:troy', 'com260')
     expect(svc.boards()).toEqual([])
   })
 
@@ -629,7 +629,7 @@ describe('remote labs', () => {
     await expect(enable(svc, { jump: 'not a host' })).rejects.toThrow(/跳板机格式不对/)
     await expect(enable(svc, { devices: 'sub0-0; rm' })).rejects.toThrow(/不合法的名字/)
     // Lab boards follow the lab: they are not removed by hand, exported, or given a slot.
-    expect(() => svc.removeBoard('user:troy', 'lab1-sub0-0')).toThrow(/跟着实验室/)
+    await expect(svc.removeBoard('user:troy', 'lab1-sub0-0')).rejects.toThrow(/跟着实验室/)
     expect(() => svc.updateBoard('user:troy', 'lab1-sub0-0', { slot: 3 })).toThrow(/没有控制槽位/)
     expect(svc.exportToml()).not.toContain('lab1')
   })
@@ -783,6 +783,29 @@ describe('remote labs', () => {
     expect(lab.boots).toEqual([{ device: 'sub0-0', files: [sha('shipped FSBL'), sha('kernel FIT')], lease: null, first: 0 }])
     expect(lab.staged).toEqual([])
     expect(output).toContain('job boot-1 succeeded')
+  })
+
+  it('lets a lab with its own registry find new boards and forget them, only while none is held', async () => {
+    class RegistryLab extends FakeLab {
+      async discover() { this.listed.push({ ...this.listed[0]!, name: 'sub0-9', heldBy: null }); this.calls.push('discover'); return '登记了 1 块：sub0-9' }
+      async remove(_config: LabConfig, device: string) { this.listed = this.listed.filter(item => item.name !== device); this.calls.push(`remove ${device}`) }
+    }
+    const lab = new RegistryLab()
+    const { svc } = labService(lab)
+    await enable(svc)
+    expect(svc.labSettings()[0]).toMatchObject({ canDiscover: true, canRemove: true })
+    await expect(svc.discoverLab('user:troy', 'lab1', false)).rejects.toThrow(/需要用户确认/)
+    const { token } = await svc.lock('lab1-sub0-0', 'claude:s1', '调试')
+    await expect(svc.discoverLab('user:troy', 'lab1', true)).rejects.toThrow(/lab1-sub0-0 正被 claude:s1 使用/)
+    await expect(svc.removeBoard('user:troy', 'lab1-sub0-0')).rejects.toThrow(/正被 claude:s1 使用/)
+    svc.unlock('lab1-sub0-0', { holder: 'claude:s1', token })
+    expect(await svc.discoverLab('user:troy', 'lab1', true)).toEqual({ message: '登记了 1 块：sub0-9' })
+    expect(svc.boards().map(board => board.name)).toContain('lab1-sub0-9')
+    await svc.removeBoard('user:troy', 'lab1-sub0-9')
+    expect(svc.boards().map(board => board.name)).not.toContain('lab1-sub0-9')
+    await svc.syncLab('lab1')
+    expect(svc.boards().map(board => board.name)).not.toContain('lab1-sub0-9')
+    expect(lab.calls.filter(call => !call.startsWith('verify'))).toEqual(['discover', 'remove sub0-9'])
   })
 
   it('takes device ranges as names or * patterns', () => {

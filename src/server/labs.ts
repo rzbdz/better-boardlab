@@ -75,6 +75,13 @@ export interface LabDriver {
    * them as `timing` says, in one call. Without it boardd stages file by file.
    */
   boot?(config: LabConfig, device: string, files: Array<{ path: string, sha256: string }>, lease: string | null, timing: { firstMs: number, laterMs: number, waitMs: number }): Promise<string>
+  /**
+   * For a lab that can find boards itself: look for new boards and register them in the lab, returning what it found.
+   * It may reset boards, so boardd only runs it on a person's confirmation while none of the lab's boards is held.
+   */
+  discover?(config: LabConfig): Promise<string>
+  /** For a lab that keeps a board registry: forget a board there. boardd only asks while nobody holds it. */
+  remove?(config: LabConfig, device: string): Promise<void>
   /** Give the lab lease back once the board has no holder in boardd. */
   unlock?(config: LabConfig, device: string, token: string): Promise<void>
 }

@@ -29,7 +29,7 @@ const ACTIONS: Record<string, string> = {
   send: '串口输入', stage: '加载镜像', boot: '内存启动', scan: '开始扫描', 'scan-end': '扫描结束',
   'scan-cancel': '取消扫描', 'proposal-apply': '应用建议', 'proposal-reject': '拒绝建议', 'ha-config': '配置 HA', 'ha-test': '验证 HA',
   'slots-confirm': '确认槽位', 'slots-sync': '同步槽位', 'slot-save': '保存自定义槽位', 'slot-remove': '删除自定义槽位', image: '登记镜像', 'image-remove': '移除镜像', add: '登记板子', remove: '移除板子', edit: '编辑板子',
-  'lab-config': '配置实验室', 'lab-test': '验证实验室', 'lab-sync': '实验室板子变动', 'lab-lease': '实验室租约',
+  'lab-config': '配置实验室', 'lab-test': '验证实验室', 'lab-sync': '实验室板子变动', 'lab-lease': '实验室租约', 'lab-discover': '实验室发现板子',
 }
 const MODE: Record<Board['mode'], string> = { unknown: '状态未知', normal: '已复位', resetting: '复位中', fastboot: 'fastboot 模式' }
 const KIND: Record<Proposal['kind'], string> = { 'new-board': '新板', 'replace-board': '换板', 'serial-moved': '串口', 'download-moved': '下载口', 'product-changed': '型号', 'slot-empty': '空槽位' }
@@ -180,6 +180,7 @@ function BoardCard(props: { board: Board, state: State, busy: boolean, onPrompt:
           : <button className="primary" disabled={props.busy} onClick={() => props.onPrompt({ kind: 'queue', board })}>排队</button>)}
         <button disabled={!online} title={online ? undefined : '没有在线的串口'} onClick={() => props.onConsole(board)}>控制台</button>
         {board.lease && !mine && <button className="link danger push" disabled={props.busy} onClick={() => props.onPrompt({ kind: 'steal', board })}>抢锁</button>}
+        {!board.lease && board.lab && state.labs.find(lab => lab.id === board.lab!.id)?.canRemove && <button className="link danger push" disabled={props.busy} onClick={() => props.onPrompt({ kind: 'confirm', title: `从实验室移除 ${board.name}`, body: `实验室 ${board.lab!.id} 会忘掉 ${board.lab!.device}，要再用得重新发现或登记。`, action: '移除', danger: true, run: () => api.removeBoard(board.name) })}>移除</button>}
       </footer>
     </article>
   )
@@ -454,7 +455,7 @@ function SettingsTab(props: { state: State, onPrompt: (prompt: Prompt) => void, 
         </form>
       </Section>
 
-      {state.labs.map(lab => <LabSection key={lab.id} lab={lab} onRun={props.onRun} />)}
+      {state.labs.map(lab => <LabSection key={lab.id} lab={lab} onRun={props.onRun} onPrompt={props.onPrompt} />)}
 
       <ScriptSlots state={state} onPrompt={props.onPrompt} onRun={props.onRun} />
 
@@ -475,7 +476,7 @@ function SettingsTab(props: { state: State, onPrompt: (prompt: Prompt) => void, 
 }
 
 /** A remote lab: whether boardd uses it, and the access its boards are reached with. */
-function LabSection({ lab, onRun }: { lab: LabSettings, onRun: Run }) {
+function LabSection({ lab, onRun, onPrompt }: { lab: LabSettings, onRun: Run, onPrompt: (prompt: Prompt) => void }) {
   const fields = lab.fields
   const [enabled, setEnabled] = useState(lab.enabled)
   const [url, setUrl] = useState(lab.url ?? '')
@@ -504,6 +505,7 @@ function LabSection({ lab, onRun }: { lab: LabSettings, onRun: Run }) {
         <div className="actions span">
           <button className="primary">{enabled ? '保存并列出板子' : '保存'}</button>
           <button type="button" disabled={!lab.enabled} onClick={() => onRun('已重新验证', () => api.testLab(lab.id))}>重新验证并刷新</button>
+          {lab.canDiscover && <button type="button" disabled={!lab.enabled} onClick={() => onPrompt({ kind: 'confirm', title: `在实验室 ${lab.id} 发现板子`, body: '实验室会自己找新接上的板子并登记（bsp 是 bsp probe：逐个拉复位线、看串口和 USB），可能复位实验室里没人用的板子。有板子被拿着锁时不会开始。', action: '开始发现', danger: true, run: () => api.discoverLab(lab.id) })}>发现板子</button>}
         </div>
         {lab.enabled && lab.verifiedAt && <p className={`span ${lab.verifyOk ? 'muted' : 'warn'}`} data-testid={`lab-${lab.id}-verify`}>{lab.verifyMessage} · {time(lab.verifiedAt)}</p>}
         {lab.enabled && lab.syncedAt && <p className={`span ${lab.syncOk ? 'muted' : 'warn'}`} data-testid={`lab-${lab.id}-sync`}>{lab.syncMessage} · {time(lab.syncedAt)}</p>}

@@ -63,6 +63,7 @@ describe('bsp lab driver', () => {
     expect(await lab.present(config, '2-1.2', { device: 'k3-a', lease: 'T1' })).toBe(true)
     expect(await lab.boot!(config, 'k3-a', [{ path: '/tmp/FSBL.bin', sha256: 'a' }, { path: '/tmp/Image.itb', sha256: 'b' }], 'T1', { firstMs: 8000, laterMs: 3000, waitMs: 20000 })).toBe('[0.0s] file 1/2\n[9.1s] done')
     await lab.unlock!(config, 'k3-a', 'T1')
+    await lab.remove!(config, 'k3-a')
     expect(bsp.calls.map(call => call.args.slice(2).join(' '))).toEqual([
       'dut acquire k3-a --holder boardlab:user:troy --purpose 调试 --ttl 600',
       'dut acquire k3-a --holder boardlab:claude:s1 --purpose 接着调 --ttl 600 --lease T1',
@@ -73,7 +74,11 @@ describe('bsp lab driver', () => {
       'dut present k3-a',
       'dut boot k3-a --files /tmp/FSBL.bin /tmp/Image.itb --no-reset --first-wait 8 --later-wait 3 --port-timeout 20 --lease T1 --timeout 1800',
       'dut release k3-a --lease T1',
+      'dut remove k3-a',
     ])
+    const probe = fakeBsp(() => ok({ results: { h1: {} }, added: [{ host: 'h1', dut: 'slot-2' }] }))
+    expect(await bspLab({ run: probe.run }).discover!(config)).toBe('登记了 1 块：slot-2@h1')
+    expect(probe.calls[0]!.args.slice(2)).toEqual(['probe', '--yes'])
     const broken = bspLab({ run: async () => ({ code: null, stdout: '', stderr: 'spawn bsp ENOENT' }) })
     await expect(broken.devices(config)).rejects.toThrow('bsp dut list 失败（超时或没能运行）：spawn bsp ENOENT')
   })

@@ -54,8 +54,9 @@ export function createApi(service: BoardService): (request: IncomingMessage, res
       enabled: body.enabled === true, url: optional(body.url), username: optional(body.username), password: optional(body.password), jump: optional(body.jump), devices: optional(body.devices),
     }),
     'POST /api/labs/test': ({ body, caller }) => service.testLab(caller.holder, required(body.id, 'id')),
+    'POST /api/labs/discover': ({ body, caller }) => service.discoverLab(caller.holder, required(body.id, 'id'), body.confirmed === true),
     'POST /api/boards/add': ({ body, caller }) => { service.addBoard(caller.holder, body); return { ok: true } },
-    'POST /api/boards/remove': ({ body, caller }) => { service.removeBoard(caller.holder, required(body.name, 'name')); return { ok: true } },
+    'POST /api/boards/remove': async ({ body, caller }) => { await service.removeBoard(caller.holder, required(body.name, 'name')); return { ok: true } },
     'POST /api/board': ({ body, caller }) => { service.updateBoard(caller.holder, required(body.name, 'name'), { notes: body.notes, slot: body.slot }); return { ok: true } },
   }
 

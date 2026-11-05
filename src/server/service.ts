@@ -843,7 +843,7 @@ export class BoardService {
       const url = get('url')
       const fields = driver.fields ?? BMC_FIELDS
       return {
-        id, kind: driver.kind, about: driver.about ?? BMC_ABOUT, fields, enabled: get('enabled') === '1', url, username: get('username'), hasPassword: !!get('password'),
+        id, kind: driver.kind, about: driver.about ?? BMC_ABOUT, fields, canDiscover: !!driver.discover, canRemove: !!driver.remove, enabled: get('enabled') === '1', url, username: get('username'), hasPassword: !!get('password'),
         jump: get('jump'), defaultJump: url && fields.jump ? driver.defaultJump(new URL(url)) : null, devices: get('devices'),
         verifiedAt: get('verified_at'), verifyOk: flag('verify_ok'), verifyMessage: get('verify_message'),
         syncedAt: get('synced_at'), syncOk: flag('sync_ok'), syncMessage: get('sync_message'),
@@ -907,6 +907,31 @@ export class BoardService {
     await this.syncLab(id, actor).catch(() => {})
     this.changed(null)
     return this.labSettings().find(lab => lab.id === id)!
+  }
+
+  /**
+   * Have a lab look for new boards and register them, then list its boards again. Finding boards can reset them, so
+   * it needs confirmation and none of the lab's boards may be held, here or in the lab.
+   */
+  async discoverLab(actor: string, id: string, confirmed: boolean): Promise<{ message: string }> {
+    const driver = this.labDriver(id)
+    if (!driver.discover) throw new BoardError('invalid', `实验室 ${id} 不能自己发现板子`)
+    if (!confirmed) throw new BoardError('forbidden', '发现板子可能复位实验室里的板子，需要用户确认')
+    const config = this.labConfig(id)
+    const held = this.db.prepare(`SELECT leases.board, leases.holder FROM leases JOIN boards ON boards.name = leases.board WHERE boards.lab=? AND leases.status='held' LIMIT 1`).get(id)
+    if (held) throw new BoardError('locked', `${String(held.board)} 正被 ${String(held.holder)} 使用，发现板子会复位板子，未开始`)
+    const outside = [...this.labDevices].find(([name, device]) => name.startsWith(`${id}-`) && device.heldBy)
+    if (outside) throw new BoardError('locked', `${outside[0]} 在实验室里正被 ${outside[1].heldBy} 使用，发现板子会复位板子，未开始`)
+    let message: string
+    try { message = await driver.discover(config) }
+    catch (error) {
+      this.record(actor, null, 'lab-discover', id, false, (error as Error).message)
+      throw new BoardError('hardware', (error as Error).message)
+    }
+    this.record(actor, null, 'lab-discover', id, true, message)
+    await this.syncLab(id, actor).catch(() => {})
+    this.changed(null)
+    return { message }
   }
 
   /** List every enabled lab's boards again; a lab that cannot be read keeps what it had. */
@@ -1005,10 +1030,25 @@ export class BoardService {
     this.changed(input.name)
   }
 
-  removeBoard(actor: string, name: string) {
+  async removeBoard(actor: string, name: string) {
     const board = this.board(name)
-    if (board.lab) throw new BoardError('invalid', `${name} 跟着实验室 ${board.lab.id} 的设置走：改设备范围或关掉实验室`)
     if (board.lease) throw new BoardError('locked', `${name} 正被 ${board.lease.holder} 使用`)
+    if (board.lab) {
+      // A lab with its own registry forgets the board there; other labs' boards follow the lab's listing.
+      const driver = this.labDriver(board.lab.id)
+      if (!driver.remove) throw new BoardError('invalid', `${name} 跟着实验室 ${board.lab.id} 的设置走：改设备范围或关掉实验室`)
+      if (board.lab.heldBy) throw new BoardError('locked', `${name} 在实验室里正被 ${board.lab.heldBy} 使用`)
+      try { await driver.remove(this.labConfig(board.lab.id), board.lab.device) }
+      catch (error) {
+        this.record(actor, name, 'remove', board.lab.id, false, (error as Error).message)
+        throw new BoardError('hardware', (error as Error).message)
+      }
+      transaction(this.db, () => { this.db.prepare('DELETE FROM lease_waiters WHERE board=?').run(name); this.db.prepare('DELETE FROM boards WHERE name=?').run(name) })
+      this.labDevices.delete(name)
+      this.record(actor, name, 'remove', board.lab.id, true)
+      this.changed(name)
+      return
+    }
     this.db.prepare('DELETE FROM boards WHERE name=?').run(name)
     this.record(actor, name, 'remove', null, true)
     this.changed(name)
