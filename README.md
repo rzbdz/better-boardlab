@@ -2,7 +2,7 @@
 
 开发板管理平台
 
-boardlab 是一套开发板管理平台，包含服务 boardd、命令行 `boards`、本机网页，以及教 Claude 使用命令行的 skill（`skills/boards`，启动内核另见 `skills/boards/boot.md`）。人和 Claude 共用同一套开发板锁和排队。本机的板子只通过以下三条路径接触：
+boardlab 是一套开发板管理平台，包含服务 boardd、命令行 `boardlab`、本机网页，以及教 Claude 使用命令行的 skill（`skills/boardlab`，启动内核另见 `skills/boardlab/boot.md`）。人和 Claude 共用同一套开发板锁和排队。本机的板子只通过以下三条路径接触：
 
 - Home Assistant：复位开关和 fastboot 按钮；
 - serial-mux：串口读写；
@@ -19,7 +19,7 @@ boardlab 是一套开发板管理平台，包含服务 boardd、命令行 `board
 
 ### 自定义槽位
 
-Home Assistant 控制器管不到的板子（例如接在米家插座上、靠断电重启的板子），可以在网页「设置」里添加自定义槽位：填一个槽位号，贴上复位脚本，fastboot 脚本可选。CLI 用 `boards slot set <n> --reset-script <文件> [--fastboot-script <文件>] [--label <名称>]` 和 `boards slot remove <n>`。
+Home Assistant 控制器管不到的板子（例如接在米家插座上、靠断电重启的板子），可以在网页「设置」里添加自定义槽位：填一个槽位号，贴上复位脚本，fastboot 脚本可选。CLI 用 `boardlab slot set <n> --reset-script <文件> [--fastboot-script <文件>] [--label <名称>]` 和 `boardlab slot remove <n>`。
 
 - 没有 fastboot 脚本的槽位只能复位，`fastboot` 会被拒绝。
 - 脚本在 boardd 所在机器上以 boardd 的用户身份运行：首行有 `#!` 就用指定的解释器，否则用 bash。环境变量 `BOARDS_SLOT`、`BOARDS_ACTION`（`reset` 或 `fastboot`）和 `BOARDS_BOARD` 告诉脚本是谁在调用。超过 2 分钟没结束会连同它启动的进程一起终止；退出码不是 0 算失败，输出的最后几行会记进操作记录。
@@ -57,8 +57,8 @@ Home Assistant 控制器管不到的板子（例如接在米家插座上、靠�
 - 锁没有时间限制，持有到本人放锁或被人抢走为止。
 - 拿锁时返回一个凭证，凭证只以哈希形式保存。agent 操作时要带凭证；人凭自己的持有人名操作，不必携带。持有人再次拿锁会换发新凭证，旧的随即失效。
 - 被占用时可以排队，按先来后到。放锁时，锁自动交给排在第一位的人，并通知他。
-  - 网页上点「排队」，或用 `boards queue`，会一直排着，直到本人退出排队（`boards unqueue`）。
-  - `boards lock --wait` 会一直等到拿到锁；中途退出时，也会退出排队。
+  - 网页上点「排队」，或用 `boardlab queue`，会一直排着，直到本人退出排队（`boardlab unqueue`）。
+  - `boardlab lock --wait` 会一直等到拿到锁；中途退出时，也会退出排队。
 - 网页上，每个人在右上角填自己的名字，排队和锁就按名字区分。不填时，使用 boardd 所在机器的用户名。
 - 抢锁只允许人操作，必须写明原因。抢锁会被记录，原持有人会收到通知，排队顺序不变。
 - 锁和排队都存在数据库里，boardd 重启后都不丢。
@@ -68,27 +68,27 @@ Home Assistant 控制器管不到的板子（例如接在米家插座上、靠�
 拿锁时，boardd 会给这块板每颗芯片的串口打开 serial-mux 输入闸门，放锁时关掉；锁交给排队的下一个人或被抢走时，闸门换成新持有人的 token。闸门开着时：
 
 - 所有人照常能看串口输出和历史；
-- 通过 boardd 输入（网页控制台、`boards send`）由 boardd 自动带上 token；
-- 直接用 `smtty` 输入要带 `--token`（或 `SERIAL_MUX_TOKEN`）。`boards lock` 会打印这个 token；不带的 `smtty` 会被提示「已锁定」以及谁在用，输入被丢弃。
+- 通过 boardd 输入（网页控制台、`boardlab send`）由 boardd 自动带上 token；
+- 直接用 `smtty` 输入要带 `--token`（或 `SERIAL_MUX_TOKEN`）。`boardlab lock` 会打印这个 token；不带的 `smtty` 会被提示「已锁定」以及谁在用，输入被丢弃。
 
 没人拿锁时串口是放开的，直接用 `smtty` 也能输入。闸门需要支持 `input-gate` 的 serial-mux；遇到旧版，拿锁照样成功，但板子卡片上会显示「闸门未生效」，并记进操作记录，不会悄悄放过。serial-mux 守护进程重启后闸门会丢，boardd 在恢复串口、应用扫描结果和自身启动时会按锁重新设置。
 
 ## 内存启动
 
-`boards boot <板子>[.<die>] <文件>...` 通过这颗芯片的下载口按顺序加载启动文件，通常是 FSBL、U-Boot/OpenSBI、内核 FIT：每个文件 `stage` 后 `continue`，再等下载口重新出现才加载下一个（第一个之后先等 8 秒，之后 3 秒，最多再等 20 秒；没回来就停下并报出是第几个文件）。每个参数是绝对路径，或 boardd 自带固件的名字（见下一节）；boardd 加载前算 sha256，每一步连同文件路径记进操作记录。只改内核时：`boards boot <板子> fsbl u-boot-opensbi /path/Image.itb`。要持锁，先用 `boards fastboot` 让板子进下载模式。只写内存，不烧录、不改板上配置。
+`boardlab boot <板子>[.<die>] <文件>...` 通过这颗芯片的下载口按顺序加载启动文件，通常是 FSBL、U-Boot/OpenSBI、内核 FIT：每个文件 `stage` 后 `continue`，再等下载口重新出现才加载下一个（第一个之后先等 8 秒，之后 3 秒，最多再等 20 秒；没回来就停下并报出是第几个文件）。每个参数是绝对路径，或 boardd 自带固件的名字（见下一节）；boardd 加载前算 sha256，每一步连同文件路径记进操作记录。只改内核时：`boardlab boot <板子> fsbl u-boot-opensbi /path/Image.itb`。要持锁，先用 `boardlab fastboot` 让板子进下载模式。只写内存，不烧录、不改板上配置。
 
-文件从哪来、只改内核和改了固件时分别用哪套、TFTP 怎么做，写在给 Claude 的 [`skills/boards/boot.md`](skills/boards/boot.md) 里。
+文件从哪来、只改内核和改了固件时分别用哪套、TFTP 怎么做，写在给 Claude 的 [`skills/boardlab/boot.md`](skills/boardlab/boot.md) 里。
 
 ## 自带固件
 
-boardd 用的固件放在仓库的 [`firmware/`](firmware/README.md) 里，[`firmware.json`](firmware/firmware.json) 就是登记表：每条写 SoC、用途（名字）、文件和 sha256。每次加载前 boardd 都重新核对 sha256，对不上就拒绝；要换或加固件就改这里再提交，没有别的登记方式。`boards firmware` 和网页「设置」里能看到当前这份清单。
+boardd 用的固件放在仓库的 [`firmware/`](firmware/README.md) 里，[`firmware.json`](firmware/firmware.json) 就是登记表：每条写 SoC、用途（名字）、文件和 sha256。每次加载前 boardd 都重新核对 sha256，对不上就拒绝；要换或加固件就改这里再提交，没有别的登记方式。`boardlab firmware` 和网页「设置」里能看到当前这份清单。
 
 | 名字 | 用途 |
 | --- | --- |
 | `minor-board-info` | 一键扫描固定用它读 K3 板子的型号 |
 | `fsbl`、`u-boot-opensbi` | 只改内核时内存启动的前两个文件 |
 
-`boards stage <板子> <名字>` 单独加载其中一个，例如 `boards stage com260 minor-board-info`。
+`boardlab stage <板子> <名字>` 单独加载其中一个，例如 `boardlab stage com260 minor-board-info`。
 
 ## 一键扫描
 
@@ -126,43 +126,44 @@ pnpm install
 pnpm run build
 node dist/cli.js serve        # 默认 http://127.0.0.1:38127/
 # 在网页「设置」里填写 Home Assistant 地址和令牌，槽位会自动同步
-# （或：echo <令牌> | boards ha set <地址> --token-stdin）
-node dist/cli.js scan         # 发现板子；确认后用 boards proposals apply 写入
+# （或：echo <令牌> | boardlab ha set <地址> --token-stdin）
+node dist/cli.js scan         # 发现板子；确认后用 boardlab proposals apply 写入
 node dist/cli.js list
 ```
 
-要用 `bsp` 实验室时，bsp 的命令行在子模块 `vendor/bsp-dev-loop` 里（`git submodule update --init vendor/bsp-dev-loop`），boardd 默认用它的 `bin/bsp`，也可以用 `BOARDS_BSP` 指定。它需要 Python ≥ 3.8 和 PyYAML；bsp 的 site（主机列表、registry 等）放在 boardd 所在用户的 `~/.config/bsp/site`，或用 `BSP_SITE` 指定。`bsp dut pipe` 走 bsp 主机配置里的 ssh 路线，boardd 所在用户要能免密 ssh 到板卡主机。bsp 的 agent skill 用 `vendor/bsp-dev-loop/deploy/install-skills.sh` 安装。不要在 bsp 板卡主机上跑 boardd 的本机槽位和扫描：扫描会停掉所有 serial-mux 守护进程，破坏 bsp 的串口和租约。
+要用 `bsp` 实验室时，bsp 的命令行在子模块 `vendor/bsp-dev-loop` 里（`git submodule update --init vendor/bsp-dev-loop`），boardd 默认用它的 `bin/bsp`，也可以用 `BOARDS_BSP` 指定。它需要 Python ≥ 3.8 和 PyYAML；bsp 的 site（主机列表、registry 等）放在 boardd 所在用户的 `~/.config/bsp/site`，或用 `BSP_SITE` 指定。`bsp dut pipe` 走 bsp 主机配置里的 ssh 路线，boardd 所在用户要能免密 ssh 到板卡主机。不要在 bsp 板卡主机上跑 boardd 的本机槽位和扫描：扫描会停掉所有 serial-mux 守护进程，破坏 bsp 的串口和租约。
 
-Claude 用的 `boards` 命令和 skill 要装到它能找到的地方：
+Claude 用的 `boardlab` 命令和 skill 要装到它能找到的地方：
 
 ```sh
-ln -s "$PWD/dist/cli.js" ~/.local/bin/boards
-ln -s "$PWD/skills/boards" ~/.claude/skills/boards   # Claude 用的配置目录不是 ~/.claude 时换成那个目录
+ln -s "$PWD/dist/cli.js" ~/.local/bin/boardlab
+ln -s boardlab ~/.local/bin/boards              # 别名
+ln -s "$PWD/skills/boardlab" ~/.claude/skills/boardlab   # Claude 用的配置目录不是 ~/.claude 时换成那个目录
 ```
 
-Claude 运行时的 PATH 里要有 `~/.local/bin`，才找得到 `boards`。
+Claude 运行时的 PATH 里要有 `~/.local/bin`，才找得到 `boardlab`。
 
 ### SDK：在构建服务器上开发
 
-`boards sdk <操作> …` 由 boardd 那边的 bsp 执行（`bsp sdk …`，用 boardd 所在机器的 bsp site 和它到构建服务器的 ssh），开发机上不用装 bsp、不用配 site：租源码树（`acquire --task`、`release`）、编译（`build`，输出实时传回）、跑命令（`exec -- …`）、读写文件（`get … -o 本机文件`、`put … 本机文件`，文件经 boardd 中转）。每个持有人在 boardd 上有自己的 bsp 配置目录，SDK 租约凭证互不相混。boardd 所在用户要能免密 ssh 到 site 里写的构建服务器账号。
+`boardlab sdk <操作> …` 由 boardd 那边的 bsp 执行（`bsp sdk …`，用 boardd 所在机器的 bsp site 和它到构建服务器的 ssh），开发机上不用装 bsp、不用配 site：租源码树（`acquire --task`、`release`）、编译（`build`，输出实时传回）、跑命令（`exec -- …`）、读写文件（`get … -o 本机文件`、`put … 本机文件`，文件经 boardd 中转）。每个持有人在 boardd 上有自己的 bsp 配置目录，SDK 租约凭证互不相混。boardd 所在用户要能免密 ssh 到 site 里写的构建服务器账号。
 
 ### 在别的机器上用 boards
 
-boardd 跑在一台机器上（例如 sw1），别的机器（构建服务器、笔记本）上的 `boards` 命令行可以远程用它，命令和本机完全一样：
+boardd 跑在一台机器上（例如 sw1），别的机器（构建服务器、笔记本）上的 `boardlab` 命令行可以远程用它，命令和本机完全一样：
 
 ```sh
-boards remote set ssh://<你在 sw1 的账号>@sw1.example     # 网络只通 ssh 时：每个连接是 ssh -W 到 boardd 的回环端口
-boards remote set https://example.org/boardlab/ --user <名字> --password-stdin   # 能直接访问网页时，走代理和它的登录
-boards list
+boardlab remote set ssh://<你在 sw1 的账号>@sw1.example     # 网络只通 ssh 时：每个连接是 ssh -W 到 boardd 的回环端口
+boardlab remote set https://example.org/boardlab/ --user <名字> --password-stdin   # 能直接访问网页时，走代理和它的登录
+boardlab list
 ```
 
-装到一台机器上用 `scripts/install-client.sh`（在这个仓库里、构建过以后运行）：它装 `boards`（目标机的 Node 低于 24 时带一份过去，目标机不用联网）、连上 boardd、把 `boards` skill 装进找得到的 agent skill 目录；`--with-bsp` 再装 bsp 命令行和 bsp 的 skill（做 SDK 用），并在 bsp skill 开头说明板子要通过 boardlab 用。只通 ssh 的网络里，`--grant <管理员>@<boardd 主机>` 把目标机的 ssh 公钥加给 boardd 主机上的隧道账号（默认 `boardlab`），这把钥匙只能转发到 boardd 的端口，不能登录：
+装到一台机器上用 `scripts/install-client.sh`（在这个仓库里、构建过以后运行）：它装 `boardlab`（目标机的 Node 低于 24 时带一份过去，目标机不用联网）、连上 boardd、把 `boardlab` skill 装进找得到的 agent skill 目录。开发机上不装 bsp：板子和 SDK 都经 boardlab，bsp 命令行只在 boardd 所在机器上。只通 ssh 的网络里，`--grant <管理员>@<boardd 主机>` 把目标机的 ssh 公钥加给 boardd 主机上的隧道账号（默认 `boardlab`），这把钥匙只能转发到 boardd 的端口，不能登录：
 
 ```sh
-scripts/install-client.sh me@build-server --remote ssh://boardlab@boardd-host --grant root@boardd-host --with-bsp --site ~/.config/bsp/site
+scripts/install-client.sh me@build-server --remote ssh://boardlab@boardd-host --grant root@boardd-host
 ```
 
-设置存在 `~/.config/boards/remote.json`（权限 600），也可以用环境变量 `BOARDS_REMOTE`（加 `BOARDS_USER`、`BOARDS_PASSWORD`）临时指定；`boards remote show` 看当前用的是哪个，`boards remote clear` 改回本机。远程时你在 boardd 那边是 `user:<登录名>`（ssh 方式是 `--user` 或本机的 `$USER`），agent 照常用 `BOARDS_HOLDER=claude:<会话>`，代表的就是这个人。远程拿到的锁凭证存在 `~/.config/boards/tokens.json`。`boards boot` 给的本机文件会先传到 boardd（`PUT /api/files/<sha256>`，按内容核对，同一个文件只传一次，3 天没用的删掉），再按 sha256 启动，所以在构建服务器上编完直接 `boards boot <板子> fsbl u-boot-opensbi ./Image.itb` 就行。
+设置存在 `~/.config/boards/remote.json`（权限 600），也可以用环境变量 `BOARDS_REMOTE`（加 `BOARDS_USER`、`BOARDS_PASSWORD`）临时指定；`boardlab remote show` 看当前用的是哪个，`boardlab remote clear` 改回本机。远程时你在 boardd 那边是 `user:<登录名>`（ssh 方式是 `--user` 或本机的 `$USER`），agent 照常用 `BOARDS_HOLDER=claude:<会话>`，代表的就是这个人。远程拿到的锁凭证存在 `~/.config/boards/tokens.json`。`boardlab boot` 给的本机文件会先传到 boardd（`PUT /api/files/<sha256>`，按内容核对，同一个文件只传一次，3 天没用的删掉），再按 sha256 启动，所以在构建服务器上编完直接 `boardlab boot <板子> fsbl u-boot-opensbi ./Image.itb` 就行。
 
 ### 放在反向代理后面
 
@@ -189,4 +190,4 @@ pnpm run typecheck
 pnpm test
 ```
 
-状态目录默认是 `~/.local/state/troy-boards`，可以用 `BOARDS_STATE_DIR` 或 `--state-dir` 改。端口用 `--port` 改；额外的监听地址用 `--host` 或 `BOARDS_HOSTS`（逗号分隔）。完整命令列表见 `boards help`。
+状态目录默认是 `~/.local/state/troy-boards`，可以用 `BOARDS_STATE_DIR` 或 `--state-dir` 改。端口用 `--port` 改；额外的监听地址用 `--host` 或 `BOARDS_HOSTS`（逗号分隔）。完整命令列表见 `boardlab help`。

@@ -1,4 +1,4 @@
-/** boards CLI. Talks to boardd over its Unix socket; `boards serve` runs boardd itself. */
+/** boardlab CLI. Talks to boardd over its Unix socket; `boardlab serve` runs boardd itself. */
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { createInterface } from 'node:readline/promises'
@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 import { BoardsApiError, BoardsClient, DEFAULT_PORT, defaultStateDir, defaultTransport, remoteConfigPath, socketPathFor, transportFor, unixTransport, type RemoteConfig } from '../shared/client.ts'
 import type { Board, Scan, State } from '../shared/types.ts'
 
-const USAGE = `用法：boards <命令> [参数] [--json] [--as <持有人>]
+const USAGE = `用法：boardlab <命令> [参数] [--json] [--as <持有人>]（boards 是它的别名）
 
   list                                 板子、芯片、槽位和锁
   show <board>                         详情、最近的操作和锁记录
@@ -32,7 +32,7 @@ const USAGE = `用法：boards <命令> [参数] [--json] [--as <持有人>]
   lab discover <实验室> [--yes] [--human [--host <主机>]]
                                        让实验室找新板子（bsp probe，会复位板子），找到的列成改动建议，用 proposals apply
                                        登记（--name 改名）；--human：没接复位线的板子，由人按提示逐块进下载模式
-  sdk <操作> …                         SDK：在构建服务器上租源码树、编译、读写文件、跑命令（boardd 那边的 bsp sdk 执行，见 boards sdk help）
+  sdk <操作> …                         SDK：在构建服务器上租源码树、编译、读写文件、跑命令（boardd 那边的 bsp sdk 执行，见 boardlab sdk help）
   slots <实验室>                        实验室里还没有板子用的串口和下载口（新接上的线），按主机列出
   bind <实验室> --host <主机> --console <串口> --usb <下载口> [--name <板名>]
                                        用空闲的串口和下载口登记一块由人复位的板子，临时调试用；默认名 tmp-<主机>-<串口>
@@ -109,7 +109,7 @@ function printState(state: State) {
   }
   const empty = state.slots.filter(slot => !state.boards.some(board => board.slot === slot.slot))
   for (const slot of empty) console.log(`[${slot.slot}] （空槽位）`)
-  if (state.proposals.length) console.log(`\n${state.proposals.length} 条扫描改动建议待确认：boards proposals`)
+  if (state.proposals.length) console.log(`\n${state.proposals.length} 条扫描改动建议待确认：boardlab proposals`)
 }
 
 function printScan(scan: Scan) {
@@ -164,13 +164,13 @@ function streamConsole(client: BoardsClient, board: string, die?: string): Promi
   })
 }
 
-/** `boards remote set <url> [--user U] [--password-stdin]`, `boards remote show`, `boards remote clear`. */
+/** `boardlab remote set <url> [--user U] [--password-stdin]`, `boardlab remote show`, `boardlab remote clear`. */
 async function remoteCommand(rest: string[], flags: Map<string, string | true>, json: boolean) {
   const file = remoteConfigPath()
   const sub = rest[0]
   if (sub === 'set') {
     const url = rest[1]
-    if (!url) throw new Error('用法：boards remote set <ssh://user@host | https://host/boardlab/> [--user <名字>] [--password-stdin]')
+    if (!url) throw new Error('用法：boardlab remote set <ssh://user@host | https://host/boardlab/> [--user <名字>] [--password-stdin]')
     const user = typeof flags.get('user') === 'string' ? flags.get('user') as string : undefined
     const password = flags.has('password-stdin') ? readFileSync(0, 'utf8').trim() : undefined
     const config: RemoteConfig = { url, ...(user ? { user } : {}), ...(password ? { password } : {}) }
@@ -189,13 +189,13 @@ async function remoteCommand(rest: string[], flags: Map<string, string | true>, 
 }
 
 /**
- * `boards sdk <bsp sdk arguments>`: SDK work on the build servers, run by boardd's bsp. Local files given to `put` are
+ * `boardlab sdk <bsp sdk arguments>`: SDK work on the build servers, run by boardd's bsp. Local files given to `put` are
  * sent first, and `get -o FILE` comes back into FILE. Global options (--json, --as) go before `sdk`.
  */
 async function sdkCommand(client: BoardsClient, raw: string[], json: boolean) {
   const args = [...raw]
   if (!args.length || args[0] === 'help' || args[0] === '--help') {
-    console.log(`用法：boards sdk <操作> …，和 bsp sdk 一样（由 boardd 那边的 bsp 执行）：
+    console.log(`用法：boardlab sdk <操作> …，和 bsp sdk 一样（由 boardd 那边的 bsp 执行）：
   list | show <sdk> | status <sdk> | plan <sdk> [<组件>] [--boot load|download]
   acquire <sdk> --task <名字> | release <sdk> | build <sdk> <组件> [--clean] [--no-wait] | jobs <sdk> | job <sdk> <id> [--follow]
   exec <sdk> [--cwd DIR] -- <命令> | get <sdk> <路径> [-o 本机文件] | put <sdk> <路径> <本机文件>`)
@@ -267,14 +267,14 @@ export async function main(argv: string[]) {
       process.once('SIGINT', () => abort.abort())
       const result = await client.lock(need().board, purpose, flags.has('wait') ? 'wait' : 'none', abort.signal)
       tokens.set(holder, need().board, result.token)
-      return out(result, () => { console.log(`已拿到 ${need().board} 的锁，用完请 boards unlock ${need().board}`); gateHint(result.gateToken) })
+      return out(result, () => { console.log(`已拿到 ${need().board} 的锁，用完请 boardlab unlock ${need().board}`); gateHint(result.gateToken) })
     }
     case 'queue': {
       const purpose = flag('for')
       if (!purpose) throw new Error('请用 --for 写明用途')
       const result = await client.lock(need().board, purpose, 'join')
       if (result.token) tokens.set(holder, need().board, result.token)
-      return out(result, () => { console.log(result.lease ? `${need().board} 空闲，已直接拿到锁` : `已排队，第 ${result.queued!.position} 位；轮到你时自动拿到锁，再运行 boards lock 取凭证`); gateHint(result.gateToken) })
+      return out(result, () => { console.log(result.lease ? `${need().board} 空闲，已直接拿到锁` : `已排队，第 ${result.queued!.position} 位；轮到你时自动拿到锁，再运行 boardlab lock 取凭证`); gateHint(result.gateToken) })
     }
     case 'unqueue': await client.unqueue(need().board); return out({ ok: true }, () => console.log(`已退出 ${need().board} 的排队`))
     case 'unlock': {
@@ -311,7 +311,7 @@ export async function main(argv: string[]) {
     }
     case 'boot': {
       const files = rest.slice(1)
-      if (!files.length) throw new Error('缺少启动文件，例如 boards boot com260 fsbl u-boot-opensbi Image.itb')
+      if (!files.length) throw new Error('缺少启动文件，例如 boardlab boot com260 fsbl u-boot-opensbi Image.itb')
       // Bare names like fsbl are boardd's own firmware; anything with a dot or slash is a file here. A remote boardd
       // cannot read this machine's files, so they are sent to it first (once per content).
       const remote = !client.transport.label.startsWith('/')
@@ -389,10 +389,10 @@ export async function main(argv: string[]) {
       if (rest[0] !== 'discover' || !rest[1]) throw new Error('lab 子命令：discover <实验室>')
       if (!flags.has('yes') && !(await confirm(`发现板子可能复位实验室 ${rest[1]} 里的板子。继续？`))) throw new Error('发现板子需要确认（交互确认或 --yes）')
       const result = await client.discoverLab(rest[1], { human: flags.has('human'), host: flag('host') })
-      return out(result, () => console.log(`${result.message}${result.proposals ? '\n用 boards proposals 查看，boards proposals apply <id> [--name <板名>] 登记' : ''}`))
+      return out(result, () => console.log(`${result.message}${result.proposals ? '\n用 boardlab proposals 查看，boardlab proposals apply <id> [--name <板名>] 登记' : ''}`))
     }
     case 'slots': {
-      if (!rest[0]) throw new Error('缺少实验室名，例如 boards slots bsp')
+      if (!rest[0]) throw new Error('缺少实验室名，例如 boardlab slots bsp')
       const slots = await client.labSlots(rest[0])
       return out(slots, () => {
         for (const host of slots) {
@@ -404,9 +404,9 @@ export async function main(argv: string[]) {
       })
     }
     case 'bind': {
-      if (!rest[0]) throw new Error('用法：boards bind <实验室> --host <主机> --console <串口> --usb <下载口> [--name <板名>]')
+      if (!rest[0]) throw new Error('用法：boardlab bind <实验室> --host <主机> --console <串口> --usb <下载口> [--name <板名>]')
       const result = await client.bindLab(rest[0], { host: flag('host') ?? '', console: flag('console') ?? '', usb: flag('usb') ?? '', name: flag('name') })
-      return out(result, () => console.log(`已登记 ${result.board}（由人复位：复位时按提示操作，再 boards confirm ${result.board}）`))
+      return out(result, () => console.log(`已登记 ${result.board}（由人复位：复位时按提示操作，再 boardlab confirm ${result.board}）`))
     }
     case 'remove': await client.removeBoard(need().board); return out({ ok: true }, () => console.log(`已移除 ${need().board}`))
     case 'export': return process.stdout.write(await client.exportToml())

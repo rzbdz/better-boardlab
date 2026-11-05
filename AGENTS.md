@@ -2,16 +2,16 @@
 
 ## What this is
 
-boardlab is the development board lab: the boardd service, the `boards` CLI and its web page, and the Claude skill that teaches the CLI.
+boardlab is the development board lab: the boardd service, the `boardlab` CLI (alias `boards`) and its web page, and the Claude skill that teaches the CLI.
 
 - `src/server`: boardd. It reaches local hardware only through Home Assistant, serial-mux and fastboot, and boards in a remote lab only through that lab's own web API and its jump host.
-- `src/cli`: the `boards` CLI; `boards serve` runs boardd.
+- `src/cli`: the `boardlab` CLI; `boardlab serve` runs boardd.
 - `src/shared`: the client library and the types the CLI, the web page and other programs share.
 - `src/ui`: the web page boardd serves.
 - `firmware/`: the firmware boardd loads, registered in `firmware.json` with each file's sha256.
-- `skills/boards`: the Claude skill for the `boards` CLI.
+- `skills/boardlab`: the Claude skill for the `boardlab` CLI.
 
-boardlab is standalone. It must not depend on any agent framework, chat host or backend that uses it; those reach boards only through the `boards` CLI, the skill, or the client library.
+boardlab is standalone. It must not depend on any agent framework, chat host or backend that uses it; those reach boards only through the `boardlab` CLI, the skill, or the client library.
 
 ## Public Code and Internal Materials
 

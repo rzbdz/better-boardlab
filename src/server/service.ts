@@ -56,7 +56,7 @@ export interface ServiceOptions {
   firmwareDir?: string
   /** Where boot files sent by remote CLIs are kept, by sha256. */
   filesDir?: string
-  /** SDK work on build servers (`boards sdk`), when boardd has a bsp CLI. */
+  /** SDK work on build servers (`boardlab sdk`), when boardd has a bsp CLI. */
   sdk?: SdkRunner
   /** Remote labs boardd knows how to drive, by id; each is enabled and given access on the page. */
   labs?: Record<string, LabDriver>
@@ -73,7 +73,7 @@ interface DownloadPort {
  * stage needs time to come up and re-enumerate before the next file goes in.
  */
 export interface BootTiming { firstMs: number, laterMs: number, waitMs: number, pollMs: number }
-/** What `boards boot` and `boards stage` take as one of boardd's own firmware files rather than a path. */
+/** What `boardlab boot` and `boardlab stage` take as one of boardd's own firmware files rather than a path. */
 const FIRMWARE_NAME = /^[a-z0-9][a-z0-9-]*$/
 const BOOT_TIMING: BootTiming = { firstMs: 8_000, laterMs: 3_000, waitMs: 20_000, pollMs: 500 }
 /** A kernel FIT is tens of MB. */
@@ -794,7 +794,7 @@ export class BoardService {
   }
 
   /**
-   * `boards sdk <args>`: run `bsp sdk <args>` for the caller. Arguments `@sha256:<hex>` stand for a file the CLI sent
+   * `boardlab sdk <args>`: run `bsp sdk <args>` for the caller. Arguments `@sha256:<hex>` stand for a file the CLI sent
    * (for `put`); `-o @download` has the output saved here and handed back as a sent file (for `get`), whose sha256 the
    * result carries.
    */

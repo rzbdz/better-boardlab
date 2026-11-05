@@ -157,7 +157,7 @@ export function bspLab(options: BspOptions = {}): LabDriver {
     },
 
     async boot(config, device, files, token, timing) {
-      // `boards boot` starts with the board already in download mode, as boardd's own boot does.
+      // `boardlab boot` starts with the board already in download mode, as boardd's own boot does.
       const job = await bsp<{ lines?: string[], elapsed_s?: number }>(config, ['dut', 'boot', device, '--files', ...files.map(file => file.path), '--no-reset',
         '--first-wait', String(timing.firstMs / 1000), '--later-wait', String(timing.laterMs / 1000), '--port-timeout', String(timing.waitMs / 1000),
         ...lease(token), '--timeout', '1800'], BOOT_TIMEOUT_MS)

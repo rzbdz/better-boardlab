@@ -152,7 +152,7 @@ function streamEvents(service: BoardService, response: ServerResponse) {
   write('hello', { ok: true })
 }
 
-/** `boards sdk`: the arguments go in as JSON; bsp's output comes back as it is written, then its exit code. */
+/** `boardlab sdk`: the arguments go in as JSON; bsp's output comes back as it is written, then its exit code. */
 async function streamSdk(service: BoardService, request: IncomingMessage, response: ServerResponse, caller: Caller) {
   let body: any
   try { body = await readJson(request) } catch (error) { return send(response, 400, { error: (error as Error).message }) }
@@ -209,7 +209,7 @@ export async function serve(service: BoardService, options: ServeOptions): Promi
     // People on the page name themselves so several of them can queue for one board; the default is the local user.
     const name = String(request.headers[USER_HEADER] ?? '')
     const person = /^[A-Za-z0-9_.@-]{1,40}$/.test(name) ? `user:${name}` : human
-    // A remote `boards` CLI (through a tunnel or a proxy) acts for an agent of that person: `claude:<session>` and the
+    // A remote `boardlab` CLI (through a tunnel or a proxy) acts for an agent of that person: `claude:<session>` and the
     // like. It may not act as some other person.
     const agent = String(request.headers[HOLDER_HEADER] ?? '')
     if (agent && (!AGENT.test(agent) || (agent.startsWith('user:') && agent !== person))) return send(response, 403, { error: `不能以 ${agent} 的身份操作` })

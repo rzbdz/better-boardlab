@@ -87,7 +87,7 @@ export function webTransport(url: string, login?: { user: string, password: stri
   }
 }
 
-/** What `boards remote set` saves: which boardd this user's CLI talks to. */
+/** What `boardlab remote set` saves: which boardd this user's CLI talks to. */
 export interface RemoteConfig { url: string, user?: string, password?: string }
 
 export function remoteConfigPath(): string {
@@ -135,7 +135,7 @@ export class BoardsClient {
           if ((response.statusCode ?? 500) >= 400) {
             let parsed: { error?: string, code?: string } = {}
             try { parsed = JSON.parse(text) } catch {}
-            if (response.statusCode === 401) return reject(new BoardsApiError(401, `${this.transport.label} 要登录：boards remote set <地址> --user <名字> --password-stdin`, 'unauthorized'))
+            if (response.statusCode === 401) return reject(new BoardsApiError(401, `${this.transport.label} 要登录：boardlab remote set <地址> --user <名字> --password-stdin`, 'unauthorized'))
             return reject(new BoardsApiError(response.statusCode ?? 500, parsed.error ?? text, parsed.code ?? null))
           }
           resolve((response.headers['content-type'] ?? '').startsWith('application/json') ? JSON.parse(text) : text as T)
@@ -210,7 +210,7 @@ export class BoardsClient {
     })
   }
 
-  /** Save a file boardd holds (a `boards sdk get -o` result) to `path`. */
+  /** Save a file boardd holds (a `boardlab sdk get -o` result) to `path`. */
   fetchFile(sha256: string, path: string): Promise<void> {
     return new Promise((resolve, reject) => {
       const req = this.open('GET', `/api/files/${sha256}?download=1`)
