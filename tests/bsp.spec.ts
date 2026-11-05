@@ -1,0 +1,136 @@
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { PassThrough, Duplex } from 'node:stream'
+import { bspLab, type BspRunner } from '../src/server/bsp.ts'
+import { encodeMessage, FrameDecoder } from '../src/server/serial-mux.ts'
+import type { LabConfig } from '../src/server/labs.ts'
+
+const ok = (result: unknown) => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: '' })
+const fail = (message: string, hint?: string) => ({ code: 1, stdout: JSON.stringify({ ok: false, error: { code: 'forbidden', message, hint } }), stderr: '' })
+const config: LabConfig = { url: 'http://registry.test:8765', username: '', password: 'tok', jump: '' }
+
+/** A bsp CLI that answers from a table by its arguments after the global options, and records every call. */
+function fakeBsp(answer: (args: string[]) => ReturnType<typeof ok>) {
+  const calls: Array<{ args: string[], env: NodeJS.ProcessEnv }> = []
+  const run: BspRunner = async (args, { env }) => { calls.push({ args, env }); return answer(args.slice(args.indexOf('--stateless') + 1)) }
+  return { run, calls }
+}
+
+const DUTS = [
+  { id: 'k3-a', host: 'h1', board: 'deb1', soc: 'K3', usb: 'usb:2-1.2', console: 'board1', stage: 'off-bus', console_up: true, lease: null },
+  { id: 'k1-b', host: 'h2', board: 'musecard', soc: 'k1', usb: 'usb:2-1.4', console: 'k1-b', stage: 'download-mode', lease: { holder: 'alice', purpose: 'x', expires_in_s: 30 } },
+  { id: 'k3-c', host: 'h1', board: 'deb1', soc: 'k3', usb: 'usb:2-1.1', console: 'k3-c', stage: 'off-bus', console_up: false, lease: { holder: 'boardlab:user:bob', purpose: 'y', expires_in_s: 500 } },
+]
+
+describe('bsp lab driver', () => {
+  it('lists bsp boards with their host, download port and who holds them outside boardd', async () => {
+    const bsp = fakeBsp(args => args[0] === 'hosts' ? ok([{ host: 'h1', duts: ['k3-a', 'k3-c'] }, { host: 'h2', duts: ['k1-b'] }, { host: 'h3', error: 'timed out' }]) : ok(DUTS))
+    const lab = bspLab({ run: bsp.run })
+    expect(await lab.verify(config)).toBe('2 台 bsp 主机（h1、h2），3 块板子；连不上：h3')
+    const devices = await lab.devices(config)
+    expect(devices.map(d => [d.name, d.model, d.soc, d.serialPort, d.serialConnected, d.downloadUsbPath, d.heldBy])).toEqual([
+      ['k3-a', 'deb1', 'K3', 'h1:board1', true, '2-1.2', null],
+      ['k1-b', 'musecard', 'k1', 'h2:k1-b', true, '2-1.4', 'alice'],
+      ['k3-c', 'deb1', 'k3', 'h1:k3-c', false, '2-1.1', null],
+    ])
+    expect(bsp.calls[0]!.args.slice(0, 2)).toEqual(['--json', '--stateless'])
+    expect(bsp.calls[0]!.env).toMatchObject({ BSP_REGISTRY: 'http://registry.test:8765', BSP_TOKEN: 'tok' })
+    const only = fakeBsp(() => ok([]))
+    await bspLab({ run: only.run }).devices({ ...config, username: 'h1,h2', url: '', password: '' })
+    expect(only.calls[0]!.args).toEqual(['--json', '--stateless', '-r', 'h1,h2', 'dut', 'list'])
+    expect(only.calls[0]!.env.BSP_REGISTRY).toBe(process.env.BSP_REGISTRY)
+    const none = fakeBsp(() => ok([{ host: 'h3', error: 'no route' }]))
+    await expect(bspLab({ run: none.run }).verify(config)).rejects.toThrow('没有连上任何 bsp 主机：h3（no route）')
+  })
+
+  it('takes, renews and gives back leases, and drives the board with the lease token', async () => {
+    const bsp = fakeBsp(args => {
+      if (args[1] === 'acquire') return args.includes('--lease') && !args.includes('T1') ? fail('DUT k3-a is leased by alice', 'wait') : ok({ token: 'T1' })
+      if (args[1] === 'present') return ok({ present: true })
+      if (args[1] === 'stage') return ok({ output: 'stage OKAY' })
+      if (args[1] === 'boot') return ok({ lines: ['[0.0s] file 1/2', '[9.1s] done'] })
+      return ok({})
+    })
+    const lab = bspLab({ run: bsp.run })
+    expect(await lab.lock!(config, 'k3-a', { holder: 'boardlab:user:troy', purpose: '调试', token: null })).toBe('T1')
+    expect(await lab.lock!(config, 'k3-a', { holder: 'boardlab:claude:s1', purpose: '接着调', token: 'T1' })).toBe('T1')
+    await expect(lab.lock!(config, 'k3-a', { holder: 'boardlab:x', purpose: 'p', token: 'OLD' })).rejects.toThrow('bsp dut acquire：DUT k3-a is leased by alice（wait）')
+    await lab.reset(config, 'k3-a', 'T1')
+    await lab.fastboot(config, 'k3-a', 'T1')
+    expect(await lab.stage(config, '2-1.2', { path: '/tmp/FSBL.bin', sha256: 'x' }, 120_000, { device: 'k3-a', lease: 'T1' })).toBe('stage OKAY')
+    expect(await lab.present(config, '2-1.2', { device: 'k3-a', lease: 'T1' })).toBe(true)
+    expect(await lab.boot!(config, 'k3-a', [{ path: '/tmp/FSBL.bin', sha256: 'a' }, { path: '/tmp/Image.itb', sha256: 'b' }], 'T1', { firstMs: 8000, laterMs: 3000, waitMs: 20000 })).toBe('[0.0s] file 1/2\n[9.1s] done')
+    await lab.unlock!(config, 'k3-a', 'T1')
+    expect(bsp.calls.map(call => call.args.slice(2).join(' '))).toEqual([
+      'dut acquire k3-a --holder boardlab:user:troy --purpose 调试 --ttl 600',
+      'dut acquire k3-a --holder boardlab:claude:s1 --purpose 接着调 --ttl 600 --lease T1',
+      'dut acquire k3-a --holder boardlab:x --purpose p --ttl 600 --lease OLD',
+      'dut reset k3-a --no-fdl --lease T1 --timeout 1800',
+      'dut reset k3-a --lease T1 --timeout 1800',
+      'dut stage k3-a /tmp/FSBL.bin --lease T1 --timeout 120',
+      'dut present k3-a',
+      'dut boot k3-a --files /tmp/FSBL.bin /tmp/Image.itb --no-reset --first-wait 8 --later-wait 3 --port-timeout 20 --lease T1 --timeout 1800',
+      'dut release k3-a --lease T1',
+    ])
+    const broken = bspLab({ run: async () => ({ code: null, stdout: '', stderr: 'spawn bsp ENOENT' }) })
+    await expect(broken.devices(config)).rejects.toThrow('bsp dut list 失败（超时或没能运行）：spawn bsp ENOENT')
+  })
+
+  it('opens the console through `bsp dut pipe` with serial-mux\'s own protocol', async () => {
+    let spawned: string[] = []
+    const daemonSide = new PassThrough(), boarddSide = new PassThrough()
+    const typed: string[] = []
+    const decoder = new FrameDecoder()
+    daemonSide.on('data', chunk => {
+      for (const message of decoder.push(chunk)) {
+        if (message.type === 'hello') {
+          boarddSide.write(encodeMessage({ type: 'hello_ack', alias: 'board1', device: '/dev/ttyUSB0', baud: 115200, transport: 'serial' }))
+          boarddSide.write(encodeMessage({ type: 'history', lines: ['U-Boot 2022.10', '=> '] }))
+        } else if (message.type === 'input') {
+          typed.push(Buffer.from(String(message.data), 'base64').toString())
+          boarddSide.write(encodeMessage({ type: 'output', data: Buffer.from('version\r\n').toString('base64') }))
+        }
+      }
+    })
+    const lab = bspLab({ spawn: args => { spawned = args; return { stream: Duplex.from({ readable: boarddSide, writable: daemonSide }), stderr: () => '' } } })
+    const session = await lab.console(config, 'k3-a')
+    expect(spawned).toEqual(['--json', '--stateless', 'dut', 'pipe', 'k3-a'])
+    expect(session.history).toEqual(['U-Boot 2022.10', '=> '])
+    const out: string[] = []
+    session.onOutput(data => out.push(data.toString()))
+    session.send('version\n')
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(typed).toEqual(['version\n'])
+    expect(out).toEqual(['version\r\n'])
+    session.close()
+
+    // A pipe that cannot start prints bsp's error instead of frames.
+    const errorSide = new PassThrough()
+    const failing = bspLab({ spawn: () => {
+      setTimeout(() => { errorSide.end(JSON.stringify({ ok: false, error: { message: 'console board1 of k3-a is not running on h1', hint: 'see `bsp dut status k3-a`' } })) }, 5)
+      return { stream: Duplex.from({ readable: errorSide, writable: new PassThrough() }), stderr: () => '' }
+    } })
+    await expect(failing.console(config, 'k3-a')).rejects.toThrow('打不开 k3-a 的串口：console board1 of k3-a is not running on h1（see `bsp dut status k3-a`）')
+  })
+})
+
+/** The real bsp client against bsp's mock host, when the submodule and a mock host are there (see the README). */
+const MOCK = process.env.BSP_URL
+describe.skipIf(!MOCK)('bsp lab driver against a bsp mock host', () => {
+  let dir: string
+  beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'bsp-')) })
+  afterEach(() => rmSync(dir, { recursive: true, force: true }))
+  it('lists, leases and resets the mock board', async () => {
+    const lab = bspLab({ bin: process.env.BOARDS_BSP ?? join(__dirname, '../vendor/bsp-dev-loop/bin/bsp') })
+    const mock: LabConfig = { url: '', username: '', password: '', jump: '' }
+    process.env.BSP_URL = MOCK
+    const devices = await lab.devices(mock)
+    expect(devices.map(device => device.name)).toContain('mock-board')
+    const token = await lab.lock!(mock, 'mock-board', { holder: 'boardlab:user:test', purpose: 'contract', token: null })
+    await lab.reset(mock, 'mock-board', token)
+    expect(await lab.lock!(mock, 'mock-board', { holder: 'boardlab:user:other', purpose: 'renew', token })).toBe(token)
+    await lab.unlock!(mock, 'mock-board', token)
+  })
+})

@@ -1,0 +1,147 @@
+/**
+ * bsp board hosts as a lab. boardd drives them only through the `bsp` CLI (`--json --stateless`), never through bsp's
+ * files or code: listing, leases, reset, download mode, staging and RAM boot are `bsp dut …` commands, and the console
+ * is `bsp dut pipe`, which carries serial-mux's own protocol from the board host to boardd's serial-mux client. Which
+ * hosts there are comes from bsp's own configuration (its site and host registry), so new hosts need nothing here.
+ */
+import { execFile, spawn } from 'node:child_process'
+import { Duplex } from 'node:stream'
+import type { LabConfig, LabDevice, LabDriver, LabHolder } from './labs.ts'
+import { muxSession, type MuxSession } from './serial-mux.ts'
+
+/** Holders boardd gives its bsp leases: `boardlab:<holder of the lock>`. */
+export const HOLDER_PREFIX = 'boardlab:'
+/** bsp leases end unless renewed; boardd renews at every lab sync (each minute). */
+const LEASE_TTL_S = 600
+const TIMEOUT_MS = 60_000
+/** A reset of a board that needs a person waits for them. */
+const RESET_TIMEOUT_MS = 30 * 60_000
+const BOOT_TIMEOUT_MS = 30 * 60_000
+
+export interface BspResult { code: number | null, stdout: string, stderr: string }
+export type BspRunner = (args: string[], options: { env: NodeJS.ProcessEnv, timeoutMs: number }) => Promise<BspResult>
+/** Starts `bsp … dut pipe`; its stdin and stdout are the pipe. */
+export type BspSpawner = (args: string[], env: NodeJS.ProcessEnv) => { stream: Duplex, stderr: () => string }
+
+export interface BspOptions { bin?: string, run?: BspRunner, spawn?: BspSpawner }
+
+/** A bsp DUT as `bsp --json dut list` reports it (the fields boardd uses). */
+interface BspDut {
+  id: string, host: string, board?: string | null, soc?: string | null, usb?: string | null, console?: string | null,
+  stage?: string, console_up?: boolean, lease?: { holder: string, purpose?: string, expires_in_s?: number } | null,
+  needs_human?: { action: string, message: string, waiting_s: number } | null,
+}
+
+export function bspLab(options: BspOptions = {}): LabDriver {
+  const bin = options.bin ?? process.env.BOARDS_BSP ?? 'bsp'
+  const run: BspRunner = options.run ?? ((args, { env, timeoutMs }) => new Promise(resolve => {
+    execFile(bin, args, { env, timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
+      resolve({ code: error ? (typeof error.code === 'number' ? error.code : null) : 0, stdout, stderr: stderr || (error && !stdout ? error.message : '') })
+    })
+  }))
+  const start: BspSpawner = options.spawn ?? ((args, env) => {
+    const child = spawn(bin, args, { env, stdio: ['pipe', 'pipe', 'pipe'] })
+    let stderr = ''
+    child.stderr.on('data', chunk => { stderr = (stderr + chunk).slice(-2000) })
+    const stream = Duplex.from({ readable: child.stdout, writable: child.stdin })
+    child.on('error', error => stream.destroy(error))
+    stream.on('close', () => child.kill())
+    return { stream, stderr: () => stderr }
+  })
+
+  /** `url` names a bsp host registry, `username` the hosts to use (`-r`), `password` the hosts' API token. */
+  const global = (config: LabConfig) => ['--json', '--stateless', ...(config.username.trim() ? ['-r', config.username.trim()] : [])]
+  const env = (config: LabConfig): NodeJS.ProcessEnv => ({
+    ...process.env, ...(config.url ? { BSP_REGISTRY: config.url } : {}), ...(config.password ? { BSP_TOKEN: config.password } : {}),
+  })
+  const bsp = async <T>(config: LabConfig, args: string[], timeoutMs = TIMEOUT_MS): Promise<T> => {
+    const result = await run([...global(config), ...args], { env: env(config), timeoutMs })
+    let envelope: { ok: boolean, result?: T, error?: { code?: string, message?: string, hint?: string } } | null = null
+    try { envelope = JSON.parse(result.stdout) } catch {}
+    if (envelope?.ok) return envelope.result as T
+    const error = envelope?.error
+    if (error) throw new Error(`bsp ${args.slice(0, 2).join(' ')}：${error.message}${error.hint ? `（${error.hint}）` : ''}`)
+    const text = `${result.stdout}\n${result.stderr}`.trim().split('\n').slice(-4).join('\n')
+    throw new Error(`bsp ${args.slice(0, 2).join(' ')} 失败${result.code === null ? '（超时或没能运行）' : `（退出码 ${result.code}）`}${text ? `：${text}` : ''}`)
+  }
+  const lease = (token: string | null | undefined) => token ? ['--lease', token] : []
+
+  return {
+    kind: 'bsp 板卡主机',
+    about: 'boardd 用 bsp 命令行（--json）操作 bsp 管理的板子：列表、租约、复位、下载模式、往内存加载文件都是 bsp dut 命令，串口走 bsp dut pipe。有哪些主机由 bsp 自己的配置（site 和主机 registry）决定。拿锁时 boardd 同时持有 bsp 的租约（持有人 boardlab:<你>），每分钟续一次。',
+    fields: {
+      url: { label: 'bsp 主机 registry', placeholder: '例如 http://registry:8765；留空用 bsp site 的配置', required: false },
+      username: { label: '只用这些 bsp 主机', placeholder: '逗号分隔的主机名；留空用全部', required: false },
+      password: { label: 'bsp API token', placeholder: '主机要求 token 时填', required: false },
+    },
+    defaultJump: () => '',
+
+    async verify(config) {
+      const hosts = await bsp<Array<{ host: string, duts?: string[], error?: string }>>(config, ['hosts'])
+      const up = hosts.filter(host => !host.error)
+      const down = hosts.filter(host => host.error)
+      if (!up.length) throw new Error(`没有连上任何 bsp 主机${down.length ? `：${down.map(host => `${host.host}（${host.error}）`).join('，')}` : ''}`)
+      const boards = up.reduce((sum, host) => sum + (host.duts?.length ?? 0), 0)
+      return `${up.length} 台 bsp 主机（${up.map(host => host.host).join('、')}），${boards} 块板子${down.length ? `；连不上：${down.map(host => host.host).join('、')}` : ''}`
+    },
+
+    async devices(config) {
+      const duts = await bsp<BspDut[]>(config, ['dut', 'list'])
+      return duts.map((dut): LabDevice => ({
+        name: dut.id, model: dut.board || null, soc: dut.soc || null,
+        online: false, serialPort: dut.console ? `${dut.host}:${dut.console}` : null,
+        // Hosts without console_up predate `bsp dut pipe`; opening the console tells.
+        serialConnected: dut.console_up ?? true,
+        downloadUsbPath: dut.usb ? dut.usb.replace(/^usb:/, '') : null, ip: null,
+        heldBy: dut.lease && !dut.lease.holder.startsWith(HOLDER_PREFIX) ? dut.lease.holder : null,
+      }))
+    },
+
+    reset: async (config, device, token) => { await bsp(config, ['dut', 'reset', device, '--no-fdl', ...lease(token), '--timeout', '1800'], RESET_TIMEOUT_MS) },
+    fastboot: async (config, device, token) => { await bsp(config, ['dut', 'reset', device, ...lease(token), '--timeout', '1800'], RESET_TIMEOUT_MS) },
+
+    async console(config, device) {
+      const child = start([...global(config), 'dut', 'pipe', device], env(config))
+      // A pipe that could not start prints bsp's error envelope instead of protocol frames.
+      let first = ''
+      const peek = (chunk: Buffer) => { first += chunk.toString('utf8'); if (first.length > 4096) child.stream.off('data', peek) }
+      child.stream.on('data', peek)
+      try {
+        const session: MuxSession = await muxSession(child.stream, device, { timeoutMs: 20_000 })
+        child.stream.off('data', peek)
+        return session
+      } catch (error) {
+        let message = (error as Error).message
+        try { const envelope = JSON.parse(first); if (envelope?.error?.message) message = `${envelope.error.message}${envelope.error.hint ? `（${envelope.error.hint}）` : ''}` } catch {}
+        const stderr = child.stderr().trim()
+        throw new Error(`打不开 ${device} 的串口：${message}${stderr && !first ? `：${stderr.split('\n').slice(-3).join(' ')}` : ''}`)
+      }
+    },
+
+    async stage(config, _usbPath, file, timeoutMs = 300_000, target) {
+      if (!target) throw new Error('bsp 加载文件要知道是哪块板')
+      const result = await bsp<{ output: string, file: string, size: number }>(config,
+        ['dut', 'stage', target.device, file.path, ...lease(target.lease), '--timeout', String(Math.ceil(timeoutMs / 1000))], timeoutMs + 120_000)
+      return result.output
+    },
+    async present(config, _usbPath, target) {
+      if (!target) throw new Error('bsp 查下载口要知道是哪块板')
+      return (await bsp<{ present: boolean }>(config, ['dut', 'present', target.device])).present
+    },
+
+    async boot(config, device, files, token, timing) {
+      // `boards boot` starts with the board already in download mode, as boardd's own boot does.
+      const job = await bsp<{ lines?: string[], elapsed_s?: number }>(config, ['dut', 'boot', device, '--files', ...files.map(file => file.path), '--no-reset',
+        '--first-wait', String(timing.firstMs / 1000), '--later-wait', String(timing.laterMs / 1000), '--port-timeout', String(timing.waitMs / 1000),
+        ...lease(token), '--timeout', '1800'], BOOT_TIMEOUT_MS)
+      return (job.lines ?? []).join('\n')
+    },
+
+    async lock(config, device, holder: LabHolder) {
+      const result = await bsp<{ token: string }>(config, ['dut', 'acquire', device, '--holder', holder.holder, '--purpose', holder.purpose,
+        '--ttl', String(LEASE_TTL_S), ...lease(holder.token)])
+      return result.token
+    },
+    unlock: async (config, device, token) => { await bsp(config, ['dut', 'release', device, ...lease(token)]) },
+  }
+}

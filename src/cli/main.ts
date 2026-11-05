@@ -169,7 +169,9 @@ export async function main(argv: string[]) {
     // dist/ and src/cli/ both sit at the repository root.
     const firmwareDir = [join(here, '../firmware'), join(here, '../../firmware')].find(dir => existsSync(join(dir, 'firmware.json')))
     const hosts = (flag('host') ?? process.env.BOARDS_HOSTS)?.split(',').map(host => host.trim()).filter(Boolean)
-    const boardd = await startBoardd({ stateDir, port: flag('port') ? Number(flag('port')) : undefined, hosts, uiDir, firmwareDir })
+    // The bsp client: $BOARDS_BSP, else the bsp submodule in this checkout, else `bsp` on PATH.
+    const bspBin = process.env.BOARDS_BSP ?? [join(here, '../vendor/bsp-dev-loop/bin/bsp'), join(here, '../../vendor/bsp-dev-loop/bin/bsp')].find(file => existsSync(file))
+    const boardd = await startBoardd({ stateDir, port: flag('port') ? Number(flag('port')) : undefined, hosts, uiDir, firmwareDir, bspBin })
     console.log(`boardd 已启动：${boardd.hosts.map(host => `http://${host}:${boardd.port}/`).join('  ')}  socket ${socketPathFor(stateDir)}${uiDir ? '' : '（网页未构建）'}`)
     const stop = async () => { await boardd.close(); process.exit(0) }
     process.on('SIGINT', stop); process.on('SIGTERM', stop)

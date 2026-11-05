@@ -13,6 +13,8 @@ export interface LabConfig { url: string, username: string, password: string, ju
 export interface LabDevice {
   name: string
   model: string | null
+  /** The SoC, for a lab that knows it; otherwise boardd guesses it from `model`. */
+  soc?: string | null
   /** The lab sees the board's own system running. */
   online: boolean
   serialPort: string | null

@@ -36,7 +36,9 @@ Home Assistant 控制器管不到的板子（例如接在米家插座上、靠�
 - `bs01dcma`：SpacemiT BMC 集群管理系统。复位和进下载模式走 BMC 的 HTTP 接口（Basic 认证），串口走 BMC 的 WebSocket，`stage` 和 `boot` 通过 ssh 在集群主机上跑 `fastboot`。
 - `tq`：天启机架的 Firefly aBMC。aBMC 本身就是跳板机，boardd 全部经 ssh 过去：接口（会话令牌）和串口（aBMC 的 webtty WebSocket，历史来自它自己采集的串口日志）都走 `ssh -W` 转发的连接，复位用 `PowerCycle`，进下载模式用 `LoaderByHardware`。aBMC 不告诉哪个 USB 口是哪块板，boardd 在板子进下载模式时看跳板机上新出现的下载口记下来，所以同一时间只让一块板进下载模式；`boot` 之前要先 `fastboot` 过一次。
 
-在网页「设置」里开启实验室，填后台地址、账号和密码；跳板机留空时用驱动的默认值（`bs01dcma` 是 `ubuntu@<后台主机>`，`tq` 是 `bmc@<后台主机>:2222`），ssh 用 boardd 所在用户自己的密钥，不提示密码。跳板机要经别的机器才能到时，在这个用户的 `~/.ssh/config` 里给它配 `ProxyJump`，boardd 不用改。「只用这些板子」填设备名或带 `*` 的模式（例如 `sub0-* sub1-*`），留空列出全部。
+- `bsp`：bsp 管理的板卡主机（[bsp-dev-loop](vendor/bsp-dev-loop)）。boardd 只通过 bsp 命令行（`--json --stateless`）操作它们：列表、租约、复位、进下载模式、`stage`、`boot` 都是 `bsp dut …` 命令，串口走 `bsp dut pipe`（在板卡主机上把 serial-mux 的协议原样转过来，boardd 用自己的 serial-mux 客户端读写）。有哪些主机由 bsp 自己的配置决定：bsp site 的 `remotes.json`，或主机自己上报的 registry（设置里填 registry 地址）。拿锁时 boardd 同时持有这块板的 bsp 租约（持有人 `boardlab:<你>`），每分钟续一次，锁转给别人时改名，放锁后归还；有人直接在 bsp 里租着板子时，卡片上显示「实验室占用」，拿锁会排队，等对方释放后自动交给排第一的人。`boot` 整个交给 `bsp dut boot --files`，由 bsp 的忙碌保护和日志覆盖整个过程。
+
+在网页「设置」里开启实验室，填后台地址、账号和密码（`bsp` 实验室这三项都可以留空）；跳板机留空时用驱动的默认值（`bs01dcma` 是 `ubuntu@<后台主机>`，`tq` 是 `bmc@<后台主机>:2222`），ssh 用 boardd 所在用户自己的密钥，不提示密码。跳板机要经别的机器才能到时，在这个用户的 `~/.ssh/config` 里给它配 `ProxyJump`，boardd 不用改。「只用这些板子」填设备名或带 `*` 的模式（例如 `sub0-* sub1-*`），留空列出全部。
 
 - 开启时先验证后台和跳板机，再列出板子；之后每分钟刷新一次，boardd 启动时也会刷新。每块板登记成 `<实验室>-<设备名>`（例如 `bs01dcma-sub0-0`），芯片的串口和下载口是实验室那边的（BMC 读的串口、跳板机上的 USB 路径）。
 - 实验室的板子不占槽位，不参加扫描，不导出 TOML，也不能手工删除：改范围或关掉实验室，它们就从清单里去掉。有人拿着锁的板子先留着，放锁后下次刷新再去掉；有锁时不能关实验室。

@@ -946,7 +946,7 @@ export class BoardService {
         const existing = this.db.prepare('SELECT lab, lab_device FROM boards WHERE name=?').get(name)
         if (!BOARD_NAME.test(name) || (existing && (existing.lab !== id || existing.lab_device !== device.name))) { clashes.push(device.name); continue }
         listed.add(name)
-        const soc = device.model && /^k\d+$/i.test(device.model) ? device.model.toLowerCase() : null
+        const soc = device.soc?.toLowerCase() ?? (device.model && /^k\d+$/i.test(device.model) ? device.model.toLowerCase() : null)
         this.db.prepare(`INSERT INTO boards(name, product, soc, source, lab, lab_device, last_seen_at) VALUES(?,?,?,'lab',?,?,?)
           ON CONFLICT(name) DO UPDATE SET product=COALESCE(excluded.product, boards.product), soc=COALESCE(excluded.soc, boards.soc), last_seen_at=excluded.last_seen_at`)
           .run(name, device.model, soc, id, device.name, seen)
