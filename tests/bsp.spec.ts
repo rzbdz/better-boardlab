@@ -20,7 +20,7 @@ function fakeBsp(answer: (args: string[]) => ReturnType<typeof ok>) {
 
 const DUTS = [
   { id: 'k3-a', host: 'h1', board: 'deb1', soc: 'K3', usb: 'usb:2-1.2', console: 'board1', stage: 'off-bus', console_up: true, lease: null },
-  { id: 'k1-b', host: 'h2', board: 'musecard', soc: 'k1', usb: 'usb:2-1.4', console: 'k1-b', stage: 'download-mode', lease: { holder: 'alice', purpose: 'x', expires_in_s: 30 } },
+  { id: 'k1-b', host: 'h2', board: 'board-k1', soc: 'k1', usb: 'usb:2-1.4', console: 'k1-b', stage: 'download-mode', lease: { holder: 'alice', purpose: 'x', expires_in_s: 30 } },
   { id: 'k3-c', host: 'h1', board: 'deb1', soc: 'k3', usb: 'usb:2-1.1', console: 'k3-c', stage: 'off-bus', console_up: false, lease: { holder: 'boardlab:user:bob', purpose: 'y', expires_in_s: 500 } },
 ]
 
@@ -32,7 +32,7 @@ describe('bsp lab driver', () => {
     const devices = await lab.devices(config)
     expect(devices.map(d => [d.name, d.model, d.soc, d.serialPort, d.serialConnected, d.downloadUsbPath, d.heldBy])).toEqual([
       ['k3-a', 'deb1', 'K3', 'h1:board1', true, '2-1.2', null],
-      ['k1-b', 'musecard', 'k1', 'h2:k1-b', true, '2-1.4', 'alice'],
+      ['k1-b', 'board-k1', 'k1', 'h2:k1-b', true, '2-1.4', 'alice'],
       ['k3-c', 'deb1', 'k3', 'h1:k3-c', false, '2-1.1', null],
     ])
     expect(bsp.calls[0]!.args.slice(0, 2)).toEqual(['--json', '--stateless'])
@@ -62,7 +62,7 @@ describe('bsp lab driver', () => {
     expect(await lab.stage(config, '2-1.2', { path: '/tmp/FSBL.bin', sha256: 'x' }, 120_000, { device: 'k3-a', lease: 'T1' })).toBe('stage OKAY')
     expect(await lab.present(config, '2-1.2', { device: 'k3-a', lease: 'T1' })).toBe(true)
     expect(await lab.boot!(config, 'k3-a', [{ path: '/tmp/FSBL.bin', sha256: 'a' }, { path: '/tmp/Image.itb', sha256: 'b' }], 'T1', { firstMs: 8000, laterMs: 3000, waitMs: 20000 })).toBe('[0.0s] file 1/2\n[9.1s] done')
-    await lab.bootSdk!(config, 'k3-a', { sdk: 'k2-clean', method: 'download', variant: null }, 'T1', () => {})
+    await lab.bootSdk!(config, 'k3-a', { sdk: 'sdk-a', method: 'download', variant: null }, 'T1', () => {})
     await lab.unlock!(config, 'k3-a', 'T1')
     await lab.remove!(config, 'k3-a')
     expect(bsp.calls.map(call => call.args.slice(2).join(' '))).toEqual([
@@ -74,7 +74,7 @@ describe('bsp lab driver', () => {
       'dut stage k3-a /tmp/FSBL.bin --lease T1 --timeout 120',
       'dut present k3-a',
       'dut boot k3-a --files /tmp/FSBL.bin /tmp/Image.itb --no-reset --first-wait 8 --later-wait 3 --port-timeout 20 --lease T1 --timeout 1800',
-      'dut boot k3-a --sdk k2-clean --method download --lease T1 --timeout 3600',
+      'dut boot k3-a --sdk sdk-a --method download --lease T1 --timeout 3600',
       'dut release k3-a --lease T1',
       'dut remove k3-a',
     ])

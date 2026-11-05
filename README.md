@@ -17,7 +17,7 @@ boardlab 是一套开发板管理平台，包含服务 boardd、命令行 `board
 | 类别 | 跑什么 | 例子 |
 | --- | --- | --- |
 | 开发机（编译机） | 只有 `boardlab` 命令行和 skill（`scripts/install-client.sh`），连到中心的 boardd | 构建服务器、笔记本 |
-| 中心 boardd | boardd（锁、排队、网页、API）、bsp 命令行、bsp 主机 registry；所有 agent 和人的请求都到这里 | sw1 |
+| 中心 boardd | boardd（锁、排队、网页、API）、bsp 命令行、bsp 主机 registry；所有 agent 和人的请求都到这里 | 一台内网服务器 |
 | 板卡主机 | 本机主机：boardd 自己机器上的板子（Home Assistant 槽位、本机 USB 和串口）；远程主机：各处的 bsp-hostd，向 registry 上报自己的地址 | bsp 板卡主机 |
 
 ```mermaid
@@ -71,7 +71,7 @@ Home Assistant 控制器管不到的板子（例如接在米家插座上、靠�
 在网页「设置」里开启实验室，填后台地址、账号和密码（`bsp` 实验室这三项都可以留空）；跳板机留空时用驱动的默认值（`bs01dcma` 是 `ubuntu@<后台主机>`，`tq` 是 `bmc@<后台主机>:2222`），ssh 用 boardd 所在用户自己的密钥，不提示密码。跳板机要经别的机器才能到时，在这个用户的 `~/.ssh/config` 里给它配 `ProxyJump`，boardd 不用改。「只用这些板子」填设备名或带 `*` 的模式（例如 `sub0-* sub1-*`），留空列出全部。
 
 - 开启时先验证后台和跳板机，再列出板子；之后每分钟刷新一次，boardd 启动时也会刷新。每块板登记成 `<实验室>-<设备名>`（例如 `bs01dcma-sub0-0`），芯片的串口和下载口是实验室那边的（BMC 读的串口、跳板机上的 USB 路径）。
-- 板卡主机接上或拔掉串口线、USB 线时，会马上告诉 bsp registry；boardd 一直跟着 registry 的消息（`bsp watch --registry`），收到后马上重新问空闲端口、刷新板子，网页弹出提示（「usbtest-master 新接上 /dev/ttyUSB3」）。这条消息流断了，下一次每分钟的刷新会重新接上。
+- 板卡主机接上或拔掉串口线、USB 线时，会马上告诉 bsp registry；boardd 一直跟着 registry 的消息（`bsp watch --registry`），收到后马上重新问空闲端口、刷新板子，网页弹出提示（「lab-1 新接上 /dev/ttyUSB3」）。这条消息流断了，下一次每分钟的刷新会重新接上。
 - 实验室的板子不占槽位，不参加扫描，不导出 TOML，也不能手工删除：改范围或关掉实验室，它们就从清单里去掉。有人拿着锁的板子先留着，放锁后下次刷新再去掉；有锁时不能关实验室。
 - 串口「在线」指实验室那边的串口读取正常，来自最近一次刷新；打开控制台和输入时不看它，直接问实验室。BMC 在板子断电重启后会读不到串口，boardd 每次复位和进下载模式后都会让它重新打开串口。
 - 文件按 sha256 存在跳板机的 `~/.cache/troy-boards/files/` 里，传完先核对 sha256 才用；同一个文件不重复传，3 天没用的会删掉。跳板机的账号要能打开 SpacemiT 的下载口（USB 厂商号 `361c`），否则 `boot` 会报没有 USB 权限，要在跳板机上加 udev 规则。跳板机上没装 `fastboot` 时，boardd 用 `~/.cache/troy-boards/bin/fastboot`。
@@ -184,10 +184,10 @@ Claude 运行时的 PATH 里要有 `~/.local/bin`，才找得到 `boardlab`。
 
 ### 在别的机器上用 boards
 
-boardd 跑在一台机器上（例如 sw1），别的机器（构建服务器、笔记本）上的 `boardlab` 命令行可以远程用它，命令和本机完全一样：
+boardd 跑在一台机器上（例如一台内网服务器），别的机器（构建服务器、笔记本）上的 `boardlab` 命令行可以远程用它，命令和本机完全一样：
 
 ```sh
-boardlab remote set ssh://<你在 sw1 的账号>@sw1.example     # 网络只通 ssh 时：每个连接是 ssh -W 到 boardd 的回环端口
+boardlab remote set ssh://boardlab@boardd.example     # 网络只通 ssh 时：每个连接是 ssh -W 到 boardd 的回环端口
 boardlab remote set https://example.org/boardlab/ --user <名字> --password-stdin   # 能直接访问网页时，走代理和它的登录
 boardlab list
 ```

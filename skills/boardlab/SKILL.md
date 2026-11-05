@@ -33,7 +33,7 @@ boardlab unlock com260                       # 锁没有时间限制，用完一
 - 自定义槽位上没有 fastboot 脚本的板子只能复位，`boardlab fastboot` 会报「只能复位」；不要为此去改槽位脚本，脚本由用户维护。
 - 认板子只看 `boardlab list` 和扫描结果，不要猜 `/dev/ttyUSBn`。
 - `boardlab list` 里标着 `[实验室 <名字> <设备>]` 的板子在远程实验室（例如 `bs01dcma-sub0-0`），命令完全一样，`boot` 给的仍是本机的绝对路径，boardd 会传到实验室的跳板机。实验室的板子别人也可能在实验室后台直接用，串口没有输入闸门；看到不是你发的输入或复位，停下来告诉用户。
-- 实验室 `bsp` 的板子（`bsp-<dut>`，例如 `bsp-k3-deb1-32g`）在 bsp 管理的板卡主机上。拿锁时 boardd 同时替你持有 bsp 的租约，所以只用 `boardlab` 命令操作它们，不要再用 `bsp dut acquire/reset/boot` 去动同一块板。要在构建服务器上租 SDK 源码树、编译、改代码，用 `bsp sdk …` 和 bsp 的 skill；编出来的文件拷到本机后照常 `boardlab boot`。
+- 实验室 `bsp` 的板子（`bsp-<dut>`，例如 `bsp-board-1`）在 bsp 管理的板卡主机上。拿锁时 boardd 同时替你持有 bsp 的租约，所以只用 `boardlab` 命令操作它们，不要再用 `bsp dut acquire/reset/boot` 去动同一块板。要在构建服务器上租 SDK 源码树、编译、改代码，用 `bsp sdk …` 和 bsp 的 skill；编出来的文件拷到本机后照常 `boardlab boot`。
 - 卡片或 `boardlab show --json` 里 `lab.attention` 不为空时，板子在等人按 RESET 之类的操作（由人复位的板子）：复位、boot 放到后台跑，把提示原样告诉用户，用户说做完了再 `boardlab confirm <board>`。不要自己猜着确认。
 - `lab.heldBy` 不为空表示有人直接在 bsp 里租着这块板，拿锁会失败；要等就 `boardlab queue`。
 - 多芯片板用 `<board>.<die>` 指定芯片，例如 `boardlab send evb.die1 ...`。
@@ -45,22 +45,22 @@ SDK 源码树在构建服务器上，也通过 boardlab 用（boardd 那边的 b
 
 ```sh
 boardlab sdk list                                   # 有哪些 SDK、在哪台构建服务器
-boardlab sdk acquire k2-clean --task fix-usb        # 租源码树：切到任务分支 bsp/fix-usb；用完一定 release
-boardlab sdk exec k2-clean -- git -C linux-6.18 log --oneline -3
-boardlab sdk get k2-clean linux-6.18/drivers/usb/x.c -o x.c     # 取到本机改
-boardlab sdk put k2-clean linux-6.18/drivers/usb/x.c x.c        # 改完写回（要持有租约）
-boardlab sdk build k2-clean kernel                  # 编译，输出实时显示，退出码就是结果
-boardlab sdk release k2-clean
+boardlab sdk acquire sdk-a --task fix-usb        # 租源码树：切到任务分支 bsp/fix-usb；用完一定 release
+boardlab sdk exec sdk-a -- git -C linux-6.18 log --oneline -3
+boardlab sdk get sdk-a linux-6.18/drivers/usb/x.c -o x.c     # 取到本机改
+boardlab sdk put sdk-a linux-6.18/drivers/usb/x.c x.c        # 改完写回（要持有租约）
+boardlab sdk build sdk-a kernel                  # 编译，输出实时显示，退出码就是结果
+boardlab sdk release sdk-a
 ```
 
 编好以后在板子上验证，不用把产物拷来拷去：
 
 ```sh
-boardlab lock bsp-k3-deb1-32g --for "验证 fix-usb"
-boardlab boot bsp-k3-deb1-32g --sdk k2-clean        # 内存启动：板子所在主机自己去构建服务器取产物
-boardlab flash bsp-k3-deb1-32g --sdk k2-clean       # 要烧录到板子上时才用；先说明原因
-boardlab log bsp-k3-deb1-32g --lines 300            # 看串口确认真的起来了
-boardlab unlock bsp-k3-deb1-32g
+boardlab lock bsp-board-1 --for "验证 fix-usb"
+boardlab boot bsp-board-1 --sdk sdk-a        # 内存启动：板子所在主机自己去构建服务器取产物
+boardlab flash bsp-board-1 --sdk sdk-a       # 要烧录到板子上时才用；先说明原因
+boardlab log bsp-board-1 --lines 300            # 看串口确认真的起来了
+boardlab unlock bsp-board-1
 ```
 
 - `boardlab show <board> --json` 里 `lab.sdks` 是这块板能跑的 SDK；不在里面的不要硬启动。

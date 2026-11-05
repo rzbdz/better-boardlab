@@ -760,11 +760,11 @@ describe('remote labs', () => {
     expect(lab.leases.has('sub0-0')).toBe(false)
     expect(lab.leaseCalls).toEqual(['lock sub0-0 boardlab:claude:alice -', 'lock sub0-0 boardlab:claude:alice t1', 'lock sub0-0 boardlab:user:bob t1', 'unlock sub0-0 t1'])
     // Someone holding a board in the lab itself: boardd refuses the lock, queues, and grants it once they let go.
-    lab.leases.set('sub0-1', { holder: 'panjunzhong', token: 'theirs' })
-    lab.listed[1]!.heldBy = 'panjunzhong'
+    lab.leases.set('sub0-1', { holder: 'carol', token: 'theirs' })
+    lab.listed[1]!.heldBy = 'carol'
     await svc.syncLab('lab1')
-    expect(svc.board('lab1-sub0-1').lab?.heldBy).toBe('panjunzhong')
-    await expect(svc.lock('lab1-sub0-1', 'claude:alice', '调试')).rejects.toThrow(/在实验室里正被 panjunzhong 使用/)
+    expect(svc.board('lab1-sub0-1').lab?.heldBy).toBe('carol')
+    await expect(svc.lock('lab1-sub0-1', 'claude:alice', '调试')).rejects.toThrow(/在实验室里正被 carol 使用/)
     expect((await svc.lock('lab1-sub0-1', 'claude:alice', '调试', { queue: 'join' })).queued).toEqual({ position: 1 })
     lab.leases.delete('sub0-1')
     lab.listed[1]!.heldBy = null
@@ -911,28 +911,28 @@ describe('remote labs', () => {
     class SdkLab extends FakeLab {
       boots: unknown[] = []
       async bootSdk(_config: LabConfig, device: string, sdk: { sdk: string, method: string, variant: string | null }, lease: string | null, progress: (line: string) => void) {
-        progress('[   0.0s] boot k3-a with k2-clean [load]: 10 steps')
+        progress('[   0.0s] boot k3-a with sdk-a [load]: 10 steps')
         this.boots.push({ device, ...sdk, lease })
         return 'job boot-7 succeeded in 41s'
       }
     }
     const lab = new SdkLab()
-    lab.listed = lab.listed.map(device => ({ ...device, sdks: ['k2-clean'] }))
+    lab.listed = lab.listed.map(device => ({ ...device, sdks: ['sdk-a'] }))
     const { svc } = labService(lab)
     await enable(svc)
-    expect(svc.board('lab1-sub0-0').lab?.sdks).toEqual(['k2-clean'])
-    await expect(svc.bootSdk('lab1-sub0-0', { holder: 'claude:s1' }, { sdk: 'k2-clean' })).rejects.toThrow(/请先拿/)
+    expect(svc.board('lab1-sub0-0').lab?.sdks).toEqual(['sdk-a'])
+    await expect(svc.bootSdk('lab1-sub0-0', { holder: 'claude:s1' }, { sdk: 'sdk-a' })).rejects.toThrow(/请先拿/)
     const { token } = await svc.lock('lab1-sub0-0', 'claude:s1', '启动')
     const claude = { holder: 'claude:s1', token }
     await expect(svc.bootSdk('lab1-sub0-0', claude, { sdk: 'other' })).rejects.toThrow(/不能跑 SDK other/)
     const seen: Array<string | null> = []
     svc.events.on('event', () => seen.push(svc.board('lab1-sub0-0').lab!.progress))
-    expect(await svc.bootSdk('lab1-sub0-0', claude, { sdk: 'k2-clean', method: 'download' })).toBe('job boot-7 succeeded in 41s')
-    expect(lab.boots).toEqual([{ device: 'sub0-0', sdk: 'k2-clean', method: 'download', variant: null, lease: null }])
-    expect(seen).toContain('boot k3-a with k2-clean [load]: 10 steps')
+    expect(await svc.bootSdk('lab1-sub0-0', claude, { sdk: 'sdk-a', method: 'download' })).toBe('job boot-7 succeeded in 41s')
+    expect(lab.boots).toEqual([{ device: 'sub0-0', sdk: 'sdk-a', method: 'download', variant: null, lease: null }])
+    expect(seen).toContain('boot k3-a with sdk-a [load]: 10 steps')
     expect(svc.board('lab1-sub0-0').lab?.progress).toBeNull()
-    expect(svc.detail('lab1-sub0-0').actions[0]).toMatchObject({ kind: 'flash', detail: 'k2-clean 刷机', ok: true })
-    await expect(svc.bootSdk('com260', { holder: 'user:troy' }, { sdk: 'k2-clean' })).rejects.toThrow()
+    expect(svc.detail('lab1-sub0-0').actions[0]).toMatchObject({ kind: 'flash', detail: 'sdk-a 刷机', ok: true })
+    await expect(svc.bootSdk('com260', { holder: 'user:troy' }, { sdk: 'sdk-a' })).rejects.toThrow()
   })
 
   it('follows a lab\'s news: a cable plugged into a host refreshes its free ports and tells the page', async () => {
@@ -1676,7 +1676,7 @@ describe('remote boards CLI', () => {
     writeFileSync(join(bin, 'ssh'), `#!${process.execPath}\nconst [h, p] = process.argv[process.argv.indexOf('-W') + 1].split(':')\nconst s = require('node:net').connect(Number(p), h)\nprocess.stdin.pipe(s); s.pipe(process.stdout); s.on('close', () => process.exit(0))\n`, { mode: 0o755 })
     const path = process.env.PATH
     process.env.PATH = `${bin}:${path}`
-    // The proxy in front of boardd's page, under /boardlab, with a login: what sw1's hub does.
+    // The proxy in front of boardd's page, under /boardlab, with a login: what a site's proxy does.
     const proxy = createHttpServer((req, res) => {
       if (req.headers.authorization !== `Basic ${Buffer.from('alice:pw').toString('base64')}`) { res.writeHead(401); return res.end() }
       const upstream = request({ host: '127.0.0.1', port, method: req.method, path: req.url!.replace(/^\/boardlab/, ''),
@@ -1685,10 +1685,10 @@ describe('remote boards CLI', () => {
     })
     await new Promise<void>(resolve => proxy.listen(port + 1, '127.0.0.1', resolve))
     try {
-      const tunnel = new BoardsClient(sshTransport(`ssh://alice@sw1.example:22?boardd=${port}`, { person: 'alice', controlDir: join(dir, 'ssh') }), 'claude:snode-1')
+      const tunnel = new BoardsClient(sshTransport(`ssh://alice@boardd.example:22?boardd=${port}`, { person: 'alice', controlDir: join(dir, 'ssh') }), 'claude:build-1')
       const lock = await tunnel.lock('com260', '远程调试')
-      expect(lock.lease!.holder).toBe('claude:snode-1')
-      expect((await tunnel.state()).you).toBe('claude:snode-1')
+      expect(lock.lease!.holder).toBe('claude:build-1')
+      expect((await tunnel.state()).you).toBe('claude:build-1')
       await tunnel.unlock('com260', lock.token)
 
       const web = new BoardsClient(webTransport(`http://127.0.0.1:${port + 1}/boardlab/`, { user: 'alice', password: 'pw' }), 'user:alice')
@@ -1731,25 +1731,25 @@ describe('SDK work through boardd', () => {
     const port = 40000 + Math.floor(Math.random() * 1000)
     const running = await serve(svc, { port, socketPath: join(dir, 'sdk.sock'), uiDir: null })
     try {
-      const client = new BoardsClient(join(dir, 'sdk.sock'), 'claude:snode-1')
+      const client = new BoardsClient(join(dir, 'sdk.sock'), 'claude:build-1')
       const out: string[] = []
-      expect(await client.sdk(['build', 'k2-clean', 'kernel'], false, (stream, text) => out.push(`${stream}:${text}`))).toEqual({ code: 0, download: null })
+      expect(await client.sdk(['build', 'sdk-a', 'kernel'], false, (stream, text) => out.push(`${stream}:${text}`))).toEqual({ code: 0, download: null })
       expect(out).toEqual(['stderr:CC init/main.o\n', 'stdout:build ok\n'])
-      expect(runs[0]).toEqual({ args: ['build', 'k2-clean', 'kernel'], holder: 'claude:snode-1', json: false })
+      expect(runs[0]).toEqual({ args: ['build', 'sdk-a', 'kernel'], holder: 'claude:build-1', json: false })
       // put: the local file is sent first and stands in as @sha256:<hex>.
       const local = join(dir, 'main.c')
       writeFileSync(local, 'patched main.c')
       const ref = await client.sendFile(local)
       const echoed: string[] = []
-      await client.sdk(['put', 'k2-clean', 'init/main.c', `@${ref}`], false, (_stream, text) => echoed.push(text))
+      await client.sdk(['put', 'sdk-a', 'init/main.c', `@${ref}`], false, (_stream, text) => echoed.push(text))
       expect(echoed).toEqual(['patched main.c'])
       // get -o: saved on boardd's side, handed back by sha256 and fetched.
-      const got = await client.sdk(['get', 'k2-clean', 'init/main.c', '-o', '@download'], false, () => {})
+      const got = await client.sdk(['get', 'sdk-a', 'init/main.c', '-o', '@download'], false, () => {})
       expect(got.download).toBe(sha('remote main.c'))
       await client.fetchFile(got.download!, join(dir, 'fetched.c'))
       expect(readFileSync(join(dir, 'fetched.c'), 'utf8')).toBe('remote main.c')
       await expect(client.sdk(['probe'], false, () => {})).rejects.toThrow(/不支持的 sdk 操作/)
-      expect(svc.history().actions.filter(action => action.kind === 'sdk').map(action => action.detail)).toEqual(['get k2-clean init/main.c -o', 'put k2-clean init/main.c', 'build k2-clean kernel'])
+      expect(svc.history().actions.filter(action => action.kind === 'sdk').map(action => action.detail)).toEqual(['get sdk-a init/main.c -o', 'put sdk-a init/main.c', 'build sdk-a kernel'])
     } finally { await running.close() }
   })
 })
