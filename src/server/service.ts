@@ -611,6 +611,22 @@ export class BoardService {
       return { path, sha256: createHash('sha256').update(data).digest('hex') }
     })
     const timing = this.options.bootTiming ?? BOOT_TIMING
+    const lab = this.labOf(board)
+    if (lab?.driver.boot) {
+      // The lab runs the whole sequence, under its own busy guard and log.
+      const names = files.map((file, index) => `${index + 1}/${files.length} ${basename(file.path)} ${file.sha256.slice(0, 12)}`).join('，')
+      try {
+        const output = await lab.driver.boot(lab.config, lab.device, files, this.labLease(board), timing)
+        this.record(lease.holder, board, 'boot', `${chip.die}: ${names}`, true, files.map(file => file.path).join(' '))
+        return [...files.map((file, index) => `${index + 1}. ${file.path} sha256 ${file.sha256}`), output].join('\n')
+      } catch (error) {
+        this.record(lease.holder, board, 'boot', `${chip.die}: ${names}`, false, (error as Error).message)
+        throw new BoardError('hardware', `实验室没能内存启动：${(error as Error).message}`)
+      } finally {
+        this.db.prepare(`UPDATE boards SET mode='unknown' WHERE name=?`).run(board)
+        this.changed(board)
+      }
+    }
     const port = this.downloadPort(board)
     const outputs: string[] = []
     for (const [index, file] of files.entries()) {

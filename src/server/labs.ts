@@ -68,6 +68,11 @@ export interface LabDriver {
    * boardd calls it when a lock is taken, handed over or stolen, and again at every lab sync to keep the lease alive.
    */
   lock?(config: LabConfig, device: string, holder: LabHolder): Promise<string>
+  /**
+   * For a lab that can run a whole RAM boot itself: load the files in order, waiting for the download port between
+   * them as `timing` says, in one call. Without it boardd stages file by file.
+   */
+  boot?(config: LabConfig, device: string, files: Array<{ path: string, sha256: string }>, lease: string | null, timing: { firstMs: number, laterMs: number, waitMs: number }): Promise<string>
   /** Give the lab lease back once the board has no holder in boardd. */
   unlock?(config: LabConfig, device: string, token: string): Promise<void>
 }

@@ -764,6 +764,27 @@ describe('remote labs', () => {
     expect(svc.board('lab1-sub1-0').lease).toBeNull()
   })
 
+  it('hands a lab that boots by itself the whole file sequence in one call', async () => {
+    class BootingLab extends FakeLab {
+      boots: unknown[] = []
+      async boot(_config: LabConfig, device: string, files: Array<{ path: string, sha256: string }>, lease: string | null, timing: { firstMs: number }) {
+        this.boots.push({ device, files: files.map(file => file.sha256), lease, first: timing.firstMs })
+        return 'job boot-1 succeeded'
+      }
+    }
+    const lab = new BootingLab()
+    const { svc } = labService(lab)
+    await enable(svc)
+    const { token } = await svc.lock('lab1-sub0-0', 'claude:s1', '内存启动')
+    shipFirmware('fsbl', 'shipped FSBL')
+    const kernel = join(dir, 'Image.itb')
+    writeFileSync(kernel, 'kernel FIT')
+    const output = await svc.boot('lab1-sub0-0', { holder: 'claude:s1', token }, { files: ['fsbl', kernel] })
+    expect(lab.boots).toEqual([{ device: 'sub0-0', files: [sha('shipped FSBL'), sha('kernel FIT')], lease: null, first: 0 }])
+    expect(lab.staged).toEqual([])
+    expect(output).toContain('job boot-1 succeeded')
+  })
+
   it('takes device ranges as names or * patterns', () => {
     const range = deviceFilter('sub0-* sub2-1,sub3.*')
     expect(['sub0-0', 'sub0-1', 'sub2-1', 'sub2-0', 'sub3.x', 'sub3-0', 'sub10-0'].filter(range)).toEqual(['sub0-0', 'sub0-1', 'sub2-1', 'sub3.x'])
