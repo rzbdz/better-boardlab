@@ -570,15 +570,25 @@ function LabScan({ lab, state, onPrompt }: { lab: LabSettings, state: State, onP
     <Section title={`实验室 ${lab.id} · 发现板子`} extra={running ? <Pill tone="mine">进行中</Pill> : null}>
       <p className="muted">{lab.kind}。找到的板子先列成下面的改动建议，确认（可以改名）后才登记到实验室里。</p>
       {held.length > 0 && <p className="warn">{held.map(board => `${board.name} 正被 ${who(board.lease?.holder ?? board.lab!.heldBy!)} 使用`).join('；')}。发现板子会复位板子，有板子被用着时不会开始。</p>}
-      <div className="actions">
-        <button className="primary" disabled={running || held.length > 0} onClick={() => onPrompt({ kind: 'confirm', title: `在实验室 ${lab.id} 发现板子`, body: '逐个拉还没用过的复位线、看串口和 USB（bsp probe），会复位接在这些线上的板子。', action: '开始发现', danger: true, run: () => discover({}) })}>发现接了复位线的板子</button>
-      </div>
-      <div className="actions">
-        {/* A list input filters its suggestions by what is typed, so a filled-in host hid every other one. */}
-        {lab.hosts.length
-          ? <select value={host} onChange={event => setHost(event.target.value)} aria-label="人工发现的主机">{lab.hosts.map(item => <option key={item} value={item}>{item}</option>)}</select>
-          : <input value={host} onChange={event => setHost(event.target.value)} placeholder="主机名" aria-label="人工发现的主机" />}
-        <button disabled={running || held.length > 0 || !host.trim()} onClick={() => onPrompt({ kind: 'confirm', title: `在 ${host.trim()} 上人工发现板子`, body: '给没接复位线的板子用：开始后按这里显示的提示，一次只让一块还没登记的板子进下载模式（按 RESET，下载模式不是默认的板子同时按住 BOOT），实验室把有反应的串口和新出现的下载口配成一对。一轮里什么都没发生就结束。', action: '开始', run: () => discover({ human: true, host: host.trim() }) })}>人工复位发现</button>
+      <div className="scan-modes">
+        <div className="scan-mode">
+          <b>接了复位线的板子</b>
+          <p className="muted">逐个拉还没用过的复位线，看哪个串口有反应、哪个下载口出现（bsp probe），会复位接在这些线上的板子。</p>
+          <div className="actions">
+            <button className="primary" disabled={running || held.length > 0} onClick={() => onPrompt({ kind: 'confirm', title: `在实验室 ${lab.id} 发现板子`, body: '逐个拉还没用过的复位线、看串口和 USB（bsp probe），会复位接在这些线上的板子。', action: '开始发现', danger: true, run: () => discover({}) })}>开始发现</button>
+          </div>
+        </div>
+        <div className="scan-mode">
+          <b>没接复位线的板子（人工复位）</b>
+          <p className="muted">选板子所在的主机，开始后按提示一次让一块还没登记的板子进下载模式，实验室把串口和下载口配成一对。</p>
+          <div className="actions">
+            {/* A list input filters its suggestions by what is typed, so a filled-in host hid every other one. */}
+            {lab.hosts.length
+              ? <select value={host} onChange={event => setHost(event.target.value)} aria-label="人工发现的主机">{lab.hosts.map(item => <option key={item} value={item}>{item}</option>)}</select>
+              : <input className="host-input" value={host} onChange={event => setHost(event.target.value)} placeholder="主机名" aria-label="人工发现的主机" />}
+            <button disabled={running || held.length > 0 || !host.trim()} onClick={() => onPrompt({ kind: 'confirm', title: `在 ${host.trim()} 上人工发现板子`, body: '给没接复位线的板子用：开始后按这里显示的提示，一次只让一块还没登记的板子进下载模式（按 RESET，下载模式不是默认的板子同时按住 BOOT），实验室把有反应的串口和新出现的下载口配成一对。一轮里什么都没发生就结束。', action: '开始', run: () => discover({ human: true, host: host.trim() }) })}>开始人工发现</button>
+          </div>
+        </div>
       </div>
       {lab.discovery && <p className={lab.discovery.running ? 'warn' : 'muted'} data-testid={`lab-${lab.id}-discovery`}>{lab.discovery.running ? '进行中：' : '上次：'}{lab.discovery.line} · {time(lab.discovery.at)}</p>}
     </Section>
@@ -630,8 +640,10 @@ function SettingsTab(props: { state: State, onPrompt: (prompt: Prompt) => void, 
   return (
     <div className="stack narrow">
       <Section title="Home Assistant" extra={!state.ha.enabled ? <Pill tone="warn">未开启</Pill> : state.ha.verifiedAt && <Pill tone={state.ha.verifyOk ? 'ok' : 'err'}>{state.ha.verifyOk ? '连接正常' : '连接失败'}</Pill>}>
-        <label className="switch"><input type="checkbox" checked={state.ha.enabled} onChange={event => { const on = event.target.checked; void props.onRun(on ? '已开启 Home Assistant' : '已关闭 Home Assistant', () => api.setHaEnabled(on)) }} />用本机的 Home Assistant 控制器（复位开关和 fastboot 按钮）</label>
-        {!state.ha.enabled && <p className="muted">关闭时 boardd 不读也不按 HA 控制器，它的槽位不显示；登记在这些槽位上的板子还在，但不能复位。只用实验室（例如 bsp）时关掉。</p>}
+        <div className="form-grid">
+          <label className="switch span"><input type="checkbox" checked={state.ha.enabled} onChange={event => { const on = event.target.checked; void props.onRun(on ? '已开启 Home Assistant' : '已关闭 Home Assistant', () => api.setHaEnabled(on)) }} />开启本机的 Home Assistant 控制器（复位开关和 fastboot 按钮）</label>
+          {!state.ha.enabled && <p className="muted span">关闭时 boardd 不读也不按 HA 控制器，它的槽位不显示；登记在这些槽位上的板子还在，但不能复位。只用实验室（例如 bsp）时关掉。</p>}
+        </div>
         {state.ha.enabled && <form className="form-grid" onSubmit={event => { event.preventDefault(); void props.onRun('已保存', async () => { await api.configureHa(url, token); setToken('') }) }}>
           <label>地址<input value={url} onChange={event => setUrl(event.target.value)} placeholder="http://homeassistant.local:8123" required /></label>
           <label>长期访问令牌
