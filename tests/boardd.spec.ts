@@ -1526,6 +1526,11 @@ describe('boardd API', () => {
       expect(rebinding).toBe(403)
       const crossSite = await fetch(`http://127.0.0.1:${port}/api/lock`, { method: 'POST', headers: { Origin: 'http://evil.test' }, body: '{}' })
       expect(crossSite.status).toBe(403)
+      // A remote CLI acts for an agent of the person, never for another person.
+      const asAgent = await fetch(`http://127.0.0.1:${port}/api/state`, { headers: { 'X-Boards-User': 'alice', 'X-Boards-Holder': 'claude:s7' } })
+      expect((await asAgent.json()).you).toBe('claude:s7')
+      expect((await fetch(`http://127.0.0.1:${port}/api/state`, { headers: { 'X-Boards-User': 'alice', 'X-Boards-Holder': 'user:bob' } })).status).toBe(403)
+      expect((await fetch(`http://127.0.0.1:${port}/api/state`, { headers: { 'X-Boards-User': 'alice', 'X-Boards-Holder': 'user:alice' } })).status).toBe(200)
       // The page served through a reverse proxy at an opted-in origin may write.
       const proxied = await fetch(`http://127.0.0.1:${port}/api/unqueue`, { method: 'POST', headers: { Origin: 'https://lab.example.org' }, body: JSON.stringify({ board: 'com260' }) })
       expect(proxied.status).toBe(404)

@@ -10,6 +10,7 @@ const STATUS: Record<BoardError['code'], number> = { 'not-found': 404, invalid: 
 const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.map': 'application/json' }
 const HOLDER_HEADER = 'x-boards-holder'
 const USER_HEADER = 'x-boards-user'
+const AGENT = /^(user|claude|dsh|workspace):[^\s]{1,120}$/
 
 /**
  * `origins` are the addresses the page is also served at through a reverse proxy (`https://example.org`), whose
@@ -166,7 +167,12 @@ export async function serve(service: BoardService, options: ServeOptions): Promi
     const pathname = new URL(request.url ?? '/', 'http://boardd').pathname
     // People on the page name themselves so several of them can queue for one board; the default is the local user.
     const name = String(request.headers[USER_HEADER] ?? '')
-    const holder = /^[A-Za-z0-9_.@-]{1,40}$/.test(name) ? `user:${name}` : human
+    const person = /^[A-Za-z0-9_.@-]{1,40}$/.test(name) ? `user:${name}` : human
+    // A remote `boards` CLI (through a tunnel or a proxy) acts for an agent of that person: `claude:<session>` and the
+    // like. It may not act as some other person.
+    const agent = String(request.headers[HOLDER_HEADER] ?? '')
+    if (agent && (!AGENT.test(agent) || (agent.startsWith('user:') && agent !== person))) return send(response, 403, { error: `不能以 ${agent} 的身份操作` })
+    const holder = agent || person
     if (pathname.startsWith('/api/')) return void api(request, response, { holder, local: false })
     if (!options.uiDir) return send(response, 404, { error: '网页没有构建' })
     serveStatic(options.uiDir, pathname, response)
