@@ -807,6 +807,10 @@ describe('remote labs', () => {
         this.calls.push(`discover ${options.human ? `human ${options.host}` : 'gpio'}`)
         return { message: '发现 1 块新板子', found: [{ host: 'lab-9', name: 'k3-board', summary: 'lab-9 上的新板子', warnings: [], detail: { console: 'c9' } }] }
       }
+      async slots() { return [{ host: 'lab-9', consoles: [{ id: 'ttyUSB5', label: '/dev/ttyUSB5' }], usb: [{ id: 'usb:1-3', label: 'usb:1-3 DFU' }] }] }
+      async bind(_config: LabConfig, host: string, ports: { console: string, usb: string }, name: string) {
+        this.listed.push({ ...this.listed[0]!, name, heldBy: null }); this.calls.push(`bind ${host} ${ports.console} ${ports.usb} ${name}`)
+      }
       async register(_config: LabConfig, finding: { detail: unknown }, name: string) {
         this.listed.push({ ...this.listed[0]!, name, heldBy: null }); this.calls.push(`register ${name} ${JSON.stringify(finding.detail)}`)
       }
@@ -839,7 +843,14 @@ describe('remote labs', () => {
     expect(svc.boards().map(board => board.name)).not.toContain('lab1-sub0-9')
     await svc.syncLab('lab1')
     expect(svc.boards().map(board => board.name)).not.toContain('lab1-sub0-9')
-    expect(lab.calls.filter(call => !call.startsWith('verify'))).toEqual(['discover human lab-9', 'register sub0-9 {"console":"c9"}', 'remove sub0-9'])
+    // Free ports a new cable shows up as become a board reset by a person, named after them unless named.
+    expect(svc.labSettings()[0]!.canBind).toBe(true)
+    expect(await svc.labSlots('lab1')).toEqual([{ host: 'lab-9', consoles: [{ id: 'ttyUSB5', label: '/dev/ttyUSB5' }], usb: [{ id: 'usb:1-3', label: 'usb:1-3 DFU' }] }])
+    expect(await svc.bindLab('user:troy', 'lab1', { host: 'lab-9', console: '/dev/ttyUSB5', usb: 'usb:1-3' })).toBe('lab1-tmp-lab-9-ttyUSB5')
+    await enable(svc, { devices: '' })
+    expect(svc.boards().map(board => board.name)).toContain('lab1-tmp-lab-9-ttyUSB5')
+    await expect(svc.bindLab('user:troy', 'lab1', { host: 'lab-9', console: 'x; rm -rf /', usb: 'usb:1-3' })).rejects.toThrow(/不合法/)
+    expect(lab.calls.filter(call => !call.startsWith('verify'))).toEqual(['discover human lab-9', 'register sub0-9 {"console":"c9"}', 'remove sub0-9', 'bind lab-9 /dev/ttyUSB5 usb:1-3 tmp-lab-9-ttyUSB5'])
   })
 
   it('shows what a person must do while a lab board\'s reset waits for them, and lets them confirm', async () => {

@@ -176,6 +176,22 @@ export function bspLab(options: BspOptions = {}): LabDriver {
       const hosts = Object.keys(out.results ?? {})
       return { found, message: found.length ? `${hosts.join('、')} 上发现 ${found.length} 块新板子，到「扫描」确认后登记` : `bsp probe 在 ${hosts.join('、') || '（没有主机完成）'} 上没有发现新板子` }
     },
+    async slots(config) {
+      // A dry-run probe touches nothing: it lists each host's free consoles and the download-mode USB devices on it.
+      const [plans, duts] = await Promise.all([
+        bsp<Record<string, { consoles?: Array<{ id: string, kind: string, alias?: string, device?: string }>, usb?: Array<{ usb: string, product?: string }> }>>(config, ['probe', '--dry-run'], 120_000),
+        bsp<BspDut[]>(config, ['dut', 'list']),
+      ])
+      const used = new Set(duts.map(dut => dut.usb))
+      return Object.entries(plans).map(([host, plan]) => ({
+        host,
+        consoles: (plan.consoles ?? []).map(con => ({ id: con.alias ?? con.device ?? con.id, label: con.alias ? `serial-mux ${con.alias}${con.device ? `（${con.device}）` : ''}` : (con.device ?? con.id) })),
+        usb: (plan.usb ?? []).filter(device => !used.has(device.usb)).map(device => ({ id: device.usb, label: `${device.usb}${device.product ? ` ${device.product}` : ''}` })),
+      }))
+    },
+    async bind(config, host, ports, name) {
+      await bsp(config, ['dut', 'bind', name, '--console', ports.console, '--usb', ports.usb, '--host', host], 180_000)
+    },
     async register(config, finding, name) {
       const spec = { ...(finding.detail as BspSpec), id: name }
       if (!finding.host) throw new Error('不知道这块板子在哪台 bsp 主机上')

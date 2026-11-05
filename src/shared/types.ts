@@ -110,6 +110,8 @@ export interface LabSettings {
   /** The lab can look for new boards itself (`discoverLab`), and forget boards (`removeBoard`). */
   canDiscover: boolean
   canRemove: boolean
+  /** The lab lists free ports (`labSlots`) and makes boards of them (`bindLab`). */
+  canBind: boolean
   /** The lab's machines its boards are on, as of its last listing. */
   hosts: string[]
   /** The latest line of a discovery that is running, or how the last one ended. */
@@ -204,3 +206,6 @@ export type BoardEvent =
   | { type: 'scan', scan: Scan }
   | { type: 'lease-stolen', board: string, from: string, by: string, reason: string }
   | { type: 'lease-granted', board: string, holder: string }
+
+/** A lab host's ports that no board uses yet. */
+export interface LabSlots { host: string, consoles: Array<{ id: string, label: string }>, usb: Array<{ id: string, label: string }> }

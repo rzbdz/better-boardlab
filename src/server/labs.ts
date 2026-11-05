@@ -40,6 +40,9 @@ export interface LabDiscovery { human?: boolean, host?: string | null }
 /** A board a lab's scan found: what it suggests calling it, a line for people, and what registering it takes. */
 export interface LabFinding { host: string | null, name: string, summary: string, warnings: string[], detail: unknown }
 
+/** One host's ports no board of the lab uses: what a new cable shows up as before it is a board. */
+export interface LabSlots { host: string, consoles: Array<{ id: string, label: string }>, usb: Array<{ id: string, label: string }> }
+
 /** A board's lease in the lab, held for whoever holds its lock in boardd. */
 export interface LabHolder { holder: string, purpose: string, token: string | null }
 
@@ -99,6 +102,10 @@ export interface LabDriver {
    * person's confirmation while none of the lab's boards is held.
    */
   discover?(config: LabConfig, options: LabDiscovery, progress: (line: string) => void): Promise<{ message: string, found: LabFinding[] }>
+  /** For a lab that can tell: its free ports by host, serial consoles and download ports no board uses yet. */
+  slots?(config: LabConfig): Promise<LabSlots[]>
+  /** Make a board of a free console and download port, reset by a person (for temporary debugging, say). */
+  bind?(config: LabConfig, host: string, ports: { console: string, usb: string }, name: string): Promise<void>
   /** Register a board a scan found, under `name` (the lab's own name for it). */
   register?(config: LabConfig, finding: LabFinding, name: string): Promise<void>
   /** For a lab that keeps a board registry: forget a board there. boardd only asks while nobody holds it. */

@@ -9,7 +9,7 @@ import { Duplex } from 'node:stream'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import type {
-  BoardDetail, HaDiscovery, HaSettings, Lease, LockResult, Scan, SendResult, Slot, State,
+  BoardDetail, HaDiscovery, LabSlots, HaSettings, Lease, LockResult, Scan, SendResult, Slot, State,
 } from './types.ts'
 
 export const DEFAULT_PORT = 38127
@@ -198,6 +198,8 @@ export class BoardsClient {
   configureHa(url: string, token?: string) { return this.call<HaSettings>('POST', '/api/ha', { url, token }) }
   testHa() { return this.call<HaSettings>('POST', '/api/ha/test') }
   discoverLab(id: string, options: { human?: boolean, host?: string } = {}) { return this.call<{ message: string, proposals: number }>('POST', '/api/labs/discover', { id, confirmed: true, ...options }) }
+  labSlots(id: string) { return this.call<LabSlots[]>('GET', `/api/labs/slots?id=${encodeURIComponent(id)}`) }
+  bindLab(id: string, input: { host: string, console: string, usb: string, name?: string }) { return this.call<{ board: string }>('POST', '/api/labs/bind', { id, ...input }) }
   removeBoard(name: string) { return this.call<{ ok: true }>('POST', '/api/boards/remove', { name }) }
   exportToml() { return this.call<string>('GET', '/api/export.toml') }
 }

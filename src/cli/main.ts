@@ -32,6 +32,9 @@ const USAGE = `用法：boards <命令> [参数] [--json] [--as <持有人>]
   lab discover <实验室> [--yes] [--human [--host <主机>]]
                                        让实验室找新板子（bsp probe，会复位板子），找到的列成改动建议，用 proposals apply
                                        登记（--name 改名）；--human：没接复位线的板子，由人按提示逐块进下载模式
+  slots <实验室>                        实验室里还没有板子用的串口和下载口（新接上的线），按主机列出
+  bind <实验室> --host <主机> --console <串口> --usb <下载口> [--name <板名>]
+                                       用空闲的串口和下载口登记一块由人复位的板子，临时调试用；默认名 tmp-<主机>-<串口>
   remove <board> | export              实验室的板子在实验室里登记的，remove 会让实验室忘掉它
   serve [--port ${DEFAULT_PORT}] [--host <额外监听地址,…>] [--origin <反向代理的网页地址,…>] [--state-dir <dir>]
 
@@ -363,6 +366,23 @@ export async function main(argv: string[]) {
       if (!flags.has('yes') && !(await confirm(`发现板子可能复位实验室 ${rest[1]} 里的板子。继续？`))) throw new Error('发现板子需要确认（交互确认或 --yes）')
       const result = await client.discoverLab(rest[1], { human: flags.has('human'), host: flag('host') })
       return out(result, () => console.log(`${result.message}${result.proposals ? '\n用 boards proposals 查看，boards proposals apply <id> [--name <板名>] 登记' : ''}`))
+    }
+    case 'slots': {
+      if (!rest[0]) throw new Error('缺少实验室名，例如 boards slots bsp')
+      const slots = await client.labSlots(rest[0])
+      return out(slots, () => {
+        for (const host of slots) {
+          console.log(`${host.host}：${host.consoles.length || host.usb.length ? '' : '没有空闲端口'}`)
+          for (const con of host.consoles) console.log(`  串口 ${con.id}  ${con.label}`)
+          for (const usb of host.usb) console.log(`  下载口 ${usb.id}  ${usb.label}`)
+        }
+        if (!slots.length) console.log('实验室没有报告主机')
+      })
+    }
+    case 'bind': {
+      if (!rest[0]) throw new Error('用法：boards bind <实验室> --host <主机> --console <串口> --usb <下载口> [--name <板名>]')
+      const result = await client.bindLab(rest[0], { host: flag('host') ?? '', console: flag('console') ?? '', usb: flag('usb') ?? '', name: flag('name') })
+      return out(result, () => console.log(`已登记 ${result.board}（由人复位：复位时按提示操作，再 boards confirm ${result.board}）`))
     }
     case 'remove': await client.removeBoard(need().board); return out({ ok: true }, () => console.log(`已移除 ${need().board}`))
     case 'export': return process.stdout.write(await client.exportToml())

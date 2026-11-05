@@ -1,7 +1,7 @@
 /** 开发板管理平台: board cards with locks and a FIFO queue, serial console, scan wizard, settings and history. */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
-import type { Action, Board, Chip, LabSettings, Lease, Proposal, Scan, ScanRow, Slot, State } from '../shared/types.ts'
+import type { Action, Board, Chip, LabSettings, LabSlots, Lease, Proposal, Scan, ScanRow, Slot, State } from '../shared/types.ts'
 import { FitAddon } from '@xterm/addon-fit'
 import { Terminal } from '@xterm/xterm'
 import { api, identity } from './api.ts'
@@ -31,7 +31,7 @@ const ACTIONS: Record<string, string> = {
   send: '串口输入', stage: '加载镜像', boot: '内存启动', scan: '开始扫描', 'scan-end': '扫描结束',
   'scan-cancel': '取消扫描', 'proposal-apply': '应用建议', 'proposal-reject': '拒绝建议', 'ha-config': '配置 HA', 'ha-test': '验证 HA',
   'slots-confirm': '确认槽位', 'slots-sync': '同步槽位', 'slot-save': '保存自定义槽位', 'slot-remove': '删除自定义槽位', image: '登记镜像', 'image-remove': '移除镜像', add: '登记板子', remove: '移除板子', edit: '编辑板子',
-  'lab-config': '配置实验室', 'lab-test': '验证实验室', 'lab-sync': '实验室板子变动', 'lab-lease': '实验室租约', 'lab-discover': '实验室发现板子', confirm: '确认人工操作', 'console-input': '串口交互',
+  'lab-config': '配置实验室', 'lab-test': '验证实验室', 'lab-sync': '实验室板子变动', 'lab-lease': '实验室租约', 'lab-discover': '实验室发现板子', 'lab-bind': '用空闲端口登记', confirm: '确认人工操作', 'console-input': '串口交互',
 }
 const MODE: Record<Board['mode'], string> = { unknown: '状态未知', normal: '已复位', resetting: '复位中', fastboot: 'fastboot 模式' }
 const KIND: Record<Proposal['kind'], string> = { 'new-board': '新板', 'replace-board': '换板', 'serial-moved': '串口', 'download-moved': '下载口', 'product-changed': '型号', 'slot-empty': '空槽位' }
@@ -314,7 +314,10 @@ function BoardsTab(props: { state: State, busy: boolean, onPrompt: (prompt: Prom
       <div className="toolbar">
         <Tabs label="槽位" value={view} onChange={setView} items={[
           ...(local ? [{ key: 'boards', label: <>本机槽位<span className="num">{boards.length}</span></> }] : []),
-          ...labs.map(lab => ({ key: `lab:${lab.id}`, label: <>实验室 {lab.id}<span className="num">{state.boards.filter(board => board.lab?.id === lab.id).length}</span></> })),
+          ...labs.flatMap(lab => [
+            { key: `lab:${lab.id}`, label: <>实验室 {lab.id}<span className="num">{state.boards.filter(board => board.lab?.id === lab.id).length}</span></> },
+            ...(lab.canBind && lab.enabled ? [{ key: `ports:${lab.id}`, label: <>{lab.id} 空闲端口</> }] : []),
+          ]),
           ...(local ? [{ key: 'empty', label: <>空槽位<span className="num">{empty.length}</span></> }] : []),
         ]} />
         <div className="summary">
@@ -324,7 +327,8 @@ function BoardsTab(props: { state: State, busy: boolean, onPrompt: (prompt: Prom
         </div>
       </div>
       <div className="view" key={view}>
-        {view !== 'empty' && (shown.length
+        {view.startsWith('ports:') && <LabPorts lab={view.slice(6)} onRun={props.onRun} />}
+        {view !== 'empty' && !view.startsWith('ports:') && (shown.length
           ? <div className="grid">{shown.map(board => <BoardCard key={board.name} board={board} state={state} busy={props.busy} onPrompt={props.onPrompt} onRun={props.onRun} onConsole={board => props.onConsole(board.name)} />)}</div>
           : view === 'boards'
             ? <div className="blank"><p>还没有发现板子。</p><button className="primary" onClick={() => props.onTab('scan')}>去扫描</button></div>
@@ -440,6 +444,41 @@ function ScanTab(props: { state: State, onPrompt: (prompt: Prompt) => void, onRu
           </Section>
         ) : <Section title="扫描结果"><p className="muted">还没有扫描过。</p></Section>}
       </div>
+    </div>
+  )
+}
+
+/**
+ * A lab's free ports: serial consoles and download ports no board uses yet, as a new cable shows up. Binding a console
+ * and a download port makes a board reset by a person, for temporary debugging without naming anything first.
+ */
+function LabPorts({ lab, onRun }: { lab: string, onRun: Run }) {
+  const [hosts, setHosts] = useState<LabSlots[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [pick, setPick] = useState<Record<string, { console: string, usb: string, name: string }>>({})
+  const load = useCallback(() => { setError(null); api.labSlots(lab).then(setHosts, failure => setError((failure as Error).message)) }, [lab])
+  useEffect(load, [load])
+  if (error) return <div className="blank"><p className="warn">{error}</p><button onClick={load}>重试</button></div>
+  if (!hosts) return <p className="muted">正在问实验室有哪些空闲端口…</p>
+  return (
+    <div className="stack">
+      <p className="muted">还没有板子用的串口和下载口（新接上的线会出现在这里）。选一个串口和一个下载口登记成由人复位的板子，就能拿锁、看串口、内存启动；复位时按提示操作再点「我已完成」。要让实验室自己认出接线，用「扫描」。<button className="link" onClick={load}>刷新</button></p>
+      {hosts.map(host => {
+        const choice = pick[host.host] ?? { console: host.consoles[0]?.id ?? '', usb: host.usb[0]?.id ?? '', name: '' }
+        const set = (change: Partial<typeof choice>) => setPick({ ...pick, [host.host]: { ...choice, ...change } })
+        return (
+          <Section key={host.host} title={host.host} extra={<span className="muted">{host.consoles.length} 个串口 · {host.usb.length} 个下载口</span>}>
+            {!host.consoles.length && !host.usb.length ? <p className="muted">没有空闲端口。</p> : (
+              <form className="form-grid" onSubmit={event => { event.preventDefault(); void onRun('已登记', () => api.bindLab(lab, { host: host.host, console: choice.console, usb: choice.usb, name: choice.name.trim() || undefined }).then(load)) }}>
+                <label>串口<select value={choice.console} onChange={event => set({ console: event.target.value })}>{host.consoles.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
+                <label>下载口<select value={choice.usb} onChange={event => set({ usb: event.target.value })}>{host.usb.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
+                <label className="span">板名<input value={choice.name} onChange={event => set({ name: event.target.value })} placeholder="留空用 tmp-<主机>-<串口>" /></label>
+                <div className="actions span"><button className="primary" disabled={!choice.console || !choice.usb}>登记为由人复位的板子</button></div>
+              </form>
+            )}
+          </Section>
+        )
+      })}
     </div>
   )
 }

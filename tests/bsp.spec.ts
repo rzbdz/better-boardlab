@@ -85,6 +85,13 @@ describe('bsp lab driver', () => {
     expect(probe.calls[0]!.args.slice(2)).toEqual(['probe'])
     await bspLab({ run: probe.run }).discover!(config, { human: true, host: 'h1' }, () => {})
     expect(probe.calls[1]!.args.slice(2)).toEqual(['-r', 'h1', 'probe', '--human'])
+    const ports = fakeBsp(args => args[0] === 'probe' ? ok({ h1: { consoles: [{ id: 'ttyUSB3', kind: 'tty', device: '/dev/ttyUSB3' }, { id: 'k9', kind: 'serial-mux', alias: 'k9', device: '/dev/ttyUSB9' }], usb: [{ usb: 'usb:2-1.2', product: 'DFU' }, { usb: 'usb:2-1.7', product: 'USB download gadget' }] } }) : ok(DUTS))
+    expect(await bspLab({ run: ports.run }).slots!(config)).toEqual([{ host: 'h1',
+      consoles: [{ id: '/dev/ttyUSB3', label: '/dev/ttyUSB3' }, { id: 'k9', label: 'serial-mux k9（/dev/ttyUSB9）' }],
+      usb: [{ id: 'usb:2-1.7', label: 'usb:2-1.7 USB download gadget' }] }])
+    expect(ports.calls[0]!.args.slice(2)).toEqual(['probe', '--dry-run'])
+    await bspLab({ run: ports.run }).bind!(config, 'h1', { console: '/dev/ttyUSB3', usb: 'usb:2-1.7' }, 'tmp-h1-ttyUSB3')
+    expect(ports.calls.at(-1)!.args.slice(2)).toEqual(['dut', 'bind', 'tmp-h1-ttyUSB3', '--console', '/dev/ttyUSB3', '--usb', 'usb:2-1.7', '--host', 'h1'])
     await bspLab({ run: probe.run }).register!(config, found.found[0]!, 'slot-3')
     expect(probe.calls[2]!.args.slice(2)).toEqual(['dut', 'add', 'h1', '--spec', JSON.stringify({ ...spec, id: 'slot-3' })])
     // A board a person resets: bsp's progress lines become the notice on its card.

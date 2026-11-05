@@ -12,7 +12,7 @@ import { transaction } from './db.ts'
 import { readFirmware } from './firmware.ts'
 import type { HaClient, HaConfig } from './ha.ts'
 import { adapterPortName, stageAndContinue, type FastbootRunner, type ScriptRunner, type SerialAdapter, type UsbDevice } from './hardware.ts'
-import { BMC_ABOUT, BMC_FIELDS, DEVICE_PATTERN, deviceFilter, JUMP, type LabConfig, type LabDevice, type LabDiscovery, type LabDriver, type LabFinding } from './labs.ts'
+import { BMC_ABOUT, BMC_FIELDS, DEVICE_PATTERN, deviceFilter, JUMP, type LabConfig, type LabDevice, type LabDiscovery, type LabDriver, type LabFinding, type LabSlots } from './labs.ts'
 import { formatToml, type TomlTable } from './toml.ts'
 import { runScan, ScanCancelled, type ScanTiming } from './scan.ts'
 import type { MuxSession } from './serial-mux.ts'
@@ -986,7 +986,7 @@ export class BoardService {
       const url = get('url')
       const fields = driver.fields ?? BMC_FIELDS
       return {
-        id, kind: driver.kind, about: driver.about ?? BMC_ABOUT, fields, canDiscover: !!driver.discover, canRemove: !!driver.remove, hosts: [...new Set([...this.labDevices].filter(([name]) => name.startsWith(`${id}-`)).map(([, device]) => device.host).filter((host): host is string => !!host))].sort(), discovery: this.discoveries.get(id) ?? null, enabled: get('enabled') === '1', url, username: get('username'), hasPassword: !!get('password'),
+        id, kind: driver.kind, about: driver.about ?? BMC_ABOUT, fields, canDiscover: !!driver.discover, canRemove: !!driver.remove, canBind: !!(driver.slots && driver.bind), hosts: [...new Set([...this.labDevices].filter(([name]) => name.startsWith(`${id}-`)).map(([, device]) => device.host).filter((host): host is string => !!host))].sort(), discovery: this.discoveries.get(id) ?? null, enabled: get('enabled') === '1', url, username: get('username'), hasPassword: !!get('password'),
         jump: get('jump'), defaultJump: url && fields.jump ? driver.defaultJump(new URL(url)) : null, devices: get('devices'),
         verifiedAt: get('verified_at'), verifyOk: flag('verify_ok'), verifyMessage: get('verify_message'),
         syncedAt: get('synced_at'), syncOk: flag('sync_ok'), syncMessage: get('sync_message'),
@@ -1092,6 +1092,37 @@ export class BoardService {
     this.record(actor, null, 'lab-discover', detail, true, result.message)
     this.changed(null)
     return { message: result.message, proposals: result.found.length }
+  }
+
+  /** A lab's free ports by host: serial consoles and download ports no board uses yet. */
+  async labSlots(id: string): Promise<LabSlots[]> {
+    const driver = this.labDriver(id)
+    if (!driver.slots) throw new BoardError('invalid', `实验室 ${id} 不列空闲端口`)
+    try { return await driver.slots(this.labConfig(id)) }
+    catch (error) { throw new BoardError('hardware', (error as Error).message) }
+  }
+
+  /**
+   * Make a board of a free console and download port in a lab, reset by a person: a slot for temporary debugging, named
+   * as given or after its host and console. It is listed as `<lab>-<name>` at once.
+   */
+  async bindLab(actor: string, id: string, input: { host: string, console: string, usb: string, name?: string | null }): Promise<string> {
+    const driver = this.labDriver(id)
+    if (!driver.bind) throw new BoardError('invalid', `实验室 ${id} 不能用空闲端口登记板子`)
+    const safe = (text: string) => text.replace(/^\/dev\//, '').replace(/[^A-Za-z0-9_.-]+/g, '-').replace(/^-+|-+$/g, '')
+    const name = input.name?.trim() || `tmp-${safe(input.host)}-${safe(input.console)}`
+    if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/.test(name)) throw new BoardError('invalid', `板名不合法：${name}`)
+    for (const [key, value] of Object.entries({ host: input.host, console: input.console, usb: input.usb })) {
+      if (!value || !/^[A-Za-z0-9_.:/@-]{1,200}$/.test(value)) throw new BoardError('invalid', `${key} 不合法：${value}`)
+    }
+    try { await driver.bind(this.labConfig(id), input.host, { console: input.console, usb: input.usb }, name) }
+    catch (error) {
+      this.record(actor, `${id}-${name}`, 'lab-bind', `${input.host} ${input.console} ${input.usb}`, false, (error as Error).message)
+      throw new BoardError('hardware', (error as Error).message)
+    }
+    this.record(actor, `${id}-${name}`, 'lab-bind', `${input.host} ${input.console} ${input.usb}`, true)
+    await this.syncLab(id, actor).catch(() => {})
+    return `${id}-${name}`
   }
 
   /** List every enabled lab's boards again; a lab that cannot be read keeps what it had. */
