@@ -211,6 +211,11 @@ export type BoardEvent =
   | { type: 'scan', scan: Scan }
   | { type: 'lease-stolen', board: string, from: string, by: string, reason: string }
   | { type: 'lease-granted', board: string, holder: string }
+  /** A lab's free ports were asked for again, or changed. */
+  | { type: 'lab-ports', lab: string, host?: string, added?: string[] }
 
 /** A lab host's ports that no board uses yet. */
 export interface LabSlots { host: string, consoles: Array<{ id: string, label: string }>, usb: Array<{ id: string, label: string }> }
+
+/** A lab's free ports as boardd last heard them: shown at once, refreshed in the background. */
+export interface LabPorts { hosts: LabSlots[], at: string | null, refreshing: boolean, error: string | null }

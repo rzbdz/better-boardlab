@@ -64,7 +64,7 @@ export function createApi(service: BoardService): (request: IncomingMessage, res
       enabled: body.enabled === true, url: optional(body.url), username: optional(body.username), password: optional(body.password), jump: optional(body.jump), devices: optional(body.devices),
     }),
     'POST /api/labs/test': ({ body, caller }) => service.testLab(caller.holder, required(body.id, 'id')),
-    'GET /api/labs/slots': ({ query }) => service.labSlots(required(query.get('id'), 'id')),
+    'GET /api/labs/slots': ({ query }) => service.labPorts(required(query.get('id'), 'id'), { fresh: query.get('fresh') === '1' }),
     'POST /api/labs/bind': async ({ body, caller }) => ({ board: await service.bindLab(caller.holder, required(body.id, 'id'), { host: required(body.host, 'host'), console: required(body.console, 'console'), usb: required(body.usb, 'usb'), name: optional(body.name) }) }),
     'POST /api/labs/discover': ({ body, caller }) => service.discoverLab(caller.holder, required(body.id, 'id'), body.confirmed === true, { human: body.human === true, host: optional(body.host) }),
     'POST /api/boards/add': ({ body, caller }) => { service.addBoard(caller.holder, body); return { ok: true } },

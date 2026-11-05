@@ -2,7 +2,7 @@
  * Browser access to boardd's loopback API. The page acts as the local user, so it never handles lease tokens. Paths are
  * relative, so the page also works behind a reverse proxy under a path such as `/boardlab/`.
  */
-import type { BoardDetail, HaDiscovery, LabSlots, HaSettings, LabSettings, LockResult, Scan, SendResult, Slot, State, Action, Lease } from '../shared/types.ts'
+import type { BoardDetail, HaDiscovery, LabPorts, HaSettings, LabSettings, LockResult, Scan, SendResult, Slot, State, Action, Lease } from '../shared/types.ts'
 
 export class ApiError extends Error { constructor(readonly status: number, message: string) { super(message) } }
 
@@ -58,7 +58,7 @@ export const api = {
   configureLab: (input: { id: string, enabled: boolean, url: string, username: string, password?: string, jump: string, devices: string }) => call<LabSettings>('POST', 'api/labs', { ...input, password: input.password || undefined }),
   testLab: (id: string) => call<LabSettings>('POST', 'api/labs/test', { id }),
   discoverLab: (id: string, options: { human?: boolean, host?: string } = {}) => call<{ message: string }>('POST', 'api/labs/discover', { id, confirmed: true, ...options }),
-  labSlots: (id: string) => call<LabSlots[]>('GET', `api/labs/slots?id=${encodeURIComponent(id)}`),
+  labPorts: (id: string, fresh = false) => call<LabPorts>('GET', `api/labs/slots?id=${encodeURIComponent(id)}${fresh ? '&fresh=1' : ''}`),
   bindLab: (id: string, input: { host: string, console: string, usb: string, name?: string }) => call<{ board: string }>('POST', 'api/labs/bind', { id, ...input }),
   removeBoard: (name: string) => call('POST', 'api/boards/remove', { name }),
 }

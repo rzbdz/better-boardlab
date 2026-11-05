@@ -807,7 +807,7 @@ describe('remote labs', () => {
         this.calls.push(`discover ${options.human ? `human ${options.host}` : 'gpio'}`)
         return { message: '发现 1 块新板子', found: [{ host: 'lab-9', name: 'k3-board', summary: 'lab-9 上的新板子', warnings: [], detail: { console: 'c9' } }] }
       }
-      async slots() { return [{ host: 'lab-9', consoles: [{ id: 'ttyUSB5', label: '/dev/ttyUSB5' }], usb: [{ id: 'usb:1-3', label: 'usb:1-3 DFU' }] }] }
+      async slots() { return [{ host: 'lab-9', consoles: [{ id: '/dev/ttyUSB5', label: '/dev/ttyUSB5' }, { id: 'ttyUSB5', label: '/dev/ttyUSB5' }], usb: [{ id: 'usb:1-3', label: 'usb:1-3 DFU' }] }] }
       async bind(_config: LabConfig, host: string, ports: { console: string, usb: string }, name: string) {
         this.listed.push({ ...this.listed[0]!, name, heldBy: null }); this.calls.push(`bind ${host} ${ports.console} ${ports.usb} ${name}`)
       }
@@ -845,7 +845,12 @@ describe('remote labs', () => {
     expect(svc.boards().map(board => board.name)).not.toContain('lab1-sub0-9')
     // Free ports a new cable shows up as become a board reset by a person, named after them unless named.
     expect(svc.labSettings()[0]!.canBind).toBe(true)
-    expect(await svc.labSlots('lab1')).toEqual([{ host: 'lab-9', consoles: [{ id: 'ttyUSB5', label: '/dev/ttyUSB5' }], usb: [{ id: 'usb:1-3', label: 'usb:1-3 DFU' }] }])
+    // The first ask has nothing to show yet and asks in the background; afterwards the answer is shown at once.
+    expect(await svc.labPorts('lab1')).toMatchObject({ hosts: [], at: null, refreshing: true })
+    await svc.refreshPorts('lab1')
+    expect(await svc.labPorts('lab1')).toMatchObject({ hosts: [{ host: 'lab-9', consoles: [{ id: '/dev/ttyUSB5', label: '/dev/ttyUSB5' }, { id: 'ttyUSB5', label: '/dev/ttyUSB5' }], usb: [{ id: 'usb:1-3', label: 'usb:1-3 DFU' }] }], refreshing: false, error: null })
+    // Binding checks the ports again: one that went away meanwhile is refused.
+    await expect(svc.bindLab('user:troy', 'lab1', { host: 'lab-9', console: 'ttyUSB9', usb: 'usb:1-3' })).rejects.toThrow(/串口 ttyUSB9已经不空闲了/)
     expect(await svc.bindLab('user:troy', 'lab1', { host: 'lab-9', console: '/dev/ttyUSB5', usb: 'usb:1-3' })).toBe('lab1-tmp-lab-9-ttyUSB5')
     await enable(svc, { devices: '' })
     expect(svc.boards().map(board => board.name)).toContain('lab1-tmp-lab-9-ttyUSB5')

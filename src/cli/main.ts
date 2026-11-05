@@ -405,8 +405,10 @@ export async function main(argv: string[]) {
     }
     case 'slots': {
       if (!rest[0]) throw new Error('缺少实验室名，例如 boardlab slots bsp')
-      const slots = await client.labSlots(rest[0])
-      return out(slots, () => {
+      const ports = await client.labSlots(rest[0])
+      const slots = ports.hosts
+      return out(ports, () => {
+        if (ports.error) console.log(`问不到实验室：${ports.error}`)
         for (const host of slots) {
           console.log(`${host.host}：${host.consoles.length || host.usb.length ? '' : '没有空闲端口'}`)
           for (const con of host.consoles) console.log(`  串口 ${con.id}  ${con.label}`)

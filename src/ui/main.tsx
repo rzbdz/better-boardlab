@@ -1,7 +1,7 @@
 /** 开发板管理平台: board cards with locks and a FIFO queue, serial console, scan wizard, settings and history. */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
-import type { Action, Board, Chip, LabSettings, LabSlots, Lease, Proposal, Scan, ScanRow, Slot, State } from '../shared/types.ts'
+import type { Action, Board, Chip, LabPorts, LabSettings, Lease, Proposal, Scan, ScanRow, Slot, State } from '../shared/types.ts'
 import { FitAddon } from '@xterm/addon-fit'
 import { Terminal } from '@xterm/xterm'
 import { api, identity } from './api.ts'
@@ -524,23 +524,35 @@ function ScanTab(props: { state: State, onPrompt: (prompt: Prompt) => void, onRu
  * and a download port makes a board reset by a person, for temporary debugging without naming anything first.
  */
 function LabPorts({ lab, onRun }: { lab: string, onRun: Run }) {
-  const [hosts, setHosts] = useState<LabSlots[] | null>(null)
+  const [ports, setPorts] = useState<LabPorts | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [pick, setPick] = useState<Record<string, { console: string, usb: string, name: string }>>({})
-  const load = useCallback(() => { setError(null); api.labSlots(lab).then(setHosts, failure => setError((failure as Error).message)) }, [lab])
-  useEffect(load, [load])
-  if (error) return <div className="blank"><p className="warn">{error}</p><button onClick={load}>重试</button></div>
-  if (!hosts) return <p className="muted">正在问实验室有哪些空闲端口…</p>
+  // What boardd heard last shows at once; it asks the lab again in the background and says so when the answer is in.
+  const load = useCallback((fresh = false) => api.labPorts(lab, fresh).then(next => { setPorts(next); setError(null) }, failure => setError((failure as Error).message)), [lab])
+  useEffect(() => {
+    void load()
+    const changed = (event: Event) => { if ((event as CustomEvent).detail?.lab === lab) void load() }
+    window.addEventListener('boardlab:lab-ports', changed)
+    return () => window.removeEventListener('boardlab:lab-ports', changed)
+  }, [load, lab])
+  if (!ports) return error ? <div className="blank"><p className="warn">{error}</p><button onClick={() => void load()}>重试</button></div> : <p className="muted">正在读取空闲端口…</p>
+  const hosts = ports.hosts
   return (
     <div className="stack">
-      <p className="muted">还没有板子用的串口和下载口（新接上的线会出现在这里）。选一个串口和一个下载口登记成由人复位的板子，就能拿锁、看串口、内存启动；复位时按提示操作再点「我已完成」。要让实验室自己认出接线，用「扫描」。<button className="link" onClick={load}>刷新</button></p>
+      <p className="muted">还没有板子用的串口和下载口（新接上的线会出现在这里）。选一个串口和一个下载口登记成由人复位的板子，就能拿锁、看串口、内存启动；复位时按提示操作再点「我已完成」。要让实验室自己认出接线，用「扫描」。</p>
+      <div className="actions">
+        <span className="muted">{ports.at ? `更新于 ${time(ports.at)}` : '还没有问过实验室'}{ports.refreshing ? ' · 正在刷新…' : ''}</span>
+        {ports.error && <span className="warn">上次没问到：{ports.error}</span>}
+        <button className="push" disabled={ports.refreshing} onClick={() => void load(true)}>刷新</button>
+      </div>
+      {!hosts.length && !ports.refreshing && <p className="muted">实验室没有报告主机。</p>}
       {hosts.map(host => {
         const choice = pick[host.host] ?? { console: host.consoles[0]?.id ?? '', usb: host.usb[0]?.id ?? '', name: '' }
         const set = (change: Partial<typeof choice>) => setPick({ ...pick, [host.host]: { ...choice, ...change } })
         return (
           <Section key={host.host} title={host.host} extra={<span className="muted">{host.consoles.length} 个串口 · {host.usb.length} 个下载口</span>}>
             {!host.consoles.length && !host.usb.length ? <p className="muted">没有空闲端口。</p> : (
-              <form className="form-grid" onSubmit={event => { event.preventDefault(); void onRun('已登记', () => api.bindLab(lab, { host: host.host, console: choice.console, usb: choice.usb, name: choice.name.trim() || undefined }).then(load)) }}>
+              <form className="form-grid" onSubmit={event => { event.preventDefault(); void onRun('已登记', () => api.bindLab(lab, { host: host.host, console: choice.console, usb: choice.usb, name: choice.name.trim() || undefined }).then(() => load())) }}>
                 <label>串口<select value={choice.console} onChange={event => set({ console: event.target.value })}>{host.consoles.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
                 <label>下载口<select value={choice.usb} onChange={event => set({ usb: event.target.value })}>{host.usb.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
                 <label className="span">板名<input value={choice.name} onChange={event => set({ name: event.target.value })} placeholder="留空用 tmp-<主机>-<串口>" /></label>
@@ -871,6 +883,8 @@ function App() {
     let timer: number | undefined
     const soon = () => { window.clearTimeout(timer); timer = window.setTimeout(refresh, 150) }
     source.addEventListener('changed', soon)
+    // Views that show a lab's free ports listen for news of them.
+    source.addEventListener('lab-ports', event => window.dispatchEvent(new CustomEvent('boardlab:lab-ports', { detail: JSON.parse((event as MessageEvent).data) })))
     source.addEventListener('scan', soon)
     source.addEventListener('lease-stolen', event => {
       const data = JSON.parse((event as MessageEvent).data)

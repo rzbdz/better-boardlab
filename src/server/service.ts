@@ -5,7 +5,7 @@ import { createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync
 import { basename, isAbsolute, join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import type {
-  Action, Board, BoardDetail, BoardEvent, BoardMode, Chip, Firmware, HaDiscovery, HaSettings, LabSettings, Lease, LockResult,
+  Action, Board, BoardDetail, BoardEvent, LabPorts, BoardMode, Chip, Firmware, HaDiscovery, HaSettings, LabSettings, Lease, LockResult,
   Proposal, ProposalKind, Scan, ScanRow, SendResult, Slot, State, Waiter,
 } from '../shared/types.ts'
 import { transaction } from './db.ts'
@@ -78,6 +78,8 @@ const FIRMWARE_NAME = /^[a-z0-9][a-z0-9-]*$/
 const BOOT_TIMING: BootTiming = { firstMs: 8_000, laterMs: 3_000, waitMs: 20_000, pollMs: 500 }
 /** A kernel FIT is tens of MB. */
 const BOOT_STAGE_TIMEOUT_MS = 120_000
+/** Free ports heard this recently are shown without asking the lab again. */
+const PORTS_FRESH_MS = 10_000
 /** A console nobody typed into for this long gives its session back. */
 const TYPING_IDLE_MS = 60_000
 /** A watched console stays open this long after its last viewer leaves, so switching back to it is instant. */
@@ -126,6 +128,9 @@ export class BoardService {
   private readonly labDevices = new Map<string, LabDevice>()
   /** Lab boards whose lab lease could not be made to follow the lock, and the per-board runs doing it. */
   private readonly labLeaseErrors = new Map<string, string>()
+  /** Labs' free ports as last heard, and the asks under way. */
+  private readonly portCache = new Map<string, { hosts: LabSlots[], at: string | null, error: string | null }>()
+  private readonly portRuns = new Map<string, Promise<void>>()
   /** The latest progress line of an SDK boot running on a lab board. */
   private readonly labProgress = new Map<string, string>()
   /** What a person is asked to do on a lab board while boardd waits on its reset. */
@@ -1288,12 +1293,41 @@ export class BoardService {
     return { message: result.message, proposals: result.found.length }
   }
 
-  /** A lab's free ports by host: serial consoles and download ports no board uses yet. */
-  async labSlots(id: string): Promise<LabSlots[]> {
+  /**
+   * A lab's free ports by host: serial consoles and download ports no board uses yet. Asking the lab takes a while, so
+   * what it said last is returned at once and asked again in the background when older than a few seconds (or always,
+   * with `fresh`, which then waits for the answer). Each answer is announced as a change.
+   */
+  async labPorts(id: string, options: { fresh?: boolean } = {}): Promise<LabPorts> {
     const driver = this.labDriver(id)
     if (!driver.slots) throw new BoardError('invalid', `实验室 ${id} 不列空闲端口`)
-    try { return await driver.slots(this.labConfig(id)) }
-    catch (error) { throw new BoardError('hardware', (error as Error).message) }
+    const known = this.portCache.get(id)
+    const stale = !known?.at || this.now() - Date.parse(known.at) > PORTS_FRESH_MS
+    if (options.fresh) await this.refreshPorts(id)
+    else if (stale) void this.refreshPorts(id)
+    const now = this.portCache.get(id)
+    return { hosts: now?.hosts ?? [], at: now?.at ?? null, refreshing: this.portRuns.has(id), error: now?.error ?? null }
+  }
+
+  /** Ask a lab for its free ports again; asks already under way are joined. */
+  refreshPorts(id: string): Promise<void> {
+    const running = this.portRuns.get(id)
+    if (running) return running
+    const run = (async () => {
+      const previous = this.portCache.get(id)
+      try {
+        const hosts = await this.labDriver(id).slots!(this.labConfig(id))
+        this.portCache.set(id, { hosts, at: this.iso(), error: null })
+      } catch (error) {
+        this.portCache.set(id, { hosts: previous?.hosts ?? [], at: previous?.at ?? null, error: (error as Error).message })
+      } finally {
+        this.portRuns.delete(id)
+        this.emit({ type: 'lab-ports', lab: id })
+      }
+    })()
+    this.portRuns.set(id, run)
+    this.emit({ type: 'lab-ports', lab: id })
+    return run
   }
 
   /**
@@ -1309,6 +1343,15 @@ export class BoardService {
     for (const [key, value] of Object.entries({ host: input.host, console: input.console, usb: input.usb })) {
       if (!value || !/^[A-Za-z0-9_.:/@-]{1,200}$/.test(value)) throw new BoardError('invalid', `${key} 不合法：${value}`)
     }
+    // What the page showed may be old: the ports must still be free when the board is made of them.
+    if (driver.slots) {
+      await this.refreshPorts(id)
+      const now = this.portCache.get(id)
+      if (now?.error) throw new BoardError('hardware', `问不到实验室现在的空闲端口：${now.error}`)
+      const host = now?.hosts.find(item => item.host === input.host)
+      const gone = [!host?.consoles.some(item => item.id === input.console) && `串口 ${input.console}`, !host?.usb.some(item => item.id === input.usb) && `下载口 ${input.usb}`].filter(Boolean)
+      if (gone.length) throw new BoardError('conflict', `${input.host} 上的${gone.join('、')}已经不空闲了（被占用或拔掉了），刷新后重新选`)
+    }
     try { await driver.bind(this.labConfig(id), input.host, { console: input.console, usb: input.usb }, name) }
     catch (error) {
       this.record(actor, `${id}-${name}`, 'lab-bind', `${input.host} ${input.console} ${input.usb}`, false, (error as Error).message)
@@ -1316,6 +1359,7 @@ export class BoardService {
     }
     this.record(actor, `${id}-${name}`, 'lab-bind', `${input.host} ${input.console} ${input.usb}`, true)
     await this.syncLab(id, actor).catch(() => {})
+    void this.refreshPorts(id)
     return `${id}-${name}`
   }
 
