@@ -1,0 +1,3 @@
+[submodule "vendor/bsp-dev-loop"]
+	path = vendor/bsp-dev-loop
+	url = git@github.com:rzbdz/remote-embedded-ai-workflow.git

@@ -131,6 +131,8 @@ node dist/cli.js scan         # 发现板子；确认后用 boards proposals app
 node dist/cli.js list
 ```
 
+要用 `bsp` 实验室时，bsp 的命令行在子模块 `vendor/bsp-dev-loop` 里（`git submodule update --init vendor/bsp-dev-loop`），boardd 默认用它的 `bin/bsp`，也可以用 `BOARDS_BSP` 指定。它需要 Python ≥ 3.8 和 PyYAML；bsp 的 site（主机列表、registry 等）放在 boardd 所在用户的 `~/.config/bsp/site`，或用 `BSP_SITE` 指定。`bsp dut pipe` 走 bsp 主机配置里的 ssh 路线，boardd 所在用户要能免密 ssh 到板卡主机。bsp 的 agent skill 用 `vendor/bsp-dev-loop/deploy/install-skills.sh` 安装。不要在 bsp 板卡主机上跑 boardd 的本机槽位和扫描：扫描会停掉所有 serial-mux 守护进程，破坏 bsp 的串口和租约。
+
 Claude 用的 `boards` 命令和 skill 要装到它能找到的地方：
 
 ```sh
