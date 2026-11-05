@@ -150,6 +150,26 @@ describe('bsp lab driver', () => {
   })
 })
 
+describe('bsp lab news', () => {
+  it('follows the registry: port changes become news, and an ended stream says so', async () => {
+    const out = new PassThrough()
+    let args: string[] = []
+    const lab = bspLab({ spawn: given => { args = given; return { stream: Duplex.from({ readable: out, writable: new PassThrough() }), stderr: () => 'registry gone' } } })
+    const news: unknown[] = []
+    let ended = ''
+    const stop = lab.watch!(config, item => news.push(item), reason => { ended = reason })
+    expect(args).toEqual(['--json', '--stateless', 'watch', '--registry'])
+    out.write(JSON.stringify({ host: 'reg', topic: 'registry.ports', data: { host: 'h1', added: { tty: ['/dev/ttyUSB3'], usb: ['usb:2-1.3 361c:1001'] }, removed: { tty: [], usb: [] } } }) + '\n')
+    out.write(JSON.stringify({ host: 'reg', topic: 'registry.announced', data: { host: 'h2' } }) + '\nnot json\n')
+    await new Promise(resolve => setTimeout(resolve, 10))
+    expect(news).toEqual([{ kind: 'ports', host: 'h1', added: ['/dev/ttyUSB3', 'usb:2-1.3'], removed: [] }, { kind: 'hosts', host: 'h2' }])
+    out.end()
+    await new Promise(resolve => setTimeout(resolve, 10))
+    expect(ended).toBe('registry gone')
+    stop()
+  })
+})
+
 /** The real bsp client against bsp's mock host, when the submodule and a mock host are there (see the README). */
 const MOCK = process.env.BSP_URL
 describe.skipIf(!MOCK)('bsp lab driver against a bsp mock host', () => {

@@ -6,7 +6,7 @@
  */
 import { execFile, spawn } from 'node:child_process'
 import { Duplex } from 'node:stream'
-import type { LabConfig, LabDevice, LabDriver, LabHolder } from './labs.ts'
+import type { LabConfig, LabDevice, LabDriver, LabHolder, LabNews } from './labs.ts'
 import { muxSession, type MuxSession } from './serial-mux.ts'
 
 /** Holders boardd gives its bsp leases: `boardlab:<holder of the lock>`. */
@@ -204,6 +204,35 @@ export function bspLab(options: BspOptions = {}): LabDriver {
       const job = await bsp<{ lines?: string[] }>(config, ['dut', 'boot', device, '--sdk', sdk.sdk, '--method', sdk.method,
         ...(sdk.variant ? ['--variant', sdk.variant] : []), ...lease(token), '--timeout', '3600'], 3_600_000 + 60_000, progress)
       return (job.lines ?? []).join('\n')
+    },
+
+    watch(config, onNews, ended) {
+      // Hosts tell the registry when their cables change; one stream from it covers every host.
+      const child = start([...global(config), 'watch', '--registry'], env(config))
+      let buffer = '', stopped = false
+      child.stream.setEncoding('utf8')
+      child.stream.on('data', (chunk: string) => {
+        buffer += chunk
+        const lines = buffer.split('\n')
+        buffer = lines.pop() ?? ''
+        for (const line of lines) {
+          let event: { host?: string, topic?: string, data?: Record<string, any> }
+          try { event = JSON.parse(line) } catch { continue }
+          const data = event.data ?? {}
+          const host = String(data.host ?? '')
+          if (event.topic === 'registry.ports' && host) {
+            const flat = (side: Record<string, string[]> | undefined) => [...(side?.tty ?? []), ...(side?.usb ?? []).map(item => item.split(' ')[0]!)]
+            onNews({ kind: 'ports', host, added: flat(data.added), removed: flat(data.removed) } satisfies LabNews)
+          } else if (event.topic === 'registry.announced' && host) onNews({ kind: 'hosts', host })
+        }
+      })
+      // The stream is half bsp's stdin, which never ends: its output ending (or the stream failing) is the end.
+      let over = false
+      const finish = () => { if (over) return; over = true; if (!stopped) ended(child.stderr().trim().split('\n').at(-1) || 'bsp watch 结束了') }
+      child.stream.on('end', finish)
+      child.stream.on('close', finish)
+      child.stream.on('error', finish)
+      return () => { stopped = true; child.stream.destroy() }
     },
 
     async lock(config, device, holder: LabHolder) {

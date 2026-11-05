@@ -44,6 +44,6 @@ export async function startBoardd(options: { stateDir: string, port?: number, ho
   const server = await serve(service, { port, hosts: options.hosts, origins: options.origins, socketPath: socketPathFor(options.stateDir), uiDir: uiDir && existsSync(uiDir) ? uiDir : null })
   return {
     service, port, hosts: ['127.0.0.1', ...(options.hosts ?? [])],
-    async close() { clearInterval(labSync); clearInterval(reaper); await server.close(); db.close() },
+    async close() { clearInterval(labSync); clearInterval(reaper); service.stopFollowingLabs(); await server.close(); db.close() },
   }
 }

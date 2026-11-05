@@ -45,6 +45,11 @@ export interface LabFinding { host: string | null, name: string, summary: string
 /** One host's ports no board of the lab uses: what a new cable shows up as before it is a board. */
 export interface LabSlots { host: string, consoles: Array<{ id: string, label: string }>, usb: Array<{ id: string, label: string }> }
 
+/** What a lab tells boardd as it happens. */
+export type LabNews =
+  | { kind: 'ports', host: string, added: string[], removed: string[] }
+  | { kind: 'hosts', host: string }
+
 /** A board's lease in the lab, held for whoever holds its lock in boardd. */
 export interface LabHolder { holder: string, purpose: string, token: string | null }
 
@@ -117,6 +122,12 @@ export interface LabDriver {
    * the lab fetching the build itself. `progress` gets the lab's progress lines, and a waiting step's instructions.
    */
   bootSdk?(config: LabConfig, device: string, sdk: { sdk: string, method: 'load' | 'download', variant: string | null }, lease: string | null, progress: (line: string) => void): Promise<string>
+  /**
+   * For a lab that can tell when things change: follow its news until `stop` is called, reporting a host's ports
+   * changing (a cable plugged in or out) and hosts or boards coming and going. Returns stop; `ended` is called if the
+   * news stops by itself, and boardd starts following again at its next lab sync.
+   */
+  watch?(config: LabConfig, onNews: (news: LabNews) => void, ended: (reason: string) => void): () => void
   /** Give the lab lease back once the board has no holder in boardd. */
   unlock?(config: LabConfig, device: string, token: string): Promise<void>
 }

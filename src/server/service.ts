@@ -12,7 +12,7 @@ import { transaction } from './db.ts'
 import { readFirmware } from './firmware.ts'
 import type { HaClient, HaConfig } from './ha.ts'
 import { adapterPortName, stageAndContinue, type FastbootRunner, type ScriptRunner, type SerialAdapter, type UsbDevice } from './hardware.ts'
-import { BMC_ABOUT, BMC_FIELDS, DEVICE_PATTERN, deviceFilter, JUMP, type LabConfig, type LabDevice, type LabDiscovery, type LabDriver, type LabFinding, type LabSlots } from './labs.ts'
+import { BMC_ABOUT, BMC_FIELDS, DEVICE_PATTERN, deviceFilter, JUMP, type LabConfig, type LabDevice, type LabDiscovery, type LabDriver, type LabFinding, type LabNews, type LabSlots } from './labs.ts'
 import { formatToml, type TomlTable } from './toml.ts'
 import { runScan, ScanCancelled, type ScanTiming } from './scan.ts'
 import type { MuxSession } from './serial-mux.ts'
@@ -128,6 +128,8 @@ export class BoardService {
   private readonly labDevices = new Map<string, LabDevice>()
   /** Lab boards whose lab lease could not be made to follow the lock, and the per-board runs doing it. */
   private readonly labLeaseErrors = new Map<string, string>()
+  /** The news streams boardd follows, by lab: each entry stops one. */
+  private readonly labWatches = new Map<string, () => void>()
   /** Labs' free ports as last heard, and the asks under way. */
   private readonly portCache = new Map<string, { hosts: LabSlots[], at: string | null, error: string | null }>()
   private readonly portRuns = new Map<string, Promise<void>>()
@@ -1231,6 +1233,7 @@ export class BoardService {
     })
     this.record(actor, null, 'lab-config', `${id}${input.enabled ? ' 开启' : ' 关闭'}`, true, input.password ? '已更新密码' : null)
     this.changed(null)
+    this.followLabs()
     if (input.enabled) return this.testLab(actor, id)
     return this.labSettings().find(lab => lab.id === id)!
   }
@@ -1365,8 +1368,41 @@ export class BoardService {
 
   /** List every enabled lab's boards again; a lab that cannot be read keeps what it had. */
   async syncLabs(): Promise<void> {
+    this.followLabs()
     for (const lab of this.labSettings().filter(item => item.enabled)) await this.syncLab(lab.id).catch(() => {})
   }
+
+  /**
+   * Follow the news of every enabled lab that has any (`watch`), and stop following disabled ones. Runs at every lab
+   * sync, so a stream that ended is picked up again within a minute.
+   */
+  followLabs() {
+    for (const lab of this.labSettings()) {
+      const driver = this.labDriver(lab.id)
+      const running = this.labWatches.get(lab.id)
+      if (!lab.enabled || !driver.watch) { if (running) { running(); this.labWatches.delete(lab.id) } continue }
+      if (running) continue
+      let config: LabConfig
+      try { config = this.labConfig(lab.id) } catch { continue }
+      const stop = driver.watch(config, news => this.labNews(lab.id, news), () => { if (this.labWatches.get(lab.id) === stop) this.labWatches.delete(lab.id) })
+      this.labWatches.set(lab.id, stop)
+    }
+  }
+
+  /** A lab's news: a host's cables changed, so its free ports and boards are asked for again and the page is told. */
+  private labNews(id: string, news: LabNews) {
+    if (news.kind === 'ports') {
+      if (this.labDriver(id).slots) void this.refreshPorts(id)
+      void this.syncLab(id).catch(() => {})
+      if (news.added.length || news.removed.length) {
+        this.record('boardd', null, 'lab-ports', `${id} ${news.host}`, true, [news.added.length ? `新接上 ${news.added.join(', ')}` : '', news.removed.length ? `拔掉 ${news.removed.join(', ')}` : ''].filter(Boolean).join('；'))
+      }
+      this.emit({ type: 'lab-ports', lab: id, host: news.host, added: news.added, removed: news.removed })
+    }
+  }
+
+  /** Stop following every lab (boardd is stopping). */
+  stopFollowingLabs() { for (const stop of this.labWatches.values()) stop(); this.labWatches.clear() }
 
   /**
    * List a lab's boards: each one in its device range becomes the board `<lab>-<device>` here, with the lab's serial

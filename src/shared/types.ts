@@ -212,7 +212,7 @@ export type BoardEvent =
   | { type: 'lease-stolen', board: string, from: string, by: string, reason: string }
   | { type: 'lease-granted', board: string, holder: string }
   /** A lab's free ports were asked for again, or changed. */
-  | { type: 'lab-ports', lab: string, host?: string, added?: string[] }
+  | { type: 'lab-ports', lab: string, host?: string, added?: string[], removed?: string[] }
 
 /** A lab host's ports that no board uses yet. */
 export interface LabSlots { host: string, consoles: Array<{ id: string, label: string }>, usb: Array<{ id: string, label: string }> }

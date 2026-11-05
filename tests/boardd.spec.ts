@@ -935,6 +935,36 @@ describe('remote labs', () => {
     await expect(svc.bootSdk('com260', { holder: 'user:troy' }, { sdk: 'k2-clean' })).rejects.toThrow()
   })
 
+  it('follows a lab\'s news: a cable plugged into a host refreshes its free ports and tells the page', async () => {
+    class NewsLab extends FakeLab {
+      tell: ((news: { kind: 'ports', host: string, added: string[], removed: string[] }) => void) | null = null
+      end: ((reason: string) => void) | null = null
+      watches = 0
+      asks = 0
+      watch(_config: LabConfig, onNews: (news: any) => void, ended: (reason: string) => void) { this.watches++; this.tell = onNews; this.end = ended; return () => { this.tell = null } }
+      async slots() { this.asks++; return [{ host: 'lab-9', consoles: [{ id: '/dev/ttyUSB3', label: '/dev/ttyUSB3' }], usb: [] }] }
+    }
+    const lab = new NewsLab()
+    const { svc } = labService(lab)
+    await enable(svc)
+    expect(lab.watches).toBe(1)
+    const told: unknown[] = []
+    svc.events.on('event', event => { if (event.type === 'lab-ports' && event.host) told.push(event) })
+    lab.tell!({ kind: 'ports', host: 'lab-9', added: ['/dev/ttyUSB3'], removed: [] })
+    await svc.refreshPorts('lab1')
+    expect(told).toEqual([{ type: 'lab-ports', lab: 'lab1', host: 'lab-9', added: ['/dev/ttyUSB3'], removed: [] }])
+    expect((await svc.labPorts('lab1')).hosts[0]!.consoles[0]!.id).toBe('/dev/ttyUSB3')
+    expect(svc.history().actions.find(action => action.kind === 'lab-ports')?.message).toBe('新接上 /dev/ttyUSB3')
+    // A stream that ended is followed again at the next lab sync; a disabled lab is not followed.
+    await svc.syncLabs()
+    expect(lab.watches).toBe(1)
+    lab.end!('stream lost')
+    await svc.syncLabs()
+    expect(lab.watches).toBe(2)
+    await svc.configureLab('user:troy', 'lab1', { enabled: false })
+    expect(lab.tell).toBeNull()
+  })
+
   it('takes device ranges as names or * patterns', () => {
     const range = deviceFilter('sub0-* sub2-1,sub3.*')
     expect(['sub0-0', 'sub0-1', 'sub2-1', 'sub2-0', 'sub3.x', 'sub3-0', 'sub10-0'].filter(range)).toEqual(['sub0-0', 'sub0-1', 'sub2-1', 'sub3.x'])
