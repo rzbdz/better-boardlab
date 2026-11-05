@@ -195,6 +195,11 @@ function BoardCard(props: { board: Board, state: State, busy: boolean, onPrompt:
   )
 }
 
+// eslint-disable-next-line no-control-regex
+const ANSI_CODES = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07]*(\x07|\x1b\\)|\x1b[@-Z\\-_]/g
+/** serial-mux's log prefixes each backlog line with the time it was read: `[2026-11-05 14:39:12] `. */
+const LOG_STAMP = /^\[\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\] ?/
+
 /**
  * The online console: a terminal on the chip's serial port. Output streams from boardd; while you hold the lock, what you
  * type goes to the board as you type it, through boardd, the same way for boards here and in labs.
@@ -207,6 +212,9 @@ function Console({ board, state, onClose, onError }: { board: Board, state: Stat
   const mine = board.lease?.holder === state.you
   const mineRef = useRef(mine)
   mineRef.current = mine
+  // The page re-renders on every board change; only the board and chip may reconnect the console, never a new callback.
+  const onErrorRef = useRef(onError)
+  onErrorRef.current = onError
   useEffect(() => {
     const term = new Terminal({ convertEol: false, cursorBlink: true, fontSize: 13, scrollback: 20_000, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', theme: { background: '#11151c' } })
     const fit = new FitAddon()
@@ -218,12 +226,29 @@ function Console({ board, state, onClose, onError }: { board: Board, state: Stat
     observer.observe(host.current!)
     setStatus('connecting')
     const source = new EventSource(`api/console?raw=1&board=${encodeURIComponent(board.name)}${die ? `&die=${encodeURIComponent(die)}` : ''}`)
+    // The stream reconnects on its own when the port drops (a reset can do that). The backlog it sends again is mostly
+    // on screen already: only the lines after the last one shown are written, so the terminal never starts over.
+    let shown = false, tail = ''
+    const lastLine = () => tail.replace(ANSI_CODES, '').split(/\r?\n/).map(line => line.trim()).filter(Boolean).at(-1) ?? null
     source.addEventListener('history', event => {
-      term.reset()
-      term.write((JSON.parse((event as MessageEvent).data) as string[]).join('\r\n') + '\r\n')
+      const lines = JSON.parse((event as MessageEvent).data) as string[]
+      if (!shown) {
+        term.write(lines.join('\r\n') + '\r\n')
+        shown = true
+      } else {
+        const last = lastLine()
+        const at = last === null ? -1 : lines.findLastIndex(line => line.replace(ANSI_CODES, '').replace(LOG_STAMP, '').trim() === last)
+        const missed = at >= 0 ? lines.slice(at + 1) : []
+        term.write(`\r\n\x1b[2m[串口重新连接${missed.length ? `，补上断开期间的 ${missed.length} 行` : ''}]\x1b[0m\r\n` + (missed.length ? missed.join('\r\n') + '\r\n' : ''))
+      }
+      tail = lines.slice(-5).map(line => line.replace(LOG_STAMP, '')).join('\n')
       setStatus('live')
     })
-    source.addEventListener('output', event => term.write(JSON.parse((event as MessageEvent).data)))
+    source.addEventListener('output', event => {
+      const text = JSON.parse((event as MessageEvent).data) as string
+      term.write(text)
+      tail = (tail + text).slice(-4096)
+    })
     source.addEventListener('closed', () => setStatus('closed'))
     source.onerror = () => setStatus('retry')
     // Keystrokes go out in order, a few milliseconds' worth at a time.
@@ -232,7 +257,7 @@ function Console({ board, state, onClose, onError }: { board: Board, state: Stat
       const data = pending
       pending = ''
       if (!data) return
-      chain = chain.then(() => api.input(board.name, die, data)).then(() => {}, error => onError((error as Error).message))
+      chain = chain.then(() => api.input(board.name, die, data)).then(() => {}, error => onErrorRef.current((error as Error).message))
     }
     const typed = term.onData(data => {
       if (!mineRef.current) return
@@ -242,7 +267,7 @@ function Console({ board, state, onClose, onError }: { board: Board, state: Stat
     })
     term.focus()
     return () => { typed.dispose(); window.clearTimeout(timer); flush(); source.close(); observer.disconnect(); term.dispose() }
-  }, [board.name, die, onError])
+  }, [board.name, die])
   const label = { connecting: '连接中…', live: '实时', closed: '串口已关闭', retry: '连接中断，重试中…' }[status]
   return (
     <aside className="console" aria-label="串口控制台">
@@ -720,6 +745,8 @@ function App() {
     finally { setBusy(false); void refresh() }
   }, [refresh, show])
 
+  const showError = useCallback((text: string) => show(text, true), [show])
+  const closeConsole = useCallback(() => setConsoleBoard(null), [])
   const current = state?.boards.find(board => board.name === consoleBoard)
   const consoleOpen = !!current
   return (
@@ -739,11 +766,11 @@ function App() {
           {!state ? <p className="muted">加载中…</p>
             : tab === 'boards' ? <BoardsTab state={state} busy={busy} onPrompt={setPrompt} onRun={run} onConsole={setConsoleBoard} onTab={setTab} />
             : tab === 'scan' ? <ScanTab state={state} onPrompt={setPrompt} onRun={run} />
-            : tab === 'settings' ? <SettingsTab state={state} onPrompt={setPrompt} onRun={run} onError={text => show(text, true)} />
+            : tab === 'settings' ? <SettingsTab state={state} onPrompt={setPrompt} onRun={run} onError={showError} />
             : <HistoryTab refreshKey={refreshKey} />}
         </div>
       </main>
-      {state && current && <Console key={current.name} board={current} state={state} onClose={() => setConsoleBoard(null)} onError={text => show(text, true)} />}
+      {state && current && <Console key={current.name} board={current} state={state} onClose={closeConsole} onError={showError} />}
       {prompt && <PromptDialog prompt={prompt} onClose={() => setPrompt(null)} onRun={run} onIdentity={() => void refresh()} />}
       <div className="toasts" role="status">{toasts.map(toast => <div key={toast.id} className={`toast ${toast.error ? 'error' : ''}`}>{toast.text}</div>)}</div>
     </div>
