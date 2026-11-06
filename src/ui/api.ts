@@ -4,6 +4,10 @@
  */
 import type { BoardDetail, HaDiscovery, LabPorts, HaSettings, LabSettings, LockResult, Scan, SendResult, Slot, State, Action, Lease } from '../shared/types.ts'
 
+/** The state as the page uses it: the parts modules keep are filled in when their module is not loaded. */
+export type PageState = Omit<State, 'slots' | 'scan' | 'ha'> & { slots: Slot[], scan: Scan | null, ha: HaSettings | null }
+const page = (state: State): PageState => ({ ...state, slots: state.slots ?? [], scan: state.scan ?? null, ha: state.ha ?? null })
+
 export class ApiError extends Error { constructor(readonly status: number, message: string) { super(message) } }
 
 const USER_KEY = 'boards.user'
@@ -29,7 +33,7 @@ async function call<T>(method: 'GET' | 'POST', path: string, body?: unknown): Pr
 }
 
 export const api = {
-  state: () => call<State>('GET', 'api/state'),
+  state: () => call<State>('GET', 'api/state').then(page),
   board: (name: string) => call<BoardDetail>('GET', `api/board?name=${encodeURIComponent(name)}`),
   history: () => call<{ actions: Action[], leases: Lease[], scans: Scan[] }>('GET', 'api/history'),
   evidence: (id: string) => call<Array<{ slot: number | null, kind: string, label: string, body: string, at: string }>>('GET', `api/scan/evidence?id=${encodeURIComponent(id)}`),

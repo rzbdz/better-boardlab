@@ -2,9 +2,9 @@
  * SpacemiT's BMC cluster manager ("SpaceMit BMC 集群管理系统"): an HTTP API with Basic auth for power and download
  * mode, serial consoles over its WebSocket, and fastboot on the cluster host itself, which is the jump host.
  */
-import { FASTBOOT, jumpPresent, jumpStage, type Shell } from '../jump-host.ts'
+import { FASTBOOT, JUMP_LAB_ABOUT, JUMP_LAB_FIELDS, jumpPresent, jumpStage, type Shell } from '../jump-host/shell.ts'
 import type { Backend, LabConfig, LabDevice } from '../../core/backend.ts'
-import type { MuxSession } from '../../core/serial-mux.ts'
+import type { ConsoleSession } from '../../core/console.ts'
 
 const TIMEOUT_MS = 15_000
 const PAGE_SIZE = 100
@@ -75,6 +75,8 @@ export function spacemitBmc(shell: Shell, options: BmcOptions = {}): Backend {
 
   return {
     kind: 'SpacemiT BMC 集群',
+    fields: JUMP_LAB_FIELDS,
+    about: JUMP_LAB_ABOUT,
     defaultJump: url => `ubuntu@${url.hostname}`,
 
     inventory: {
@@ -138,7 +140,7 @@ export function spacemitBmc(shell: Shell, options: BmcOptions = {}): Backend {
         ws.binaryType = 'arraybuffer'
         const outputs = new Set<(data: Buffer) => void>()
         const closes = new Set<(reason: string) => void>()
-        const session: MuxSession = {
+        const session: ConsoleSession = {
           hello: { alias: device, device: null, baud: 115200, transport: 'bmc' },
           history: [],
           // The BMC's page sends keystrokes as plain text frames; JSON frames are its own control messages.
@@ -147,7 +149,7 @@ export function spacemitBmc(shell: Shell, options: BmcOptions = {}): Backend {
           onClose: listener => { closes.add(listener) },
           close: () => { outputs.clear(); closes.clear(); ws.close() },
         }
-        return new Promise<MuxSession>((resolve, reject) => {
+        return new Promise<ConsoleSession>((resolve, reject) => {
           let ready = false
           let timer = setTimeout(() => { ws.close(); reject(new Error(`${OPEN_TIMEOUT_MS / 1000} 秒内没有连上 ${device} 的 BMC 串口`)) }, OPEN_TIMEOUT_MS)
           const settle = () => { if (ready) return; ready = true; clearTimeout(timer); resolve(session) }

@@ -5,7 +5,8 @@
  */
 import { execFile, spawn } from 'node:child_process'
 import { Duplex } from 'node:stream'
-import { JUMP } from '../core/backend.ts'
+import { JUMP } from '../../core/backend.ts'
+import type { LabFields } from '../../shared/types.ts'
 
 const USB_PATH = /^\d+-[\d.]+$/
 const SHA256 = /^[0-9a-f]{64}$/
@@ -104,3 +105,13 @@ export async function jumpPresent(shell: Shell, jump: string, usbPath: string): 
   throw new Error(`连不上跳板机 ${jump}：${tail(result.output)}`)
 }
 
+
+/** The settings a lab reached through its web API and a jump host takes: the address, an account, and the jump host. */
+export const JUMP_LAB_FIELDS: LabFields = {
+  url: { label: '后台地址', placeholder: 'http://bmc.example:8080', required: true },
+  username: { label: '账号', placeholder: null, required: true },
+  password: { label: '密码', placeholder: '后台密码', required: true },
+  jump: { label: '跳板机', placeholder: 'user@host', required: false },
+}
+
+export const JUMP_LAB_ABOUT = '开启后 boardd 从实验室后台列出板子，每分钟刷新一次。复位、fastboot 和串口走后台接口，boot、stage 在跳板机上跑 fastboot，命令和本地板子一样。'

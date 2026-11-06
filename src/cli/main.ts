@@ -118,7 +118,7 @@ function printState(state: State) {
       console.log(`      ${chip.die}: 串口 ${chip.serialPath ?? '-'}${chip.alias ? `（serial-mux ${chip.alias}${chip.online ? '' : '，未绑定设备'}）` : ''}  下载口 ${chip.downloadUsbPath ?? '-'}${chip.usbId ? ` (${chip.usbId})` : ''}`)
     }
   }
-  const empty = state.slots.filter(slot => !state.boards.some(board => board.slot === slot.slot))
+  const empty = (state.slots ?? []).filter(slot => !state.boards.some(board => board.slot === slot.slot))
   for (const slot of empty) console.log(`[${slot.slot}] （空槽位）`)
   if (state.proposals.length) console.log(`\n${state.proposals.length} 条扫描改动建议待确认：boardlab proposals`)
 }

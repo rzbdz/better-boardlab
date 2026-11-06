@@ -1,23 +1,16 @@
-/** Minimal serial-mux client: length-prefixed JSON over the daemon's Unix socket. */
+/**
+ * serial-mux, the serial console service: its protocol (length-prefixed JSON) over a daemon's Unix socket or any stream
+ * that speaks it, and managing the daemons on this machine.
+ */
 import { execFile } from 'node:child_process'
 import { connect, type Socket } from 'node:net'
 import type { Duplex } from 'node:stream'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
+import type { ConsoleHello, ConsoleSession } from '../../core/console.ts'
 
 const MAX_MSG_SIZE = 1024 * 1024
-
-export interface MuxHello { alias: string, device: string | null, baud: number, transport: string }
-
-export interface MuxSession {
-  hello: MuxHello
-  history: string[]
-  send(data: string | Uint8Array): void
-  onOutput(listener: (data: Buffer) => void): () => void
-  onClose(listener: (reason: string) => void): void
-  close(): void
-}
 
 export interface MuxDaemon { alias: string, device: string | null, baud: number, pid: number, socket: string, usbPort: string | null }
 
@@ -76,7 +69,7 @@ export class SerialMux {
   }
 
   /** Non-interactive session: it never claims terminal-query ownership. `token` passes the daemon's input gate. */
-  open(alias: string, options: { token?: string | null, timeoutMs?: number } = {}): Promise<MuxSession> {
+  open(alias: string, options: { token?: string | null, timeoutMs?: number } = {}): Promise<ConsoleSession> {
     const path = this.socketPath(alias)
     if (!existsSync(path)) return Promise.reject(new Error(`serial-mux 没有运行 ${alias}`))
     return muxSession(connect(path), alias, options)
@@ -127,13 +120,13 @@ export class SerialMux {
  * A serial-mux session over a stream that speaks its protocol: the daemon's Unix socket, or a pipe to a daemon on
  * another machine (`bsp dut pipe`). Closing the session ends the stream.
  */
-export function muxSession(stream: Duplex, name: string, options: { token?: string | null, timeoutMs?: number } = {}): Promise<MuxSession> {
+export function muxSession(stream: Duplex, name: string, options: { token?: string | null, timeoutMs?: number } = {}): Promise<ConsoleSession> {
   const timeoutMs = options.timeoutMs ?? 5000
   return new Promise((resolve, reject) => {
     const decoder = new FrameDecoder()
     const outputs = new Set<(data: Buffer) => void>()
     const closes: Array<(reason: string) => void> = []
-    let hello: MuxHello | null = null
+    let hello: ConsoleHello | null = null
     let settled = false, closed = false
     const timer = setTimeout(() => fail(new Error(`serial-mux ${name} 握手超时`)), timeoutMs)
     const fail = (error: Error) => { if (!settled) { settled = true; clearTimeout(timer); stream.destroy(); reject(error) } }

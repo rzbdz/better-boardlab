@@ -1,10 +1,10 @@
 /** 开发板管理平台: board cards with locks and a FIFO queue, serial console, scan wizard, settings and history. */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
-import type { Action, Board, Chip, LabPorts, LabSettings, Lease, Proposal, Scan, ScanRow, Slot, State } from '../shared/types.ts'
+import type { Action, Board, Chip, LabPorts, LabSettings, Lease, HaSettings, Proposal, Scan, ScanRow, Slot } from '../shared/types.ts'
 import { FitAddon } from '@xterm/addon-fit'
 import { Terminal } from '@xterm/xterm'
-import { api, identity } from './api.ts'
+import { api, identity, type PageState } from './api.ts'
 
 type Tab = 'boards' | 'scan' | 'settings' | 'history'
 const TABS: Array<[Tab, string]> = [['boards', '板子'], ['scan', '扫描'], ['settings', '设置'], ['history', '历史']]
@@ -127,7 +127,7 @@ function ChipRow({ chip, many, lab }: { chip: Chip, many: boolean, lab: boolean 
   )
 }
 
-function BoardCard(props: { board: Board, state: State, busy: boolean, onPrompt: (prompt: Prompt) => void, onRun: Run, onConsole: (board: Board) => void }) {
+function BoardCard(props: { board: Board, state: PageState, busy: boolean, onPrompt: (prompt: Prompt) => void, onRun: Run, onConsole: (board: Board) => void }) {
   const { board, state } = props
   const mine = board.lease?.holder === state.you
   const place = board.waiters.findIndex(waiter => waiter.holder === state.you)
@@ -318,7 +318,7 @@ window.setInterval(() => closeConsoles(live => !live.attached && Date.now() - li
  * The online console: a terminal on the chip's serial port. Output streams from boardd; while you hold the lock, what you
  * type goes to the board as you type it, through boardd, the same way for boards here and in labs.
  */
-function Console({ board, state, onClose, onError }: { board: Board, state: State, onClose: () => void, onError: (text: string) => void }) {
+function Console({ board, state, onClose, onError }: { board: Board, state: PageState, onClose: () => void, onError: (text: string) => void }) {
   const dies = board.chips.filter(chip => chip.online || board.lab)
   const [die, setDie] = useState(dies[0]?.die)
   const [status, setStatus] = useState<ConsoleStatus>('connecting')
@@ -358,7 +358,7 @@ function Console({ board, state, onClose, onError }: { board: Board, state: Stat
   )
 }
 
-function BoardsTab(props: { state: State, busy: boolean, onPrompt: (prompt: Prompt) => void, onRun: Run, onConsole: (board: string) => void, onTab: (tab: Tab) => void }) {
+function BoardsTab(props: { state: PageState, busy: boolean, onPrompt: (prompt: Prompt) => void, onRun: Run, onConsole: (board: string) => void, onTab: (tab: Tab) => void }) {
   const { state } = props
   const boards = state.boards.filter(board => !board.lab).sort((a, b) => (a.slot ?? Infinity) - (b.slot ?? Infinity))
   const labs = state.labs.filter(lab => lab.enabled || state.boards.some(board => board.lab?.id === lab.id))
@@ -449,7 +449,7 @@ function ScanResult({ rows }: { rows: ScanRow[] }) {
   )
 }
 
-function ScanTab(props: { state: State, onPrompt: (prompt: Prompt) => void, onRun: Run }) {
+function ScanTab(props: { state: PageState, onPrompt: (prompt: Prompt) => void, onRun: Run }) {
   const { state } = props
   const [selected, setSelected] = useState<number[]>(() => state.slots.map(slot => slot.slot))
   const [evidence, setEvidence] = useState<Array<{ slot: number | null, label: string, body: string }> | null>(null)
@@ -569,7 +569,7 @@ function LabPorts({ lab, onRun }: { lab: string, onRun: Run }) {
  * A lab that finds boards itself (bsp: `bsp probe`). What it finds joins the proposals below; nothing is registered
  * until a person applies it.
  */
-function LabScan({ lab, state, onPrompt }: { lab: LabSettings, state: State, onPrompt: (prompt: Prompt) => void }) {
+function LabScan({ lab, state, onPrompt }: { lab: LabSettings, state: PageState, onPrompt: (prompt: Prompt) => void }) {
   const [picked, setHost] = useState<string | null>(null)
   // The lab's hosts can arrive after the page first draws; until one is picked, the first is the choice.
   const host = picked ?? lab.hosts[0] ?? ''
@@ -644,30 +644,37 @@ function ProposalList({ proposals, onRun }: { proposals: Proposal[], onRun: Run 
 
 // ---------- settings ----------
 
-function SettingsTab(props: { state: State, onPrompt: (prompt: Prompt) => void, onRun: Run, onError: (text: string) => void }) {
-  const { state } = props
-  const [url, setUrl] = useState(state.ha.url ?? '')
+function HaSection(props: { ha: HaSettings, slots: Slot[], onRun: Run }) {
+  const { ha } = props
+  const [url, setUrl] = useState(ha.url ?? '')
   const [token, setToken] = useState('')
   return (
-    <div className="stack narrow">
-      <Section title="Home Assistant" extra={!state.ha.enabled ? <Pill tone="warn">未开启</Pill> : state.ha.verifiedAt && <Pill tone={state.ha.verifyOk ? 'ok' : 'err'}>{state.ha.verifyOk ? '连接正常' : '连接失败'}</Pill>}>
+      <Section title="Home Assistant" extra={!ha.enabled ? <Pill tone="warn">未开启</Pill> : ha.verifiedAt && <Pill tone={ha.verifyOk ? 'ok' : 'err'}>{ha.verifyOk ? '连接正常' : '连接失败'}</Pill>}>
         <div className="form-grid">
-          <label className="switch span"><input type="checkbox" checked={state.ha.enabled} onChange={event => { const on = event.target.checked; void props.onRun(on ? '已开启 Home Assistant' : '已关闭 Home Assistant', () => api.setHaEnabled(on)) }} />开启本机的 Home Assistant 控制器（复位开关和 fastboot 按钮）</label>
-          {!state.ha.enabled && <p className="muted span">关闭时 boardd 不读也不按 HA 控制器，它的槽位不显示；登记在这些槽位上的板子还在，但不能复位。只用实验室（例如 bsp）时关掉。</p>}
+          <label className="switch span"><input type="checkbox" checked={ha.enabled} onChange={event => { const on = event.target.checked; void props.onRun(on ? '已开启 Home Assistant' : '已关闭 Home Assistant', () => api.setHaEnabled(on)) }} />开启本机的 Home Assistant 控制器（复位开关和 fastboot 按钮）</label>
+          {!ha.enabled && <p className="muted span">关闭时 boardd 不读也不按 HA 控制器，它的槽位不显示；登记在这些槽位上的板子还在，但不能复位。只用实验室（例如 bsp）时关掉。</p>}
         </div>
-        {state.ha.enabled && <form className="form-grid" onSubmit={event => { event.preventDefault(); void props.onRun('已保存', async () => { await api.configureHa(url, token); setToken('') }) }}>
+        {ha.enabled && <form className="form-grid" onSubmit={event => { event.preventDefault(); void props.onRun('已保存', async () => { await api.configureHa(url, token); setToken('') }) }}>
           <label>地址<input value={url} onChange={event => setUrl(event.target.value)} placeholder="http://homeassistant.local:8123" required /></label>
           <label>长期访问令牌
             <input type="password" value={token} onChange={event => setToken(event.target.value)} autoComplete="off"
-              placeholder={state.ha.hasToken ? '已保存（不显示，留空则不修改）' : '粘贴令牌'} />
+              placeholder={ha.hasToken ? '已保存（不显示，留空则不修改）' : '粘贴令牌'} />
           </label>
           <div className="actions span">
             <button className="primary">保存并验证</button>
-            <button type="button" disabled={!state.ha.hasToken} onClick={() => props.onRun('验证完成', () => api.testHa())}>重新验证</button>
-            {state.ha.verifiedAt && <span className={state.ha.verifyOk ? 'muted' : 'warn'} data-testid="ha-status">{state.ha.verifyOk ? '连接正常' : '连接失败'}：{state.ha.verifyMessage} · {time(state.ha.verifiedAt)}{state.ha.verifyOk ? ` · 控制器 ${state.slots.filter(slot => slot.kind === 'ha').length} 个槽位` : ''}</span>}
+            <button type="button" disabled={!ha.hasToken} onClick={() => props.onRun('验证完成', () => api.testHa())}>重新验证</button>
+            {ha.verifiedAt && <span className={ha.verifyOk ? 'muted' : 'warn'} data-testid="ha-status">{ha.verifyOk ? '连接正常' : '连接失败'}：{ha.verifyMessage} · {time(ha.verifiedAt)}{ha.verifyOk ? ` · 控制器 ${props.slots.filter(slot => slot.kind === 'ha').length} 个槽位` : ''}</span>}
           </div>
         </form>}
       </Section>
+  )
+}
+
+function SettingsTab(props: { state: PageState, onPrompt: (prompt: Prompt) => void, onRun: Run, onError: (text: string) => void }) {
+  const { state } = props
+  return (
+    <div className="stack narrow">
+      {state.ha && <HaSection ha={state.ha} slots={state.slots} onRun={props.onRun} />}
 
       {state.labs.map(lab => <LabSection key={lab.id} lab={lab} onRun={props.onRun} onPrompt={props.onPrompt} />)}
 
@@ -731,7 +738,7 @@ function LabSection({ lab, onRun, onPrompt }: { lab: LabSettings, onRun: Run, on
 const BLANK_SLOT = { slot: '', label: '', resetScript: '', fastbootScript: '' }
 
 /** Slots outside the Home Assistant controller, driven by scripts people paste here. */
-function ScriptSlots(props: { state: State, onPrompt: (prompt: Prompt) => void, onRun: Run }) {
+function ScriptSlots(props: { state: PageState, onPrompt: (prompt: Prompt) => void, onRun: Run }) {
   const { state } = props
   const [form, setForm] = useState(BLANK_SLOT)
   const [editing, setEditing] = useState<number | null>(null)
@@ -885,7 +892,7 @@ function flashTitle(text: string) {
  * Boards waiting for a person (press RESET, hold BOOT, …), wherever the reset or boot was started: a panel that stays
  * until the board is done waiting, with the button that tells the lab the person did it.
  */
-function AttentionPanel({ state, onRun }: { state: State, onRun: Run }) {
+function AttentionPanel({ state, onRun }: { state: PageState, onRun: Run }) {
   const [later, setLater] = useState<Record<string, string>>({})
   const waiting = state.boards.filter(board => board.lab?.attention && later[board.name] !== board.lab.attention)
   const canNotify = 'Notification' in window && window.isSecureContext && Notification.permission === 'default'
@@ -922,7 +929,7 @@ function useToasts() {
 }
 
 function App() {
-  const [state, setState] = useState<State | null>(null)
+  const [state, setState] = useState<PageState | null>(null)
   const [tab, setTab] = useState<Tab>(() => (TABS.find(([key]) => `#${key}` === location.hash)?.[0]) ?? 'boards')
   const [prompt, setPrompt] = useState<Prompt | null>(null)
   const [busy, setBusy] = useState(false)

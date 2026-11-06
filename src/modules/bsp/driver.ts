@@ -7,7 +7,8 @@
 import { execFile, spawn } from 'node:child_process'
 import { Duplex } from 'node:stream'
 import type { LabConfig, LabDevice, Backend, LabHolder, LabNews } from '../../core/backend.ts'
-import { muxSession, type MuxSession } from '../../core/serial-mux.ts'
+import type { ConsoleSession } from '../../core/console.ts'
+import { muxSession } from '../serial-mux/client.ts'
 
 /** Holders boardd gives its bsp leases: `boardlab:<holder of the lock>`. */
 export const HOLDER_PREFIX = 'boardlab:'
@@ -140,7 +141,7 @@ export function bspLab(options: BspOptions = {}): Backend {
         const peek = (chunk: Buffer) => { first += chunk.toString('utf8'); if (first.length > 4096) child.stream.off('data', peek) }
         child.stream.on('data', peek)
         try {
-          const session: MuxSession = await muxSession(child.stream, device, { timeoutMs: 20_000 })
+          const session: ConsoleSession = await muxSession(child.stream, device, { timeoutMs: 20_000 })
           child.stream.off('data', peek)
           return session
         } catch (error) {

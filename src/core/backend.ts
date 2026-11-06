@@ -5,7 +5,7 @@
  * and the core offers it only for backends that have it.
  */
 import type { LabFields } from '../shared/types.ts'
-import type { MuxSession } from './serial-mux.ts'
+import type { ConsoleSession } from './console.ts'
 
 /** What reaching a backend takes, as entered in its settings. */
 export interface LabConfig { url: string, username: string, password: string, jump: string }
@@ -34,15 +34,21 @@ export interface LabDevice {
   attention?: string | null
 }
 
-/** A board as a backend addresses it. */
+/** A board (one of its chips) as a backend addresses it. */
 export interface BoardTarget {
+  /** The lock target: a board's name, or another target the backend keeps (see `lockTarget`). */
   board: string
   /** The backend's own name for it. */
   device: string
   /** Its lease in the backend, for backends that keep their own (see `lease`). */
   lease: string | null
-  /** Its download port, where known. */
+  /** The chip, and its download port where known. */
+  die: string
   usbPath: string | null
+  /** The chip's serial port as the backend names it, for backends whose ports boardlab names (serial-mux aliases). */
+  port: string | null
+  /** The token of the input gate the board's lock holds, for backends whose consoles have gates (see `gated`). */
+  gate: string | null
 }
 
 /** A file on this machine to load into a board. */
@@ -72,6 +78,11 @@ export type Notice = (message: string | null) => void
 
 /** The relay: restarting boards. */
 export interface RelayCapability {
+  /**
+   * Check that the board can do it and say what will be pressed, for the action log; throws when it cannot. Without it
+   * the log names the backend and its device.
+   */
+  describe?(target: BoardTarget, action: 'reset' | 'download'): string
   reset(config: LabConfig, target: BoardTarget, notice?: Notice): Promise<string | void>
   /**
    * Restart the board into its boot ROM's download mode. A backend that only learns which download port is the board's
@@ -85,7 +96,11 @@ export interface RelayCapability {
 /** The serial port. */
 export interface SerialCapability {
   /** `history: false` skips the backlog when only new output matters, as for input. */
-  open(config: LabConfig, target: BoardTarget, options?: { history?: boolean }): Promise<MuxSession>
+  open(config: LabConfig, target: BoardTarget, options?: { history?: boolean }): Promise<ConsoleSession>
+  /** Whether the port is usable right now, for a backend that can tell at once; listed backends say so in their listing. */
+  online?(target: BoardTarget): boolean
+  /** Its consoles have input gates that follow the lock, so a lock comes with a gate token (`smtty --token`). */
+  gated?: boolean
 }
 
 /** The USB download path. Loading runs from RAM and never flashes. */
@@ -155,12 +170,17 @@ export interface NewsCapability {
 export interface Backend {
   /** What kind of backend this is, shown on the page. */
   kind: string
-  /** Which access settings it uses and what they mean to it; BMC_FIELDS when left out. */
+  /** Which access settings it uses and what they mean to it; one with none has no settings page. */
   fields?: LabFields
-  /** A line for the settings page on how its boards are reached; a BMC lab's when left out. */
+  /** A line for the settings page on how its boards are reached. */
   about?: string
   /** The jump host to use when none is set, from the backend's address. */
   defaultJump?(url: URL): string
+  /**
+   * Lock targets besides boards that the backend keeps (a control slot with no board yet, say): true for one of its own
+   * that exists, false for one that is not its kind; throws BoardError('not-found') for one of its kind that is missing.
+   */
+  lockTarget?(name: string): boolean
   inventory?: InventoryCapability
   relay: RelayCapability
   serial: SerialCapability
@@ -174,16 +194,6 @@ export interface Backend {
 
 /** `user@host` or `user@host:port`, the form of a backend's jump-host setting. */
 export const JUMP = /^[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+(:\d{1,5})?$/
-
-/** The settings a BMC-style lab takes: its web address, an account, and the jump host next to the boards. */
-export const BMC_FIELDS: LabFields = {
-  url: { label: '后台地址', placeholder: 'http://bmc.example:8080', required: true },
-  username: { label: '账号', placeholder: null, required: true },
-  password: { label: '密码', placeholder: '后台密码', required: true },
-  jump: { label: '跳板机', placeholder: 'user@host', required: false },
-}
-
-export const BMC_ABOUT = '开启后 boardd 从实验室后台列出板子，每分钟刷新一次。复位、fastboot 和串口走后台接口，boot、stage 在跳板机上跑 fastboot，命令和本地板子一样。'
 
 /** A device range such as `sub0-* sub1-3`: names or `*` patterns separated by spaces or commas. Empty takes every board. */
 export function deviceFilter(text: string | null): (name: string) => boolean {

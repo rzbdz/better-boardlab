@@ -7,9 +7,9 @@ import { createHash, randomBytes } from 'node:crypto'
 import { request } from 'node:http'
 import type { Duplex } from 'node:stream'
 import { connect as tlsConnect } from 'node:tls'
-import { FASTBOOT, jumpPresent, jumpStage, type Shell } from '../jump-host.ts'
+import { FASTBOOT, JUMP_LAB_ABOUT, JUMP_LAB_FIELDS, jumpPresent, jumpStage, type Shell } from '../jump-host/shell.ts'
 import type { Backend, LabConfig, LabDevice } from '../../core/backend.ts'
-import type { MuxSession } from '../../core/serial-mux.ts'
+import type { ConsoleSession } from '../../core/console.ts'
 
 const TIMEOUT_MS = 20_000
 /** How long the aBMC may take to show the boot ROM's download port after it was asked for download mode. */
@@ -200,6 +200,8 @@ export function fireflyAbmc(shell: Shell, options: FireflyOptions = {}): Backend
 
   return {
     kind: 'Firefly aBMC（天启）',
+    fields: JUMP_LAB_FIELDS,
+    about: JUMP_LAB_ABOUT,
     defaultJump: url => `bmc@${url.hostname}:2222`,
 
     inventory: {
@@ -282,7 +284,7 @@ export function fireflyAbmc(shell: Shell, options: FireflyOptions = {}): Backend
           onOutput: listener => { outputs.add(listener); return () => outputs.delete(listener) },
           onClose: listener => { closes.add(listener) },
           close: () => { clearInterval(ping); outputs.clear(); closes.clear(); socket.close() },
-        } satisfies MuxSession
+        } satisfies ConsoleSession
       },
     },
 

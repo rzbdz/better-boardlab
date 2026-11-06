@@ -46,11 +46,13 @@ export interface Board {
   lease: Lease | null
   waiters: Waiter[]
   lastSeenAt: string | null
-  /** Set for a board in a remote lab: which lab, and the lab's own name for it. */
-  lab: BoardLab | null
+  /** The backend instance the board is on: `local` (this machine), or a lab's id. */
+  backend: string
+  /** Set for a board a backend lists itself (a lab): which lab, its own name for the board, and what it says now. */
+  lab: BoardInLab | null
 }
 
-export interface BoardLab {
+export interface BoardInLab {
   id: string
   device: string
   /** The lab sees the board's own system running, as of its last listing. */
@@ -69,12 +71,13 @@ export interface BoardLab {
 }
 
 /**
- * A control slot. `ha` slots are buttons on the Home Assistant controller and follow it on their own; `script` slots run
- * shell scripts entered on the page, for anything else that can power-cycle a board (a smart plug, say).
+ * A control slot on this machine, driven by its kind's slot driver. `ha` slots are buttons on the Home Assistant
+ * controller and follow it on their own; `script` slots run shell scripts entered on the page, for anything else that
+ * can power-cycle a board (a smart plug, say).
  */
 export interface Slot {
   slot: number
-  kind: 'ha' | 'script'
+  kind: string
   label: string | null
   resetEntity: string | null
   fastbootEntity: string | null
@@ -187,16 +190,23 @@ export interface Proposal {
 export interface HaCandidate { slot: number, resetEntity: string | null, fastbootEntity: string | null, device: string | null }
 export interface HaDiscovery { devices: Array<{ id: string, name: string }>, slots: HaCandidate[], unassigned: string[] }
 
+/** A module boardd has loaded. */
+export interface ModuleInfo { id: string, title: string }
+
+/** The whole picture. The parts after `modules` come from the modules that keep them, so they are there only with those. */
 export interface State {
   boards: Board[]
-  slots: Slot[]
-  ha: HaSettings
   labs: LabSettings[]
   firmware: Firmware[]
   proposals: Proposal[]
-  scan: Scan | null
+  modules: ModuleInfo[]
   you: string
   now: string
+  /** `local`: this machine's control slots and its latest scan. */
+  slots?: Slot[]
+  scan?: Scan | null
+  /** `home-assistant`. */
+  ha?: HaSettings
 }
 
 export interface BoardDetail { board: Board, actions: Action[], leases: Lease[] }

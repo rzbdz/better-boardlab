@@ -4,10 +4,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough, Duplex } from 'node:stream'
 import { bspLab, type BspRunner } from '../src/modules/bsp/driver.ts'
-import { encodeMessage, FrameDecoder } from '../src/core/serial-mux.ts'
+import { encodeMessage, FrameDecoder } from '../src/modules/serial-mux/client.ts'
 import type { BoardTarget, LabConfig } from '../src/core/backend.ts'
 
-const on = (device: string, lease: string | null = null): BoardTarget => ({ board: `bsp-${device}`, device, lease, usbPath: null })
+const on = (device: string, lease: string | null = null): BoardTarget => ({ board: `bsp-${device}`, device, lease, die: 'die0', usbPath: null, port: null, gate: null })
 const ok = (result: unknown) => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: '' })
 const fail = (message: string, hint?: string) => ({ code: 1, stdout: JSON.stringify({ ok: false, error: { code: 'forbidden', message, hint } }), stderr: '' })
 const config: LabConfig = { url: 'http://registry.test:8765', username: '', password: 'tok', jump: '' }

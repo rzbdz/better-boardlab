@@ -5,7 +5,13 @@ import { chmodSync, createReadStream, existsSync, readFileSync, statSync, unlink
 import { userInfo } from 'node:os'
 import { extname, join } from 'node:path'
 import type { BoardEvent } from '../shared/types.ts'
-import { BoardError, stripAnsi, type BoardService } from '../core/service.ts'
+import { BoardError } from '../core/errors.ts'
+import type { BoardLab } from '../core/lab.ts'
+import { stripAnsi } from '../core/text.ts'
+import type { BspApi } from '../modules/bsp/index.ts'
+import type { HomeAssistantApi } from '../modules/home-assistant/index.ts'
+import type { LocalApi } from '../modules/local/index.ts'
+import type { ScriptSlotsApi } from '../modules/script-slots/index.ts'
 
 const STATUS: Record<BoardError['code'], number> = { 'not-found': 404, invalid: 400, locked: 423, forbidden: 403, conflict: 409, hardware: 502 }
 const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.map': 'application/json' }
@@ -24,55 +30,59 @@ type ApiOptions = { cli?: string, stateDir?: string }
 type Caller = { holder: string, local: boolean }
 type Handler = (input: { body: any, query: URLSearchParams, caller: Caller, request: IncomingMessage, response: ServerResponse }) => unknown
 
-export function createApi(service: BoardService, options: ApiOptions = {}): (request: IncomingMessage, response: ServerResponse, caller: Caller) => Promise<void> {
+export function createApi(service: BoardLab, options: ApiOptions = {}): (request: IncomingMessage, response: ServerResponse, caller: Caller) => Promise<void> {
   const token = (body: any) => typeof body?.token === 'string' ? body.token : null
   const who = (caller: Caller, body: any) => ({ holder: caller.holder, token: token(body) })
+  const mod = <T>(id: string): T => { if (!service.has(id)) throw new BoardError('not-found', `这个 boardd 没有装 ${id} 模块`); return service.module<T>(id) }
+  const scanner = () => mod<LocalApi>('local').scanner
+  const ha = () => mod<HomeAssistantApi>('home-assistant')
+  const scripts = () => mod<ScriptSlotsApi>('script-slots')
   const routes: Record<string, Handler> = {
     'GET /api/state': ({ caller }) => service.state(caller.holder),
-    'GET /api/board': ({ query }) => service.detail(required(query.get('name'), 'name')),
+    'GET /api/board': ({ query }) => service.boards.detail(required(query.get('name'), 'name')),
     'GET /api/history': () => service.history(),
-    'GET /api/consoles': () => service.reapConsoles(),
-    'GET /api/scan': ({ query }) => service.scan(required(query.get('id'), 'id')),
-    'GET /api/scan/evidence': ({ query }) => service.evidence(required(query.get('id'), 'id')),
-    'GET /api/log': async ({ query }) => ({ lines: (await service.log(required(query.get('board'), 'board'), query.get('die') ?? undefined, Number(query.get('lines') ?? 200))).map(stripAnsi) }),
-    'GET /api/export.toml': ({ response }) => { response.setHeader('Content-Type', 'text/plain; charset=utf-8'); return service.exportToml() },
+    'GET /api/consoles': () => service.consoles.reap(),
+    'GET /api/scan': ({ query }) => scanner().get(required(query.get('id'), 'id')),
+    'GET /api/scan/evidence': ({ query }) => scanner().evidence(required(query.get('id'), 'id')),
+    'GET /api/log': async ({ query }) => ({ lines: (await service.consoles.log(required(query.get('board'), 'board'), query.get('die') ?? undefined, Number(query.get('lines') ?? 200))).map(stripAnsi) }),
+    'GET /api/export.toml': ({ response }) => { response.setHeader('Content-Type', 'text/plain; charset=utf-8'); return service.boards.exportToml() },
     'POST /api/lock': ({ body, caller, request }) => {
       const abort = new AbortController()
       request.socket.once('close', () => abort.abort())
-      return service.lock(required(body.board, 'board'), caller.holder, String(body.purpose ?? ''), { queue: body.queue === 'join' || body.queue === 'wait' ? body.queue : 'none', signal: abort.signal })
+      return service.locks.lock(required(body.board, 'board'), caller.holder, String(body.purpose ?? ''), { queue: body.queue === 'join' || body.queue === 'wait' ? body.queue : 'none', signal: abort.signal })
     },
-    'POST /api/unlock': ({ body, caller }) => { service.unlock(required(body.board, 'board'), who(caller, body)); return { ok: true } },
-    'POST /api/unqueue': ({ body, caller }) => { service.unqueue(required(body.board, 'board'), caller.holder); return { ok: true } },
-    'POST /api/steal': ({ body, caller }) => service.steal(required(body.board, 'board'), caller.holder, String(body.reason ?? '')),
-    'POST /api/reset': async ({ body, caller }) => { await service.reset(required(body.board, 'board'), who(caller, body)); return { ok: true } },
-    'POST /api/confirm': async ({ body, caller }) => ({ message: await service.confirm(required(body.board, 'board'), caller.holder, typeof body.note === 'string' ? body.note : '') }),
-    'POST /api/fastboot': async ({ body, caller }) => { await service.fastboot(required(body.board, 'board'), who(caller, body)); return { ok: true } },
-    'POST /api/console/input': async ({ body, caller }) => { await service.input(required(body.board, 'board'), who(caller, body), { die: body.die, data: String(body.data ?? ''), human: body.human === true }); return { ok: true } },
-    'POST /api/send': ({ body, caller }) => service.send(required(body.board, 'board'), who(caller, body), { die: body.die, text: String(body.text ?? ''), newline: body.newline, wait: body.wait, timeoutMs: body.timeoutMs }),
-    'POST /api/stage': async ({ body, caller }) => ({ output: await service.stage(required(body.board, 'board'), who(caller, body), { die: body.die, firmware: required(body.firmware, 'firmware') }) }),
-    'POST /api/boot/sdk': async ({ body, caller }) => ({ output: await service.bootSdk(required(body.board, 'board'), who(caller, body), { sdk: required(body.sdk, 'sdk'), method: body.method === 'download' ? 'download' : 'load', variant: optional(body.variant) }) }),
+    'POST /api/unlock': ({ body, caller }) => { service.locks.unlock(required(body.board, 'board'), who(caller, body)); return { ok: true } },
+    'POST /api/unqueue': ({ body, caller }) => { service.locks.unqueue(required(body.board, 'board'), caller.holder); return { ok: true } },
+    'POST /api/steal': ({ body, caller }) => service.locks.steal(required(body.board, 'board'), caller.holder, String(body.reason ?? '')),
+    'POST /api/reset': async ({ body, caller }) => { await service.relay.reset(required(body.board, 'board'), who(caller, body)); return { ok: true } },
+    'POST /api/confirm': async ({ body, caller }) => ({ message: await service.relay.confirm(required(body.board, 'board'), caller.holder, typeof body.note === 'string' ? body.note : '') }),
+    'POST /api/fastboot': async ({ body, caller }) => { await service.relay.fastboot(required(body.board, 'board'), who(caller, body)); return { ok: true } },
+    'POST /api/console/input': async ({ body, caller }) => { await service.consoles.input(required(body.board, 'board'), who(caller, body), { die: body.die, data: String(body.data ?? ''), human: body.human === true }); return { ok: true } },
+    'POST /api/send': ({ body, caller }) => service.consoles.send(required(body.board, 'board'), who(caller, body), { die: body.die, text: String(body.text ?? ''), newline: body.newline, wait: body.wait, timeoutMs: body.timeoutMs }),
+    'POST /api/stage': async ({ body, caller }) => ({ output: await service.download.stage(required(body.board, 'board'), who(caller, body), { die: body.die, firmware: required(body.firmware, 'firmware') }) }),
+    'POST /api/boot/sdk': async ({ body, caller }) => ({ output: await service.download.build(required(body.board, 'board'), who(caller, body), { sdk: required(body.sdk, 'sdk'), method: body.method === 'download' ? 'download' : 'load', variant: optional(body.variant) }) }),
     'POST /api/boot': async ({ body, caller }) => {
       if (!Array.isArray(body.files) || body.files.some((file: unknown) => typeof file !== 'string')) throw new BoardError('invalid', 'files 要是文件路径数组')
-      return { output: await service.boot(required(body.board, 'board'), who(caller, body), { die: body.die, files: body.files }) }
+      return { output: await service.download.boot(required(body.board, 'board'), who(caller, body), { die: body.die, files: body.files }) }
     },
-    'POST /api/scan': ({ body, caller }) => service.startScan(caller.holder, { slots: body.slots, boards: body.boards, confirmed: body.confirmed === true }),
-    'POST /api/scan/cancel': ({ body, caller }) => { service.cancelScan(caller.holder, required(body.id, 'id')); return { ok: true } },
-    'POST /api/proposals': async ({ body, caller }) => { await service.resolveProposals(caller.holder, body.ids ?? [], body.decision === 'apply' ? 'apply' : 'reject', body.names && typeof body.names === 'object' ? body.names : {}); return { ok: true } },
-    'POST /api/slots/script': ({ body, caller }) => service.saveScriptSlot(caller.holder, { slot: Number(body.slot), label: typeof body.label === 'string' ? body.label : null, resetScript: String(body.resetScript ?? ''), fastbootScript: typeof body.fastbootScript === 'string' ? body.fastbootScript : null }),
-    'POST /api/slots/script/remove': ({ body, caller }) => { service.removeScriptSlot(caller.holder, Number(body.slot)); return { ok: true } },
-    'POST /api/ha': ({ body, caller }) => service.configureHa(caller.holder, { url: required(body.url, 'url'), token: body.token }),
-    'POST /api/ha/enabled': ({ body, caller }) => service.setHaEnabled(caller.holder, body.enabled === true),
-    'POST /api/ha/test': ({ caller }) => service.testHa(caller.holder),
-    'POST /api/labs': ({ body, caller }) => service.configureLab(caller.holder, required(body.id, 'id'), {
+    'POST /api/scan': ({ body, caller }) => scanner().start(caller.holder, { slots: body.slots, boards: body.boards, confirmed: body.confirmed === true }),
+    'POST /api/scan/cancel': ({ body, caller }) => { scanner().cancel(caller.holder, required(body.id, 'id')); return { ok: true } },
+    'POST /api/proposals': async ({ body, caller }) => { await service.proposals.resolve(caller.holder, body.ids ?? [], body.decision === 'apply' ? 'apply' : 'reject', body.names && typeof body.names === 'object' ? body.names : {}); return { ok: true } },
+    'POST /api/slots/script': ({ body, caller }) => scripts().save(caller.holder, { slot: Number(body.slot), label: typeof body.label === 'string' ? body.label : null, resetScript: String(body.resetScript ?? ''), fastbootScript: typeof body.fastbootScript === 'string' ? body.fastbootScript : null }),
+    'POST /api/slots/script/remove': ({ body, caller }) => { scripts().remove(caller.holder, Number(body.slot)); return { ok: true } },
+    'POST /api/ha': ({ body, caller }) => ha().configure(caller.holder, { url: required(body.url, 'url'), token: body.token }),
+    'POST /api/ha/enabled': ({ body, caller }) => ha().setEnabled(caller.holder, body.enabled === true),
+    'POST /api/ha/test': ({ caller }) => ha().test(caller.holder),
+    'POST /api/labs': ({ body, caller }) => service.backends.configure(caller.holder, required(body.id, 'id'), {
       enabled: body.enabled === true, url: optional(body.url), username: optional(body.username), password: optional(body.password), jump: optional(body.jump), devices: optional(body.devices),
     }),
-    'POST /api/labs/test': ({ body, caller }) => service.testLab(caller.holder, required(body.id, 'id')),
-    'GET /api/labs/slots': ({ query }) => service.labPorts(required(query.get('id'), 'id'), { fresh: query.get('fresh') === '1' }),
-    'POST /api/labs/bind': async ({ body, caller }) => ({ board: await service.bindLab(caller.holder, required(body.id, 'id'), { host: required(body.host, 'host'), console: required(body.console, 'console'), usb: required(body.usb, 'usb'), name: optional(body.name) }) }),
-    'POST /api/labs/discover': ({ body, caller }) => service.discoverLab(caller.holder, required(body.id, 'id'), body.confirmed === true, { human: body.human === true, host: optional(body.host) }),
-    'POST /api/boards/add': ({ body, caller }) => { service.addBoard(caller.holder, body); return { ok: true } },
-    'POST /api/boards/remove': async ({ body, caller }) => { await service.removeBoard(caller.holder, required(body.name, 'name')); return { ok: true } },
-    'POST /api/board': ({ body, caller }) => { service.updateBoard(caller.holder, required(body.name, 'name'), { notes: body.notes, slot: body.slot }); return { ok: true } },
+    'POST /api/labs/test': ({ body, caller }) => service.backends.test(caller.holder, required(body.id, 'id')),
+    'GET /api/labs/slots': ({ query }) => service.backends.ports(required(query.get('id'), 'id'), { fresh: query.get('fresh') === '1' }),
+    'POST /api/labs/bind': async ({ body, caller }) => ({ board: await service.backends.bind(caller.holder, required(body.id, 'id'), { host: required(body.host, 'host'), console: required(body.console, 'console'), usb: required(body.usb, 'usb'), name: optional(body.name) }) }),
+    'POST /api/labs/discover': ({ body, caller }) => service.backends.discover(caller.holder, required(body.id, 'id'), body.confirmed === true, { human: body.human === true, host: optional(body.host) }),
+    'POST /api/boards/add': ({ body, caller }) => { service.boards.add(caller.holder, body); return { ok: true } },
+    'POST /api/boards/remove': async ({ body, caller }) => { await service.boards.remove(caller.holder, required(body.name, 'name')); return { ok: true } },
+    'POST /api/board': ({ body, caller }) => { service.boards.update(caller.holder, required(body.name, 'name'), { notes: body.notes, slot: body.slot }); return { ok: true } },
   }
 
   // Every endpoint, for programs finding their way around (GET /api).
@@ -103,17 +113,17 @@ export function createApi(service: BoardService, options: ApiOptions = {}): (req
 }
 
 /** Boot files from remote CLIs: GET says whether boardd has one, PUT sends it (the body is the file). */
-async function files(service: BoardService, sha256: string, name: string, request: IncomingMessage, response: ServerResponse, caller: Caller) {
+async function files(service: BoardLab, sha256: string, name: string, request: IncomingMessage, response: ServerResponse, caller: Caller) {
   try {
     if (request.method === 'GET' && new URL(request.url ?? '/', 'http://boardd').searchParams.get('download') === '1') {
-      const file = service.sentFile(sha256)
+      const file = service.files.get(sha256)
       if (!file) return send(response, 404, { error: '没有这个文件' })
       response.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Length': String(statSync(file.path).size) })
       return void createReadStream(file.path).pipe(response)
     }
-    if (request.method === 'GET') return send(response, 200, { sha256, present: !!service.sentFile(sha256) })
+    if (request.method === 'GET') return send(response, 200, { sha256, present: !!service.files.get(sha256) })
     if (request.method !== 'PUT') return send(response, 405, { error: '只能 GET 或 PUT' })
-    send(response, 200, await service.putFile(caller.holder, sha256, name, request))
+    send(response, 200, await service.files.put(caller.holder, sha256, name, request))
   } catch (error) {
     request.resume()
     if (error instanceof BoardError) send(response, STATUS[error.code], { error: error.message, code: error.code })
@@ -155,7 +165,7 @@ function sse(response: ServerResponse) {
   return (event: string, data: unknown) => response.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
 }
 
-function streamEvents(service: BoardService, response: ServerResponse) {
+function streamEvents(service: BoardLab, response: ServerResponse) {
   const write = sse(response)
   const listener = (event: BoardEvent) => write(event.type, event)
   service.events.on('event', listener)
@@ -198,7 +208,7 @@ async function streamCli(request: IncomingMessage, response: ServerResponse, cal
 }
 
 /** `boardlab sdk`: the arguments go in as JSON; bsp's output comes back as it is written, then its exit code. */
-async function streamSdk(service: BoardService, request: IncomingMessage, response: ServerResponse, caller: Caller) {
+async function streamSdk(service: BoardLab, request: IncomingMessage, response: ServerResponse, caller: Caller) {
   let body: any
   try { body = await readJson(request) } catch (error) { return send(response, 400, { error: (error as Error).message }) }
   if (!Array.isArray(body.args) || body.args.some((arg: unknown) => typeof arg !== 'string')) return send(response, 400, { error: 'args 要是字符串数组' })
@@ -206,7 +216,8 @@ async function streamSdk(service: BoardService, request: IncomingMessage, respon
   response.on('close', () => { if (!response.writableFinished) abort.abort() })
   const write = sse(response)
   try {
-    const result = await service.sdk(caller.holder, body.args, { json: body.json === true, group: body.group === 'catalog' || body.group === 'raw' ? body.group : 'sdk', signal: abort.signal, onOutput: (stream, text) => write('out', { stream, text }) })
+    if (!service.has('bsp')) throw new BoardError('not-found', '这个 boardd 没有装 bsp 模块')
+    const result = await service.module<BspApi>('bsp').sdk(caller.holder, body.args, { json: body.json === true, group: body.group === 'catalog' || body.group === 'raw' ? body.group : 'sdk', signal: abort.signal, onOutput: (stream, text) => write('out', { stream, text }) })
     write('exit', result)
   } catch (error) {
     write('error', { message: (error as Error).message })
@@ -215,9 +226,9 @@ async function streamSdk(service: BoardService, request: IncomingMessage, respon
 }
 
 /** Read-only console stream. Input always goes through /api/send under a lease. */
-async function streamConsole(service: BoardService, query: URLSearchParams, request: IncomingMessage, response: ServerResponse) {
+async function streamConsole(service: BoardLab, query: URLSearchParams, request: IncomingMessage, response: ServerResponse) {
   let session
-  try { session = await service.openConsole(query.get('board') ?? '', query.get('die') ?? undefined) }
+  try { session = await service.consoles.open(query.get('board') ?? '', query.get('die') ?? undefined) }
   catch (error) { return send(response, error instanceof BoardError ? STATUS[error.code] : 502, { error: (error as Error).message }) }
   const write = sse(response)
   // `raw=1` keeps escape sequences for a terminal emulator; otherwise the text is cleaned for plain display.
@@ -242,7 +253,7 @@ function serveStatic(uiDir: string, pathname: string, response: ServerResponse) 
 }
 
 /** The page always listens on loopback; extra hosts (such as a Tailscale address) are opt-in. */
-export async function serve(service: BoardService, options: ServeOptions): Promise<{ http: Server[], unix: Server, close(): Promise<void> }> {
+export async function serve(service: BoardLab, options: ServeOptions): Promise<{ http: Server[], unix: Server, close(): Promise<void> }> {
   const api = createApi(service, { cli: options.cli, stateDir: options.stateDir })
   const human = `user:${userInfo().username}`
   const hosts = [...new Set(['127.0.0.1', ...(options.hosts ?? [])])]

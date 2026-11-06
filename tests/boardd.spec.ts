@@ -12,12 +12,55 @@ import { groupEntities, homeAssistant, type HaClient } from '../src/modules/home
 import { readFirmware } from '../src/core/firmware.ts'
 import { adapterPortName, diffUsb, listSerialAdapters, type SerialAdapter, type UsbDevice } from '../src/modules/local/hardware.ts'
 import { serve } from '../src/server/http.ts'
-import { encodeMessage, FrameDecoder, SerialMux, startAlias, type MuxSession } from '../src/core/serial-mux.ts'
-import { BoardService, type ServiceOptions } from '../src/core/service.ts'
+import { encodeMessage, FrameDecoder, SerialMux, startAlias } from '../src/modules/serial-mux/client.ts'
+import type { ConsoleSession } from '../src/core/console.ts'
+import { BoardLab } from '../src/core/lab.ts'
+import type { BootTiming } from '../src/core/download.ts'
+import { local, type Hardware, type LocalApi, type Mux } from '../src/modules/local/index.ts'
+import type { ScriptRunner } from '../src/modules/local/hardware.ts'
+import type { ScanTiming } from '../src/modules/local/scan.ts'
+import { homeAssistant as haModule, type HomeAssistantApi } from '../src/modules/home-assistant/index.ts'
+import { scriptSlots, type ScriptSlotsApi } from '../src/modules/script-slots/index.ts'
+import { bsp } from '../src/modules/bsp/index.ts'
+import type { SdkRunner } from '../src/modules/bsp/sdk.ts'
 import { spacemitBmc, usbPathOf } from '../src/modules/bmc/driver.ts'
 import { fireflyAbmc } from '../src/modules/firefly/driver.ts'
 import { deviceFilter, type Backend, type BoardTarget, type DownloadCapability, type LabConfig, type LabDevice, type PortTiming, type RelayCapability } from '../src/core/backend.ts'
-import { jumpStage, type Shell } from '../src/modules/jump-host.ts'
+import { JUMP_LAB_FIELDS, jumpStage, type Shell } from '../src/modules/jump-host/shell.ts'
+
+/** What a test lab is made of: the bench's fakes, and the labs and SDK runner a test adds. */
+interface TestOptions {
+  db: import('node:sqlite').DatabaseSync
+  ha: HaClient
+  mux: Mux
+  hardware: Hardware & { scripts: ScriptRunner }
+  scanTiming?: ScanTiming
+  firmwareDir?: string
+  filesDir?: string
+  now?: () => number
+  sleep?: (ms: number) => Promise<void>
+  bootTiming?: Partial<BootTiming>
+  labs?: Record<string, Backend>
+  sdk?: SdkRunner
+}
+
+/** A lab with every module a test may use: this machine's slots and consoles, HA, script slots, bsp's SDK runner, and the labs given. */
+function makeLab(options: TestOptions): BoardLab {
+  return new BoardLab({
+    db: options.db, now: options.now, sleep: options.sleep, firmwareDir: options.firmwareDir, filesDir: options.filesDir, bootTiming: options.bootTiming,
+    modules: [
+      local({ mux: options.mux, hardware: options.hardware, scanTiming: options.scanTiming }),
+      haModule({ client: options.ha }),
+      scriptSlots({ runner: options.hardware.scripts }),
+      { id: 'test-labs', title: '测试实验室', setup: lab => { for (const [id, backend] of Object.entries(options.labs ?? {})) lab.backends.register(id, backend) } },
+      bsp({ sdk: options.sdk, instances: [] }),
+    ],
+  })
+}
+const scanner = (lab: BoardLab) => lab.module<LocalApi>('local').scanner
+const slotsOf = (lab: BoardLab) => lab.module<LocalApi>('local').slots.list()
+const ha = (lab: BoardLab) => lab.module<HomeAssistantApi>('home-assistant')
+const scripts = (lab: BoardLab) => lab.module<ScriptSlotsApi>('script-slots')
 
 /** A bench of boards behind fake HA, serial-mux, USB and fastboot. */
 class Bench {
@@ -68,7 +111,7 @@ class Bench {
     discover: async () => ({ devices: [], slots: [], unassigned: [] }),
   }
 
-  options(db = openDatabase(join(mkdtempSync(join(tmpdir(), 'boards-')), 'b.sqlite'))): ServiceOptions {
+  options(db = openDatabase(join(mkdtempSync(join(tmpdir(), 'boards-')), 'b.sqlite'))): TestOptions {
     return {
       db, ha: this.ha,
       mux: {
@@ -76,7 +119,7 @@ class Bench {
           const listeners = new Set<(data: Buffer) => void>()
           this.listeners.set(alias, this.listeners.get(alias) ?? new Set())
           const all = this.listeners.get(alias)!
-          const session: MuxSession = {
+          const session: ConsoleSession = {
             hello: { alias, device: null, baud: 115200, transport: 'serial' }, history: ['[t] old line'],
             send: data => {
               // A gated daemon drops input that does not carry its token.
@@ -159,36 +202,36 @@ function shipFirmware(purpose: string, content: string, soc = 'k3') {
 /** HA access is entered on the web page and slots come from discovery; tests seed both directly. */
 function service(bench = new Bench([]), now?: () => number) {
   const db = openDatabase(join(dir, 'boards.sqlite'))
-  const svc = new BoardService({ ...bench.options(db), now })
+  const svc = makeLab({ ...bench.options(db), now })
   db.prepare(`INSERT INTO settings(key, value) VALUES('ha.url', 'http://ha.test:8123'), ('ha.token', 'secret-token-value')`).run()
-  svc.confirmSlots('user:troy', [0, 1].map(slot => ({ slot, resetEntity: `switch.ctrl_001_board_${slot}_reset`, fastbootEntity: `button.ctrl_001_board_${slot}_fastboot_mode` })))
-  svc.addBoard('user:troy', { name: 'com260', slot: 1, product: 'k3_com260', chips: [{ serialPath: '/dev/ttyUSB1', alias: 'com260', downloadUsbPath: '3-2.3' }] })
+  ha(svc).confirm('user:troy', [0, 1].map(slot => ({ slot, resetEntity: `switch.ctrl_001_board_${slot}_reset`, fastbootEntity: `button.ctrl_001_board_${slot}_fastboot_mode` })))
+  svc.boards.add('user:troy', { name: 'com260', slot: 1, product: 'k3_com260', chips: [{ serialPath: '/dev/ttyUSB1', alias: 'com260', downloadUsbPath: '3-2.3' }] })
   return svc
 }
 
 describe('inventory', () => {
   it('starts empty: no boards until a scan or a person registers one', () => {
-    const svc = new BoardService(new Bench([]).options(openDatabase(join(dir, 'empty.sqlite'))))
+    const svc = makeLab(new Bench([]).options(openDatabase(join(dir, 'empty.sqlite'))))
     expect(svc.state('user:troy')).toMatchObject({ boards: [], slots: [], ha: { url: null, hasToken: false } })
   })
 
   it('registers boards by hand and exports TOML', async () => {
     const svc = service()
-    expect(svc.board('com260')).toMatchObject({ slot: 1, product: 'k3_com260', soc: 'k3', source: 'manual' })
-    expect(() => svc.addBoard('user:troy', { name: 'other', slot: 1 })).toThrow(/槽位 1 已有/)
-    expect(svc.exportToml()).toContain('[boards.com260.die0]')
-    await svc.removeBoard('user:troy', 'com260')
-    expect(svc.boards()).toEqual([])
+    expect(svc.boards.get('com260')).toMatchObject({ slot: 1, product: 'k3_com260', soc: 'k3', source: 'manual' })
+    expect(() => svc.boards.add('user:troy', { name: 'other', slot: 1 })).toThrow(/槽位 1 已有/)
+    expect(svc.boards.exportToml()).toContain('[boards.com260.die0]')
+    await svc.boards.remove('user:troy', 'com260')
+    expect(svc.boards.list()).toEqual([])
   })
 
   it('only offers consoles on serial ports that have a device bound', async () => {
     const bench = new Bench([])
     bench.offline.add('com260')
     const svc = service(bench)
-    expect(svc.board('com260').chips[0]!.online).toBe(false)
-    await expect(svc.openConsole('com260')).rejects.toThrow(/没有绑定设备/)
-    await svc.lock('com260', 'user:troy', '调试')
-    await expect(svc.send('com260', { holder: 'user:troy' }, { text: 'x' })).rejects.toThrow(/没有绑定设备/)
+    expect(svc.boards.get('com260').chips[0]!.online).toBe(false)
+    await expect(svc.consoles.open('com260')).rejects.toThrow(/没有绑定设备/)
+    await svc.locks.lock('com260', 'user:troy', '调试')
+    await expect(svc.consoles.send('com260', { holder: 'user:troy' }, { text: 'x' })).rejects.toThrow(/没有绑定设备/)
   })
 })
 
@@ -197,83 +240,83 @@ describe('leases', () => {
     let now = Date.parse('2026-10-28T10:00:00Z')
     const bench = new Bench([])
     const svc = service(bench, () => now)
-    const agent = await svc.lock('com260', 'claude:s1', '看启动日志')
-    await expect(svc.lock('com260', 'user:troy', 'x')).rejects.toThrow(/正被 claude:s1 使用/)
-    await expect(svc.reset('com260', { holder: 'claude:s1' })).rejects.toThrow(/正被 claude:s1 使用/)
-    await expect(svc.reset('com260', { holder: 'user:troy' })).rejects.toThrow(/正被/)
-    await svc.reset('com260', { holder: 'claude:s1', token: agent.token })
+    const agent = await svc.locks.lock('com260', 'claude:s1', '看启动日志')
+    await expect(svc.locks.lock('com260', 'user:troy', 'x')).rejects.toThrow(/正被 claude:s1 使用/)
+    await expect(svc.relay.reset('com260', { holder: 'claude:s1' })).rejects.toThrow(/正被 claude:s1 使用/)
+    await expect(svc.relay.reset('com260', { holder: 'user:troy' })).rejects.toThrow(/正被/)
+    await svc.relay.reset('com260', { holder: 'claude:s1', token: agent.token })
     expect(bench.calls).toEqual(['switch.ctrl_001_board_1_reset'])
     now += 30 * 24 * 3_600_000
-    expect(svc.board('com260').lease!.holder).toBe('claude:s1')
+    expect(svc.boards.get('com260').lease!.holder).toBe('claude:s1')
     // Asking again while holding re-issues the token; the old one stops working.
-    const again = await svc.lock('com260', 'claude:s1', '看启动日志')
+    const again = await svc.locks.lock('com260', 'claude:s1', '看启动日志')
     expect(again.lease!.id).toBe(agent.lease!.id)
-    expect(() => svc.authorize('com260', { holder: 'claude:s1', token: agent.token })).toThrow(/正被/)
-    svc.authorize('com260', { holder: 'claude:s1', token: again.token })
+    expect(() => svc.locks.authorize('com260', { holder: 'claude:s1', token: agent.token })).toThrow(/正被/)
+    svc.locks.authorize('com260', { holder: 'claude:s1', token: again.token })
   })
 
   it('queues people first come, first served and hands the lock over on release', async () => {
     const svc = service()
     const events: unknown[] = []
     svc.events.on('event', event => events.push(event))
-    await svc.lock('com260', 'user:troy', '调试')
-    expect(await svc.lock('com260', 'user:alice', '回归测试', { queue: 'join' })).toMatchObject({ lease: null, queued: { position: 1 } })
-    expect(await svc.lock('com260', 'user:bob', '看日志', { queue: 'join' })).toMatchObject({ queued: { position: 2 } })
+    await svc.locks.lock('com260', 'user:troy', '调试')
+    expect(await svc.locks.lock('com260', 'user:alice', '回归测试', { queue: 'join' })).toMatchObject({ lease: null, queued: { position: 1 } })
+    expect(await svc.locks.lock('com260', 'user:bob', '看日志', { queue: 'join' })).toMatchObject({ queued: { position: 2 } })
     // Joining twice keeps the original place.
-    expect(await svc.lock('com260', 'user:alice', '回归测试', { queue: 'join' })).toMatchObject({ queued: { position: 1 } })
-    await expect(svc.lock('com260', 'user:carol', '插队')).rejects.toThrow(/2 人排队/)
-    expect(svc.board('com260').waiters.map(waiter => waiter.holder)).toEqual(['user:alice', 'user:bob'])
+    expect(await svc.locks.lock('com260', 'user:alice', '回归测试', { queue: 'join' })).toMatchObject({ queued: { position: 1 } })
+    await expect(svc.locks.lock('com260', 'user:carol', '插队')).rejects.toThrow(/2 人排队/)
+    expect(svc.boards.get('com260').waiters.map(waiter => waiter.holder)).toEqual(['user:alice', 'user:bob'])
 
-    svc.unlock('com260', { holder: 'user:troy' })
-    expect(svc.board('com260').lease).toMatchObject({ holder: 'user:alice', purpose: '回归测试' })
+    svc.locks.unlock('com260', { holder: 'user:troy' })
+    expect(svc.boards.get('com260').lease).toMatchObject({ holder: 'user:alice', purpose: '回归测试' })
     expect(events).toContainEqual({ type: 'lease-granted', board: 'com260', holder: 'user:alice' })
     // A free board with a queue still goes to the queue, not to whoever asks.
-    svc.unlock('com260', { holder: 'user:alice' })
-    expect(svc.board('com260').lease!.holder).toBe('user:bob')
-    expect(svc.board('com260').waiters).toEqual([])
+    svc.locks.unlock('com260', { holder: 'user:alice' })
+    expect(svc.boards.get('com260').lease!.holder).toBe('user:bob')
+    expect(svc.boards.get('com260').waiters).toEqual([])
   })
 
   it('keeps the queue across a restart and lets people leave it', async () => {
     const bench = new Bench([])
     const svc = service(bench)
-    await svc.lock('com260', 'user:troy', '调试')
-    await svc.lock('com260', 'user:alice', 'a', { queue: 'join' })
-    await svc.lock('com260', 'user:bob', 'b', { queue: 'join' })
-    const restarted = new BoardService(bench.options(openDatabase(join(dir, 'boards.sqlite'))))
-    expect(restarted.board('com260').waiters.map(waiter => waiter.holder)).toEqual(['user:alice', 'user:bob'])
-    restarted.unqueue('com260', 'user:alice')
-    expect(() => restarted.unqueue('com260', 'user:alice')).toThrow(/没有在/)
-    restarted.unlock('com260', { holder: 'user:troy' })
-    expect(restarted.board('com260').lease!.holder).toBe('user:bob')
+    await svc.locks.lock('com260', 'user:troy', '调试')
+    await svc.locks.lock('com260', 'user:alice', 'a', { queue: 'join' })
+    await svc.locks.lock('com260', 'user:bob', 'b', { queue: 'join' })
+    const restarted = makeLab(bench.options(openDatabase(join(dir, 'boards.sqlite'))))
+    expect(restarted.boards.get('com260').waiters.map(waiter => waiter.holder)).toEqual(['user:alice', 'user:bob'])
+    restarted.locks.unqueue('com260', 'user:alice')
+    expect(() => restarted.locks.unqueue('com260', 'user:alice')).toThrow(/没有在/)
+    restarted.locks.unlock('com260', { holder: 'user:troy' })
+    expect(restarted.boards.get('com260').lease!.holder).toBe('user:bob')
   })
 
   it('waits in the queue and leaves it when the waiting connection goes away', async () => {
     const svc = service()
-    await svc.lock('com260', 'user:troy', '调试')
-    const granted = svc.lock('com260', 'claude:a', '排队', { queue: 'wait' })
+    await svc.locks.lock('com260', 'user:troy', '调试')
+    const granted = svc.locks.lock('com260', 'claude:a', '排队', { queue: 'wait' })
     const abort = new AbortController()
-    const leaving = svc.lock('com260', 'claude:b', '排队', { queue: 'wait', signal: abort.signal })
+    const leaving = svc.locks.lock('com260', 'claude:b', '排队', { queue: 'wait', signal: abort.signal })
     await new Promise(resolve => setTimeout(resolve, 5))
     abort.abort()
     await expect(leaving).rejects.toThrow(/停止排队/)
-    expect(svc.board('com260').waiters.map(waiter => waiter.holder)).toEqual(['claude:a'])
-    svc.unlock('com260', { holder: 'user:troy' })
+    expect(svc.boards.get('com260').waiters.map(waiter => waiter.holder)).toEqual(['claude:a'])
+    svc.locks.unlock('com260', { holder: 'user:troy' })
     const result = await granted
     expect(result.lease!.holder).toBe('claude:a')
-    svc.authorize('com260', { holder: 'claude:a', token: result.token })
+    svc.locks.authorize('com260', { holder: 'claude:a', token: result.token })
   })
 
   it('allows only people to steal, with a reason, and tells the previous holder', async () => {
     const svc = service()
     const events: unknown[] = []
     svc.events.on('event', event => events.push(event))
-    const agent = await svc.lock('com260', 'claude:s1', '长任务')
-    expect(() => svc.steal('com260', 'claude:s2', '急用')).toThrow(/只有人/)
-    expect(() => svc.steal('com260', 'user:troy', ' ')).toThrow(/原因/)
-    svc.steal('com260', 'user:troy', '板子卡死，需要手动处理')
-    expect(svc.board('com260').lease!.holder).toBe('user:troy')
+    const agent = await svc.locks.lock('com260', 'claude:s1', '长任务')
+    expect(() => svc.locks.steal('com260', 'claude:s2', '急用')).toThrow(/只有人/)
+    expect(() => svc.locks.steal('com260', 'user:troy', ' ')).toThrow(/原因/)
+    svc.locks.steal('com260', 'user:troy', '板子卡死，需要手动处理')
+    expect(svc.boards.get('com260').lease!.holder).toBe('user:troy')
     expect(events).toContainEqual({ type: 'lease-stolen', board: 'com260', from: 'claude:s1', by: 'user:troy', reason: '板子卡死，需要手动处理' })
-    expect(() => svc.authorize('com260', { holder: 'claude:s1', token: agent.token })).toThrow(/正被 user:troy/)
+    expect(() => svc.locks.authorize('com260', { holder: 'claude:s1', token: agent.token })).toThrow(/正被 user:troy/)
   })
 })
 
@@ -281,32 +324,32 @@ describe('serial gates', () => {
   it('lets only the holder type into a locked board and opens the port again on release', async () => {
     const bench = new Bench([])
     const svc = service(bench)
-    const lock = await svc.lock('com260', 'claude:s1', '调内核')
-    await svc.syncGates('com260')
+    const lock = await svc.locks.lock('com260', 'claude:s1', '调内核')
+    await svc.locks.settle('com260')
     expect(bench.gates.get('com260')).toEqual({ token: lock.gateToken, note: 'claude:s1 正在使用 com260（调内核）' })
     // boardd presents the gate token itself, so the holder's input through boardd passes.
-    await svc.send('com260', { holder: 'claude:s1', token: lock.token }, { text: 'uname -a', timeoutMs: 20 })
+    await svc.consoles.send('com260', { holder: 'claude:s1', token: lock.token }, { text: 'uname -a', timeoutMs: 20 })
     expect(bench.sent.map(item => item.data)).toEqual(['uname -a\n'])
     // Asking for the lock again re-issues the lease token but keeps the gate token.
-    const again = await svc.lock('com260', 'claude:s1', '调内核')
+    const again = await svc.locks.lock('com260', 'claude:s1', '调内核')
     expect(again.gateToken).toBe(lock.gateToken)
-    svc.unlock('com260', { holder: 'claude:s1', token: again.token })
-    await svc.syncGates('com260')
+    svc.locks.unlock('com260', { holder: 'claude:s1', token: again.token })
+    await svc.locks.settle('com260')
     expect(bench.gates.has('com260')).toBe(false)
   })
 
   it('moves the gate to whoever gets the lock next', async () => {
     const bench = new Bench([])
     const svc = service(bench)
-    const alice = await svc.lock('com260', 'user:alice', '调试')
-    await svc.lock('com260', 'user:bob', '排队', { queue: 'join' })
-    svc.unlock('com260', { holder: 'user:alice' })
-    await svc.syncGates('com260')
-    const bob = await svc.lock('com260', 'user:bob', '排队')
+    const alice = await svc.locks.lock('com260', 'user:alice', '调试')
+    await svc.locks.lock('com260', 'user:bob', '排队', { queue: 'join' })
+    svc.locks.unlock('com260', { holder: 'user:alice' })
+    await svc.locks.settle('com260')
+    const bob = await svc.locks.lock('com260', 'user:bob', '排队')
     expect(bob.gateToken).not.toBe(alice.gateToken)
     expect(bench.gates.get('com260')!.token).toBe(bob.gateToken)
-    const carol = svc.steal('com260', 'user:carol', '紧急修复')
-    await svc.syncGates('com260')
+    const carol = svc.locks.steal('com260', 'user:carol', '紧急修复')
+    await svc.locks.settle('com260')
     expect(bench.gates.get('com260')).toEqual({ token: carol.gateToken, note: 'user:carol 正在使用 com260（抢锁）' })
   })
 
@@ -314,14 +357,14 @@ describe('serial gates', () => {
     const bench = new Bench([])
     bench.oldMux.add('com260')
     const svc = service(bench)
-    await svc.lock('com260', 'user:troy', '调试')
-    await svc.syncGates('com260')
-    expect(svc.board('com260').chips[0]!.gateError).toMatch(/版本太旧，不支持输入闸门/)
+    await svc.locks.lock('com260', 'user:troy', '调试')
+    await svc.locks.settle('com260')
+    expect(svc.boards.get('com260').chips[0]!.gateError).toMatch(/版本太旧，不支持输入闸门/)
     expect(svc.history().actions.find(action => action.kind === 'gate')).toMatchObject({ ok: false, board: 'com260', detail: 'com260' })
     // A free port with an old serial-mux is open, which is what releasing asks for.
-    svc.unlock('com260', { holder: 'user:troy' })
-    await svc.syncGates('com260')
-    expect(svc.board('com260').chips[0]!.gateError).toBeNull()
+    svc.locks.unlock('com260', { holder: 'user:troy' })
+    await svc.locks.settle('com260')
+    expect(svc.boards.get('com260').chips[0]!.gateError).toBeNull()
   })
 
   it('gates ports again after a scan restarted their daemons', async () => {
@@ -330,13 +373,13 @@ describe('serial gates', () => {
       { slot: 1, serial: ['/dev/serial/by-id/com260-uart'], usb: [{ path: '3-2.3', usbId: '361c:1001', product: 'k3_com260', serial: '/dev/serial/by-id/com260-uart' }] },
     ])
     const svc = service(bench)
-    svc.addBoard('user:troy', { name: 'pico', slot: 0, product: 'k3-pico-itx', chips: [{ serialPath: '/dev/serial/by-id/ftdi-A', alias: 'pico' }] })
+    svc.boards.add('user:troy', { name: 'pico', slot: 0, product: 'k3-pico-itx', chips: [{ serialPath: '/dev/serial/by-id/ftdi-A', alias: 'pico' }] })
     // Someone takes the board outside the scan while it runs; the scan still stops every daemon.
-    const id = (await svc.startScan('user:troy', { slots: [1], confirmed: true })).id
-    const alice = await svc.lock('pico', 'user:alice', '跑测试')
-    await svc.syncGates('pico')
-    for (let i = 0; i < 200 && svc.scan(id).status === 'running'; i++) await new Promise(resolve => setTimeout(resolve, 10))
-    expect(svc.scan(id).status).toBe('done')
+    const id = (await scanner(svc).start('user:troy', { slots: [1], confirmed: true })).id
+    const alice = await svc.locks.lock('pico', 'user:alice', '跑测试')
+    await svc.locks.settle('pico')
+    for (let i = 0; i < 200 && scanner(svc).get(id).status === 'running'; i++) await new Promise(resolve => setTimeout(resolve, 10))
+    expect(scanner(svc).get(id).status).toBe('done')
     expect(bench.names.get('/dev/serial/by-id/ftdi-A')).toBe('pico')
     expect(bench.gates.get('pico')!.token).toBe(alice.gateToken)
   })
@@ -352,11 +395,11 @@ describe('serial gates', () => {
     expect(db.prepare('PRAGMA table_info(leases)').all().map(row => row.name)).toContain('gate_token')
     db.prepare(`INSERT INTO leases(id, board, holder, purpose, token_hash, started_at, status) VALUES('l1', 'com260', 'user:troy', '旧锁', 'x', '2026-10-29T00:00:00Z', 'held')`).run()
     const bench = new Bench([])
-    const svc = new BoardService(bench.options(db))
-    svc.addBoard('user:troy', { name: 'com260', slot: 1, chips: [{ serialPath: '/dev/ttyUSB1', alias: 'com260' }] })
-    await svc.syncGates('com260')
+    const svc = makeLab(bench.options(db))
+    svc.boards.add('user:troy', { name: 'com260', slot: 1, chips: [{ serialPath: '/dev/ttyUSB1', alias: 'com260' }] })
+    await svc.locks.settle('com260')
     expect(bench.gates.get('com260')!.token).toMatch(/^[\w-]{32}$/)
-    expect((await svc.lock('com260', 'user:troy', '旧锁')).gateToken).toBe(bench.gates.get('com260')!.token)
+    expect((await svc.locks.lock('com260', 'user:troy', '旧锁')).gateToken).toBe(bench.gates.get('com260')!.token)
   })
 })
 
@@ -364,53 +407,53 @@ describe('script slots', () => {
   it('adds a slot run by scripts, which can only reset without a fastboot script', async () => {
     const bench = new Bench([])
     const svc = service(bench)
-    const slot = svc.saveScriptSlot('user:troy', { slot: 5, label: '米家插座', resetScript: 'echo plug off-on' })
+    const slot = scripts(svc).save('user:troy', { slot: 5, label: '米家插座', resetScript: 'echo plug off-on' })
     expect(slot).toMatchObject({ slot: 5, kind: 'script', label: '米家插座', canReset: true, canFastboot: false, fastbootScript: null })
-    expect(() => svc.saveScriptSlot('user:troy', { slot: 1, resetScript: 'true' })).toThrow(/属于 Home Assistant/)
-    expect(() => svc.saveScriptSlot('user:troy', { slot: 6, resetScript: '  ' })).toThrow(/复位脚本不能为空/)
+    expect(() => scripts(svc).save('user:troy', { slot: 1, resetScript: 'true' })).toThrow(/属于 Home Assistant/)
+    expect(() => scripts(svc).save('user:troy', { slot: 6, resetScript: '  ' })).toThrow(/复位脚本不能为空/)
 
-    await svc.lock('slot:5', 'user:troy', '试插座')
-    await svc.reset('slot:5', { holder: 'user:troy' })
+    await svc.locks.lock('slot:5', 'user:troy', '试插座')
+    await svc.relay.reset('slot:5', { holder: 'user:troy' })
     expect(bench.scriptRuns).toEqual([{ script: 'echo plug off-on', env: { BOARDS_SLOT: '5', BOARDS_ACTION: 'reset', BOARDS_BOARD: '' } }])
     expect(svc.history().actions[0]).toMatchObject({ kind: 'reset', ok: true, detail: '槽位 5 的复位脚本', message: 'plug off-on' })
-    await expect(svc.fastboot('slot:5', { holder: 'user:troy' })).rejects.toThrow(/槽位 5 只能复位/)
+    await expect(svc.relay.fastboot('slot:5', { holder: 'user:troy' })).rejects.toThrow(/槽位 5 只能复位/)
 
     // Adding a fastboot script later lets it switch the board too.
-    expect(svc.saveScriptSlot('user:troy', { slot: 5, label: '米家插座', resetScript: 'echo off-on', fastbootScript: 'echo strap' }).canFastboot).toBe(true)
-    await svc.fastboot('slot:5', { holder: 'user:troy' })
+    expect(scripts(svc).save('user:troy', { slot: 5, label: '米家插座', resetScript: 'echo off-on', fastbootScript: 'echo strap' }).canFastboot).toBe(true)
+    await svc.relay.fastboot('slot:5', { holder: 'user:troy' })
     expect(bench.scriptRuns.at(-1)!.env.BOARDS_ACTION).toBe('fastboot')
   })
 
   it('reports a failing script with its exit code', async () => {
     const svc = service(new Bench([]))
-    svc.saveScriptSlot('user:troy', { slot: 6, resetScript: 'echo relay offline\nexit 7' })
-    await svc.lock('slot:6', 'user:troy', '试')
-    await expect(svc.reset('slot:6', { holder: 'user:troy' })).rejects.toThrow(/脚本退出码 7：relay offline/)
+    scripts(svc).save('user:troy', { slot: 6, resetScript: 'echo relay offline\nexit 7' })
+    await svc.locks.lock('slot:6', 'user:troy', '试')
+    await expect(svc.relay.reset('slot:6', { holder: 'user:troy' })).rejects.toThrow(/脚本退出码 7：relay offline/)
     expect(svc.history().actions[0]).toMatchObject({ kind: 'reset', ok: false })
   })
 
   it('leaves script slots alone when Home Assistant slots change', async () => {
     const bench = new Bench([])
     const svc = service(bench)
-    svc.saveScriptSlot('user:troy', { slot: 5, resetScript: 'echo x' })
+    scripts(svc).save('user:troy', { slot: 5, resetScript: 'echo x' })
     // The controller now reports slots 0 and 5; slot 1 keeps its board, slot 5 stays a script slot.
     bench.ha.discover = async () => ({ devices: [], unassigned: [], slots: [0, 5].map(slot => ({ slot, resetEntity: `switch.ctrl_002_board_${slot}_reset`, fastbootEntity: `button.ctrl_002_board_${slot}_fastboot_mode`, device: 'ctrl_002' })) })
-    await svc.syncSlots()
-    expect(svc.slots().map(slot => [slot.slot, slot.kind, slot.resetEntity])).toEqual([
+    await ha(svc).sync()
+    expect(slotsOf(svc).map(slot => [slot.slot, slot.kind, slot.resetEntity])).toEqual([
       [0, 'ha', 'switch.ctrl_002_board_0_reset'], [1, 'ha', 'switch.ctrl_001_board_1_reset'], [5, 'script', null],
     ])
-    expect(() => svc.removeScriptSlot('user:troy', 0)).toThrow(/来自 Home Assistant/)
-    svc.removeScriptSlot('user:troy', 5)
-    expect(svc.slots().map(slot => slot.slot)).toEqual([0, 1])
+    expect(() => scripts(svc).remove('user:troy', 0)).toThrow(/来自 Home Assistant/)
+    scripts(svc).remove('user:troy', 5)
+    expect(slotsOf(svc).map(slot => slot.slot)).toEqual([0, 1])
   })
 
   it('finds a reset-only slot\'s serial port by its boot log and registers the board under the name given', async () => {
     const bench = new Bench([{ slot: 5, serial: ['/dev/serial/by-id/plug-uart'], usb: [] }])
     const svc = service(bench)
-    svc.saveScriptSlot('user:troy', { slot: 5, label: '米家插座', resetScript: 'echo off-on' })
-    const id = (await svc.startScan('user:troy', { slots: [5], confirmed: true })).id
-    for (let i = 0; i < 200 && svc.scan(id).status === 'running'; i++) await new Promise(resolve => setTimeout(resolve, 10))
-    const scan = svc.scan(id)
+    scripts(svc).save('user:troy', { slot: 5, label: '米家插座', resetScript: 'echo off-on' })
+    const id = (await scanner(svc).start('user:troy', { slots: [5], confirmed: true })).id
+    for (let i = 0; i < 200 && scanner(svc).get(id).status === 'running'; i++) await new Promise(resolve => setTimeout(resolve, 10))
+    const scan = scanner(svc).get(id)
     expect(scan.status).toBe('done')
     expect(scan.result).toEqual([{ slot: 5, board: null, flags: ['这个槽位只能复位，没有下载口，读不到型号'], chips: [{ die: 'die0', serialPath: '/dev/serial/by-id/plug-uart', downloadUsbPath: null, usbId: null, product: null, pending: true }] }])
     // Two reset rounds and no extra reset at the end: the board is already booting normally.
@@ -419,28 +462,28 @@ describe('script slots', () => {
 
     const [proposal] = svc.state('user:troy').proposals
     expect(proposal).toMatchObject({ kind: 'new-board', slot: 5, summary: '槽位 5 发现新板子（只能复位，读不到型号，填板名后应用）' })
-    await expect(svc.resolveProposals('user:troy', [proposal!.id], 'apply')).rejects.toThrow(/槽位 5 的新板子要先填板名/)
-    await expect(svc.resolveProposals('user:troy', [proposal!.id], 'apply', { [proposal!.id]: 'bad name' })).rejects.toThrow(/板名不合法/)
-    await expect(svc.resolveProposals('user:troy', [proposal!.id], 'apply', { [proposal!.id]: 'com260' })).rejects.toThrow(/已有板子 com260/)
-    await svc.resolveProposals('user:troy', [proposal!.id], 'apply', { [proposal!.id]: 'mijia-dev' })
-    expect(svc.board('mijia-dev')).toMatchObject({ slot: 5, product: null, source: 'scan' })
-    expect(svc.board('mijia-dev').chips[0]).toMatchObject({ serialPath: '/dev/serial/by-id/plug-uart', alias: 'mijia-dev' })
+    await expect(svc.proposals.resolve('user:troy', [proposal!.id], 'apply')).rejects.toThrow(/槽位 5 的新板子要先填板名/)
+    await expect(svc.proposals.resolve('user:troy', [proposal!.id], 'apply', { [proposal!.id]: 'bad name' })).rejects.toThrow(/板名不合法/)
+    await expect(svc.proposals.resolve('user:troy', [proposal!.id], 'apply', { [proposal!.id]: 'com260' })).rejects.toThrow(/已有板子 com260/)
+    await svc.proposals.resolve('user:troy', [proposal!.id], 'apply', { [proposal!.id]: 'mijia-dev' })
+    expect(svc.boards.get('mijia-dev')).toMatchObject({ slot: 5, product: null, source: 'scan' })
+    expect(svc.boards.get('mijia-dev').chips[0]).toMatchObject({ serialPath: '/dev/serial/by-id/plug-uart', alias: 'mijia-dev' })
     expect(bench.names.get('/dev/serial/by-id/plug-uart')).toBe('mijia-dev')
   })
 
-  async function scanSlot(svc: BoardService, slot: number) {
-    const id = (await svc.startScan('user:troy', { slots: [slot], confirmed: true })).id
-    for (let i = 0; i < 200 && svc.scan(id).status === 'running'; i++) await new Promise(resolve => setTimeout(resolve, 10))
-    return svc.scan(id)
+  async function scanSlot(svc: BoardLab, slot: number) {
+    const id = (await scanner(svc).start('user:troy', { slots: [slot], confirmed: true })).id
+    for (let i = 0; i < 200 && scanner(svc).get(id).status === 'running'; i++) await new Promise(resolve => setTimeout(resolve, 10))
+    return scanner(svc).get(id)
   }
 
   it('names each port after its die once a board gains a second chip, in the same batch as other changes', async () => {
     const bench = new Bench([{ slot: 4, serial: ['/dev/serial/by-path/a'], usb: [] }])
     const svc = service(bench)
-    svc.saveScriptSlot('user:troy', { slot: 4, label: '米家插座', resetScript: 'echo off-on' })
+    scripts(svc).save('user:troy', { slot: 4, label: '米家插座', resetScript: 'echo off-on' })
     await scanSlot(svc, 4)
     const [found] = svc.state('user:troy').proposals
-    await svc.resolveProposals('user:troy', [found!.id], 'apply', { [found!.id]: 'gemini' })
+    await svc.proposals.resolve('user:troy', [found!.id], 'apply', { [found!.id]: 'gemini' })
     expect(bench.names.get('/dev/serial/by-path/a')).toBe('gemini')
 
     // The second chip's port answers too now.
@@ -448,8 +491,8 @@ describe('script slots', () => {
     await scanSlot(svc, 4)
     const proposals = svc.state('user:troy').proposals
     expect(proposals.map(item => item.summary)).toEqual(['gemini 新增芯片 die1，串口 /dev/serial/by-path/b'])
-    await svc.resolveProposals('user:troy', proposals.map(item => item.id), 'apply')
-    expect(svc.board('gemini').chips.map(chip => [chip.die, chip.serialPath, chip.alias])).toEqual([
+    await svc.proposals.resolve('user:troy', proposals.map(item => item.id), 'apply')
+    expect(svc.boards.get('gemini').chips.map(chip => [chip.die, chip.serialPath, chip.alias])).toEqual([
       ['die0', '/dev/serial/by-path/a', 'gemini-die0'], ['die1', '/dev/serial/by-path/b', 'gemini-die1'],
     ])
     expect(bench.names).toEqual(new Map([['/dev/serial/by-path/a', 'gemini-die0'], ['/dev/serial/by-path/b', 'gemini-die1']]))
@@ -458,8 +501,8 @@ describe('script slots', () => {
   it('keeps a reset-only board\'s dies when a scan hears only some of its ports', async () => {
     const bench = new Bench([{ slot: 4, serial: ['/dev/serial/by-path/b'], usb: [] }])
     const svc = service(bench)
-    svc.saveScriptSlot('user:troy', { slot: 4, resetScript: 'echo off-on' })
-    svc.addBoard('user:troy', { name: 'gemini', slot: 4, chips: [{ die: 'die0', serialPath: '/dev/serial/by-path/a' }, { die: 'die1', serialPath: '/dev/serial/by-path/b' }] })
+    scripts(svc).save('user:troy', { slot: 4, resetScript: 'echo off-on' })
+    svc.boards.add('user:troy', { name: 'gemini', slot: 4, chips: [{ die: 'die0', serialPath: '/dev/serial/by-path/a' }, { die: 'die1', serialPath: '/dev/serial/by-path/b' }] })
     const scan = await scanSlot(svc, 4)
     // Only die1's port printed this time: it keeps its die, and die0 is reported, not moved.
     expect(scan.result[0]!.chips.map(chip => [chip.die, chip.serialPath])).toEqual([['die1', '/dev/serial/by-path/b']])
@@ -470,10 +513,10 @@ describe('script slots', () => {
   it('separates ports that ended up sharing one name when consoles are restored', async () => {
     const bench = new Bench([{ slot: 4, serial: ['/dev/serial/by-path/a', '/dev/serial/by-path/b'], usb: [] }])
     const svc = service(bench)
-    svc.saveScriptSlot('user:troy', { slot: 4, resetScript: 'echo off-on' })
-    svc.addBoard('user:troy', { name: 'gemini', slot: 4, chips: [{ die: 'die0', serialPath: '/dev/serial/by-path/a', alias: 'gemini' }, { die: 'die1', serialPath: '/dev/serial/by-path/b', alias: 'gemini' }] })
-    await svc.restoreConsoles()
-    expect(svc.board('gemini').chips.map(chip => chip.alias)).toEqual(['gemini-die0', 'gemini-die1'])
+    scripts(svc).save('user:troy', { slot: 4, resetScript: 'echo off-on' })
+    svc.boards.add('user:troy', { name: 'gemini', slot: 4, chips: [{ die: 'die0', serialPath: '/dev/serial/by-path/a', alias: 'gemini' }, { die: 'die1', serialPath: '/dev/serial/by-path/b', alias: 'gemini' }] })
+    await scanner(svc).restoreConsoles()
+    expect(svc.boards.get('gemini').chips.map(chip => chip.alias)).toEqual(['gemini-die0', 'gemini-die1'])
     expect(bench.names.get('/dev/serial/by-path/a')).toBe('gemini-die0')
     expect(bench.names.get('/dev/serial/by-path/b')).toBe('gemini-die1')
     expect([...bench.names.values()]).not.toContain('gemini')
@@ -493,42 +536,42 @@ describe('console and firmware', () => {
   it('sends input under a lease and waits for a pattern', async () => {
     const bench = new Bench([])
     const svc = service(bench)
-    await svc.lock('com260', 'user:troy', '调试')
-    const result = await svc.send('com260', { holder: 'user:troy' }, { text: 'uname -a', wait: 'root@board' })
+    await svc.locks.lock('com260', 'user:troy', '调试')
+    const result = await svc.consoles.send('com260', { holder: 'user:troy' }, { text: 'uname -a', wait: 'root@board' })
     expect(result).toMatchObject({ matched: true })
     expect(bench.sent).toEqual([{ alias: 'com260', data: 'uname -a\n' }])
-    expect(await svc.log('com260')).toEqual(['[t] old line'])
-    await svc.unlock('com260', { holder: 'user:troy' })
-    await expect(svc.send('com260', { holder: 'user:troy' }, { text: 'x' })).rejects.toThrow(/请先拿/)
+    expect(await svc.consoles.log('com260')).toEqual(['[t] old line'])
+    await svc.locks.unlock('com260', { holder: 'user:troy' })
+    await expect(svc.consoles.send('com260', { holder: 'user:troy' }, { text: 'x' })).rejects.toThrow(/请先拿/)
   })
 
   it('types into a console as a terminal does, over one session per lock, passing the gate', async () => {
     const bench = new Bench([])
     const svc = service(bench)
-    await expect(svc.input('com260', { holder: 'claude:s1' }, { data: 'l' })).rejects.toThrow(/请先拿/)
-    const { token } = await svc.lock('com260', 'claude:s1', '交互')
-    await svc.syncGates('com260')
-    for (const data of ['l', 's', '\r', '\x03']) await svc.input('com260', { holder: 'claude:s1', token }, { data })
+    await expect(svc.consoles.input('com260', { holder: 'claude:s1' }, { data: 'l' })).rejects.toThrow(/请先拿/)
+    const { token } = await svc.locks.lock('com260', 'claude:s1', '交互')
+    await svc.locks.settle('com260')
+    for (const data of ['l', 's', '\r', '\x03']) await svc.consoles.input('com260', { holder: 'claude:s1', token }, { data })
     expect(bench.sent).toEqual(['l', 's', '\r', '\x03'].map(data => ({ alias: 'com260', data })))
-    expect(svc.detail('com260').actions.filter(action => action.kind === 'console-input')).toHaveLength(1)
-    svc.unlock('com260', { holder: 'claude:s1', token })
-    const again = await svc.lock('com260', 'claude:s1', '交互')
-    await svc.input('com260', { holder: 'claude:s1', token: again.token }, { data: 'x' })
-    expect(svc.detail('com260').actions.filter(action => action.kind === 'console-input')).toHaveLength(2)
+    expect(svc.boards.detail('com260').actions.filter(action => action.kind === 'console-input')).toHaveLength(1)
+    svc.locks.unlock('com260', { holder: 'claude:s1', token })
+    const again = await svc.locks.lock('com260', 'claude:s1', '交互')
+    await svc.consoles.input('com260', { holder: 'claude:s1', token: again.token }, { data: 'x' })
+    expect(svc.boards.detail('com260').actions.filter(action => action.kind === 'console-input')).toHaveLength(2)
   })
 
   it('lets a person type without the lock, never an agent, and still passes the gate', async () => {
     const bench = new Bench([])
     const svc = service(bench)
-    const { token } = await svc.lock('com260', 'claude:s1', '跑测试')
-    await svc.syncGates('com260')
-    await expect(svc.input('com260', { holder: 'claude:s2' }, { data: 'x', human: true })).rejects.toThrow(/正被 claude:s1 使用/)
-    await svc.input('com260', { holder: 'user:troy' }, { data: '\x03', human: true })
+    const { token } = await svc.locks.lock('com260', 'claude:s1', '跑测试')
+    await svc.locks.settle('com260')
+    await expect(svc.consoles.input('com260', { holder: 'claude:s2' }, { data: 'x', human: true })).rejects.toThrow(/正被 claude:s1 使用/)
+    await svc.consoles.input('com260', { holder: 'user:troy' }, { data: '\x03', human: true })
     expect(bench.sent).toEqual([{ alias: 'com260', data: '\x03' }])
-    expect(svc.detail('com260').actions.find(action => action.kind === 'console-input')?.detail).toBe('die0（人，不查锁；锁在 claude:s1 手里）')
+    expect(svc.boards.detail('com260').actions.find(action => action.kind === 'console-input')?.detail).toBe('die0（人，不查锁；锁在 claude:s1 手里）')
     // The person's typing session outlives the agent's lock.
-    svc.unlock('com260', { holder: 'claude:s1', token })
-    await svc.input('com260', { holder: 'user:troy' }, { data: 'y', human: true })
+    svc.locks.unlock('com260', { holder: 'claude:s1', token })
+    await svc.consoles.input('com260', { holder: 'user:troy' }, { data: 'y', human: true })
     expect(bench.sent.at(-1)).toEqual({ alias: 'com260', data: 'y' })
   })
 
@@ -536,13 +579,13 @@ describe('console and firmware', () => {
     const bench = new Bench([])
     const svc = service(bench)
     const file = shipFirmware('minor-board-info', 'image-v1')
-    expect(svc.firmware()).toMatchObject([{ soc: 'k3', purpose: 'minor-board-info', path: file }])
-    await svc.lock('com260', 'user:troy', '读型号')
-    await svc.stage('com260', { holder: 'user:troy' }, { firmware: 'minor-board-info' })
+    expect(svc.download.firmware()).toMatchObject([{ soc: 'k3', purpose: 'minor-board-info', path: file }])
+    await svc.locks.lock('com260', 'user:troy', '读型号')
+    await svc.download.stage('com260', { holder: 'user:troy' }, { firmware: 'minor-board-info' })
     expect(bench.staged.get('3-2.3')).toBe(file)
-    await expect(svc.stage('com260', { holder: 'user:troy' }, { firmware: 'fsbl' })).rejects.toThrow(/没有自带 k3 的固件 fsbl/)
+    await expect(svc.download.stage('com260', { holder: 'user:troy' }, { firmware: 'fsbl' })).rejects.toThrow(/没有自带 k3 的固件 fsbl/)
     writeFileSync(file, 'tampered')
-    await expect(svc.stage('com260', { holder: 'user:troy' }, { firmware: 'minor-board-info' })).rejects.toThrow(/sha256 与 firmware.json 不符/)
+    await expect(svc.download.stage('com260', { holder: 'user:troy' }, { firmware: 'minor-board-info' })).rejects.toThrow(/sha256 与 firmware.json 不符/)
   })
 
   it('ships firmware whose files match the sha256 in firmware.json', () => {
@@ -556,30 +599,30 @@ describe('console and firmware', () => {
     bench.usbPresent.push({ path: '3-2.3', usbId: '361c:1001', serial: '????????????', product: null })
     const order: string[] = []
     const run = bench.options().hardware.fastboot.run
-    const svc = new BoardService({ ...bench.options(openDatabase(join(dir, 'boot.sqlite'))), sleep: async () => {}, bootTiming: { firstMs: 0, laterMs: 0, waitMs: 2, pollMs: 1 },
+    const svc = makeLab({ ...bench.options(openDatabase(join(dir, 'boot.sqlite'))), sleep: async () => {}, bootTiming: { firstMs: 0, laterMs: 0, waitMs: 2, pollMs: 1 },
       hardware: { ...bench.options().hardware, fastboot: { run: async args => { if (args[2] === 'stage') order.push(args[3]!); return run(args) } } } })
-    svc.addBoard('user:troy', { name: 'com260', slot: 1, chips: [{ serialPath: '/dev/ttyUSB1', alias: 'com260', downloadUsbPath: '3-2.3' }] })
+    svc.boards.add('user:troy', { name: 'com260', slot: 1, chips: [{ serialPath: '/dev/ttyUSB1', alias: 'com260', downloadUsbPath: '3-2.3' }] })
     const files = ['FSBL.bin', 'u-boot-opensbi.itb', 'Image.itb'].map(name => { const file = join(dir, name); writeFileSync(file, name); return file })
     const fsbl = shipFirmware('fsbl', 'shipped FSBL')
-    await expect(svc.boot('com260', { holder: 'claude:s1' }, { files })).rejects.toThrow(/请先拿/)
-    const { token } = await svc.lock('com260', 'claude:s1', '内存启动内核')
+    await expect(svc.download.boot('com260', { holder: 'claude:s1' }, { files })).rejects.toThrow(/请先拿/)
+    const { token } = await svc.locks.lock('com260', 'claude:s1', '内存启动内核')
     const claude = { holder: 'claude:s1', token }
-    await expect(svc.boot('com260', claude, { files: ['FSBL.bin'] })).rejects.toThrow(/绝对路径/)
-    const output = await svc.boot('com260', claude, { files })
+    await expect(svc.download.boot('com260', claude, { files: ['FSBL.bin'] })).rejects.toThrow(/绝对路径/)
+    const output = await svc.download.boot('com260', claude, { files })
     expect(order).toEqual(files)
     expect(output).toContain('1. ' + files[0])
-    expect(svc.detail('com260').actions.filter(action => action.kind === 'boot').map(action => action.ok)).toEqual([true, true, true])
+    expect(svc.boards.detail('com260').actions.filter(action => action.kind === 'boot').map(action => action.ok)).toEqual([true, true, true])
 
     // A bare name is boardd's own firmware, checked against firmware.json like any stage.
     order.length = 0
-    await svc.boot('com260', claude, { files: ['fsbl', files[2]!] })
+    await svc.download.boot('com260', claude, { files: ['fsbl', files[2]!] })
     expect(order).toEqual([fsbl, files[2]])
-    await expect(svc.boot('com260', claude, { files: ['u-boot-opensbi', files[2]!] })).rejects.toThrow(/没有自带固件 u-boot-opensbi/)
+    await expect(svc.download.boot('com260', claude, { files: ['u-boot-opensbi', files[2]!] })).rejects.toThrow(/没有自带固件 u-boot-opensbi/)
 
     // A stage that never brings the port back stops the boot before the next file.
     order.length = 0
     bench.usbPresent = bench.usbPresent.filter(device => device.path !== '3-2.3')
-    await expect(svc.boot('com260', claude, { files })).rejects.toThrow(/第 2 个文件.*没有重新出现/)
+    await expect(svc.download.boot('com260', claude, { files })).rejects.toThrow(/第 2 个文件.*没有重新出现/)
     expect(order).toEqual([files[0]])
   })
 })
@@ -587,6 +630,7 @@ describe('console and firmware', () => {
 /** A remote lab behind a fake BMC: power, consoles, and download ports on its jump host. */
 class FakeLab implements Backend {
   kind = '测试 BMC'
+  fields = JUMP_LAB_FIELDS
   inventory: NonNullable<Backend['inventory']> = { verify: config => this.verify(config), devices: () => this.devices() }
   relay: RelayCapability = {
     reset: (config, target, notice) => this.reset(config, target.device, target.lease, notice),
@@ -616,7 +660,7 @@ class FakeLab implements Backend {
   learned: string | null = null
   async fastboot(_config: LabConfig, device: string, _lease?: string | null, _notice?: (message: string | null) => void) { this.calls.push(`fastboot ${device}`); return this.learned ?? undefined }
   consoles: Array<{ device: string, history: boolean | undefined }> = []
-  async console(_config: LabConfig, device: string, options: { history?: boolean } = {}): Promise<MuxSession> {
+  async console(_config: LabConfig, device: string, options: { history?: boolean } = {}): Promise<ConsoleSession> {
     this.consoles.push({ device, history: options.history })
     const listeners = new Set<(data: Buffer) => void>()
     return {
@@ -633,24 +677,24 @@ class FakeLab implements Backend {
 
 function labService(lab = new FakeLab()) {
   const bench = new Bench([])
-  const svc = new BoardService({ ...bench.options(openDatabase(join(dir, 'lab.sqlite'))), labs: { lab1: lab }, sleep: async () => {}, bootTiming: { firstMs: 0, laterMs: 0, waitMs: 2, pollMs: 1 } })
-  svc.addBoard('user:troy', { name: 'com260', slot: 1, chips: [{ serialPath: '/dev/ttyUSB1', alias: 'com260', downloadUsbPath: '3-2.3' }] })
+  const svc = makeLab({ ...bench.options(openDatabase(join(dir, 'lab.sqlite'))), labs: { lab1: lab }, sleep: async () => {}, bootTiming: { firstMs: 0, laterMs: 0, waitMs: 2, pollMs: 1 } })
+  svc.boards.add('user:troy', { name: 'com260', slot: 1, chips: [{ serialPath: '/dev/ttyUSB1', alias: 'com260', downloadUsbPath: '3-2.3' }] })
   return { svc, lab, bench }
 }
-const enable = (svc: BoardService, change: Partial<Parameters<BoardService['configureLab']>[2]> = {}) =>
-  svc.configureLab('user:troy', 'lab1', { enabled: true, url: 'http://bmc.test:8080/dashboard/modules', username: 'admin', password: 'lab-password', devices: 'sub0-*', ...change })
+const enable = (svc: BoardLab, change: Partial<Parameters<BoardLab['backends']['configure']>[2]> = {}) =>
+  svc.backends.configure('user:troy', 'lab1', { enabled: true, url: 'http://bmc.test:8080/dashboard/modules', username: 'admin', password: 'lab-password', devices: 'sub0-*', ...change })
 const sha = (text: string) => createHash('sha256').update(text).digest('hex')
 
 describe('remote labs', () => {
   it('lists a lab\'s boards in its device range once enabled, and never reports the password', async () => {
     const { svc, lab } = labService()
-    expect(svc.labSettings()).toMatchObject([{ id: 'lab1', kind: '测试 BMC', enabled: false, hasPassword: false }])
+    expect(svc.backends.labSettings()).toMatchObject([{ id: 'lab1', kind: '测试 BMC', enabled: false, hasPassword: false }])
     await expect(enable(svc, { password: null })).rejects.toThrow(/先填密码/)
     const settings = await enable(svc)
     expect(settings).toMatchObject({ enabled: true, url: 'http://bmc.test:8080/dashboard/modules', username: 'admin', hasPassword: true, jump: null, defaultJump: 'ubuntu@bmc.test', devices: 'sub0-*', verifyOk: true, syncOk: true })
     expect(settings.syncMessage).toBe('列出 2 块（实验室共 3 台，范围 sub0-*）')
     expect(lab.calls).toEqual(['verify admin ubuntu@bmc.test'])
-    const listed = svc.boards().filter(board => board.lab)
+    const listed = svc.boards.list().filter(board => board.lab)
     expect(listed.map(board => [board.name, board.lab, board.source, board.soc, board.slot])).toEqual([
       ['lab1-sub0-0', { id: 'lab1', device: 'sub0-0', online: true, ip: '10.0.0.10', heldBy: null, leaseError: null, attention: null, canConfirm: false, sdks: [], progress: null }, 'lab', 'k3', null],
       ['lab1-sub0-1', { id: 'lab1', device: 'sub0-1', online: true, ip: '10.0.0.11', heldBy: null, leaseError: null, attention: null, canConfirm: false, sdks: [], progress: null }, 'lab', 'k3', null],
@@ -658,8 +702,8 @@ describe('remote labs', () => {
     expect(listed.map(board => board.chips.map(chip => [chip.serialPath, chip.downloadUsbPath, chip.online, chip.alias]))).toEqual([[['/dev/ttyS_0', '1-2.1', true, null]], [['/dev/ttyS_1', '1-2.2', false, null]]])
     // A board whose system has not reported its model yet keeps the one it had.
     lab.listed[0]!.model = null
-    await svc.syncLab('lab1')
-    expect(svc.board('lab1-sub0-0')).toMatchObject({ product: 'k3', soc: 'k3' })
+    await svc.backends.sync('lab1')
+    expect(svc.boards.get('lab1-sub0-0')).toMatchObject({ product: 'k3', soc: 'k3' })
     // The password stays write-only, a wrong one is reported without echoing it, and saving without one keeps it.
     const bad = await enable(svc, { password: 'wrong-password' })
     expect(bad).toMatchObject({ verifyOk: false, verifyMessage: 'BMC 拒绝了账号或密码（401）' })
@@ -670,80 +714,80 @@ describe('remote labs', () => {
     await expect(enable(svc, { jump: 'not a host' })).rejects.toThrow(/跳板机格式不对/)
     await expect(enable(svc, { devices: 'sub0-0; rm' })).rejects.toThrow(/不合法的名字/)
     // Lab boards follow the lab: they are not removed by hand, exported, or given a slot.
-    await expect(svc.removeBoard('user:troy', 'lab1-sub0-0')).rejects.toThrow(/跟着实验室/)
-    expect(() => svc.updateBoard('user:troy', 'lab1-sub0-0', { slot: 3 })).toThrow(/没有控制槽位/)
-    expect(svc.exportToml()).not.toContain('lab1')
+    await expect(svc.boards.remove('user:troy', 'lab1-sub0-0')).rejects.toThrow(/跟着实验室/)
+    expect(() => svc.boards.update('user:troy', 'lab1-sub0-0', { slot: 3 })).toThrow(/没有控制槽位/)
+    expect(svc.boards.exportToml()).not.toContain('lab1')
   })
 
   it('takes boards that left the range off the list unless someone holds them, and switches off only when none is held', async () => {
     const { svc, lab } = labService()
     await enable(svc, { devices: '' })
-    expect(svc.boards().filter(board => board.lab).map(board => board.name)).toEqual(['lab1-sub0-0', 'lab1-sub0-1', 'lab1-sub1-0'])
-    await svc.lock('lab1-sub0-1', 'claude:s1', '调试')
-    await svc.lock('lab1-sub1-0', 'claude:s2', '调试', { queue: 'join' })
-    await svc.lock('lab1-sub1-0', 'user:troy', '排队', { queue: 'join' })
+    expect(svc.boards.list().filter(board => board.lab).map(board => board.name)).toEqual(['lab1-sub0-0', 'lab1-sub0-1', 'lab1-sub1-0'])
+    await svc.locks.lock('lab1-sub0-1', 'claude:s1', '调试')
+    await svc.locks.lock('lab1-sub1-0', 'claude:s2', '调试', { queue: 'join' })
+    await svc.locks.lock('lab1-sub1-0', 'user:troy', '排队', { queue: 'join' })
     lab.listed = lab.listed.filter(device => device.name !== 'sub0-0')
     await enable(svc, { devices: 'sub1-*' })
-    expect(svc.boards().filter(board => board.lab).map(board => board.name)).toEqual(['lab1-sub0-1', 'lab1-sub1-0'])
-    expect(svc.labSettings()[0]!.syncMessage).toBe('列出 1 块（实验室共 2 台，范围 sub1-*）；lab1-sub0-1 已经不在范围里，有人在用，先留着')
-    await expect(svc.configureLab('user:troy', 'lab1', { enabled: false })).rejects.toThrow(/lab1-sub\d-\d 正被 claude:s\d 使用/)
-    svc.unlock('lab1-sub0-1', { holder: 'claude:s1', token: (await svc.lock('lab1-sub0-1', 'claude:s1', '调试')).token })
-    svc.unlock('lab1-sub1-0', { holder: 'claude:s2', token: (await svc.lock('lab1-sub1-0', 'claude:s2', '调试')).token })
-    svc.unlock('lab1-sub1-0', { holder: 'user:troy' })
-    const off = await svc.configureLab('user:troy', 'lab1', { enabled: false, url: 'http://bmc.test:8080', username: 'admin' })
+    expect(svc.boards.list().filter(board => board.lab).map(board => board.name)).toEqual(['lab1-sub0-1', 'lab1-sub1-0'])
+    expect(svc.backends.labSettings()[0]!.syncMessage).toBe('列出 1 块（实验室共 2 台，范围 sub1-*）；lab1-sub0-1 已经不在范围里，有人在用，先留着')
+    await expect(svc.backends.configure('user:troy', 'lab1', { enabled: false })).rejects.toThrow(/lab1-sub\d-\d 正被 claude:s\d 使用/)
+    svc.locks.unlock('lab1-sub0-1', { holder: 'claude:s1', token: (await svc.locks.lock('lab1-sub0-1', 'claude:s1', '调试')).token })
+    svc.locks.unlock('lab1-sub1-0', { holder: 'claude:s2', token: (await svc.locks.lock('lab1-sub1-0', 'claude:s2', '调试')).token })
+    svc.locks.unlock('lab1-sub1-0', { holder: 'user:troy' })
+    const off = await svc.backends.configure('user:troy', 'lab1', { enabled: false, url: 'http://bmc.test:8080', username: 'admin' })
     expect(off).toMatchObject({ enabled: false, hasPassword: true })
-    expect(svc.boards().map(board => board.name)).toEqual(['com260'])
-    await svc.syncLabs()
-    expect(svc.boards().map(board => board.name)).toEqual(['com260'])
+    expect(svc.boards.list().map(board => board.name)).toEqual(['com260'])
+    await svc.backends.syncAll()
+    expect(svc.boards.list().map(board => board.name)).toEqual(['com260'])
   })
 
   it('drives a lab board through its lab under the same lease as a board here', async () => {
     const { svc, lab } = labService()
     await enable(svc)
-    await expect(svc.reset('lab1-sub0-0', { holder: 'claude:s1' })).rejects.toThrow(/请先拿/)
-    const { token } = await svc.lock('lab1-sub0-0', 'claude:s1', '内存启动')
+    await expect(svc.relay.reset('lab1-sub0-0', { holder: 'claude:s1' })).rejects.toThrow(/请先拿/)
+    const { token } = await svc.locks.lock('lab1-sub0-0', 'claude:s1', '内存启动')
     const claude = { holder: 'claude:s1', token }
-    await svc.fastboot('lab1-sub0-0', claude)
-    expect(svc.board('lab1-sub0-0').mode).toBe('fastboot')
-    await svc.reset('lab1-sub0-0', claude)
+    await svc.relay.fastboot('lab1-sub0-0', claude)
+    expect(svc.boards.get('lab1-sub0-0').mode).toBe('fastboot')
+    await svc.relay.reset('lab1-sub0-0', claude)
     expect(lab.calls.slice(1)).toEqual(['fastboot sub0-0', 'reset sub0-0'])
-    expect(svc.detail('lab1-sub0-0').actions.filter(action => action.kind === 'reset' || action.kind === 'fastboot').map(action => action.detail)).toEqual(['lab1 sub0-0', 'lab1 sub0-0'])
+    expect(svc.boards.detail('lab1-sub0-0').actions.filter(action => action.kind === 'reset' || action.kind === 'fastboot').map(action => action.detail)).toEqual(['lab1 sub0-0', 'lab1 sub0-0'])
 
-    expect(await svc.send('lab1-sub0-0', claude, { text: 'uname -a', wait: 'root@k3' })).toMatchObject({ matched: true })
+    expect(await svc.consoles.send('lab1-sub0-0', claude, { text: 'uname -a', wait: 'root@k3' })).toMatchObject({ matched: true })
     expect(lab.sent).toEqual(['sub0-0: uname -a\n'])
-    expect(await svc.log('lab1-sub0-0')).toEqual(['[sub0-0] k3 login:'])
+    expect(await svc.consoles.log('lab1-sub0-0')).toEqual(['[sub0-0] k3 login:'])
     // A listing that says the port is down can be a minute old; opening the console asks the lab.
-    expect(svc.board('lab1-sub0-1').chips[0]!.online).toBe(false)
-    expect((await svc.openConsole('lab1-sub0-1')).history).toEqual(['[sub0-1] k3 login:'])
+    expect(svc.boards.get('lab1-sub0-1').chips[0]!.online).toBe(false)
+    expect((await svc.consoles.open('lab1-sub0-1')).history).toEqual(['[sub0-1] k3 login:'])
 
     const fsbl = shipFirmware('fsbl', 'shipped FSBL')
     const kernel = join(dir, 'Image.itb')
     writeFileSync(kernel, 'kernel FIT')
-    await svc.stage('lab1-sub0-0', claude, { firmware: 'fsbl' })
+    await svc.download.stage('lab1-sub0-0', claude, { firmware: 'fsbl' })
     expect(lab.staged).toEqual([{ usbPath: '1-2.1', sha256: sha('shipped FSBL') }])
     lab.staged.length = 0
-    const output = await svc.boot('lab1-sub0-0', claude, { files: ['fsbl', kernel] })
+    const output = await svc.download.boot('lab1-sub0-0', claude, { files: ['fsbl', kernel] })
     expect(lab.staged).toEqual([{ usbPath: '1-2.1', sha256: sha('shipped FSBL') }, { usbPath: '1-2.1', sha256: sha('kernel FIT') }])
     expect(output).toContain(`1. ${fsbl}`)
     lab.gone.add('1-2.1')
-    await expect(svc.boot('lab1-sub0-0', claude, { files: ['fsbl', kernel] })).rejects.toThrow(/第 2 个文件.*没有重新出现/)
+    await expect(svc.download.boot('lab1-sub0-0', claude, { files: ['fsbl', kernel] })).rejects.toThrow(/第 2 个文件.*没有重新出现/)
     // Boards here still go through their slots and the fastboot on this machine.
-    expect(svc.board('com260').lab).toBeNull()
+    expect(svc.boards.get('com260').lab).toBeNull()
   })
 
   it('keeps the download port a lab learned when the board entered download mode, and reads no backlog to send input', async () => {
     const { svc, lab } = labService()
     lab.listed = lab.listed.map(device => ({ ...device, downloadUsbPath: null }))
     await enable(svc)
-    const { token } = await svc.lock('lab1-sub0-0', 'claude:s1', '内存启动')
+    const { token } = await svc.locks.lock('lab1-sub0-0', 'claude:s1', '内存启动')
     lab.learned = '7-1.4'
-    await svc.fastboot('lab1-sub0-0', { holder: 'claude:s1', token })
-    expect(svc.board('lab1-sub0-0').chips[0]!.downloadUsbPath).toBe('7-1.4')
-    expect(svc.detail('lab1-sub0-0').actions.find(action => action.kind === 'fastboot')?.message).toBe('下载口 7-1.4')
-    await svc.syncLab('lab1')
-    expect(svc.board('lab1-sub0-0').chips[0]!.downloadUsbPath).toBe('7-1.4')
-    await svc.send('lab1-sub0-0', { holder: 'claude:s1', token }, { text: 'uname -a', wait: 'root@k3' })
-    await svc.log('lab1-sub0-0')
+    await svc.relay.fastboot('lab1-sub0-0', { holder: 'claude:s1', token })
+    expect(svc.boards.get('lab1-sub0-0').chips[0]!.downloadUsbPath).toBe('7-1.4')
+    expect(svc.boards.detail('lab1-sub0-0').actions.find(action => action.kind === 'fastboot')?.message).toBe('下载口 7-1.4')
+    await svc.backends.sync('lab1')
+    expect(svc.boards.get('lab1-sub0-0').chips[0]!.downloadUsbPath).toBe('7-1.4')
+    await svc.consoles.send('lab1-sub0-0', { holder: 'claude:s1', token }, { text: 'uname -a', wait: 'root@k3' })
+    await svc.consoles.log('lab1-sub0-0')
     expect(lab.consoles).toEqual([{ device: 'sub0-0', history: false }, { device: 'sub0-0', history: true }])
   })
 
@@ -772,38 +816,38 @@ describe('remote labs', () => {
     const lab = new LeasedLab()
     const { svc } = labService(lab)
     await enable(svc)
-    const alice = await svc.lock('lab1-sub0-0', 'claude:alice', '调试')
+    const alice = await svc.locks.lock('lab1-sub0-0', 'claude:alice', '调试')
     expect(lab.leases.get('sub0-0')).toEqual({ holder: 'boardlab:claude:alice', token: 't1' })
-    await svc.reset('lab1-sub0-0', { holder: 'claude:alice', token: alice.token })
+    await svc.relay.reset('lab1-sub0-0', { holder: 'claude:alice', token: alice.token })
     expect(lab.leaseSeen).toEqual(['t1'])
     // The lease is renewed at every sync and follows the lock to whoever queued for it.
-    await svc.syncLab('lab1')
-    await svc.lock('lab1-sub0-0', 'user:bob', '排队', { queue: 'join' })
-    svc.unlock('lab1-sub0-0', { holder: 'claude:alice', token: alice.token })
-    await svc.followLab('lab1-sub0-0')
+    await svc.backends.sync('lab1')
+    await svc.locks.lock('lab1-sub0-0', 'user:bob', '排队', { queue: 'join' })
+    svc.locks.unlock('lab1-sub0-0', { holder: 'claude:alice', token: alice.token })
+    await svc.locks.settle('lab1-sub0-0')
     expect(lab.leases.get('sub0-0')).toEqual({ holder: 'boardlab:user:bob', token: 't1' })
-    svc.unlock('lab1-sub0-0', { holder: 'user:bob' })
-    await svc.followLab('lab1-sub0-0')
+    svc.locks.unlock('lab1-sub0-0', { holder: 'user:bob' })
+    await svc.locks.settle('lab1-sub0-0')
     expect(lab.leases.has('sub0-0')).toBe(false)
     expect(lab.leaseCalls).toEqual(['lock sub0-0 boardlab:claude:alice -', 'lock sub0-0 boardlab:claude:alice t1', 'lock sub0-0 boardlab:user:bob t1', 'unlock sub0-0 t1'])
     // Someone holding a board in the lab itself: boardd refuses the lock, queues, and grants it once they let go.
     lab.leases.set('sub0-1', { holder: 'carol', token: 'theirs' })
     lab.listed[1]!.heldBy = 'carol'
-    await svc.syncLab('lab1')
-    expect(svc.board('lab1-sub0-1').lab?.heldBy).toBe('carol')
-    await expect(svc.lock('lab1-sub0-1', 'claude:alice', '调试')).rejects.toThrow(/在实验室里正被 carol 使用/)
-    expect((await svc.lock('lab1-sub0-1', 'claude:alice', '调试', { queue: 'join' })).queued).toEqual({ position: 1 })
+    await svc.backends.sync('lab1')
+    expect(svc.boards.get('lab1-sub0-1').lab?.heldBy).toBe('carol')
+    await expect(svc.locks.lock('lab1-sub0-1', 'claude:alice', '调试')).rejects.toThrow(/在实验室里正被 carol 使用/)
+    expect((await svc.locks.lock('lab1-sub0-1', 'claude:alice', '调试', { queue: 'join' })).queued).toEqual({ position: 1 })
     lab.leases.delete('sub0-1')
     lab.listed[1]!.heldBy = null
-    await svc.syncLab('lab1')
-    await svc.followLab('lab1-sub0-1')
-    expect(svc.board('lab1-sub0-1').lease?.holder).toBe('claude:alice')
+    await svc.backends.sync('lab1')
+    await svc.locks.settle('lab1-sub0-1')
+    expect(svc.boards.get('lab1-sub0-1').lease?.holder).toBe('claude:alice')
     expect(lab.leases.get('sub0-1')?.holder).toBe('boardlab:claude:alice')
     // A lab that refuses the lease (taken in the lab meanwhile, not yet listed) refuses the lock too.
     lab.leases.set('sub1-0', { holder: 'someone', token: 'x' })
     await enable(svc, { devices: '' })
-    await expect(svc.lock('lab1-sub1-0', 'user:carol', '调试')).rejects.toThrow(/实验室没有让出 lab1-sub1-0：leased by someone/)
-    expect(svc.board('lab1-sub1-0').lease).toBeNull()
+    await expect(svc.locks.lock('lab1-sub1-0', 'user:carol', '调试')).rejects.toThrow(/实验室没有让出 lab1-sub1-0：leased by someone/)
+    expect(svc.boards.get('lab1-sub1-0').lease).toBeNull()
   })
 
   it('hands a lab that boots by itself the whole file sequence in one call', async () => {
@@ -818,11 +862,11 @@ describe('remote labs', () => {
     const lab = new BootingLab()
     const { svc } = labService(lab)
     await enable(svc)
-    const { token } = await svc.lock('lab1-sub0-0', 'claude:s1', '内存启动')
+    const { token } = await svc.locks.lock('lab1-sub0-0', 'claude:s1', '内存启动')
     shipFirmware('fsbl', 'shipped FSBL')
     const kernel = join(dir, 'Image.itb')
     writeFileSync(kernel, 'kernel FIT')
-    const output = await svc.boot('lab1-sub0-0', { holder: 'claude:s1', token }, { files: ['fsbl', kernel] })
+    const output = await svc.download.boot('lab1-sub0-0', { holder: 'claude:s1', token }, { files: ['fsbl', kernel] })
     expect(lab.boots).toEqual([{ device: 'sub0-0', files: [sha('shipped FSBL'), sha('kernel FIT')], lease: null, first: 0 }])
     expect(lab.staged).toEqual([])
     expect(output).toContain('job boot-1 succeeded')
@@ -850,42 +894,42 @@ describe('remote labs', () => {
     const lab = new RegistryLab()
     const { svc } = labService(lab)
     await enable(svc)
-    expect(svc.labSettings()[0]).toMatchObject({ canDiscover: true, canRemove: true })
-    await expect(svc.discoverLab('user:troy', 'lab1', false)).rejects.toThrow(/需要用户确认/)
-    const { token } = await svc.lock('lab1-sub0-0', 'claude:s1', '调试')
-    await expect(svc.discoverLab('user:troy', 'lab1', true)).rejects.toThrow(/lab1-sub0-0 正被 claude:s1 使用/)
-    await expect(svc.removeBoard('user:troy', 'lab1-sub0-0')).rejects.toThrow(/正被 claude:s1 使用/)
-    svc.unlock('lab1-sub0-0', { holder: 'claude:s1', token })
+    expect(svc.backends.labSettings()[0]).toMatchObject({ canDiscover: true, canRemove: true })
+    await expect(svc.backends.discover('user:troy', 'lab1', false)).rejects.toThrow(/需要用户确认/)
+    const { token } = await svc.locks.lock('lab1-sub0-0', 'claude:s1', '调试')
+    await expect(svc.backends.discover('user:troy', 'lab1', true)).rejects.toThrow(/lab1-sub0-0 正被 claude:s1 使用/)
+    await expect(svc.boards.remove('user:troy', 'lab1-sub0-0')).rejects.toThrow(/正被 claude:s1 使用/)
+    svc.locks.unlock('lab1-sub0-0', { holder: 'claude:s1', token })
     const seen: string[] = []
-    svc.events.on('event', () => { const line = svc.labSettings()[0]!.discovery?.line; if (line && seen.at(-1) !== line) seen.push(line) })
-    expect(await svc.discoverLab('user:troy', 'lab1', true, { human: true, host: 'lab-9' })).toEqual({ message: '发现 1 块新板子', proposals: 1 })
+    svc.events.on('event', () => { const line = svc.backends.labSettings()[0]!.discovery?.line; if (line && seen.at(-1) !== line) seen.push(line) })
+    expect(await svc.backends.discover('user:troy', 'lab1', true, { human: true, host: 'lab-9' })).toEqual({ message: '发现 1 块新板子', proposals: 1 })
     expect(seen.slice(0, 2)).toEqual(['开始人工发现（lab-9）：按提示逐块让未登记的板子进下载模式', 'ACTION NEEDED (board 1): put ONE unregistered board into download mode'])
-    expect(svc.labSettings()[0]!.discovery).toMatchObject({ running: false, line: '发现 1 块新板子' })
+    expect(svc.backends.labSettings()[0]!.discovery).toMatchObject({ running: false, line: '发现 1 块新板子' })
     // Nothing is registered until the proposal is applied, under the name the person gives.
-    expect(svc.boards().map(board => board.name)).not.toContain('lab1-sub0-9')
+    expect(svc.boards.list().map(board => board.name)).not.toContain('lab1-sub0-9')
     const [proposal] = svc.state('user:troy').proposals
     expect(proposal).toMatchObject({ kind: 'new-board', summary: 'lab-9 上的新板子', change: { lab: 'lab1', name: 'k3-board' } })
-    await expect(svc.resolveProposals('user:troy', [proposal!.id], 'apply', { [proposal!.id]: 'bad name' })).rejects.toThrow(/板名不合法/)
-    await svc.resolveProposals('user:troy', [proposal!.id], 'apply', { [proposal!.id]: 'sub0-9' })
+    await expect(svc.proposals.resolve('user:troy', [proposal!.id], 'apply', { [proposal!.id]: 'bad name' })).rejects.toThrow(/板名不合法/)
+    await svc.proposals.resolve('user:troy', [proposal!.id], 'apply', { [proposal!.id]: 'sub0-9' })
     expect(svc.state('user:troy').proposals).toEqual([])
-    await expect(svc.discoverLab('user:troy', 'lab1', true, { human: true, host: 'bad host' })).rejects.toThrow(/主机名不合法/)
-    expect(svc.boards().map(board => board.name)).toContain('lab1-sub0-9')
-    await svc.removeBoard('user:troy', 'lab1-sub0-9')
-    expect(svc.boards().map(board => board.name)).not.toContain('lab1-sub0-9')
-    await svc.syncLab('lab1')
-    expect(svc.boards().map(board => board.name)).not.toContain('lab1-sub0-9')
+    await expect(svc.backends.discover('user:troy', 'lab1', true, { human: true, host: 'bad host' })).rejects.toThrow(/主机名不合法/)
+    expect(svc.boards.list().map(board => board.name)).toContain('lab1-sub0-9')
+    await svc.boards.remove('user:troy', 'lab1-sub0-9')
+    expect(svc.boards.list().map(board => board.name)).not.toContain('lab1-sub0-9')
+    await svc.backends.sync('lab1')
+    expect(svc.boards.list().map(board => board.name)).not.toContain('lab1-sub0-9')
     // Free ports a new cable shows up as become a board reset by a person, named after them unless named.
-    expect(svc.labSettings()[0]!.canBind).toBe(true)
+    expect(svc.backends.labSettings()[0]!.canBind).toBe(true)
     // The first ask has nothing to show yet and asks in the background; afterwards the answer is shown at once.
-    expect(await svc.labPorts('lab1')).toMatchObject({ hosts: [], at: null, refreshing: true })
-    await svc.refreshPorts('lab1')
-    expect(await svc.labPorts('lab1')).toMatchObject({ hosts: [{ host: 'lab-9', consoles: [{ id: '/dev/ttyUSB5', label: '/dev/ttyUSB5' }, { id: 'ttyUSB5', label: '/dev/ttyUSB5' }], usb: [{ id: 'usb:1-3', label: 'usb:1-3 DFU' }] }], refreshing: false, error: null })
+    expect(await svc.backends.ports('lab1')).toMatchObject({ hosts: [], at: null, refreshing: true })
+    await svc.backends.refreshPorts('lab1')
+    expect(await svc.backends.ports('lab1')).toMatchObject({ hosts: [{ host: 'lab-9', consoles: [{ id: '/dev/ttyUSB5', label: '/dev/ttyUSB5' }, { id: 'ttyUSB5', label: '/dev/ttyUSB5' }], usb: [{ id: 'usb:1-3', label: 'usb:1-3 DFU' }] }], refreshing: false, error: null })
     // Binding checks the ports again: one that went away meanwhile is refused.
-    await expect(svc.bindLab('user:troy', 'lab1', { host: 'lab-9', console: 'ttyUSB9', usb: 'usb:1-3' })).rejects.toThrow(/串口 ttyUSB9已经不空闲了/)
-    expect(await svc.bindLab('user:troy', 'lab1', { host: 'lab-9', console: '/dev/ttyUSB5', usb: 'usb:1-3' })).toBe('lab1-tmp-lab-9-ttyUSB5')
+    await expect(svc.backends.bind('user:troy', 'lab1', { host: 'lab-9', console: 'ttyUSB9', usb: 'usb:1-3' })).rejects.toThrow(/串口 ttyUSB9已经不空闲了/)
+    expect(await svc.backends.bind('user:troy', 'lab1', { host: 'lab-9', console: '/dev/ttyUSB5', usb: 'usb:1-3' })).toBe('lab1-tmp-lab-9-ttyUSB5')
     await enable(svc, { devices: '' })
-    expect(svc.boards().map(board => board.name)).toContain('lab1-tmp-lab-9-ttyUSB5')
-    await expect(svc.bindLab('user:troy', 'lab1', { host: 'lab-9', console: 'x; rm -rf /', usb: 'usb:1-3' })).rejects.toThrow(/不合法/)
+    expect(svc.boards.list().map(board => board.name)).toContain('lab1-tmp-lab-9-ttyUSB5')
+    await expect(svc.backends.bind('user:troy', 'lab1', { host: 'lab-9', console: 'x; rm -rf /', usb: 'usb:1-3' })).rejects.toThrow(/不合法/)
     expect(lab.calls.filter(call => !call.startsWith('verify'))).toEqual(['discover human lab-9', 'register sub0-9 {"console":"c9"}', 'remove sub0-9', 'bind lab-9 /dev/ttyUSB5 usb:1-3 tmp-lab-9-ttyUSB5'])
   })
 
@@ -903,45 +947,45 @@ describe('remote labs', () => {
     const lab = new HumanLab()
     const { svc } = labService(lab)
     await enable(svc)
-    const { token } = await svc.lock('lab1-sub0-0', 'claude:s1', '调试')
+    const { token } = await svc.locks.lock('lab1-sub0-0', 'claude:s1', '调试')
     const told: unknown[] = []
     svc.events.on('event', event => { if (event.type === 'attention') told.push(event) })
-    const reset = svc.reset('lab1-sub0-0', { holder: 'claude:s1', token })
+    const reset = svc.relay.reset('lab1-sub0-0', { holder: 'claude:s1', token })
     await new Promise(resolve => setTimeout(resolve, 5))
-    expect(svc.board('lab1-sub0-0').lab).toMatchObject({ attention: 'press RESET on slot-1', canConfirm: true })
+    expect(svc.boards.get('lab1-sub0-0').lab).toMatchObject({ attention: 'press RESET on slot-1', canConfirm: true })
     // The person at the board confirms; they need not hold the lock.
-    expect(await svc.confirm('lab1-sub0-0', 'user:troy', '按了')).toBe('已确认「reset」')
+    expect(await svc.relay.confirm('lab1-sub0-0', 'user:troy', '按了')).toBe('已确认「reset」')
     await reset
-    expect(svc.board('lab1-sub0-0').lab?.attention).toBeNull()
+    expect(svc.boards.get('lab1-sub0-0').lab?.attention).toBeNull()
     expect(told).toEqual([
       { type: 'attention', board: 'lab1-sub0-0', message: 'press RESET on slot-1', holder: 'claude:s1' },
       { type: 'attention', board: 'lab1-sub0-0', message: null, holder: 'claude:s1' },
     ])
     expect(lab.calls.at(-1)).toBe('confirm sub0-0 按了')
-    await expect(svc.confirm('com260', 'user:troy')).rejects.toThrow(/没有在等人操作/)
+    await expect(svc.relay.confirm('com260', 'user:troy')).rejects.toThrow(/没有在等人操作/)
   })
 
   it('shares one console session among its viewers and closes it once they are gone', async () => {
     let clock = 1_000_000
     const lab = new FakeLab()
     const bench = new Bench([])
-    const svc = new BoardService({ ...bench.options(openDatabase(join(dir, 'watch.sqlite'))), labs: { lab1: lab }, now: () => clock })
+    const svc = makeLab({ ...bench.options(openDatabase(join(dir, 'watch.sqlite'))), labs: { lab1: lab }, now: () => clock })
     await enable(svc)
-    const a = await svc.openConsole('lab1-sub0-0')
-    const b = await svc.openConsole('lab1-sub0-0')
+    const a = await svc.consoles.open('lab1-sub0-0')
+    const b = await svc.consoles.open('lab1-sub0-0')
     expect(lab.consoles).toHaveLength(1)
-    expect(svc.reapConsoles().watching).toEqual([{ console: 'lab1-sub0-0.die0', viewers: 2 }])
+    expect(svc.consoles.reap().watching).toEqual([{ console: 'lab1-sub0-0.die0', viewers: 2 }])
     a.close(); a.close()
-    expect(svc.reapConsoles().watching).toEqual([{ console: 'lab1-sub0-0.die0', viewers: 1 }])
+    expect(svc.consoles.reap().watching).toEqual([{ console: 'lab1-sub0-0.die0', viewers: 1 }])
     b.close()
     // A viewer coming back soon reuses the session; one long gone has it closed by the reaper.
-    const again = await svc.openConsole('lab1-sub0-0')
+    const again = await svc.consoles.open('lab1-sub0-0')
     expect(lab.consoles).toHaveLength(1)
     expect(again.history).toEqual(['[sub0-0] k3 login:'])
     again.close()
     clock += 60_000
-    expect(svc.reapConsoles().watching).toEqual([])
-    await svc.openConsole('lab1-sub0-0')
+    expect(svc.consoles.reap().watching).toEqual([])
+    await svc.consoles.open('lab1-sub0-0')
     expect(lab.consoles).toHaveLength(2)
   })
 
@@ -959,19 +1003,19 @@ describe('remote labs', () => {
     lab.listed = lab.listed.map(device => ({ ...device, sdks: ['sdk-a'] }))
     const { svc } = labService(lab)
     await enable(svc)
-    expect(svc.board('lab1-sub0-0').lab?.sdks).toEqual(['sdk-a'])
-    await expect(svc.bootSdk('lab1-sub0-0', { holder: 'claude:s1' }, { sdk: 'sdk-a' })).rejects.toThrow(/请先拿/)
-    const { token } = await svc.lock('lab1-sub0-0', 'claude:s1', '启动')
+    expect(svc.boards.get('lab1-sub0-0').lab?.sdks).toEqual(['sdk-a'])
+    await expect(svc.download.build('lab1-sub0-0', { holder: 'claude:s1' }, { sdk: 'sdk-a' })).rejects.toThrow(/请先拿/)
+    const { token } = await svc.locks.lock('lab1-sub0-0', 'claude:s1', '启动')
     const claude = { holder: 'claude:s1', token }
-    await expect(svc.bootSdk('lab1-sub0-0', claude, { sdk: 'other' })).rejects.toThrow(/不能跑 SDK other/)
+    await expect(svc.download.build('lab1-sub0-0', claude, { sdk: 'other' })).rejects.toThrow(/不能跑 SDK other/)
     const seen: Array<string | null> = []
-    svc.events.on('event', () => seen.push(svc.board('lab1-sub0-0').lab!.progress))
-    expect(await svc.bootSdk('lab1-sub0-0', claude, { sdk: 'sdk-a', method: 'download' })).toBe('job boot-7 succeeded in 41s')
+    svc.events.on('event', () => seen.push(svc.boards.get('lab1-sub0-0').lab!.progress))
+    expect(await svc.download.build('lab1-sub0-0', claude, { sdk: 'sdk-a', method: 'download' })).toBe('job boot-7 succeeded in 41s')
     expect(lab.boots).toEqual([{ device: 'sub0-0', sdk: 'sdk-a', method: 'download', variant: null, lease: null }])
     expect(seen).toContain('boot k3-a with sdk-a [load]: 10 steps')
-    expect(svc.board('lab1-sub0-0').lab?.progress).toBeNull()
-    expect(svc.detail('lab1-sub0-0').actions[0]).toMatchObject({ kind: 'flash', detail: 'sdk-a 刷机', ok: true })
-    await expect(svc.bootSdk('com260', { holder: 'user:troy' }, { sdk: 'sdk-a' })).rejects.toThrow()
+    expect(svc.boards.get('lab1-sub0-0').lab?.progress).toBeNull()
+    expect(svc.boards.detail('lab1-sub0-0').actions[0]).toMatchObject({ kind: 'flash', detail: 'sdk-a 刷机', ok: true })
+    await expect(svc.download.build('com260', { holder: 'user:troy' }, { sdk: 'sdk-a' })).rejects.toThrow()
   })
 
   it('follows a lab\'s news: a cable plugged into a host refreshes its free ports and tells the page', async () => {
@@ -992,17 +1036,17 @@ describe('remote labs', () => {
     const told: unknown[] = []
     svc.events.on('event', event => { if (event.type === 'lab-ports' && event.host) told.push(event) })
     lab.tell!({ kind: 'ports', host: 'lab-9', added: ['/dev/ttyUSB3'], removed: [] })
-    await svc.refreshPorts('lab1')
+    await svc.backends.refreshPorts('lab1')
     expect(told).toEqual([{ type: 'lab-ports', lab: 'lab1', host: 'lab-9', added: ['/dev/ttyUSB3'], removed: [] }])
-    expect((await svc.labPorts('lab1')).hosts[0]!.consoles[0]!.id).toBe('/dev/ttyUSB3')
+    expect((await svc.backends.ports('lab1')).hosts[0]!.consoles[0]!.id).toBe('/dev/ttyUSB3')
     expect(svc.history().actions.find(action => action.kind === 'lab-ports')?.message).toBe('新接上 /dev/ttyUSB3')
     // A stream that ended is followed again at the next lab sync; a disabled lab is not followed.
-    await svc.syncLabs()
+    await svc.backends.syncAll()
     expect(lab.watches).toBe(1)
     lab.end!('stream lost')
-    await svc.syncLabs()
+    await svc.backends.syncAll()
     expect(lab.watches).toBe(2)
-    await svc.configureLab('user:troy', 'lab1', { enabled: false })
+    await svc.backends.configure('user:troy', 'lab1', { enabled: false })
     expect(lab.tell).toBeNull()
   })
 
@@ -1015,7 +1059,7 @@ describe('remote labs', () => {
 })
 
 /** A board as a backend's relay and serial port are told about it. */
-const on = (device: string): BoardTarget => ({ board: `lab1-${device}`, device, lease: null, usbPath: null })
+const on = (device: string): BoardTarget => ({ board: `lab1-${device}`, device, lease: null, die: 'die0', usbPath: null, port: null, gate: null })
 
 /** A jump host that answers commands by their beginning and records them. */
 const shell = (answers: Record<string, { code: number, output: string }> = {}) => {
@@ -1310,19 +1354,19 @@ describe('Home Assistant setup', () => {
   it('can be switched off: its slots go away and it is never pressed, until it is on again', async () => {
     const bench = new Bench([{ slot: 1, serial: [], usb: [] }])
     const svc = service(bench)
-    expect(svc.haSettings().enabled).toBe(true)
-    const { token } = await svc.lock('com260', 'claude:s1', '复位')
-    expect(() => svc.setHaEnabled('user:troy', false)).toThrow(/com260 正被 claude:s1 使用/)
-    svc.unlock('com260', { holder: 'claude:s1', token })
-    expect(svc.setHaEnabled('user:troy', false)).toMatchObject({ enabled: false })
-    expect(svc.slots()).toEqual([])
-    expect(svc.board('com260').slot).toBe(1)
-    const again = await svc.lock('com260', 'claude:s1', '复位')
-    await expect(svc.reset('com260', { holder: 'claude:s1', token: again.token })).rejects.toThrow(/Home Assistant 已关闭/)
+    expect(ha(svc).settings().enabled).toBe(true)
+    const { token } = await svc.locks.lock('com260', 'claude:s1', '复位')
+    expect(() => ha(svc).setEnabled('user:troy', false)).toThrow(/com260 正被 claude:s1 使用/)
+    svc.locks.unlock('com260', { holder: 'claude:s1', token })
+    expect(ha(svc).setEnabled('user:troy', false)).toMatchObject({ enabled: false })
+    expect(slotsOf(svc)).toEqual([])
+    expect(svc.boards.get('com260').slot).toBe(1)
+    const again = await svc.locks.lock('com260', 'claude:s1', '复位')
+    await expect(svc.relay.reset('com260', { holder: 'claude:s1', token: again.token })).rejects.toThrow(/Home Assistant 已关闭/)
     expect(bench.calls).toEqual([])
-    svc.unlock('com260', { holder: 'claude:s1', token: again.token })
-    expect(svc.setHaEnabled('user:troy', true).enabled).toBe(true)
-    expect(svc.slots().map(slot => slot.slot)).toEqual([0, 1])
+    svc.locks.unlock('com260', { holder: 'claude:s1', token: again.token })
+    expect(ha(svc).setEnabled('user:troy', true).enabled).toBe(true)
+    expect(slotsOf(svc).map(slot => slot.slot)).toEqual([0, 1])
   })
 
   it('groups controller entities into slots', () => {
@@ -1389,23 +1433,23 @@ describe('Home Assistant setup', () => {
     let reported = [0, 1, 2].map(slot => ({ slot, resetEntity: `switch.ctrl_board_${slot}_reset`, fastbootEntity: `button.ctrl_board_${slot}_fastboot_mode`, device: 'ctrl' }))
     bench.ha.discover = async () => ({ devices: [], slots: reported, unassigned: [] })
     const svc = service(bench)
-    await svc.testHa('user:troy')
-    expect(svc.slots().map(slot => [slot.slot, slot.resetEntity])).toEqual([[0, 'switch.ctrl_board_0_reset'], [1, 'switch.ctrl_board_1_reset'], [2, 'switch.ctrl_board_2_reset']])
+    await ha(svc).test('user:troy')
+    expect(slotsOf(svc).map(slot => [slot.slot, slot.resetEntity])).toEqual([[0, 'switch.ctrl_board_0_reset'], [1, 'switch.ctrl_board_1_reset'], [2, 'switch.ctrl_board_2_reset']])
     // Slot 0 disappears from HA and is dropped; slot 1 vanishes too but com260 sits there, so it stays.
     reported = reported.filter(slot => slot.slot === 2)
-    await svc.startScan('user:troy', { slots: [2], confirmed: true }).catch(() => null)
-    expect(svc.slots().map(slot => slot.slot)).toEqual([1, 2])
+    await scanner(svc).start('user:troy', { slots: [2], confirmed: true }).catch(() => null)
+    expect(slotsOf(svc).map(slot => slot.slot)).toEqual([1, 2])
     // An empty answer changes nothing.
     reported = []
-    await svc.testHa('user:troy')
-    expect(svc.slots().map(slot => slot.slot)).toEqual([1, 2])
+    await ha(svc).test('user:troy')
+    expect(slotsOf(svc).map(slot => slot.slot)).toEqual([1, 2])
   })
 
   it('keeps the stored token when only the address changes and never reports it', async () => {
     const svc = service()
-    const settings = await svc.configureHa('user:troy', { url: 'http://ha.test:8123/' })
+    const settings = await ha(svc).configure('user:troy', { url: 'http://ha.test:8123/' })
     expect(settings).toMatchObject({ url: 'http://ha.test:8123', hasToken: true, verifyOk: true })
-    const bad = await svc.configureHa('user:troy', { url: 'http://ha.test:8123', token: 'wrong' })
+    const bad = await ha(svc).configure('user:troy', { url: 'http://ha.test:8123', token: 'wrong' })
     expect(bad).toMatchObject({ verifyOk: false, verifyMessage: 'Home Assistant 拒绝了令牌（401）' })
     expect(JSON.stringify(svc.history())).not.toMatch(/secret-token-value|wrong/)
   })
@@ -1418,32 +1462,32 @@ describe('scan', () => {
     { slot: 1, serial: ['/dev/serial/by-id/com260-uart'], usb: [{ path: '3-2.3', usbId: '361c:1001', product: 'k3_com260', serial: '/dev/serial/by-id/com260-uart' }] },
   ]
 
-  async function finish(svc: BoardService, id: string) {
-    for (let i = 0; i < 200 && svc.scan(id).status === 'running'; i++) await new Promise(resolve => setTimeout(resolve, 10))
-    return svc.scan(id)
+  async function finish(svc: BoardLab, id: string) {
+    for (let i = 0; i < 200 && scanner(svc).get(id).status === 'running'; i++) await new Promise(resolve => setTimeout(resolve, 10))
+    return scanner(svc).get(id)
   }
 
   it('needs confirmation and every lease up front', async () => {
     const svc = service(new Bench(wiring))
-    await expect(svc.startScan('user:troy', { confirmed: false })).rejects.toThrow(/确认/)
-    await svc.lock('com260', 'claude:x', '忙')
-    await expect(svc.startScan('user:troy', { confirmed: true })).rejects.toThrow(/com260 正被 claude:x/)
+    await expect(scanner(svc).start('user:troy', { confirmed: false })).rejects.toThrow(/确认/)
+    await svc.locks.lock('com260', 'claude:x', '忙')
+    await expect(scanner(svc).start('user:troy', { confirmed: true })).rejects.toThrow(/com260 正被 claude:x/)
   })
 
   it('does not start while any board is held, even outside its scope or by the scanner', async () => {
     const svc = service(new Bench(wiring))
-    const agent = await svc.lock('com260', 'claude:x', '忙')
-    await expect(svc.startScan('user:troy', { slots: [0], confirmed: true })).rejects.toThrow(/com260 正被 claude:x 使用，扫描未开始/)
-    svc.unlock('com260', { holder: 'claude:x', token: agent.token })
-    await svc.lock('com260', 'user:troy', '自己拿着')
-    await expect(svc.startScan('user:troy', { slots: [0], confirmed: true })).rejects.toThrow(/com260 正被 user:troy/)
+    const agent = await svc.locks.lock('com260', 'claude:x', '忙')
+    await expect(scanner(svc).start('user:troy', { slots: [0], confirmed: true })).rejects.toThrow(/com260 正被 claude:x 使用，扫描未开始/)
+    svc.locks.unlock('com260', { holder: 'claude:x', token: agent.token })
+    await svc.locks.lock('com260', 'user:troy', '自己拿着')
+    await expect(scanner(svc).start('user:troy', { slots: [0], confirmed: true })).rejects.toThrow(/com260 正被 user:troy/)
   })
 
   it('maps slots to serial ports, download ports and products, then proposes inventory changes', async () => {
     const bench = new Bench(wiring)
     const svc = service(bench)
     shipFirmware('minor-board-info', 'minor')
-    const scan = await finish(svc, (await svc.startScan('user:troy', { confirmed: true })).id)
+    const scan = await finish(svc, (await scanner(svc).start('user:troy', { confirmed: true })).id)
     expect(scan.status).toBe('done')
     expect(scan.result).toEqual([
       { slot: 0, board: null, flags: [], chips: [{ die: 'die0', serialPath: '/dev/serial/by-id/ftdi-A', downloadUsbPath: '3-6.4.3', usbId: '361c:1001', product: 'k3-pico-itx', pending: false }] },
@@ -1451,8 +1495,8 @@ describe('scan', () => {
     ])
     // Both slots were restored by a reset and the scan's own leases are gone.
     expect(bench.calls.filter(call => call.endsWith('_reset'))).toEqual(['switch.ctrl_001_board_0_reset', 'switch.ctrl_001_board_1_reset'])
-    expect(svc.boards().every(board => board.lease === null)).toBe(true)
-    expect(svc.evidence(scan.id).some(item => item.body.includes('product_name=k3_com260'))).toBe(true)
+    expect(svc.boards.list().every(board => board.lease === null)).toBe(true)
+    expect(scanner(svc).evidence(scan.id).some(item => item.body.includes('product_name=k3_com260'))).toBe(true)
     // The scan trusted no earlier daemon: it stopped them all and listened on fresh ones, which it then took down
     // because no registered board claims those ports yet.
     expect(bench.started).toEqual([['/dev/serial/by-id/com260-uart', 'port-com260-uart'], ['/dev/serial/by-id/ftdi-A', 'port-ftdi-A']])
@@ -1464,11 +1508,11 @@ describe('scan', () => {
       '槽位 0 发现新板子（k3-pico-itx）',
       'com260.die0 串口 /dev/ttyUSB1 → /dev/serial/by-id/com260-uart',
     ])
-    await svc.resolveProposals('user:troy', proposals.map(item => item.id), 'apply')
-    expect(svc.board('k3-pico-itx-slot0')).toMatchObject({ slot: 0, product: 'k3-pico-itx', soc: 'k3', source: 'scan' })
+    await svc.proposals.resolve('user:troy', proposals.map(item => item.id), 'apply')
+    expect(svc.boards.get('k3-pico-itx-slot0')).toMatchObject({ slot: 0, product: 'k3-pico-itx', soc: 'k3', source: 'scan' })
     // Applying renames each identified port's daemon after its board.
-    expect(svc.board('k3-pico-itx-slot0').chips[0]).toMatchObject({ serialPath: '/dev/serial/by-id/ftdi-A', alias: 'k3-pico-itx-slot0', downloadUsbPath: '3-6.4.3' })
-    expect(svc.board('com260').chips[0]).toMatchObject({ serialPath: '/dev/serial/by-id/com260-uart', alias: 'com260' })
+    expect(svc.boards.get('k3-pico-itx-slot0').chips[0]).toMatchObject({ serialPath: '/dev/serial/by-id/ftdi-A', alias: 'k3-pico-itx-slot0', downloadUsbPath: '3-6.4.3' })
+    expect(svc.boards.get('com260').chips[0]).toMatchObject({ serialPath: '/dev/serial/by-id/com260-uart', alias: 'com260' })
     expect(bench.names).toEqual(new Map([['/dev/serial/by-id/com260-uart', 'com260'], ['/dev/serial/by-id/ftdi-A', 'k3-pico-itx-slot0']]))
   })
 
@@ -1478,14 +1522,14 @@ describe('scan', () => {
     bench.usbPresent.push({ path: '3-2.3', usbId: '361c:1001', serial: '????????????', product: null, devnum: 3 })
     const svc = service(bench)
     shipFirmware('minor-board-info', 'minor')
-    const scan = await finish(svc, (await svc.startScan('user:troy', { slots: [1], confirmed: true })).id)
+    const scan = await finish(svc, (await scanner(svc).start('user:troy', { slots: [1], confirmed: true })).id)
     expect(scan.result[0]!.chips[0]).toMatchObject({ downloadUsbPath: '3-2.3', product: 'k3_com260' })
   })
 
   it('keeps the ROM banner in the evidence even though it starts with NUL bytes', async () => {
     const svc = service(new Bench(wiring))
-    const scan = await finish(svc, (await svc.startScan('user:troy', { slots: [1], confirmed: true })).id)
-    const round = svc.evidence(scan.id).find(item => item.label.startsWith('第 1 次 fastboot'))!
+    const scan = await finish(svc, (await scanner(svc).start('user:troy', { slots: [1], confirmed: true })).id)
+    const round = scanner(svc).evidence(scan.id).find(item => item.label.startsWith('第 1 次 fastboot'))!
     expect(round.body).toBe('sys: 0x10001200\r\nROM: usb download handler\r\n')
   })
 
@@ -1494,7 +1538,7 @@ describe('scan', () => {
     const bench = new Bench([{ slot: 0, serial: ['/dev/serial/by-id/ftdi-A'], usb: [] }])
     const svc = service(bench)
     shipFirmware('minor-board-info', 'minor')
-    const scan = await finish(svc, (await svc.startScan('user:troy', { slots: [0], confirmed: true })).id)
+    const scan = await finish(svc, (await scanner(svc).start('user:troy', { slots: [0], confirmed: true })).id)
     expect(scan.result[0]!.flags).toEqual(['fastboot 后没有出现下载口', '认不出型号，没有登记为板子；按上面的原因处理后重新扫描'])
     expect(svc.state('user:troy').proposals).toEqual([])
     expect(bench.names).toEqual(new Map())
@@ -1504,23 +1548,23 @@ describe('scan', () => {
     const bench = new Bench(wiring)
     const svc = service(bench)
     shipFirmware('minor-board-info', 'minor')
-    const db = (svc as unknown as { db: import('node:sqlite').DatabaseSync }).db
+    const db = svc.kernel.db
     db.prepare(`INSERT INTO boards(name, slot, source) VALUES('board-slot0', 0, 'scan')`).run()
     db.prepare(`INSERT INTO chips(board, die, serial_path, alias) VALUES('board-slot0', 'die0', '/dev/serial/by-id/ftdi-A', 'board-slot0')`).run()
-    await svc.lock('board-slot0', 'user:alice', '调试')
-    await svc.lock('board-slot0', 'user:bob', '排队', { queue: 'join' })
-    const scan = svc.startScan('user:troy', { slots: [0], confirmed: true })
+    await svc.locks.lock('board-slot0', 'user:alice', '调试')
+    await svc.locks.lock('board-slot0', 'user:bob', '排队', { queue: 'join' })
+    const scan = scanner(svc).start('user:troy', { slots: [0], confirmed: true })
     await expect(scan).rejects.toThrow(/board-slot0 正被 user:alice/)
-    svc.unlock('board-slot0', { holder: 'user:alice' })
-    svc.unlock('board-slot0', { holder: 'user:bob' })
-    await finish(svc, (await svc.startScan('user:troy', { slots: [0], confirmed: true })).id)
+    svc.locks.unlock('board-slot0', { holder: 'user:alice' })
+    svc.locks.unlock('board-slot0', { holder: 'user:bob' })
+    await finish(svc, (await scanner(svc).start('user:troy', { slots: [0], confirmed: true })).id)
     const proposals = svc.state('user:troy').proposals
     expect(proposals.map(item => item.summary)).toContain('board-slot0 读到型号 k3-pico-itx，改名为 k3-pico-itx-slot0')
-    await svc.lock('board-slot0', 'user:carol', '持锁时改名')
-    await svc.resolveProposals('user:troy', proposals.map(item => item.id), 'apply')
-    expect(svc.boards().map(board => board.name)).toContain('k3-pico-itx-slot0')
-    expect(svc.board('k3-pico-itx-slot0')).toMatchObject({ product: 'k3-pico-itx', lease: { holder: 'user:carol' } })
-    expect(svc.board('k3-pico-itx-slot0').chips[0]).toMatchObject({ alias: 'k3-pico-itx-slot0', downloadUsbPath: '3-6.4.3' })
+    await svc.locks.lock('board-slot0', 'user:carol', '持锁时改名')
+    await svc.proposals.resolve('user:troy', proposals.map(item => item.id), 'apply')
+    expect(svc.boards.list().map(board => board.name)).toContain('k3-pico-itx-slot0')
+    expect(svc.boards.get('k3-pico-itx-slot0')).toMatchObject({ product: 'k3-pico-itx', lease: { holder: 'user:carol' } })
+    expect(svc.boards.get('k3-pico-itx-slot0').chips[0]).toMatchObject({ alias: 'k3-pico-itx-slot0', downloadUsbPath: '3-6.4.3' })
     expect(bench.names.get('/dev/serial/by-id/ftdi-A')).toBe('k3-pico-itx-slot0')
   })
 
@@ -1528,11 +1572,11 @@ describe('scan', () => {
     const bench = new Bench(wiring)
     const svc = service(bench)
     shipFirmware('minor-board-info', 'minor')
-    const db = (svc as unknown as { db: import('node:sqlite').DatabaseSync }).db
+    const db = svc.kernel.db
     db.prepare(`UPDATE chips SET serial_path='/dev/serial/by-id/com260-uart' WHERE board='com260'`).run()
     // Slot 0 holds a board outside the scan; its daemon was stopped all the same.
-    svc.addBoard('user:troy', { name: 'pico', slot: 0, product: 'k3-pico-itx', chips: [{ serialPath: '/dev/serial/by-id/ftdi-A', alias: 'pico', downloadUsbPath: '3-6.4.3' }] })
-    const scan = await finish(svc, (await svc.startScan('user:troy', { slots: [1], confirmed: true })).id)
+    svc.boards.add('user:troy', { name: 'pico', slot: 0, product: 'k3-pico-itx', chips: [{ serialPath: '/dev/serial/by-id/ftdi-A', alias: 'pico', downloadUsbPath: '3-6.4.3' }] })
+    const scan = await finish(svc, (await scanner(svc).start('user:troy', { slots: [1], confirmed: true })).id)
     expect(scan.status).toBe('done')
     // Nothing changed, so no proposal would have renamed the scan's `port-*` listeners.
     expect(svc.state('user:troy').proposals).toEqual([])
@@ -1546,7 +1590,7 @@ describe('scan', () => {
     ]
     const svc = service(new Bench(moved))
     shipFirmware('minor-board-info', 'minor')
-    const scan = await finish(svc, (await svc.startScan('user:troy', { confirmed: true })).id)
+    const scan = await finish(svc, (await scanner(svc).start('user:troy', { confirmed: true })).id)
     expect(scan.result[0]!.flags).toEqual(['无串口响应（可能没上电、没接线或板子坏了）', 'fastboot 后没有出现下载口'])
     expect(svc.state('user:troy').proposals.map(item => item.kind)).toEqual(['serial-moved', 'download-moved'])
   })
@@ -1560,7 +1604,7 @@ describe('scan', () => {
       { slot: 0, serial: ['/dev/serial/by-id/k1'], usb: [{ path: '3-9', usbId: '361c:1000' }] },
     ]))
     shipFirmware('minor-board-info', 'minor')
-    const scan = await finish(svc, (await svc.startScan('user:troy', { slots: [0, 1], confirmed: true })).id)
+    const scan = await finish(svc, (await scanner(svc).start('user:troy', { slots: [0, 1], confirmed: true })).id)
     expect(scan.result[0]!.chips).toEqual([{ die: 'die0', serialPath: '/dev/serial/by-id/k1', downloadUsbPath: '3-9', usbId: '361c:1000', product: null, pending: false }])
     expect(scan.result[0]!.flags).toEqual(['下载口 3-9（361c:1000）不是 K3，型号未知', '认不出型号，没有登记为板子；按上面的原因处理后重新扫描'])
     expect(scan.result[1]!.chips.map(chip => [chip.die, chip.downloadUsbPath, chip.serialPath])).toEqual([
@@ -1569,21 +1613,21 @@ describe('scan', () => {
     // Slot 1 held com260, so the scan proposes a board swap; each chip's daemon is named <board>-<die>.
     const swap = svc.state('user:troy').proposals.find(item => item.slot === 1)!
     expect(swap.kind).toBe('replace-board')
-    await svc.resolveProposals('user:troy', [swap.id], 'apply')
-    expect(svc.board('com260').chips.map(chip => [chip.die, chip.alias])).toEqual([['die0', 'com260-die0'], ['die1', 'com260-die1']])
+    await svc.proposals.resolve('user:troy', [swap.id], 'apply')
+    expect(svc.boards.get('com260').chips.map(chip => [chip.die, chip.alias])).toEqual([['die0', 'com260-die0'], ['die1', 'com260-die1']])
   })
 
   it('stops between steps when cancelled and still restores touched slots', async () => {
     const bench = new Bench(wiring)
     const svc = service(bench)
-    const scan = await svc.startScan('user:troy', { confirmed: true })
+    const scan = await scanner(svc).start('user:troy', { confirmed: true })
     while (!bench.calls.length) await new Promise(resolve => setTimeout(resolve, 1))
-    svc.cancelScan('user:troy', scan.id)
+    scanner(svc).cancel('user:troy', scan.id)
     const done = await finish(svc, scan.id)
     expect(done.status).toBe('cancelled')
     expect(bench.calls.filter(call => call.includes('board_1'))).toEqual([])
     expect(bench.calls.at(-1)).toBe('switch.ctrl_001_board_0_reset')
-    expect(svc.boards().every(board => board.lease === null)).toBe(true)
+    expect(svc.boards.list().every(board => board.lease === null)).toBe(true)
   })
 })
 
@@ -1746,7 +1790,7 @@ describe('remote boards CLI', () => {
       const ref = await web.sendFile(kernel)
       expect(ref).toBe(`sha256:${sha('remote kernel FIT')}`)
       expect(await web.sendFile(kernel)).toBe(ref)
-      expect(svc.sentFile(sha('remote kernel FIT'))!.path).toMatch(/Image\.itb$/)
+      expect(svc.files.get(sha('remote kernel FIT'))!.path).toMatch(/Image\.itb$/)
       const wrong = await fetch(`http://127.0.0.1:${port + 1}/boardlab/api/files/${sha('other')}`, { method: 'PUT', headers: { Authorization: `Basic ${Buffer.from('alice:pw').toString('base64')}` }, body: 'remote kernel FIT' })
       expect(wrong.status).toBe(400)
       await web.unlock('com260', mine.token)
@@ -1773,7 +1817,7 @@ describe('SDK work through boardd', () => {
       },
     }
     const bench = new Bench([])
-    const svc = new BoardService({ ...bench.options(openDatabase(join(dir, 'sdk.sqlite'))), sdk })
+    const svc = makeLab({ ...bench.options(openDatabase(join(dir, 'sdk.sqlite'))), sdk })
     const port = 40000 + Math.floor(Math.random() * 1000)
     const running = await serve(svc, { port, socketPath: join(dir, 'sdk.sock'), uiDir: null })
     try {
@@ -1797,7 +1841,7 @@ describe('SDK work through boardd', () => {
       await expect(client.sdk(['probe'], false, () => {})).rejects.toThrow(/不支持的 sdk 操作/)
       // The registry's SDK catalog goes through the same runner as `bsp catalog`.
       await client.sdk(['recipe', 'k2-asr', 'download', '-f', `@${ref}`], false, () => {}, 'catalog')
-      expect(runs.at(-1)).toMatchObject({ args: ['recipe', 'k2-asr', 'download', '-f', svc.sentFile(sha('patched main.c'))!.path], group: 'catalog' })
+      expect(runs.at(-1)).toMatchObject({ args: ['recipe', 'k2-asr', 'download', '-f', svc.files.get(sha('patched main.c'))!.path], group: 'catalog' })
       await expect(client.sdk(['export', '--dir', '/tmp/x'], false, () => {}, 'catalog')).rejects.toThrow(/不支持的 registry sdk 操作/)
       // Any bsp command goes through, except those that change boardd's own machine.
       await client.sdk(['-r', 'h1', 'dut', 'status', 'k3-a'], true, () => {}, 'raw')
