@@ -2,13 +2,9 @@
 
 开发板管理平台
 
-boardlab 是一套开发板管理平台，包含服务 boardd、命令行 `boardlab`、本机网页，以及教 Claude 使用命令行的 skill（`skills/boardlab`，启动内核另见 `skills/boardlab/boot.md`）。人和 Claude 共用同一套开发板锁和排队。本机的板子只通过以下三条路径接触：
+boardlab 是一套开发板管理平台：分布在各处的刷机主机（复位、下载口、串口）的登记处、网关和用户界面。它包含服务 boardd、命令行 `boardlab`、默认网页，以及教 Claude 使用命令行的 skill（`skills/boardlab`，启动内核另见 `skills/boardlab/boot.md`）。人和 Claude 共用同一套开发板锁和排队。
 
-- Home Assistant：复位开关和 fastboot 按钮；
-- serial-mux：串口读写；
-- `fastboot`：往内存加载 boardd 自带的固件，或按顺序加载启动文件做内存启动。
-
-远程实验室的板子只通过实验室自己的后台接口和它的跳板机接触，见「远程实验室」。
+boardd 自己不碰硬件，板子都在某个后端上：本机（`local` 模块：Home Assistant 或脚本控制的槽位、serial-mux 串口、本机 `fastboot`），或远程实验室（bsp 板卡主机、BMC 集群，只通过它们自己的接口和跳板机）。装哪些后端、哪些功能，由 boardd 加载的模块决定，见「模块和配置」。
 
 ## 整体架构
 
@@ -18,27 +14,38 @@ boardlab 是一套开发板管理平台，包含服务 boardd、命令行 `board
 | --- | --- | --- |
 | 开发机（编译机） | 只有 `boardlab` 命令行和 skill（`scripts/install-client.sh`），连到中心的 boardd | 构建服务器、笔记本 |
 | 中心 boardd | boardd（锁、排队、网页、API）、bsp 命令行、bsp 主机 registry；所有 agent 和人的请求都到这里 | 一台内网服务器 |
-| 板卡主机 | 本机主机：boardd 自己机器上的板子（Home Assistant 槽位、本机 USB 和串口）；远程主机：各处的 bsp-hostd，向 registry 上报自己的地址 | bsp 板卡主机 |
+| 板卡主机 | 本机：boardd 自己机器上的板子（`local` 模块）；远程：各处的 bsp-hostd，向 registry 上报自己的地址 | bsp 板卡主机 |
 
 ```mermaid
 flowchart LR
-  dev["开发机<br/>boardlab CLI · agent"] -- "ssh 隧道或 HTTP" --> boardd
-  web["网页"] --> boardd
+  dev["开发机<br/>boardlab CLI · agent"] -- "ssh 隧道或 HTTP" --> api
+  web["网页（默认或别的 UI）"] --> api
   subgraph center["中心 boardd"]
-    boardd["boardd<br/>锁 · 排队 · 控制台 · 扫描"]
-    local["本机下载口和槽位<br/>（HA、脚本、fastboot）"]
-    bsp["bsp 命令行<br/>（实验室 bsp 的驱动）"]
+    api["HTTP 网关<br/>/api"] --> core["核心<br/>锁 · 清单 · 后端 · 继电器 · 串口 · 下载 · 文件 · 建议"]
+    core --> local["local 模块<br/>槽位（HA、脚本）· serial-mux · fastboot · 扫描"]
+    core --> bspm["bsp 模块<br/>bsp 命令行"]
+    core --> bmc["bmc / firefly 模块"]
     registry["bsp registry"]
-    boardd --> local
-    boardd --> bsp
   end
-  bsp -- "HTTP / ssh" --> hosts["远程板卡主机<br/>bsp-hostd"]
+  bspm -- "HTTP / ssh" --> hosts["远程板卡主机<br/>bsp-hostd"]
   hosts -- "上报地址" --> registry
-  bsp -- "ssh（bsp sdk）" --> build["构建服务器上的 SDK 源码树"]
+  bspm -- "ssh（bsp sdk）" --> build["构建服务器上的 SDK 源码树"]
   hosts -- "取 SDK 产物" --> build
+  bmc -- "后台接口 · 跳板机" --> racks["BMC 集群"]
 ```
 
-板子的来源是可插拔的驱动（`src/server/labs.ts` 的 `LabDriver`）：本机的 Home Assistant/脚本槽位，BMC 机架，bsp。驱动声明自己能做什么——列板子、租约、复位、下载模式、串口、往下载口加载文件、整套启动、扫描（提出改动建议）、登记、列空闲端口、用端口登记板子、用 SDK 启动——网页和命令行只显示驱动能做的。下载和 fastboot 分两条路：本机下载口（boardd 自己跑 fastboot），远程下载口（实验室驱动，bsp 经 bsp 命令行）。开发机只配一个 boardd 地址，不需要知道有哪些主机。
+代码分层，`architecture.json` 写明每层能依赖什么，`pnpm check`（构建和测试也会跑）逐条检查：
+
+| 目录 | 是什么 | 只能用 |
+| --- | --- | --- |
+| `src/core` | 内核和子系统：锁、清单、后端登记、继电器、串口、下载、文件、改动建议、API 登记；不认识任何具体产品 | `shared` 的类型 |
+| `src/modules/<id>` | 模块：`index.ts` 把后端、接口、状态、服务挂到核心上；`cli.ts` 是它的命令，`ui.tsx` 是它在默认网页上的部分 | 核心、`shared`，和 `architecture.json` 里声明依赖的模块 |
+| `src/server` | boardd：按配置装模块、HTTP 网关 | 核心、模块 |
+| `src/cli` | `boardlab` 命令行：命令登记表，模块的命令也在里面 | `shared`、模块的 `cli.ts` |
+| `src/ui` | 默认网页，只是 `/api` 上的一个 UI | `shared`、模块的 `ui.tsx` |
+| `src/shared` | 客户端库和共用的类型，命令行、网页和别的程序都用它 | — |
+
+后端是一个契约（`src/core/backend.ts` 的 `Backend`）：每个后端都有继电器（复位、进下载模式）、串口和下载口三样，其余按需提供——列板子、租约、发现板子、空闲端口、用 SDK 启动、消息、单独控制继电器和按钮。网页和命令行只显示后端能做的。下载分两条路：本机下载口（boardd 自己跑 fastboot），远程下载口（实验室的驱动，bsp 经 bsp 命令行）。开发机只配一个 boardd 地址，不需要知道有哪些主机。
 
 ## 模型
 
@@ -61,21 +68,22 @@ Home Assistant 控制器管不到的板子（例如接在米家插座上、靠�
 
 别人维护的板子集群，boardd 也能接进来，用法和本机的板子一样：同样拿锁，同样 `reset`、`fastboot`、`console`、`send`、`stage`、`boot`。boardd 看板子在哪个实验室，用那个实验室的驱动做这四件事：复位、进下载模式、串口、往下载口加载文件。
 
-现在支持的实验室：
+每个实验室是某个后端模块的一个实例，实例名写在 boardd 的配置里（见「模块和配置」），板子登记成 `<实例名>-<设备名>`。现在有的后端：
 
-- `bs01dcma`：SpacemiT BMC 集群管理系统。复位和进下载模式走 BMC 的 HTTP 接口（Basic 认证），串口走 BMC 的 WebSocket，`stage` 和 `boot` 通过 ssh 在集群主机上跑 `fastboot`。
-- `tq`：天启机架的 Firefly aBMC。aBMC 本身就是跳板机，boardd 全部经 ssh 过去：接口（会话令牌）和串口（aBMC 的 webtty WebSocket，历史来自它自己采集的串口日志）都走 `ssh -W` 转发的连接，复位用 `PowerCycle`，进下载模式用 `LoaderByHardware`。aBMC 不告诉哪个 USB 口是哪块板，boardd 在板子进下载模式时看跳板机上新出现的下载口记下来，所以同一时间只让一块板进下载模式；`boot` 之前要先 `fastboot` 过一次。
+- `bmc` 模块：SpacemiT BMC 集群管理系统（默认实例名 `bmc`）。复位和进下载模式走 BMC 的 HTTP 接口（Basic 认证），串口走 BMC 的 WebSocket，`stage` 和 `boot` 通过 ssh 在集群主机上跑 `fastboot`。
+- `firefly` 模块：Firefly aBMC 机架（默认实例名 `firefly`）。aBMC 本身就是跳板机，boardd 全部经 ssh 过去：接口（会话令牌）和串口（aBMC 的 webtty WebSocket，历史来自它自己采集的串口日志）都走 `ssh -W` 转发的连接，复位用 `PowerCycle`，进下载模式用 `LoaderByHardware`。aBMC 不告诉哪个 USB 口是哪块板，boardd 在板子进下载模式时看跳板机上新出现的下载口记下来，所以同一时间只让一块板进下载模式；`boot` 之前要先 `fastboot` 过一次。
 
-- `bsp`：bsp 管理的板卡主机（[bsp-dev-loop](vendor/bsp-dev-loop)）。boardd 只通过 bsp 命令行（`--json --stateless`）操作它们：列表、租约、复位、进下载模式、`stage`、`boot` 都是 `bsp dut …` 命令，串口走 `bsp dut pipe`（在板卡主机上把 serial-mux 的协议原样转过来，boardd 用自己的 serial-mux 客户端读写）。有哪些主机由 bsp 自己的配置决定：bsp site 的 `remotes.json`，或主机自己上报的 registry（设置里填 registry 地址）。拿锁时 boardd 同时持有这块板的 bsp 租约（持有人 `boardlab:<你>`），每分钟续一次，锁转给别人时改名，放锁后归还；有人直接在 bsp 里租着板子时，卡片上显示「实验室占用」，拿锁会排队，等对方释放后自动交给排第一的人。`boot` 整个交给 `bsp dut boot --files`，由 bsp 的忙碌保护和日志覆盖整个过程。
+- `bsp` 模块：bsp 管理的板卡主机（[bsp-dev-loop](vendor/bsp-dev-loop)）。boardd 只通过 bsp 命令行（`--json --stateless`）操作它们：列表、租约、复位、进下载模式、`stage`、`boot` 都是 `bsp dut …` 命令，串口走 `bsp dut pipe`（在板卡主机上把 serial-mux 的协议原样转过来，boardd 用自己的 serial-mux 客户端读写）。有哪些主机由 bsp 自己的配置决定：bsp site 的 `remotes.json`，或主机自己上报的 registry（设置里填 registry 地址）。拿锁时 boardd 同时持有这块板的 bsp 租约（持有人 `boardlab:<你>`），每分钟续一次，锁转给别人时改名，放锁后归还；有人直接在 bsp 里租着板子时，卡片上显示「实验室占用」，拿锁会排队，等对方释放后自动交给排第一的人。`boot` 整个交给 `bsp dut boot --files`，由 bsp 的忙碌保护和日志覆盖整个过程。
 
-在网页「设置」里开启实验室，填后台地址、账号和密码（`bsp` 实验室这三项都可以留空）；跳板机留空时用驱动的默认值（`bs01dcma` 是 `ubuntu@<后台主机>`，`tq` 是 `bmc@<后台主机>:2222`），ssh 用 boardd 所在用户自己的密钥，不提示密码。跳板机要经别的机器才能到时，在这个用户的 `~/.ssh/config` 里给它配 `ProxyJump`，boardd 不用改。「只用这些板子」填设备名或带 `*` 的模式（例如 `sub0-* sub1-*`），留空列出全部。
+在网页「设置」里开启实验室，填后台地址、账号和密码（`bsp` 实验室这三项都可以留空）；跳板机留空时用驱动的默认值（BMC 集群是 `ubuntu@<后台主机>`，Firefly aBMC 是 `bmc@<后台主机>:2222`），ssh 用 boardd 所在用户自己的密钥，不提示密码。跳板机要经别的机器才能到时，在这个用户的 `~/.ssh/config` 里给它配 `ProxyJump`，boardd 不用改。「只用这些板子」填设备名或带 `*` 的模式（例如 `sub0-* sub1-*`），留空列出全部。
 
-- 开启时先验证后台和跳板机，再列出板子；之后每分钟刷新一次，boardd 启动时也会刷新。每块板登记成 `<实验室>-<设备名>`（例如 `bs01dcma-sub0-0`），芯片的串口和下载口是实验室那边的（BMC 读的串口、跳板机上的 USB 路径）。
+- 开启时先验证后台和跳板机，再列出板子；之后每分钟刷新一次，boardd 启动时也会刷新。每块板登记成 `<实验室>-<设备名>`（例如 `bmc-sub0-0`），芯片的串口和下载口是实验室那边的（BMC 读的串口、跳板机上的 USB 路径）。
 - 板卡主机接上或拔掉串口线、USB 线时，会马上告诉 bsp registry；boardd 一直跟着 registry 的消息（`bsp watch --registry`），收到后马上重新问空闲端口、刷新板子，网页弹出提示（「lab-1 新接上 /dev/ttyUSB3」）。这条消息流断了，下一次每分钟的刷新会重新接上。
 - 实验室的板子不占槽位，不参加扫描，不导出 TOML，也不能手工删除：改范围或关掉实验室，它们就从清单里去掉。有人拿着锁的板子先留着，放锁后下次刷新再去掉；有锁时不能关实验室。
 - 串口「在线」指实验室那边的串口读取正常，来自最近一次刷新；打开控制台和输入时不看它，直接问实验室。BMC 在板子断电重启后会读不到串口，boardd 每次复位和进下载模式后都会让它重新打开串口。
-- 文件按 sha256 存在跳板机的 `~/.cache/troy-boards/files/` 里，传完先核对 sha256 才用；同一个文件不重复传，3 天没用的会删掉。跳板机的账号要能打开 SpacemiT 的下载口（USB 厂商号 `361c`），否则 `boot` 会报没有 USB 权限，要在跳板机上加 udev 规则。跳板机上没装 `fastboot` 时，boardd 用 `~/.cache/troy-boards/bin/fastboot`。
+- 文件按 sha256 存在跳板机的 `~/.cache/boardlab/files/` 里，传完先核对 sha256 才用；同一个文件不重复传，3 天没用的会删掉。跳板机的账号要能打开 SpacemiT 的下载口（USB 厂商号 `361c`），否则 `boot` 会报没有 USB 权限，要在跳板机上加 udev 规则。跳板机上没装 `fastboot` 时，boardd 用 `~/.cache/boardlab/bin/fastboot`。
 - 实验室的串口没有 boardd 的输入闸门：能登录实验室后台的人都能输入，锁只约束经过 boardd 的操作。
+- 后端的继电器控制器能单独控制板子的每根线时（bsp 主机的 gpio_relay），拿着锁可以直接断电重启、按住 BOOT：`boardlab relay <板子>` 列出这块板的继电器和按钮，`boardlab relay <板子> power pulse --ms 3000` 控制其中一个，网页卡片上是「继电器」。bsp 里别名在 `<板子>/` 下的线（`<板子>/reset`、`<板子>/power`……）都算这块板的。
 
 ## 锁
 
@@ -146,9 +154,33 @@ boardd 用的固件放在仓库的 [`firmware/`](firmware/README.md) 里，[`fir
 - Home Assistant 的服务调用每次都新建连接。只有在连接都没建立、请求肯定没到达时才重试；连接建立后从不重发，避免一次操作按下两次。
 - CLI 通过状态目录里的 Unix socket（权限 600）访问 boardd。
 - Home Assistant 令牌和实验室密码只能写入：它们不出现在接口返回、网页、日志或操作记录里。
-- 去实验室跳板机的 ssh 用 boardd 所在用户的密钥（`BatchMode`，连接复用的 socket 在状态目录的 `ssh/` 下）。boardd 只在跳板机上跑固定的命令：检查和传文件、`fastboot -s usb:<路径> stage|continue`、读 sysfs 里的 USB 设备；`tq` 还经 `ssh -W` 连 aBMC 自己的 web 端口，连接已经由 ssh 认证到了跳板机，所以不校验 aBMC 自签名的证书。
+- 去实验室跳板机的 ssh 用 boardd 所在用户的密钥（`BatchMode`，连接复用的 socket 在状态目录的 `ssh/` 下）。boardd 只在跳板机上跑固定的命令：检查和传文件、`fastboot -s usb:<路径> stage|continue`、读 sysfs 里的 USB 设备；Firefly aBMC 还经 `ssh -W` 连 aBMC 自己的 web 端口，连接已经由 ssh 认证到了跳板机，所以不校验 aBMC 自签名的证书。
 - 自定义槽位的脚本以 boardd 的用户身份执行，能访问网页的人都能修改它们。
 - 锁和串口闸门用来防止误操作，不是安全边界：同一个系统用户总能绕过 boardd 停掉守护进程、直接打开设备。闸门 token 和锁一起存在数据库里，只在拿锁的结果里返回给持有人。
+
+## 模块和配置
+
+boardd 能做什么由它加载的模块决定：
+
+| 模块 | 带来什么 | 需要 |
+| --- | --- | --- |
+| `local` | 本机的板子：槽位、serial-mux 串口和输入闸门、本机 fastboot、一键扫描 | — |
+| `home-assistant` | Home Assistant 控制器上的槽位 | `local` |
+| `script-slots` | 脚本驱动的自定义槽位 | `local` |
+| `bmc` | SpacemiT BMC 集群（`instances` 里每个名字一个实例） | — |
+| `firefly` | Firefly aBMC 机架（同上） | — |
+| `bsp` | bsp 板卡主机、`boardlab sdk`、`boardlab registry`、`boardlab bsp`（`instances`、`bin`） | — |
+
+配置文件是状态目录里的 `boardd.json`（或 `--config`、`BOARDLAB_CONFIG`）。没有配置文件时装全部模块；`--modules a,b` 只装这几个。例如一台只接远程 bsp 主机的服务器：
+
+```json
+{
+  "modules": { "bsp": { "instances": ["bsp"] } },
+  "timing": { "boot": { "firstMs": 8000, "laterMs": 3000, "waitMs": 20000 }, "console": { "watchIdleMs": 30000 }, "syncMs": 60000 }
+}
+```
+
+没装的模块，它的接口、命令和网页上的部分都不存在。`GET /api` 列出所有接口和带来它的模块，别的程序和别的网页都用这套接口；`serve --ui <目录>` 换一个网页，`--no-ui` 只提供 `/api`。
 
 ## 运行
 
@@ -199,7 +231,7 @@ boardlab list
 scripts/install-client.sh me@build-server --remote ssh://boardlab@boardd-host --grant root@boardd-host
 ```
 
-设置存在 `~/.config/boards/remote.json`（权限 600），也可以用环境变量 `BOARDS_REMOTE`（加 `BOARDS_USER`、`BOARDS_PASSWORD`）临时指定；`boardlab remote show` 看当前用的是哪个，`boardlab remote clear` 改回本机。远程时你在 boardd 那边是 `user:<登录名>`（ssh 方式是 `--user` 或本机的 `$USER`），agent 照常用 `BOARDS_HOLDER=claude:<会话>`，代表的就是这个人。远程拿到的锁凭证存在 `~/.config/boards/tokens.json`。`boardlab boot` 给的本机文件会先传到 boardd（`PUT /api/files/<sha256>`，按内容核对，同一个文件只传一次，3 天没用的删掉），再按 sha256 启动，所以在构建服务器上编完直接 `boardlab boot <板子> fsbl u-boot-opensbi ./Image.itb` 就行。
+设置存在 `~/.config/boardlab/remote.json`（权限 600；老版本写在 `~/.config/boards/` 的照样读），也可以用环境变量 `BOARDS_REMOTE`（加 `BOARDS_USER`、`BOARDS_PASSWORD`）临时指定；`boardlab remote show` 看当前用的是哪个，`boardlab remote clear` 改回本机。远程时你在 boardd 那边是 `user:<登录名>`（ssh 方式是 `--user` 或本机的 `$USER`），agent 照常用 `BOARDS_HOLDER=claude:<会话>`，代表的就是这个人。远程拿到的锁凭证存在同一目录的 `tokens.json`。`boardlab boot` 给的本机文件会先传到 boardd（`PUT /api/files/<sha256>`，按内容核对，同一个文件只传一次，3 天没用的删掉），再按 sha256 启动，所以在构建服务器上编完直接 `boardlab boot <板子> fsbl u-boot-opensbi ./Image.itb` 就行。
 
 ### 放在反向代理后面
 
@@ -223,7 +255,10 @@ location /boardlab/ {
 
 ```sh
 pnpm run typecheck
+pnpm check        # 分层检查（architecture.json），构建和测试也会跑
 pnpm test
 ```
 
-状态目录默认是 `~/.local/state/troy-boards`，可以用 `BOARDS_STATE_DIR` 或 `--state-dir` 改。端口用 `--port` 改；额外的监听地址用 `--host` 或 `BOARDS_HOSTS`（逗号分隔）。完整命令列表见 `boardlab help`。
+加一个后端：在 `src/modules/<id>/` 里实现 `Backend`，`index.ts` 导出一个模块（`id`、`title`、`setup(lab)`，在 `setup` 里 `lab.backends.register(...)`），加进 `src/server/modules.ts` 的目录和 `architecture.json` 的模块依赖；要命令就写 `cli.ts`，要网页上的部分就写 `ui.tsx`。
+
+状态目录默认是 `~/.local/state/boardlab`（老版本建的 `troy-boards` 还在、新的不存在时用老的），可以用 `BOARDS_STATE_DIR` 或 `--state-dir` 改。端口用 `--port` 改；额外的监听地址用 `--host` 或 `BOARDS_HOSTS`（逗号分隔）。完整命令列表见 `boardlab help`。

@@ -4,10 +4,13 @@
 
 boardlab is the development board lab: the boardd service, the `boardlab` CLI (alias `boards`) and its web page, and the Claude skill that teaches the CLI.
 
-- `src/server`: boardd. It reaches local hardware only through Home Assistant, serial-mux and fastboot, and boards in a remote lab only through that lab's own web API and its jump host.
-- `src/cli`: the `boardlab` CLI; `boardlab serve` runs boardd.
+- `src/core`: the core every boardd has: the kernel (database, events, action log, settings) and its subsystems (locks, boards, backends, relay, consoles, download, files, proposals, the API registry). It knows backends only through the `Backend` contract and names no product.
+- `src/modules/<id>`: everything else, as modules: `local` (boards on this machine: slots, serial-mux, fastboot, scans), `home-assistant` and `script-slots` (slot drivers), `bmc`, `firefly` and `bsp` (remote backends; `bsp` also the SDK and registry commands), and the libraries `serial-mux` and `jump-host`. A module's `index.ts` sets it up on the core, its `cli.ts` adds CLI commands, its `ui.tsx` its part of the default page.
+- `src/server`: boardd: the module catalog, `boardd.json` configuration, and the HTTP gateway serving the API. Local hardware is reached only through Home Assistant, serial-mux and fastboot; boards in a remote lab only through that lab's own interface and its jump host.
+- `src/cli`: the `boardlab` CLI and its command registry; `boardlab serve` runs boardd.
 - `src/shared`: the client library and the types the CLI, the web page and other programs share.
-- `src/ui`: the web page boardd serves.
+- `src/ui`: the default web page, one UI on boardd's API (`serve --ui` replaces it, `--no-ui` drops it).
+- `architecture.json`: the layering, checked by `scripts/check-architecture.mjs` (`pnpm check`, the build and the tests). Change the rules there, not around them.
 - `firmware/`: the firmware boardd loads, registered in `firmware.json` with each file's sha256.
 - `skills/boardlab`: the Claude skill for the `boardlab` CLI.
 
@@ -45,6 +48,7 @@ boardlab is standalone. It must not depend on any agent framework, chat host or 
 ```sh
 pnpm install
 pnpm run typecheck
+pnpm check
 pnpm run build
 pnpm test
 ```
