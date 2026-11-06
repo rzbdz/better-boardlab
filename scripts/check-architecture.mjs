@@ -84,7 +84,10 @@ export function checkArchitecture(root = process.cwd()) {
   const report = (file, line, rule, message) => violations.push({ file, line, rule, message })
   const rel = path => relative(root, path).split(sep).join('/')
   const layers = Object.entries(rules.layers).map(([name, layer]) => ({ name, ...layer }))
-  const layerOf = path => layers.find(layer => path === layer.path || path.startsWith(`${layer.path}/`))
+  // A layer named by file patterns (`src/modules/*/cli.ts`) wins over one named by a directory.
+  const glob = pattern => new RegExp(`^${pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]+')}$`)
+  const layerOf = path => layers.find(layer => (layer.paths ?? []).some(pattern => glob(pattern).test(path)))
+    ?? layers.find(layer => layer.path && (path === layer.path || path.startsWith(`${layer.path}/`)))
   const moduleOf = path => path.startsWith('src/modules/') ? path.split('/')[2] : null
   const libraries = new Set(Object.keys(rules.modules.libraries))
   const deps = rules.modules.dependencies

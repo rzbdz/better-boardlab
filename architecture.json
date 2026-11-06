@@ -4,8 +4,9 @@
     "shared": { "path": "src/shared", "may": [] },
     "core": { "path": "src/core", "may": ["shared"], "typeOnly": ["shared"] },
     "modules": { "path": "src/modules", "may": ["core", "shared"] },
+    "module-cli": { "paths": ["src/modules/*/cli.ts"], "may": ["shared", "cli"], "$comment": "a module's commands for the boardlab CLI: client code, beside the module but never using its server side" },
     "server": { "path": "src/server", "may": ["core", "modules", "shared"] },
-    "cli": { "path": "src/cli", "may": ["shared"], "entries": ["src/server/main.ts"] },
+    "cli": { "path": "src/cli", "may": ["shared", "module-cli"], "entries": ["src/server/main.ts"] },
     "ui": { "path": "src/ui", "may": ["shared"], "typeOnly": ["shared"], "node": false, "packages": ["react", "react-dom", "@xterm/xterm", "@xterm/addon-fit"] }
   },
   "modules": {
