@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# Build the shared K3 smoke-test initramfs on byy: the SDK's BusyBox rootfs with an /init that reports what the
+# Build a K3 smoke-test initramfs: the SDK's BusyBox rootfs with an /init that reports what the
 # kernel found (model, compatible, cmdline, CPUs, memory, partitions, network and MMC hosts) between
 # === K3_SMOKE_BEGIN === and === K3_SMOKE_READY ===, then opens a shell on the console. It mounts nothing
 # persistent and starts no services.
 #
-#   make-smoke-initramfs.sh <SDK rootfs .cpio.gz on byy> <new output directory on byy>
+#   make-smoke-initramfs.sh <SDK rootfs .cpio.gz> <new output directory>
 #
 # The new /init is appended as a second cpio archive, so nothing has to be unpacked as root; the kernel takes the
-# later copy. SMOKE_HOST names the build host (default byy; empty runs locally).
+# later copy. SMOKE_HOST names the build host the files are on (default: none, run here).
 set -euo pipefail
 
-host=${SMOKE_HOST-byy}
+host=${SMOKE_HOST-}
 if [ $# -ne 2 ]; then
 	echo "usage: $(basename "$0") <SDK rootfs .cpio.gz> <new output directory>" >&2
 	exit 2

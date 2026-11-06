@@ -32,10 +32,11 @@ boardlab unlock com260                       # 锁没有时间限制，用完一
 - 持锁期间串口有 serial-mux 输入闸门：`boardlab send` 自动通过；确实需要直接用 `smtty` 时，带上 `boardlab lock` 打印的 `--token`。不带 token 的输入会被丢弃，`smtty --send` 以退出码 3 报「已锁定」。
 - 自定义槽位上没有 fastboot 脚本的板子只能复位，`boardlab fastboot` 会报「只能复位」；不要为此去改槽位脚本，脚本由用户维护。
 - 认板子只看 `boardlab list` 和扫描结果，不要猜 `/dev/ttyUSBn`。
-- `boardlab list` 里标着 `[实验室 <名字> <设备>]` 的板子在远程实验室（例如 `bs01dcma-sub0-0`），命令完全一样，`boot` 给的仍是本机的绝对路径，boardd 会传到实验室的跳板机。实验室的板子别人也可能在实验室后台直接用，串口没有输入闸门；看到不是你发的输入或复位，停下来告诉用户。
-- 实验室 `bsp` 的板子（`bsp-<dut>`，例如 `bsp-board-1`）在 bsp 管理的板卡主机上。拿锁时 boardd 同时替你持有 bsp 的租约，所以只用 `boardlab` 命令操作它们，不要再用 `bsp dut acquire/reset/boot` 去动同一块板。要在构建服务器上租 SDK 源码树、编译、改代码，用 `bsp sdk …` 和 bsp 的 skill；编出来的文件拷到本机后照常 `boardlab boot`。
+- `boardlab list` 里标着 `[实验室 <名字> <设备>]` 的板子在远程实验室（例如 `bmc-sub0-0`），命令完全一样，`boot` 给的仍是本机的绝对路径，boardd 会传到实验室那边。实验室的板子别人也可能在实验室后台直接用，串口没有输入闸门；看到不是你发的输入或复位，停下来告诉用户。
+- 实验室 `bsp` 的板子（`bsp-<dut>`，例如 `bsp-board-1`）在 bsp 管理的板卡主机上。拿锁时 boardd 同时替你持有 bsp 的租约，所以只用 `boardlab` 命令操作它们，不要再用 `bsp dut acquire/reset/boot` 去动同一块板。要在构建服务器上租 SDK 源码树、编译、改代码，用 `boardlab sdk …`（见下一节）。
 - 卡片或 `boardlab show --json` 里 `lab.attention` 不为空时，板子在等人按 RESET 之类的操作（由人复位的板子）：复位、boot 放到后台跑，把提示原样告诉用户，用户说做完了再 `boardlab confirm <board>`。不要自己猜着确认。
 - `lab.heldBy` 不为空表示有人直接在 bsp 里租着这块板，拿锁会失败；要等就 `boardlab queue`。
+- 后端能单独控制继电器的板子（bsp 主机；`boardlab relay <board>` 会说这块板能不能），持锁时可以直接控制它的线：`boardlab relay <board>` 列出继电器和按钮，`boardlab relay <board> power pulse --ms 3000` 断电三秒再上电，`boardlab relay <board> boot press` 按住 BOOT（用完 `release`）。复位和进下载模式仍然用 `reset`、`fastboot`；只在用户要求、或这两条做不到时才直接动线，并说明动了哪根。
 - 多芯片板用 `<board>.<die>` 指定芯片，例如 `boardlab send evb.die1 ...`。
 - 每条命令都支持 `--json`，解析结果用它。
 

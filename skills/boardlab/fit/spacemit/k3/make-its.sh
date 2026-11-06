@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
-# Package a K3 kernel build on byy as a FIT (Image.itb) for every board in boards.csv.
+# Package a K3 kernel build as a FIT (Image.itb) for every board in boards.csv.
 #
-#   make-its.sh <O= directory on byy> <new artifact directory on byy>
+#   make-its.sh <O= directory> <new artifact directory>
 #
 # U-Boot picks the configuration whose description equals the board's EEPROM
 # product_name, and falls back to the first row of boards.csv. Image and the
 # DTBs are copied into the artifact directory next to Image.its and Image.itb.
-# FIT_HOST names the build host (default byy; empty runs locally).
+# FIT_HOST names the build host the directories are on (default: none, run here). K3_SDK is the SDK there
+# (default ~/k3-sdk).
 set -euo pipefail
 
 here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 map=${FIT_MAP:-$here/boards.csv}
-host=${FIT_HOST-byy}
+host=${FIT_HOST-}
 
 if [ $# -ne 2 ]; then
 	echo "usage: $(basename "$0") <O= directory> <new artifact directory>" >&2
@@ -33,7 +34,8 @@ on_host() {
 listing=$(on_host '
 set -eu
 obj=$1 out=$2
-case $out in "$HOME"/k3-sdk|"$HOME"/k3-sdk/*) echo "refusing to write into the SDK: $out" >&2; exit 1 ;; esac
+sdk=${K3_SDK:-$HOME/k3-sdk}
+case $out in "$sdk"|"$sdk"/*) echo "refusing to write into the SDK: $out" >&2; exit 1 ;; esac
 [ -f "$obj/arch/riscv/boot/Image" ] || { echo "no Image in $obj/arch/riscv/boot" >&2; exit 1; }
 if [ -e "$out/Image.itb" ] || [ -e "$out/Image.its" ]; then echo "$out already holds a FIT; pick a new directory" >&2; exit 1; fi
 echo "release $(cat "$obj/include/config/kernel.release" 2>/dev/null || echo unknown)"
@@ -97,11 +99,11 @@ its=$(
 	printf '\t};\n};\n'
 )
 
-# The SDK's own mkimage (2022.10), not the older one on byy's PATH.
+# The SDK's own mkimage (2022.10), not an older one on the PATH.
 on_host '
 set -eu
-obj=$1 out=$2 its=$3; shift 3
-tools=$HOME/k3-sdk/uboot-2022.10/tools
+obj=$1 out=$2 its=$3 sdk=${4:-$HOME/k3-sdk}; shift 4
+tools=$sdk/uboot-2022.10/tools
 mkdir -p "$out"
 cp "$obj/arch/riscv/boot/Image" "$out/"
 for dtb in "$@"; do cp "$obj/arch/riscv/boot/dts/spacemit/$dtb" "$out/"; done
@@ -112,4 +114,4 @@ cd "$out"
 echo
 echo "sha256 in $out:"
 sha256sum Image Image.its Image.itb "$@"
-' "$obj" "$out" "$(base64 -w0 <<<"$its")" "${!seen_dtb[@]}"
+' "$obj" "$out" "$(base64 -w0 <<<"$its")" "${K3_SDK:-}" "${!seen_dtb[@]}"
