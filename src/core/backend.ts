@@ -4,7 +4,7 @@
  * offers is the same three things, a relay to reset boards, a USB download path and a serial port; the rest is optional
  * and the core offers it only for backends that have it.
  */
-import type { LabFields } from '../shared/types.ts'
+import type { Channel as WireChannel, LabFields } from '../shared/types.ts'
 import type { ConsoleSession } from './console.ts'
 
 /** What reaching a backend takes, as entered in its settings. */
@@ -91,6 +91,22 @@ export interface RelayCapability {
   enterDownload(config: LabConfig, target: BoardTarget, notice?: Notice): Promise<string | void>
   /** Tell the backend that the person did what a waiting reset asked of them. */
   confirm?(config: LabConfig, target: BoardTarget, note: string): Promise<string>
+}
+
+/** What can be done to a channel: relays switch, buttons are pressed; `pulse` and `click` do it for `ms` and undo it. */
+export type ChannelAction = 'on' | 'off' | 'toggle' | 'pulse' | 'press' | 'release' | 'click'
+export const CHANNEL_ACTIONS: ChannelAction[] = ['on', 'off', 'toggle', 'pulse', 'press', 'release', 'click']
+
+/** One relay, button or line wired to a board, as its relay controller names it (`<board>/reset`, `<board>/power`). */
+export interface Channel extends WireChannel { actions: ChannelAction[] }
+
+/**
+ * For a backend whose relay controller lets each of a board's lines be worked by hand (bsp's gpio_relay): beyond reset
+ * and download mode, a power relay, a boot strap, a button.
+ */
+export interface ChannelsCapability {
+  list(config: LabConfig, target: BoardTarget): Promise<Channel[]>
+  set(config: LabConfig, target: BoardTarget, channel: string, action: ChannelAction, ms: number | null): Promise<string>
 }
 
 /** The serial port. */
@@ -183,6 +199,8 @@ export interface Backend {
   lockTarget?(name: string): boolean
   inventory?: InventoryCapability
   relay: RelayCapability
+  /** A board's relays and buttons, one by one. */
+  channels?: ChannelsCapability
   serial: SerialCapability
   download: DownloadCapability
   lease?: LeaseCapability

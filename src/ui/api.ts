@@ -2,7 +2,7 @@
  * Browser access to boardd's API: the core's calls here, a module's in its UI part. The page acts as the local user, so it never handles lease tokens. Paths are
  * relative, so the page also works behind a reverse proxy under a path such as `/boardlab/`.
  */
-import type { BoardDetail, LabPorts, HaSettings, LabSettings, LockResult, Scan, SendResult, Slot, State, Action, Lease } from '../shared/types.ts'
+import type { Action, BoardChannels, BoardDetail, HaSettings, LabPorts, LabSettings, Lease, LockResult, Scan, SendResult, Slot, State } from '../shared/types.ts'
 
 /** The state as the page uses it: the parts modules keep are filled in when their module is not loaded. */
 /** Actions and locks, and whatever modules add (`scans`). */
@@ -45,6 +45,8 @@ export const api = {
   unlock: (board: string) => call('POST', 'api/unlock', { board }),
   steal: (board: string, reason: string) => call<LockResult>('POST', 'api/steal', { board, reason }),
   reset: (board: string) => call('POST', 'api/reset', { board }),
+  channels: (board: string) => call<BoardChannels>('GET', `api/relay?board=${encodeURIComponent(board)}`),
+  setChannel: (board: string, channel: string, action: string, ms: number | null) => call<{ message: string }>('POST', 'api/relay', { board, channel, action, ms: ms ?? undefined }),
   confirm: (board: string) => call<{ message: string }>('POST', 'api/confirm', { board }),
   bootSdk: (board: string, sdk: string, method: 'load' | 'download') => call<{ output: string }>('POST', 'api/boot/sdk', { board, sdk, method }),
   fastboot: (board: string) => call('POST', 'api/fastboot', { board }),

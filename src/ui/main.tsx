@@ -11,6 +11,7 @@ import { alertPerson, AttentionPanel } from './views/attention.tsx'
 import { BoardsTab } from './views/boards.tsx'
 import { Console } from './views/console.tsx'
 import { HistoryTab } from './views/history.tsx'
+import { RelayDialog } from './views/relay.tsx'
 import { canScan, ScanTab } from './views/scan.tsx'
 import { SettingsTab } from './views/settings.tsx'
 
@@ -113,13 +114,14 @@ function App() {
       </main>
       {state && current && <Console key={current.name} board={current} state={state} onClose={closeConsole} onError={showError} />}
       {state && <AttentionPanel state={state} onRun={run} />}
-      {prompt && <PromptDialog prompt={prompt} onClose={() => setPrompt(null)} onRun={run} onIdentity={() => void refresh()} />}
+      {prompt?.kind === 'relay' && <RelayDialog board={prompt.board} onClose={() => setPrompt(null)} onRun={run} />}
+      {prompt && prompt.kind !== 'relay' && <PromptDialog prompt={prompt} onClose={() => setPrompt(null)} onRun={run} onIdentity={() => void refresh()} />}
       <div className="toasts" role="status">{toasts.map(toast => <div key={toast.id} className={`toast ${toast.error ? 'error' : ''}`}>{toast.text}</div>)}</div>
     </div>
   )
 }
 
-function PromptDialog({ prompt, onClose, onRun, onIdentity }: { prompt: Prompt, onClose: () => void, onRun: Run, onIdentity: () => void }) {
+function PromptDialog({ prompt, onClose, onRun, onIdentity }: { prompt: Exclude<Prompt, { kind: 'relay' }>, onClose: () => void, onRun: Run, onIdentity: () => void }) {
   const [text, setText] = useState(prompt.kind === 'identity' ? identity.get() : '')
   const [sdk, setSdk] = useState(prompt.kind === 'sdkboot' ? prompt.board.lab?.sdks[0] ?? '' : '')
   const [method, setMethod] = useState<'load' | 'download'>('load')

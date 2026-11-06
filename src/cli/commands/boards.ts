@@ -107,6 +107,32 @@ const commands: Command[] = [
     async run({ client, out, target, token }) { await client.fastboot(target().board, token()); out({ ok: true }, () => console.log(`${target().board} 已进入 fastboot`)) },
   },
   {
+    name: 'relay',
+    usage: [
+      'relay <board>\t板子的继电器和按钮（后端能单独控制时，例如 bsp 主机的 gpio_relay）',
+      'relay <board> <通道> on|off|toggle|pulse|press|release|click [--ms <毫秒>]\t控制其中一个（要拿锁）；通道可以只写名字，例如 relay bsp-k3-a power pulse --ms 2000',
+    ],
+    async run({ client, args, flag, out, target, token }) {
+      const { board } = target()
+      // Channels are named after the board as its backend knows it: `<device>/power`.
+      const device = (await client.board(board)).board.lab?.device ?? board
+      if (!args[1]) {
+        const result = await client.channels(board)
+        return out(result, () => {
+          if (!result.supported) return console.log(`${board} 所在的后端不能单独控制继电器`)
+          if (!result.channels.length) return console.log(`${board} 没有登记继电器或按钮（实验室里给 ${device}/<名字> 起别名就会列出来）`)
+          for (const channel of result.channels) console.log(`${channel.id.padEnd(24)} ${channel.kind.padEnd(7)} ${(channel.state ?? '-').padEnd(8)} ${channel.actions.join(' ')}`)
+        })
+      }
+      const action = args[2]
+      if (!action) throw new Error('缺少动作：on、off、toggle、pulse、press、release、click')
+      // A channel may be named by its role alone: `power` for `<device>/power`.
+      const channel = args[1].includes('/') ? args[1] : `${device}/${args[1]}`
+      const result = await client.setChannel(board, channel, action, flag('ms') ? Number(flag('ms')) : null, token())
+      out(result, () => console.log(result.message))
+    },
+  },
+  {
     name: 'confirm', usage: ['confirm <board> [<备注>]\t由人复位的板子：照提示按了 RESET 之后告诉实验室（不需要锁）'],
     async run({ client, args, out, target }) { const result = await client.confirm(target().board, args.slice(1).join(' ')); out(result, () => console.log(result.message)) },
   },

@@ -206,7 +206,7 @@ export class Backends {
       const url = get('url')
       const fields = backend.fields ?? {}
       return {
-        id, kind: backend.kind, about: backend.about ?? '', fields, canDiscover: !!backend.discovery, canRemove: !!backend.inventory?.remove, canBind: !!backend.ports,
+        id, kind: backend.kind, about: backend.about ?? '', fields, canDiscover: !!backend.discovery, canRemove: !!backend.inventory?.remove, canBind: !!backend.ports, canRelay: !!backend.channels,
         hosts: [...new Set([...this.devices].filter(([name]) => name.startsWith(`${id}-`)).map(([, device]) => device.host).filter((host): host is string => !!host))].sort(),
         discovery: this.discoveries.get(id) ?? null, enabled: get('enabled') === '1', url, username: get('username'), hasPassword: !!get('password'),
         jump: get('jump'), defaultJump: url && fields.jump ? backend.defaultJump?.(new URL(url)) ?? null : null, devices: get('devices'),

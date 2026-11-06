@@ -9,7 +9,7 @@ import { Duplex } from 'node:stream'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import type {
-  BoardDetail, HaDiscovery, LabPorts, HaSettings, Lease, LockResult, Scan, SendResult, Slot, State,
+  BoardChannels, BoardDetail, HaDiscovery, HaSettings, LabPorts, Lease, LockResult, Scan, SendResult, Slot, State,
 } from './types.ts'
 
 export const DEFAULT_PORT = 38127
@@ -246,6 +246,8 @@ export class BoardsClient {
   steal(board: string, reason: string) { return this.call<LockResult>('POST', '/api/steal', { board, reason }) }
   reset(board: string, token?: string | null) { return this.call<{ ok: true }>('POST', '/api/reset', { board, token }) }
   confirm(board: string, note?: string) { return this.call<{ message: string }>('POST', '/api/confirm', { board, note }) }
+  channels(board: string) { return this.call<BoardChannels>('GET', `/api/relay?board=${encodeURIComponent(board)}`) }
+  setChannel(board: string, channel: string, action: string, ms?: number | null, token?: string | null) { return this.call<{ message: string }>('POST', '/api/relay', { board, channel, action, ms: ms ?? undefined, token }) }
   fastboot(board: string, token?: string | null) { return this.call<{ ok: true }>('POST', '/api/fastboot', { board, token }) }
   send(board: string, input: { die?: string, text: string, newline?: boolean, wait?: string, timeoutMs?: number, token?: string | null }) { return this.call<SendResult>('POST', '/api/send', { board, ...input }) }
   /** Keystrokes for the board's console, sent as they are (needs the lock). */

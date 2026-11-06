@@ -8,7 +8,7 @@ import { LabPorts } from './labs.tsx'
 // ---------- boards ----------
 
 function ChipRow({ chip, many, lab }: { chip: Chip, many: boolean, lab: boolean }) {
-  // A lab board's ports are on the lab's side: the serial port its BMC reads, the download port on its jump host.
+  // A lab board's ports are named as its lab names them, on the lab's side.
   const offline = lab ? '实验室那边的串口没有连上' : chip.alias ? '未绑定设备' : '没有登记串口'
   return (
     <li>
@@ -16,13 +16,13 @@ function ChipRow({ chip, many, lab }: { chip: Chip, many: boolean, lab: boolean 
       <span className="port">
         <span className={`dot ${chip.online ? 'dot-ok' : 'dot-off'}`} title={chip.online ? '串口在线' : offline} />
         <span className="label">串口</span>
-        <code>{chip.serialPath ? (lab ? `BMC ${chip.serialPath}` : shortLink(chip.serialPath)) : '—'}</code>
+        <code>{chip.serialPath ? (lab ? chip.serialPath : shortLink(chip.serialPath)) : '—'}</code>
         {chip.alias && !chip.online && <em className="warn">未绑定设备</em>}
         {chip.online && chip.gateError && <em className="warn" title={chip.gateError}>闸门未生效</em>}
       </span>
       <span className="port">
         <span className="label">下载口</span>
-        <code>{chip.downloadUsbPath ? `${lab ? '跳板机 ' : ''}${chip.downloadUsbPath}` : '—'}</code>
+        <code>{chip.downloadUsbPath ?? '—'}</code>
         {chip.usbId && <small>{chip.usbId}</small>}
       </span>
     </li>
@@ -87,6 +87,7 @@ function BoardCard(props: { board: Board, state: PageState, busy: boolean, onPro
           <button disabled={props.busy || !canReset} onClick={() => props.onPrompt({ kind: 'confirm', title: `复位 ${board.name}`, body: '板子会立即重启。', action: '复位', run: () => api.reset(board.name) })}>复位</button>
           <button disabled={props.busy || !canFastboot} title={slot && !canFastboot ? '这个槽位只能复位' : undefined} onClick={() => props.onPrompt({ kind: 'confirm', title: `${board.name} 进入 fastboot`, body: '板子会重启进入 boot ROM 下载模式。', action: '进入 fastboot', run: () => api.fastboot(board.name) })}>fastboot</button>
           {!!board.lab?.sdks.length && <button disabled={props.busy || !!board.lab.progress} onClick={() => props.onPrompt({ kind: 'sdkboot', board })}>用 SDK 启动</button>}
+          {board.lab && state.labs.find(lab => lab.id === board.lab!.id)?.canRelay && <button disabled={props.busy} onClick={() => props.onPrompt({ kind: 'relay', board })}>继电器</button>}
           <button disabled={props.busy} onClick={() => props.onRun(next ? `已放锁，交给 ${who(next.holder)}` : '已放锁', () => api.unlock(board.name))}>{next ? `放锁并交给 ${who(next.holder)}` : '放锁'}</button>
         </>}
         {board.lease && !mine && (place >= 0

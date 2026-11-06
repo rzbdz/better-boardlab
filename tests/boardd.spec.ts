@@ -1018,6 +1018,42 @@ describe('remote labs', () => {
     await expect(svc.download.build('com260', { holder: 'user:troy' }, { sdk: 'sdk-a' })).rejects.toThrow()
   })
 
+  it('works a lab board\'s relays and buttons one by one, under its lock', async () => {
+    class RelayLab extends FakeLab {
+      switched: string[] = []
+      channels = {
+        list: async (_config: LabConfig, target: BoardTarget) => [{ id: `${target.device}/power`, label: 'power', kind: 'relay', state: 'on', actions: ['on', 'off', 'pulse'] as Array<'on' | 'off' | 'pulse'> }],
+        set: async (_config: LabConfig, target: BoardTarget, channel: string, action: string, ms: number | null) => { this.switched.push(`${target.device} ${channel} ${action} ${ms}`); return `${channel} ${action}` },
+      }
+    }
+    const lab = new RelayLab()
+    const { svc } = labService(lab)
+    await enable(svc)
+    expect(await svc.relay.channels('lab1-sub0-0')).toEqual({ board: 'lab1-sub0-0', supported: true, channels: [{ id: 'sub0-0/power', label: 'power', kind: 'relay', state: 'on', actions: ['on', 'off', 'pulse'] }] })
+    await expect(svc.relay.setChannel('lab1-sub0-0', { holder: 'claude:s1' }, { channel: 'sub0-0/power', action: 'off' })).rejects.toThrow(/请先拿/)
+    const { token } = await svc.locks.lock('lab1-sub0-0', 'claude:s1', '断电重启')
+    const claude = { holder: 'claude:s1', token }
+    expect(await svc.relay.setChannel('lab1-sub0-0', claude, { channel: 'sub0-0/power', action: 'pulse', ms: 3000 })).toBe('sub0-0/power pulse')
+    expect(lab.switched).toEqual(['sub0-0 sub0-0/power pulse 3000'])
+    expect(svc.boards.detail('lab1-sub0-0').actions[0]).toMatchObject({ kind: 'relay', detail: 'sub0-0/power pulse 3000ms', ok: true })
+    await expect(svc.relay.setChannel('lab1-sub0-0', claude, { channel: 'sub0-0/power', action: 'explode' as 'on' })).rejects.toThrow(/不认识的动作/)
+    await expect(svc.relay.setChannel('lab1-sub0-0', claude, { channel: 'x; reboot', action: 'on' })).rejects.toThrow(/通道名不合法/)
+    // Boards on a backend without channels have none to show.
+    expect(await svc.relay.channels('com260')).toEqual({ board: 'com260', supported: false, channels: [] })
+    // The CLI names a channel by its role, after the board as its backend knows it.
+    const running = await serve(svc, { port: 46000 + Math.floor(Math.random() * 1000), socketPath: join(dir, 'boardd.sock'), uiDir: null })
+    const lines: string[] = []
+    const log = console.log
+    console.log = (line: string) => lines.push(line)
+    try {
+      await main(['relay', 'lab1-sub0-0', '--state-dir', dir, '--as', 'user:troy'])
+      await svc.locks.steal('lab1-sub0-0', 'user:troy', '换我来')
+      await main(['relay', 'lab1-sub0-0', 'power', 'off', '--state-dir', dir, '--as', 'user:troy'])
+    } finally { console.log = log; await running.close() }
+    expect(lines[0]).toMatch(/^sub0-0\/power +relay +on +on off pulse$/)
+    expect(lab.switched.at(-1)).toBe('sub0-0 sub0-0/power off null')
+  })
+
   it('follows a lab\'s news: a cable plugged into a host refreshes its free ports and tells the page', async () => {
     class NewsLab extends FakeLab {
       tell: ((news: { kind: 'ports', host: string, added: string[], removed: string[] }) => void) | null = null

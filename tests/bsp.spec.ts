@@ -46,6 +46,29 @@ describe('bsp lab driver', () => {
     await expect(bspLab({ run: none.run }).inventory!.verify(config)).rejects.toThrow('没有连上任何 bsp 主机：h3（no route）')
   })
 
+  it('works a DUT\'s relays and buttons on the relay controller of its own host', async () => {
+    const pins = [
+      { target: '33', label: 'GPIO33', aliases: ['k3-a/reset'], state: 'off', actions: ['on', 'off', 'toggle'], channel: { mode: 'relay' } },
+      { target: '35', label: 'GPIO35', aliases: ['k3-a/power', 'rack/fan'], state: 'on', actions: ['on', 'off', 'toggle'], channel: { mode: 'relay' } },
+      { target: '37', label: 'GPIO37', aliases: ['k3-c/boot'], state: 'released', actions: ['press', 'release'], channel: { mode: 'button' } },
+    ]
+    const bsp = fakeBsp(args => args.includes('gpio') ? ok(pins) : args[0] === 'dut' ? ok(DUTS) : ok({ target: '35', state: 'off' }))
+    const lab = bspLab({ run: bsp.run })
+    expect(await lab.channels!.list(config, on('k3-a'))).toEqual([
+      { id: 'k3-a/reset', label: 'reset', kind: 'relay', state: 'off', actions: ['on', 'off', 'toggle', 'pulse'] },
+      { id: 'k3-a/power', label: 'power', kind: 'relay', state: 'on', actions: ['on', 'off', 'toggle', 'pulse'] },
+    ])
+    expect((await lab.channels!.list(config, on('k3-c')))[0]).toMatchObject({ id: 'k3-c/boot', kind: 'button', actions: ['press', 'release', 'click'] })
+    // The DUT's host is looked up once; its relay controller is asked there alone.
+    expect(bsp.calls.map(call => call.args.slice(2))).toEqual([['dut', 'list'], ['-r', 'h1', 'gpio', 'list'], ['-r', 'h1', 'gpio', 'list']])
+    expect(await lab.channels!.set(config, on('k3-a'), 'k3-a/power', 'pulse', 2000)).toBe('k3-a/power：pulse 2000ms，现在 off')
+    expect(bsp.calls.at(-1)!.args.slice(2)).toEqual(['-r', 'h1', 'relay', 'pulse', 'k3-a/power', '--ms', '2000'])
+    await lab.channels!.set(config, on('k3-c'), 'k3-c/boot', 'press', null)
+    expect(bsp.calls.at(-1)!.args.slice(2)).toEqual(['-r', 'h1', 'button', 'press', 'k3-c/boot'])
+    // Another board's line is not this board's to work.
+    await expect(lab.channels!.set(config, on('k3-a'), 'k3-c/boot', 'press', null)).rejects.toThrow(/不是 k3-a 的线/)
+  })
+
   it('takes, renews and gives back leases, and drives the board with the lease token', async () => {
     const bsp = fakeBsp(args => {
       if (args[1] === 'acquire') return args.includes('--lease') && !args.includes('T1') ? fail('DUT k3-a is leased by alice', 'wait') : ok({ token: 'T1' })

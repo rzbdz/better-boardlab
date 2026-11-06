@@ -243,3 +243,9 @@ input[type=checkbox],input[type=radio]{width:auto;height:auto;padding:0;margin:0
 .attention-item{display:flex;gap:12px;align-items:center}
 .attention-item p{margin:2px 0 0;font-size:13px}
 .attention-item .actions{flex-wrap:nowrap}
+
+.channels { list-style: none; margin: 0 0 12px; padding: 0; }
+.channels li { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid var(--line, #e5e7eb); }
+.channels li .grow { display: flex; flex-direction: column; gap: 2px; }
+label.inline { display: flex; align-items: center; gap: 8px; }
+label.inline input { width: 110px; }

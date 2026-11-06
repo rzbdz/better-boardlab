@@ -6,7 +6,7 @@
  */
 import { execFile, spawn } from 'node:child_process'
 import { Duplex } from 'node:stream'
-import type { LabConfig, LabDevice, Backend, LabHolder, LabNews } from '../../core/backend.ts'
+import { CHANNEL_ACTIONS, type LabConfig, type LabDevice, type Backend, type LabHolder, type LabNews } from '../../core/backend.ts'
 import type { ConsoleSession } from '../../core/console.ts'
 import { muxSession } from '../serial-mux/client.ts'
 
@@ -32,6 +32,9 @@ interface BspSpec {
   id: string, board?: string, soc?: string | null, console?: { alias?: string, device?: string }, fastboot?: { usb?: string },
   control?: { backend?: string, reset?: { pin?: string } }
 }
+
+/** A header pin as `bsp --json gpio list` reports it (the fields boardd uses). */
+interface BspPin { target: string, label?: string, aliases?: string[], state?: string, actions?: string[], channel?: { mode?: string } }
 
 /** A bsp DUT as `bsp --json dut list` reports it (the fields boardd uses). */
 interface BspDut {
@@ -65,13 +68,16 @@ export function bspLab(options: BspOptions = {}): Backend {
     return { stream, stderr: () => stderr }
   })
 
-  /** `url` names a bsp host registry, `username` the hosts to use (`-r`), `password` the hosts' API token. */
-  const global = (config: LabConfig) => ['--json', '--stateless', ...(config.username.trim() ? ['-r', config.username.trim()] : [])]
+  /**
+   * `url` names a bsp host registry, `username` the hosts to use (`-r`), `password` the hosts' API token. Commands on a
+   * host's own hardware (its relay controller) go to that host alone.
+   */
+  const global = (config: LabConfig, host?: string) => ['--json', '--stateless', ...(host ? ['-r', host] : config.username.trim() ? ['-r', config.username.trim()] : [])]
   const env = (config: LabConfig): NodeJS.ProcessEnv => ({
     ...process.env, ...(config.url ? { BSP_REGISTRY: config.url } : {}), ...(config.password ? { BSP_TOKEN: config.password } : {}),
   })
-  const bsp = async <T>(config: LabConfig, args: string[], timeoutMs = TIMEOUT_MS, onStderr?: (line: string) => void): Promise<T> => {
-    const result = await run([...global(config), ...args], { env: env(config), timeoutMs, onStderr })
+  const bsp = async <T>(config: LabConfig, args: string[], timeoutMs = TIMEOUT_MS, onStderr?: (line: string) => void, host?: string): Promise<T> => {
+    const result = await run([...global(config, host), ...args], { env: env(config), timeoutMs, onStderr })
     let envelope: { ok: boolean, result?: T, error?: { code?: string, message?: string, hint?: string } } | null = null
     try { envelope = JSON.parse(result.stdout) } catch {}
     if (envelope?.ok) return envelope.result as T
@@ -87,6 +93,15 @@ export function bspLab(options: BspOptions = {}): Backend {
     if (asked) notice(asked[1]!)
     else if (/: (confirmed by a person|detected )/.test(line)) notice(null)
   })
+
+  /** The host each DUT is on, as last listed; a DUT not listed yet is looked up. */
+  const hostOf = new Map<string, string>()
+  const host = async (config: LabConfig, device: string) => {
+    if (!hostOf.has(device)) for (const dut of await bsp<BspDut[]>(config, ['dut', 'list'])) hostOf.set(dut.id, dut.host)
+    const found = hostOf.get(device)
+    if (!found) throw new Error(`bsp 里没有板子 ${device}`)
+    return found
+  }
 
   return {
     kind: 'bsp 板卡主机',
@@ -110,6 +125,7 @@ export function bspLab(options: BspOptions = {}): Backend {
 
       async devices(config) {
         const duts = await bsp<BspDut[]>(config, ['dut', 'list'])
+        for (const dut of duts) hostOf.set(dut.id, dut.host)
         return duts.map((dut): LabDevice => ({
           name: dut.id, host: dut.host, sdks: dut.sdks ?? [], model: dut.board || null, soc: dut.soc || null,
           online: false, serialPort: dut.console ? `${dut.host}:${dut.console}` : null,
@@ -130,6 +146,28 @@ export function bspLab(options: BspOptions = {}): Backend {
       confirm: async (config, { device }, note) => {
         const result = await bsp<{ confirmed: string, waited_s: number }>(config, ['dut', 'confirm', device, ...(note ? [note] : [])])
         return `已确认「${result.confirmed}」（等了 ${result.waited_s} 秒）`
+      },
+    },
+
+    /**
+     * The DUT's lines on its host's relay controller (bsp gpio_relay): every pin with an alias under `<dut>/` — the
+     * `reset` and `fdl` lines bsp registers for it, and any others the site aliases there (`<dut>/power`, …).
+     */
+    channels: {
+      async list(config, { device }) {
+        const pins = await bsp<BspPin[]>(config, ['gpio', 'list'], TIMEOUT_MS, undefined, await host(config, device))
+        return pins.flatMap(pin => (pin.aliases ?? []).filter(alias => alias.startsWith(`${device}/`)).map(alias => ({
+          id: alias, label: alias.slice(device.length + 1), kind: pin.channel?.mode ?? 'gpio', state: pin.state ?? null,
+          actions: CHANNEL_ACTIONS.filter(action => (pin.actions ?? []).includes(action) || (action === 'pulse' && pin.channel?.mode === 'relay') || (action === 'click' && pin.channel?.mode === 'button')),
+        })))
+      },
+      async set(config, { device }, channel, action, ms) {
+        if (!channel.startsWith(`${device}/`)) throw new Error(`${channel} 不是 ${device} 的线（要以 ${device}/ 开头）`)
+        // bsp groups the actions by channel kind: relays switch and pulse, buttons are pressed and clicked.
+        const [group, verb] = ({ on: ['relay', 'on'], off: ['relay', 'off'], toggle: ['relay', 'toggle'], pulse: ['relay', 'pulse'], press: ['button', 'press'], release: ['button', 'release'], click: ['button', 'click'] } as const)[action]
+        const timed = verb === 'pulse' || verb === 'click'
+        const result = await bsp<{ target?: string, state?: string }>(config, [group, verb, channel, ...(timed && ms ? ['--ms', String(ms)] : [])], TIMEOUT_MS + (ms ?? 0), undefined, await host(config, device))
+        return `${channel}：${verb}${timed && ms ? ` ${ms}ms` : ''}${result.state ? `，现在 ${result.state}` : ''}`
       },
     },
 

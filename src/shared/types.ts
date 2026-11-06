@@ -120,6 +120,8 @@ export interface LabSettings {
   canRemove: boolean
   /** The lab lists free ports (`labSlots`) and makes boards of them (`bindLab`). */
   canBind: boolean
+  /** The lab's relay controller works a board's relays and buttons one by one (`/api/relay`). */
+  canRelay: boolean
   /** The lab's machines its boards are on, as of its last listing. */
   hosts: string[]
   /** The latest line of a discovery that is running, or how the last one ended. */
@@ -208,6 +210,20 @@ export interface State {
   /** `home-assistant`. */
   ha?: HaSettings
 }
+
+/** A relay, button or line wired to a board, as its backend's relay controller names it (`<board>/power`). */
+export interface Channel {
+  id: string
+  /** Its role on the board (`reset`, `power`, `boot`). */
+  label: string
+  /** `relay`, `button` or `gpio`. */
+  kind: string
+  /** As the controller reads it now (`on`, `off`, `pressed`, …), when it can. */
+  state: string | null
+  /** What can be done to it: `on`, `off`, `toggle`, `pulse` (relays), `press`, `release`, `click` (buttons). */
+  actions: string[]
+}
+export interface BoardChannels { board: string, supported: boolean, channels: Channel[] }
 
 export interface BoardDetail { board: Board, actions: Action[], leases: Lease[] }
 

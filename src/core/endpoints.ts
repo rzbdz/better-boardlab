@@ -1,5 +1,6 @@
 /** The endpoints of the core: state, locks, the relay, consoles, download, files, inventory, backends and proposals. */
 import type { BoardEvent } from '../shared/types.ts'
+import type { ChannelAction } from './backend.ts'
 import { EventStream, FileReply, optional, required, TextReply, type Endpoint } from './api.ts'
 import { BoardError } from './errors.ts'
 import type { BoardLab } from './lab.ts'
@@ -34,6 +35,11 @@ export function coreEndpoints(lab: BoardLab): Endpoint[] {
     // ---------- relay ----------
     { method: 'POST', path: '/api/reset', about: '复位', handle: async ({ body, caller }) => { await lab.relay.reset(board(body), who(caller.holder, body)) } },
     { method: 'POST', path: '/api/fastboot', about: '进下载模式', handle: async ({ body, caller }) => { await lab.relay.fastboot(board(body), who(caller.holder, body)) } },
+    { method: 'GET', path: '/api/relay', about: '板子的继电器和按钮（后端能单独控制时）', handle: ({ query }) => lab.relay.channels(required(query.get('board'), 'board')) },
+    {
+      method: 'POST', path: '/api/relay', about: '控制板子的一个继电器或按钮：on、off、toggle、pulse、press、release、click（要拿锁）',
+      handle: async ({ body, caller }) => ({ message: await lab.relay.setChannel(board(body), who(caller.holder, body), { channel: required(body.channel, 'channel'), action: required(body.action, 'action') as ChannelAction, ms: typeof body.ms === 'number' ? body.ms : null }) }),
+    },
     { method: 'POST', path: '/api/confirm', about: '告诉后端，等人做的事做完了', handle: async ({ body, caller }) => ({ message: await lab.relay.confirm(board(body), caller.holder, typeof body.note === 'string' ? body.note : '') }) },
 
     // ---------- consoles ----------
