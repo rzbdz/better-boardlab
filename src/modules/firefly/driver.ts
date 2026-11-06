@@ -7,7 +7,8 @@ import { createHash, randomBytes } from 'node:crypto'
 import { request } from 'node:http'
 import type { Duplex } from 'node:stream'
 import { connect as tlsConnect } from 'node:tls'
-import { FASTBOOT, jumpPresent, jumpStage, type LabConfig, type LabDevice, type LabDriver, type Shell } from '../../core/lab.ts'
+import { FASTBOOT, jumpPresent, jumpStage, type Shell } from '../jump-host.ts'
+import type { Backend, LabConfig, LabDevice } from '../../core/backend.ts'
 import type { MuxSession } from '../../core/serial-mux.ts'
 
 const TIMEOUT_MS = 20_000
@@ -117,7 +118,7 @@ export function webSocket(stream: Duplex, host: string, path: string, protocol: 
   })
 }
 
-export function fireflyAbmc(shell: Shell, options: FireflyOptions = {}): LabDriver {
+export function fireflyAbmc(shell: Shell, options: FireflyOptions = {}): Backend {
   const sleep = options.sleep ?? (ms => new Promise(resolve => setTimeout(resolve, ms)))
   // The aBMC serves its web pages on the jump host itself; the address in its URL can be a NAT in front of it. Its
   // certificate is its own, and the stream already reached it through the jump host ssh authenticated.
@@ -201,85 +202,93 @@ export function fireflyAbmc(shell: Shell, options: FireflyOptions = {}): LabDriv
     kind: 'Firefly aBMC（天启）',
     defaultJump: url => `bmc@${url.hostname}:2222`,
 
-    async verify(config) {
-      tokens.delete(keyOf(config))
-      const systems = await api(config, 'GET', '/Systems')
-      const board = await api(config, 'GET', '/Chassis/bmc/Oem/Firefly/Board').catch(() => null)
-      const nodes = (systems?.Members ?? []).filter((member: any) => !String(member['@odata.id']).endsWith('/bmc')).length
-      const abmc = `aBMC 登录正常${board?.info?.ProductName ? `，${board.info.ProductName}` : ''}，${nodes} 个节点`
-      const fastboot = await shell.run(config.jump, `f=${FASTBOOT}; [ -x "$f" ] && echo "$f"`, 20_000)
-      if (fastboot.code === 0) return `${abmc}；跳板机 ${config.jump} 可登录，fastboot 在 ${fastboot.output.split('\n').at(-1)}`
-      if (fastboot.code === 1) throw new Error(`${abmc}；跳板机 ${config.jump} 上没有 fastboot，boot 和 stage 用不了`)
-      throw new Error(`${abmc}；跳板机 ${config.jump} 登录不了，boot 和 stage 用不了：${fastboot.output.slice(-300)}`)
-    },
+    inventory: {
+      async verify(config) {
+        tokens.delete(keyOf(config))
+        const systems = await api(config, 'GET', '/Systems')
+        const board = await api(config, 'GET', '/Chassis/bmc/Oem/Firefly/Board').catch(() => null)
+        const nodes = (systems?.Members ?? []).filter((member: any) => !String(member['@odata.id']).endsWith('/bmc')).length
+        const abmc = `aBMC 登录正常${board?.info?.ProductName ? `，${board.info.ProductName}` : ''}，${nodes} 个节点`
+        const fastboot = await shell.run(config.jump, `f=${FASTBOOT}; [ -x "$f" ] && echo "$f"`, 20_000)
+        if (fastboot.code === 0) return `${abmc}；跳板机 ${config.jump} 可登录，fastboot 在 ${fastboot.output.split('\n').at(-1)}`
+        if (fastboot.code === 1) throw new Error(`${abmc}；跳板机 ${config.jump} 上没有 fastboot，boot 和 stage 用不了`)
+        throw new Error(`${abmc}；跳板机 ${config.jump} 登录不了，boot 和 stage 用不了：${fastboot.output.slice(-300)}`)
+      },
 
-    async devices(config) {
-      const systems = await api(config, 'GET', '/Systems')
-      const ids: string[] = (systems?.Members ?? []).map((member: any) => String(member['@odata.id']).split('/').at(-1)).filter((id: string) => id && id !== 'bmc')
-      const nodeConfig = await api(config, 'GET', '/Oem/PrometheusServices/NodeConfig').catch(() => ({}))
-      const list: LabDevice[] = []
-      for (const id of ids) {
-        const system = await api(config, 'GET', `/Systems/${encodeURIComponent(id)}`)
-        // An empty slot is still listed by the aBMC.
-        if (system?.Status?.State === 'Absent') continue
-        list.push({
-          name: id, model: /X100/i.test(String(system?.ProcessorSummary?.Model ?? '')) ? 'k3' : null,
-          online: system?.PowerState === 'On', serialPort: `/dev/ttydebug_${id}`,
-          // Consoles come from the aBMC's serial collector, so they work while it runs.
-          serialConnected: /running/.test(String(nodeConfig?.[id]?.SerialCollectStatus ?? '')),
-          downloadUsbPath: ports.get(`${keyOf(config)}|${id}`) ?? null, ip: null,
-        })
-      }
-      return list
-    },
-
-    reset: async (config, device) => { await reset(config, device, 'PowerCycle') },
-
-    // Which download port is this board's shows only when it appears, so boards enter download mode one at a time.
-    fastboot(config, device) {
-      const run = entering.then(async () => {
-        const before = await usb(config)
-        await reset(config, device, 'LoaderByHardware')
-        for (let waited = 0; ; waited += 1_000) {
-          await sleep(1_000)
-          const now = await usb(config)
-          const fresh = [...now].filter(([path, state]) => state.startsWith(`${DOWNLOAD_ID} `) && before.get(path) !== state).map(([path]) => path)
-          if (fresh.length === 1) { ports.set(`${keyOf(config)}|${device}`, fresh[0]!); return fresh[0]! }
-          if (fresh.length > 1) throw new Error(`同时出现了几个下载口（${fresh.join(', ')}），认不出哪个是 ${device}`)
-          if (waited >= DOWNLOAD_WAIT_MS) throw new Error(`已经让 ${device} 进 Loader，但 ${DOWNLOAD_WAIT_MS / 1000} 秒内跳板机上没有出现新的下载口`)
+      async devices(config) {
+        const systems = await api(config, 'GET', '/Systems')
+        const ids: string[] = (systems?.Members ?? []).map((member: any) => String(member['@odata.id']).split('/').at(-1)).filter((id: string) => id && id !== 'bmc')
+        const nodeConfig = await api(config, 'GET', '/Oem/PrometheusServices/NodeConfig').catch(() => ({}))
+        const list: LabDevice[] = []
+        for (const id of ids) {
+          const system = await api(config, 'GET', `/Systems/${encodeURIComponent(id)}`)
+          // An empty slot is still listed by the aBMC.
+          if (system?.Status?.State === 'Absent') continue
+          list.push({
+            name: id, model: /X100/i.test(String(system?.ProcessorSummary?.Model ?? '')) ? 'k3' : null,
+            online: system?.PowerState === 'On', serialPort: `/dev/ttydebug_${id}`,
+            // Consoles come from the aBMC's serial collector, so they work while it runs.
+            serialConnected: /running/.test(String(nodeConfig?.[id]?.SerialCollectStatus ?? '')),
+            downloadUsbPath: ports.get(`${keyOf(config)}|${id}`) ?? null, ip: null,
+          })
         }
-      })
-      entering = run.catch(() => {})
-      return run
+        return list
+      },
     },
 
-    async console(config, device, consoleOptions = {}) {
-      const backlog = consoleOptions.history === false ? [] : await history(config, device).catch(() => [])
-      const socket = await webtty(config, device, 'Serial')
-      const outputs = new Set<(data: Buffer) => void>()
-      const closes = new Set<(reason: string) => void>()
-      // The aBMC says how large an input frame may be; base64 makes three bytes four characters.
-      let frameSize = 1024
-      const ping = setInterval(() => socket.send('2'), PING_MS)
-      socket.listen(text => {
-        if (text[0] === '1') { const data = Buffer.from(text.slice(1), 'base64'); outputs.forEach(listener => listener(data)) }
-        else if (text[0] === '6') frameSize = Number(text.slice(1)) || 1024
-      }, reason => { clearInterval(ping); closes.forEach(listener => listener(`aBMC 串口连接关闭：${reason}`)) })
-      return {
-        hello: { alias: device, device: `/dev/ttydebug_${device}`, baud: 115200, transport: 'webtty' },
-        history: backlog,
-        send: data => {
-          const bytes = typeof data === 'string' ? Buffer.from(data) : Buffer.from(data)
-          const step = Math.max(3, Math.floor((frameSize - 1) / 4) * 3)
-          for (let i = 0; i < bytes.length; i += step) socket.send(`1${bytes.subarray(i, i + step).toString('base64')}`)
-        },
-        onOutput: listener => { outputs.add(listener); return () => outputs.delete(listener) },
-        onClose: listener => { closes.add(listener) },
-        close: () => { clearInterval(ping); outputs.clear(); closes.clear(); socket.close() },
-      } satisfies MuxSession
+    relay: {
+      reset: async (config, { device }) => { await reset(config, device, 'PowerCycle') },
+
+      // Which download port is this board's shows only when it appears, so boards enter download mode one at a time.
+      enterDownload(config, { device }) {
+        const run = entering.then(async () => {
+          const before = await usb(config)
+          await reset(config, device, 'LoaderByHardware')
+          for (let waited = 0; ; waited += 1_000) {
+            await sleep(1_000)
+            const now = await usb(config)
+            const fresh = [...now].filter(([path, state]) => state.startsWith(`${DOWNLOAD_ID} `) && before.get(path) !== state).map(([path]) => path)
+            if (fresh.length === 1) { ports.set(`${keyOf(config)}|${device}`, fresh[0]!); return fresh[0]! }
+            if (fresh.length > 1) throw new Error(`同时出现了几个下载口（${fresh.join(', ')}），认不出哪个是 ${device}`)
+            if (waited >= DOWNLOAD_WAIT_MS) throw new Error(`已经让 ${device} 进 Loader，但 ${DOWNLOAD_WAIT_MS / 1000} 秒内跳板机上没有出现新的下载口`)
+          }
+        })
+        entering = run.catch(() => {})
+        return run
+      },
     },
 
-    stage: (config, usbPath, file, timeoutMs) => jumpStage(shell, config.jump, usbPath, file, timeoutMs),
-    present: (config, usbPath) => jumpPresent(shell, config.jump, usbPath),
+    serial: {
+      async open(config, { device }, consoleOptions = {}) {
+        const backlog = consoleOptions.history === false ? [] : await history(config, device).catch(() => [])
+        const socket = await webtty(config, device, 'Serial')
+        const outputs = new Set<(data: Buffer) => void>()
+        const closes = new Set<(reason: string) => void>()
+        // The aBMC says how large an input frame may be; base64 makes three bytes four characters.
+        let frameSize = 1024
+        const ping = setInterval(() => socket.send('2'), PING_MS)
+        socket.listen(text => {
+          if (text[0] === '1') { const data = Buffer.from(text.slice(1), 'base64'); outputs.forEach(listener => listener(data)) }
+          else if (text[0] === '6') frameSize = Number(text.slice(1)) || 1024
+        }, reason => { clearInterval(ping); closes.forEach(listener => listener(`aBMC 串口连接关闭：${reason}`)) })
+        return {
+          hello: { alias: device, device: `/dev/ttydebug_${device}`, baud: 115200, transport: 'webtty' },
+          history: backlog,
+          send: data => {
+            const bytes = typeof data === 'string' ? Buffer.from(data) : Buffer.from(data)
+            const step = Math.max(3, Math.floor((frameSize - 1) / 4) * 3)
+            for (let i = 0; i < bytes.length; i += step) socket.send(`1${bytes.subarray(i, i + step).toString('base64')}`)
+          },
+          onOutput: listener => { outputs.add(listener); return () => outputs.delete(listener) },
+          onClose: listener => { closes.add(listener) },
+          close: () => { clearInterval(ping); outputs.clear(); closes.clear(); socket.close() },
+        } satisfies MuxSession
+      },
+    },
+
+    download: {
+      stage: (config, target, file, timeoutMs) => jumpStage(shell, config.jump, target.usbPath ?? '', file, timeoutMs),
+      present: (config, target) => jumpPresent(shell, config.jump, target.usbPath ?? ''),
+    },
   }
 }

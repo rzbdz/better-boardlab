@@ -5,8 +5,9 @@ import { join } from 'node:path'
 import { PassThrough, Duplex } from 'node:stream'
 import { bspLab, type BspRunner } from '../src/modules/bsp/driver.ts'
 import { encodeMessage, FrameDecoder } from '../src/core/serial-mux.ts'
-import type { LabConfig } from '../src/core/lab.ts'
+import type { BoardTarget, LabConfig } from '../src/core/backend.ts'
 
+const on = (device: string, lease: string | null = null): BoardTarget => ({ board: `bsp-${device}`, device, lease, usbPath: null })
 const ok = (result: unknown) => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: '' })
 const fail = (message: string, hint?: string) => ({ code: 1, stdout: JSON.stringify({ ok: false, error: { code: 'forbidden', message, hint } }), stderr: '' })
 const config: LabConfig = { url: 'http://registry.test:8765', username: '', password: 'tok', jump: '' }
@@ -28,8 +29,8 @@ describe('bsp lab driver', () => {
   it('lists bsp boards with their host, download port and who holds them outside boardd', async () => {
     const bsp = fakeBsp(args => args[0] === 'hosts' ? ok([{ host: 'h1', duts: ['k3-a', 'k3-c'] }, { host: 'h2', duts: ['k1-b'] }, { host: 'h3', error: 'timed out' }]) : ok(DUTS))
     const lab = bspLab({ run: bsp.run })
-    expect(await lab.verify(config)).toBe('2 台 bsp 主机（h1、h2），3 块板子；连不上：h3')
-    const devices = await lab.devices(config)
+    expect(await lab.inventory!.verify(config)).toBe('2 台 bsp 主机（h1、h2），3 块板子；连不上：h3')
+    const devices = await lab.inventory!.devices(config)
     expect(devices.map(d => [d.name, d.model, d.soc, d.serialPort, d.serialConnected, d.downloadUsbPath, d.heldBy])).toEqual([
       ['k3-a', 'deb1', 'K3', 'h1:board1', true, '2-1.2', null],
       ['k1-b', 'board-k1', 'k1', 'h2:k1-b', true, '2-1.4', 'alice'],
@@ -38,11 +39,11 @@ describe('bsp lab driver', () => {
     expect(bsp.calls[0]!.args.slice(0, 2)).toEqual(['--json', '--stateless'])
     expect(bsp.calls[0]!.env).toMatchObject({ BSP_REGISTRY: 'http://registry.test:8765', BSP_TOKEN: 'tok' })
     const only = fakeBsp(() => ok([]))
-    await bspLab({ run: only.run }).devices({ ...config, username: 'h1,h2', url: '', password: '' })
+    await bspLab({ run: only.run }).inventory!.devices({ ...config, username: 'h1,h2', url: '', password: '' })
     expect(only.calls[0]!.args).toEqual(['--json', '--stateless', '-r', 'h1,h2', 'dut', 'list'])
     expect(only.calls[0]!.env.BSP_REGISTRY).toBe(process.env.BSP_REGISTRY)
     const none = fakeBsp(() => ok([{ host: 'h3', error: 'no route' }]))
-    await expect(bspLab({ run: none.run }).verify(config)).rejects.toThrow('没有连上任何 bsp 主机：h3（no route）')
+    await expect(bspLab({ run: none.run }).inventory!.verify(config)).rejects.toThrow('没有连上任何 bsp 主机：h3（no route）')
   })
 
   it('takes, renews and gives back leases, and drives the board with the lease token', async () => {
@@ -54,17 +55,17 @@ describe('bsp lab driver', () => {
       return ok({})
     })
     const lab = bspLab({ run: bsp.run })
-    expect(await lab.lock!(config, 'k3-a', { holder: 'boardlab:user:troy', purpose: '调试', token: null })).toBe('T1')
-    expect(await lab.lock!(config, 'k3-a', { holder: 'boardlab:claude:s1', purpose: '接着调', token: 'T1' })).toBe('T1')
-    await expect(lab.lock!(config, 'k3-a', { holder: 'boardlab:x', purpose: 'p', token: 'OLD' })).rejects.toThrow('bsp dut acquire：DUT k3-a is leased by alice（wait）')
-    await lab.reset(config, 'k3-a', 'T1')
-    await lab.fastboot(config, 'k3-a', 'T1')
-    expect(await lab.stage(config, '2-1.2', { path: '/tmp/FSBL.bin', sha256: 'x' }, 120_000, { device: 'k3-a', lease: 'T1' })).toBe('stage OKAY')
-    expect(await lab.present(config, '2-1.2', { device: 'k3-a', lease: 'T1' })).toBe(true)
-    expect(await lab.boot!(config, 'k3-a', [{ path: '/tmp/FSBL.bin', sha256: 'a' }, { path: '/tmp/Image.itb', sha256: 'b' }], 'T1', { firstMs: 8000, laterMs: 3000, waitMs: 20000 })).toBe('[0.0s] file 1/2\n[9.1s] done')
-    await lab.bootSdk!(config, 'k3-a', { sdk: 'sdk-a', method: 'download', variant: null }, 'T1', () => {})
-    await lab.unlock!(config, 'k3-a', 'T1')
-    await lab.remove!(config, 'k3-a')
+    expect(await lab.lease!.take(config, 'k3-a', { holder: 'boardlab:user:troy', purpose: '调试', token: null })).toBe('T1')
+    expect(await lab.lease!.take(config, 'k3-a', { holder: 'boardlab:claude:s1', purpose: '接着调', token: 'T1' })).toBe('T1')
+    await expect(lab.lease!.take(config, 'k3-a', { holder: 'boardlab:x', purpose: 'p', token: 'OLD' })).rejects.toThrow('bsp dut acquire：DUT k3-a is leased by alice（wait）')
+    await lab.relay.reset(config, on('k3-a', 'T1'))
+    await lab.relay.enterDownload(config, on('k3-a', 'T1'))
+    expect(await lab.download.stage(config, on('k3-a', 'T1'), { path: '/tmp/FSBL.bin', sha256: 'x' }, 120_000)).toBe('stage OKAY')
+    expect(await lab.download.present(config, on('k3-a', 'T1'))).toBe(true)
+    expect(await lab.download.boot!(config, on('k3-a', 'T1'), [{ path: '/tmp/FSBL.bin', sha256: 'a' }, { path: '/tmp/Image.itb', sha256: 'b' }], { firstMs: 8000, laterMs: 3000, waitMs: 20000 })).toBe('[0.0s] file 1/2\n[9.1s] done')
+    await lab.builds!.boot(config, on('k3-a', 'T1'), { sdk: 'sdk-a', method: 'download', variant: null }, () => {})
+    await lab.lease!.give(config, 'k3-a', 'T1')
+    await lab.inventory!.remove!(config, 'k3-a')
     expect(bsp.calls.map(call => call.args.slice(2).join(' '))).toEqual([
       'dut acquire k3-a --holder boardlab:user:troy --purpose 调试 --ttl 600',
       'dut acquire k3-a --holder boardlab:claude:s1 --purpose 接着调 --ttl 600 --lease T1',
@@ -80,21 +81,21 @@ describe('bsp lab driver', () => {
     ])
     const spec = { id: 'k3-board', board: 'deb1', soc: 'k3', console: { alias: 'ttyUSB3' }, fastboot: { usb: 'usb:2-1.3' }, control: { backend: 'human' } }
     const probe = fakeBsp(args => args.includes('add') ? ok({}) : ok({ results: { h1: { proposals: [{ spec, warnings: ['no download-mode signature seen'] }] } }, added: [] }))
-    const found = await bspLab({ run: probe.run }).discover!(config, {}, () => {})
+    const found = await bspLab({ run: probe.run }).discovery!.discover(config, {}, () => {})
     expect(found.message).toBe('h1 上发现 1 块新板子，到「扫描」确认后登记')
     expect(found.found).toEqual([{ host: 'h1', name: 'k3-board', warnings: ['no download-mode signature seen'], detail: spec,
       summary: 'h1 上的新板子：deb1（k3），串口 ttyUSB3，下载口 usb:2-1.3，由人复位' }])
     expect(probe.calls[0]!.args.slice(2)).toEqual(['probe'])
-    await bspLab({ run: probe.run }).discover!(config, { human: true, host: 'h1' }, () => {})
+    await bspLab({ run: probe.run }).discovery!.discover(config, { human: true, host: 'h1' }, () => {})
     expect(probe.calls[1]!.args.slice(2)).toEqual(['-r', 'h1', 'probe', '--human'])
     const ports = fakeBsp(args => args[0] === 'probe' ? ok({ h1: { consoles: [{ id: 'ttyUSB3', kind: 'tty', device: '/dev/ttyUSB3' }, { id: 'k9', kind: 'serial-mux', alias: 'k9', device: '/dev/ttyUSB9' }], usb: [{ usb: 'usb:2-1.2', product: 'DFU' }, { usb: 'usb:2-1.7', product: 'USB download gadget' }] } }) : ok(DUTS))
-    expect(await bspLab({ run: ports.run }).slots!(config)).toEqual([{ host: 'h1',
+    expect(await bspLab({ run: ports.run }).ports!.list(config)).toEqual([{ host: 'h1',
       consoles: [{ id: '/dev/ttyUSB3', label: '/dev/ttyUSB3' }, { id: 'k9', label: 'serial-mux k9（/dev/ttyUSB9）' }],
       usb: [{ id: 'usb:2-1.7', label: 'usb:2-1.7 USB download gadget' }] }])
     expect(ports.calls[0]!.args.slice(2)).toEqual(['probe', '--dry-run'])
-    await bspLab({ run: ports.run }).bind!(config, 'h1', { console: '/dev/ttyUSB3', usb: 'usb:2-1.7' }, 'tmp-h1-ttyUSB3')
+    await bspLab({ run: ports.run }).ports!.bind(config, 'h1', { console: '/dev/ttyUSB3', usb: 'usb:2-1.7' }, 'tmp-h1-ttyUSB3')
     expect(ports.calls.at(-1)!.args.slice(2)).toEqual(['dut', 'bind', 'tmp-h1-ttyUSB3', '--console', '/dev/ttyUSB3', '--usb', 'usb:2-1.7', '--host', 'h1'])
-    await bspLab({ run: probe.run }).register!(config, found.found[0]!, 'slot-3')
+    await bspLab({ run: probe.run }).discovery!.register(config, found.found[0]!, 'slot-3')
     expect(probe.calls[2]!.args.slice(2)).toEqual(['dut', 'add', 'h1', '--spec', JSON.stringify({ ...spec, id: 'slot-3' })])
     // A board a person resets: bsp's progress lines become the notice on its card.
     const notices: Array<string | null> = []
@@ -105,11 +106,11 @@ describe('bsp lab driver', () => {
       onStderr?.('[   4.2s] reset: confirmed by a person')
       return ok({ status: 'succeeded' })
     } })
-    await human.reset(config, 'slot-1', 'T', message => notices.push(message))
+    await human.relay.reset(config, on('slot-1', 'T'), message => notices.push(message))
     expect(notices).toEqual(['press RESET on slot-1 (board-x)', null])
-    expect(await human.confirm!(config, 'slot-1', '')).toBe('已确认「reset」（等了 4.2 秒）')
+    expect(await human.relay.confirm!(config, on('slot-1', 'T'), '')).toBe('已确认「reset」（等了 4.2 秒）')
     const broken = bspLab({ run: async () => ({ code: null, stdout: '', stderr: 'spawn bsp ENOENT' }) })
-    await expect(broken.devices(config)).rejects.toThrow('bsp dut list 失败（超时或没能运行）：spawn bsp ENOENT')
+    await expect(broken.inventory!.devices(config)).rejects.toThrow('bsp dut list 失败（超时或没能运行）：spawn bsp ENOENT')
   })
 
   it('opens the console through `bsp dut pipe` with serial-mux\'s own protocol', async () => {
@@ -129,7 +130,7 @@ describe('bsp lab driver', () => {
       }
     })
     const lab = bspLab({ spawn: args => { spawned = args; return { stream: Duplex.from({ readable: boarddSide, writable: daemonSide }), stderr: () => '' } } })
-    const session = await lab.console(config, 'k3-a')
+    const session = await lab.serial.open(config, on('k3-a'))
     expect(spawned).toEqual(['--json', '--stateless', 'dut', 'pipe', 'k3-a'])
     expect(session.history).toEqual(['U-Boot 2022.10', '=> '])
     const out: string[] = []
@@ -146,7 +147,7 @@ describe('bsp lab driver', () => {
       setTimeout(() => { errorSide.end(JSON.stringify({ ok: false, error: { message: 'console board1 of k3-a is not running on h1', hint: 'see `bsp dut status k3-a`' } })) }, 5)
       return { stream: Duplex.from({ readable: errorSide, writable: new PassThrough() }), stderr: () => '' }
     } })
-    await expect(failing.console(config, 'k3-a')).rejects.toThrow('打不开 k3-a 的串口：console board1 of k3-a is not running on h1（see `bsp dut status k3-a`）')
+    await expect(failing.serial.open(config, on('k3-a'))).rejects.toThrow('打不开 k3-a 的串口：console board1 of k3-a is not running on h1（see `bsp dut status k3-a`）')
   })
 })
 
@@ -157,7 +158,7 @@ describe('bsp lab news', () => {
     const lab = bspLab({ spawn: given => { args = given; return { stream: Duplex.from({ readable: out, writable: new PassThrough() }), stderr: () => 'registry gone' } } })
     const news: unknown[] = []
     let ended = ''
-    const stop = lab.watch!(config, item => news.push(item), reason => { ended = reason })
+    const stop = lab.news!.watch(config, item => news.push(item), reason => { ended = reason })
     expect(args).toEqual(['--json', '--stateless', 'watch', '--registry'])
     out.write(JSON.stringify({ host: 'reg', topic: 'registry.ports', data: { host: 'h1', added: { tty: ['/dev/ttyUSB3'], usb: ['usb:2-1.3 361c:1001'] }, removed: { tty: [], usb: [] } } }) + '\n')
     out.write(JSON.stringify({ host: 'reg', topic: 'registry.announced', data: { host: 'h2' } }) + '\nnot json\n')
@@ -180,11 +181,11 @@ describe.skipIf(!MOCK)('bsp lab driver against a bsp mock host', () => {
     const lab = bspLab({ bin: process.env.BOARDS_BSP ?? join(__dirname, '../vendor/bsp-dev-loop/bin/bsp') })
     const mock: LabConfig = { url: '', username: '', password: '', jump: '' }
     process.env.BSP_URL = MOCK
-    const devices = await lab.devices(mock)
+    const devices = await lab.inventory!.devices(mock)
     expect(devices.map(device => device.name)).toContain('mock-board')
-    const token = await lab.lock!(mock, 'mock-board', { holder: 'boardlab:user:test', purpose: 'contract', token: null })
-    await lab.reset(mock, 'mock-board', token)
-    expect(await lab.lock!(mock, 'mock-board', { holder: 'boardlab:user:other', purpose: 'renew', token })).toBe(token)
-    await lab.unlock!(mock, 'mock-board', token)
+    const token = await lab.lease!.take(mock, 'mock-board', { holder: 'boardlab:user:test', purpose: 'contract', token: null })
+    await lab.relay.reset(mock, on('mock-board', token))
+    expect(await lab.lease!.take(mock, 'mock-board', { holder: 'boardlab:user:other', purpose: 'renew', token })).toBe(token)
+    await lab.lease!.give(mock, 'mock-board', token)
   })
 })

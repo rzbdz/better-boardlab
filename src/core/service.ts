@@ -12,7 +12,7 @@ import { transaction } from './db.ts'
 import { readFirmware } from './firmware.ts'
 import type { HaClient, HaConfig } from '../modules/home-assistant/client.ts'
 import { adapterPortName, stageAndContinue, type FastbootRunner, type ScriptRunner, type SerialAdapter, type UsbDevice } from '../modules/local/hardware.ts'
-import { BMC_ABOUT, BMC_FIELDS, DEVICE_PATTERN, deviceFilter, JUMP, type LabConfig, type LabDevice, type LabDiscovery, type LabDriver, type LabFinding, type LabNews, type LabSlots } from './lab.ts'
+import { BMC_ABOUT, BMC_FIELDS, DEVICE_PATTERN, deviceFilter, JUMP, type Backend, type BoardTarget, type LabConfig, type LabDevice, type LabDiscovery, type LabFinding, type LabNews, type LabSlots } from './backend.ts'
 import { formatToml, type TomlTable } from './toml.ts'
 import { runScan, ScanCancelled, type ScanTiming } from '../modules/local/scan.ts'
 import type { MuxSession } from './serial-mux.ts'
@@ -59,7 +59,7 @@ export interface ServiceOptions {
   /** SDK work on build servers (`boardlab sdk`), when boardd has a bsp CLI. */
   sdk?: SdkRunner
   /** Remote labs boardd knows how to drive, by id; each is enabled and given access on the page. */
-  labs?: Record<string, LabDriver>
+  labs?: Record<string, Backend>
 }
 
 /** Where a board's download port is: on this machine, or on its lab's jump host. */
@@ -187,7 +187,7 @@ export class BoardService {
         online: !!this.labDevices.get(String(row.name))?.online, ip: this.labDevices.get(String(row.name))?.ip ?? null,
         heldBy: this.labDevices.get(String(row.name))?.heldBy ?? null, leaseError: this.labLeaseErrors.get(String(row.name)) ?? null,
         attention: this.labAttention.get(String(row.name)) ?? this.labDevices.get(String(row.name))?.attention ?? null,
-        canConfirm: !!this.options.labs?.[String(row.lab)]?.confirm,
+        canConfirm: !!this.options.labs?.[String(row.lab)]?.relay.confirm,
         sdks: this.labDevices.get(String(row.name))?.sdks ?? [], progress: this.labProgress.get(String(row.name)) ?? null,
       } : null,
     }))
@@ -467,7 +467,7 @@ export class BoardService {
   private async applyLab(board: string) {
     let lab: ReturnType<BoardService['labOf']>
     try { lab = this.labOf(board) } catch { return }
-    if (!lab?.driver.lock) return
+    if (!lab?.driver.lease) return
     const row = this.db.prepare('SELECT lab_token FROM boards WHERE name=?').get(board)
     if (!row) return
     const token = str(row.lab_token)
@@ -479,12 +479,12 @@ export class BoardService {
       try {
         let next: string
         // A lease that ran out while boardd was away is taken again rather than renewed.
-        try { next = await lab.driver.lock(lab.config, lab.device, { ...who, token }) }
-        catch (error) { if (!token) throw error; next = await lab.driver.lock(lab.config, lab.device, { ...who, token: null }) }
+        try { next = await lab.driver.lease.take(lab.config, lab.device, { ...who, token }) }
+        catch (error) { if (!token) throw error; next = await lab.driver.lease.take(lab.config, lab.device, { ...who, token: null }) }
         if (next !== token) this.db.prepare('UPDATE boards SET lab_token=? WHERE name=?').run(next, board)
       } catch (failure) { error = (failure as Error).message }
-    } else if (token && lab.driver.unlock) {
-      try { await lab.driver.unlock(lab.config, lab.device, token) } catch {}
+    } else if (token) {
+      try { await lab.driver.lease.give(lab.config, lab.device, token) } catch {}
       this.db.prepare('UPDATE boards SET lab_token=NULL WHERE name=?').run(board)
     }
     if (error) this.labLeaseErrors.set(board, error); else this.labLeaseErrors.delete(board)
@@ -503,9 +503,11 @@ export class BoardService {
     this.changed(board)
   }
 
-  /** The lab lease token boardd holds for a lab board, for labs that check it. */
-  private labLease(board: string): string | null {
-    return str(this.db.prepare('SELECT lab_token FROM boards WHERE name=?').get(board)?.lab_token)
+  /** A board as its backend addresses it. */
+  private boardTarget(board: string): BoardTarget {
+    const row = this.db.prepare('SELECT lab_device, lab_token FROM boards WHERE name=?').get(board)
+    const chip = this.db.prepare('SELECT download_usb_path FROM chips WHERE board=? ORDER BY die LIMIT 1').get(board)
+    return { board, device: String(row?.lab_device ?? board), lease: str(row?.lab_token), usbPath: str(chip?.download_usb_path) }
   }
 
   // ---------- controls ----------
@@ -538,9 +540,9 @@ export class BoardService {
         this.setAttention(target, message)
       }
       const run = async () => {
-        if (kind === 'reset') return lab.driver.reset(lab.config, lab.device, this.labLease(target), notice)
+        if (kind === 'reset') return (await lab.driver.relay.reset(lab.config, this.boardTarget(target), notice)) ?? null
         // A lab that tells the download port only once it appears hands it back here.
-        const port = await lab.driver.fastboot(lab.config, lab.device, this.labLease(target), notice)
+        const port = await lab.driver.relay.enterDownload(lab.config, this.boardTarget(target), notice)
         if (!port) return null
         this.upsertChip(target, 'die0', { download_usb_path: port })
         return `下载口 ${port}`
@@ -581,9 +583,9 @@ export class BoardService {
   /** Tell a lab that the action a waiting reset asked a person for is done. Whoever is at the board may confirm. */
   async confirm(board: string, actor: string, note = ''): Promise<string> {
     const lab = this.labOf(board)
-    if (!lab?.driver.confirm) throw new BoardError('invalid', `${board} 没有在等人操作的复位`)
+    if (!lab?.driver.relay.confirm) throw new BoardError('invalid', `${board} 没有在等人操作的复位`)
     let message: string
-    try { message = await lab.driver.confirm(lab.config, lab.device, note) }
+    try { message = await lab.driver.relay.confirm(lab.config, this.boardTarget(board), note) }
     catch (error) {
       this.record(actor, board, 'confirm', note || null, false, (error as Error).message)
       throw new BoardError('hardware', (error as Error).message)
@@ -621,7 +623,7 @@ export class BoardService {
     let watch = this.watches.get(key)
     if (!watch) {
       const lab = this.labOf(board)
-      const opening = lab ? lab.driver.console(lab.config, lab.device, { history: true }) : this.options.mux.open(chip.alias!)
+      const opening = lab ? lab.driver.serial.open(lab.config, this.boardTarget(board), { history: true }) : this.options.mux.open(chip.alias!)
       const created: ConsoleWatch = { key, session: opening, lines: [], partial: '', outputs: new Set(), closes: new Set(), viewers: 0, idle: null, lastSeen: this.now() }
       watch = created
       this.watches.set(key, created)
@@ -709,7 +711,7 @@ export class BoardService {
     let entry = this.typing.get(key)
     if (!entry) {
       const lab = this.labOf(board)
-      const opening = lab ? lab.driver.console(lab.config, lab.device, { history: false }) : this.options.mux.open(chip.alias!, gate)
+      const opening = lab ? lab.driver.serial.open(lab.config, this.boardTarget(board), { history: false }) : this.options.mux.open(chip.alias!, gate)
       entry = { session: opening, timer: null }
       this.typing.set(key, entry)
       const forget = () => { if (this.typing.get(key) === entry) { this.typing.delete(key); if (entry!.timer) clearTimeout(entry!.timer) } }
@@ -750,7 +752,7 @@ export class BoardService {
     }
     // A lab's serial reader has no input gate of boardd's; the lease is the only check there.
     const lab = this.labOf(board)
-    const session = lab ? await lab.driver.console(lab.config, lab.device, { history: false }) : await this.options.mux.open(chip.alias!, this.heldLease(board)?.gateToken)
+    const session = lab ? await lab.driver.serial.open(lab.config, this.boardTarget(board), { history: false }) : await this.options.mux.open(chip.alias!, this.heldLease(board)?.gateToken)
     let output = ''
     try {
       const matched = await new Promise<boolean>(resolve => {
@@ -817,11 +819,11 @@ export class BoardService {
     })
     const timing = this.options.bootTiming ?? BOOT_TIMING
     const lab = this.labOf(board)
-    if (lab?.driver.boot) {
+    if (lab?.driver.download.boot) {
       // The lab runs the whole sequence, under its own busy guard and log.
       const names = files.map((file, index) => `${index + 1}/${files.length} ${basename(file.path)} ${file.sha256.slice(0, 12)}`).join('，')
       try {
-        const output = await lab.driver.boot(lab.config, lab.device, files, this.labLease(board), timing)
+        const output = await lab.driver.download.boot(lab.config, this.boardTarget(board), files, timing)
         this.record(lease.holder, board, 'boot', `${chip.die}: ${names}`, true, files.map(file => file.path).join(' '))
         return [...files.map((file, index) => `${index + 1}. ${file.path} sha256 ${file.sha256}`), output].join('\n')
       } catch (error) {
@@ -962,7 +964,7 @@ export class BoardService {
     const lease = this.authorize(board, caller)
     const lab = this.labOf(board)
     if (!lab) throw new BoardError('invalid', `${board} 是本机的板子，没有 SDK 启动方式；用 boardlab boot ${board} <文件>…`)
-    if (!lab.driver.bootSdk) throw new BoardError('invalid', `实验室 ${lab.id} 不能用 SDK 启动板子`)
+    if (!lab.driver.builds) throw new BoardError('invalid', `实验室 ${lab.id} 不能用 SDK 启动板子`)
     if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/.test(input.sdk)) throw new BoardError('invalid', `SDK 名不合法：${input.sdk}`)
     if (input.variant && !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/.test(input.variant)) throw new BoardError('invalid', `variant 不合法：${input.variant}`)
     const method = input.method ?? 'load'
@@ -977,7 +979,7 @@ export class BoardService {
       this.changed(board)
     }
     try {
-      const output = await lab.driver.bootSdk(lab.config, lab.device, { sdk: input.sdk, method, variant: input.variant ?? null }, this.labLease(board), notice)
+      const output = await lab.driver.builds.boot(lab.config, this.boardTarget(board), { sdk: input.sdk, method, variant: input.variant ?? null }, notice)
       this.record(lease.holder, board, method === 'download' ? 'flash' : 'boot', detail, true)
       return output
     } catch (error) {
@@ -1004,8 +1006,8 @@ export class BoardService {
   private downloadPort(board: string): DownloadPort {
     const lab = this.labOf(board)
     if (lab) {
-      const target = () => ({ device: lab.device, lease: this.labLease(board) })
-      return { stage: (usbPath, file, timeoutMs) => lab.driver.stage(lab.config, usbPath, file, timeoutMs, target()), present: usbPath => lab.driver.present(lab.config, usbPath, target()) }
+      const target = (usbPath: string) => ({ ...this.boardTarget(board), usbPath })
+      return { stage: (usbPath, file, timeoutMs) => lab.driver.download.stage(lab.config, target(usbPath), file, timeoutMs), present: usbPath => lab.driver.download.present(lab.config, target(usbPath)) }
     }
     const hardware = this.options.hardware
     return {
@@ -1169,7 +1171,7 @@ export class BoardService {
 
   // ---------- remote labs ----------
 
-  private labDriver(id: string): LabDriver {
+  private labDriver(id: string): Backend {
     const driver = this.options.labs?.[id]
     if (!driver) throw new BoardError('not-found', `没有实验室 ${id}`)
     return driver
@@ -1188,12 +1190,12 @@ export class BoardService {
     const url = get('url'), username = get('username'), password = get('password')
     const missing = this.labMissing(id, { url, username, password })
     if (missing.length) throw new BoardError('invalid', `实验室 ${id} 的${missing.join('、')}没有填`)
-    const jump = get('jump') ?? (url && this.labFields(id).jump ? this.labDriver(id).defaultJump(new URL(url)) : '')
+    const jump = get('jump') ?? (url && this.labFields(id).jump ? this.labDriver(id).defaultJump?.(new URL(url)) ?? '' : '')
     return { url: url ?? '', username: username ?? '', password: password ?? '', jump }
   }
 
   /** The lab a board sits in, with what reaching it takes; null for a board on this machine. */
-  private labOf(board: string): { id: string, device: string, driver: LabDriver, config: LabConfig } | null {
+  private labOf(board: string): { id: string, device: string, driver: Backend, config: LabConfig } | null {
     const row = this.db.prepare('SELECT lab, lab_device FROM boards WHERE name=?').get(board)
     if (!row?.lab) return null
     const id = String(row.lab)
@@ -1207,8 +1209,8 @@ export class BoardService {
       const url = get('url')
       const fields = driver.fields ?? BMC_FIELDS
       return {
-        id, kind: driver.kind, about: driver.about ?? BMC_ABOUT, fields, canDiscover: !!driver.discover, canRemove: !!driver.remove, canBind: !!(driver.slots && driver.bind), hosts: [...new Set([...this.labDevices].filter(([name]) => name.startsWith(`${id}-`)).map(([, device]) => device.host).filter((host): host is string => !!host))].sort(), discovery: this.discoveries.get(id) ?? null, enabled: get('enabled') === '1', url, username: get('username'), hasPassword: !!get('password'),
-        jump: get('jump'), defaultJump: url && fields.jump ? driver.defaultJump(new URL(url)) : null, devices: get('devices'),
+        id, kind: driver.kind, about: driver.about ?? BMC_ABOUT, fields, canDiscover: !!driver.discovery, canRemove: !!driver.inventory?.remove, canBind: !!driver.ports, hosts: [...new Set([...this.labDevices].filter(([name]) => name.startsWith(`${id}-`)).map(([, device]) => device.host).filter((host): host is string => !!host))].sort(), discovery: this.discoveries.get(id) ?? null, enabled: get('enabled') === '1', url, username: get('username'), hasPassword: !!get('password'),
+        jump: get('jump'), defaultJump: url && fields.jump ? driver.defaultJump?.(new URL(url)) ?? null : null, devices: get('devices'),
         verifiedAt: get('verified_at'), verifyOk: flag('verify_ok'), verifyMessage: get('verify_message'),
         syncedAt: get('synced_at'), syncOk: flag('sync_ok'), syncMessage: get('sync_message'),
       }
@@ -1262,7 +1264,7 @@ export class BoardService {
   async testLab(actor: string, id: string): Promise<LabSettings> {
     const config = this.labConfig(id)
     let ok = true, message: string
-    try { message = await this.labDriver(id).verify(config) }
+    try { message = await this.labDriver(id).inventory!.verify(config) }
     catch (error) { ok = false; message = (error as Error).message }
     this.setSetting(`lab.${id}.verified_at`, this.iso())
     this.setSetting(`lab.${id}.verify_ok`, ok ? '1' : '0')
@@ -1280,7 +1282,7 @@ export class BoardService {
    */
   async discoverLab(actor: string, id: string, confirmed: boolean, options: LabDiscovery = {}): Promise<{ message: string, proposals: number }> {
     const driver = this.labDriver(id)
-    if (!driver.discover) throw new BoardError('invalid', `实验室 ${id} 不能自己发现板子`)
+    if (!driver.discovery) throw new BoardError('invalid', `实验室 ${id} 不能自己发现板子`)
     if (!confirmed) throw new BoardError('forbidden', '发现板子可能复位实验室里的板子，需要用户确认')
     const config = this.labConfig(id)
     const held = this.db.prepare(`SELECT leases.board, leases.holder FROM leases JOIN boards ON boards.name = leases.board WHERE boards.lab=? AND leases.status='held' LIMIT 1`).get(id)
@@ -1293,7 +1295,7 @@ export class BoardService {
     report(options.human ? `开始人工发现${options.host ? `（${options.host}）` : ''}：按提示逐块让未登记的板子进下载模式` : '开始发现板子')
     const detail = `${id}${options.human ? ` 人工${options.host ? ` ${options.host}` : ''}` : ''}`
     let result: { message: string, found: LabFinding[] }
-    try { result = await driver.discover(config, { human: !!options.human, host: options.host ?? null }, line => report(line)) }
+    try { result = await driver.discovery.discover(config, { human: !!options.human, host: options.host ?? null }, line => report(line)) }
     catch (error) {
       report(`失败：${(error as Error).message}`, false)
       this.record(actor, null, 'lab-discover', detail, false, (error as Error).message)
@@ -1323,7 +1325,7 @@ export class BoardService {
    */
   async labPorts(id: string, options: { fresh?: boolean } = {}): Promise<LabPorts> {
     const driver = this.labDriver(id)
-    if (!driver.slots) throw new BoardError('invalid', `实验室 ${id} 不列空闲端口`)
+    if (!driver.ports) throw new BoardError('invalid', `实验室 ${id} 不列空闲端口`)
     const known = this.portCache.get(id)
     const stale = !known?.at || this.now() - Date.parse(known.at) > PORTS_FRESH_MS
     if (options.fresh) await this.refreshPorts(id)
@@ -1339,7 +1341,7 @@ export class BoardService {
     const run = (async () => {
       const previous = this.portCache.get(id)
       try {
-        const hosts = await this.labDriver(id).slots!(this.labConfig(id))
+        const hosts = await this.labDriver(id).ports!.list(this.labConfig(id))
         this.portCache.set(id, { hosts, at: this.iso(), error: null })
       } catch (error) {
         this.portCache.set(id, { hosts: previous?.hosts ?? [], at: previous?.at ?? null, error: (error as Error).message })
@@ -1359,7 +1361,7 @@ export class BoardService {
    */
   async bindLab(actor: string, id: string, input: { host: string, console: string, usb: string, name?: string | null }): Promise<string> {
     const driver = this.labDriver(id)
-    if (!driver.bind) throw new BoardError('invalid', `实验室 ${id} 不能用空闲端口登记板子`)
+    if (!driver.ports) throw new BoardError('invalid', `实验室 ${id} 不能用空闲端口登记板子`)
     const safe = (text: string) => text.replace(/^\/dev\//, '').replace(/[^A-Za-z0-9_.-]+/g, '-').replace(/^-+|-+$/g, '')
     const name = input.name?.trim() || `tmp-${safe(input.host)}-${safe(input.console)}`
     if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/.test(name)) throw new BoardError('invalid', `板名不合法：${name}`)
@@ -1367,15 +1369,13 @@ export class BoardService {
       if (!value || !/^[A-Za-z0-9_.:/@-]{1,200}$/.test(value)) throw new BoardError('invalid', `${key} 不合法：${value}`)
     }
     // What the page showed may be old: the ports must still be free when the board is made of them.
-    if (driver.slots) {
-      await this.refreshPorts(id)
-      const now = this.portCache.get(id)
-      if (now?.error) throw new BoardError('hardware', `问不到实验室现在的空闲端口：${now.error}`)
-      const host = now?.hosts.find(item => item.host === input.host)
-      const gone = [!host?.consoles.some(item => item.id === input.console) && `串口 ${input.console}`, !host?.usb.some(item => item.id === input.usb) && `下载口 ${input.usb}`].filter(Boolean)
-      if (gone.length) throw new BoardError('conflict', `${input.host} 上的${gone.join('、')}已经不空闲了（被占用或拔掉了），刷新后重新选`)
-    }
-    try { await driver.bind(this.labConfig(id), input.host, { console: input.console, usb: input.usb }, name) }
+    await this.refreshPorts(id)
+    const now = this.portCache.get(id)
+    if (now?.error) throw new BoardError('hardware', `问不到实验室现在的空闲端口：${now.error}`)
+    const host = now?.hosts.find(item => item.host === input.host)
+    const gone = [!host?.consoles.some(item => item.id === input.console) && `串口 ${input.console}`, !host?.usb.some(item => item.id === input.usb) && `下载口 ${input.usb}`].filter(Boolean)
+    if (gone.length) throw new BoardError('conflict', `${input.host} 上的${gone.join('、')}已经不空闲了（被占用或拔掉了），刷新后重新选`)
+    try { await driver.ports.bind(this.labConfig(id), input.host, { console: input.console, usb: input.usb }, name) }
     catch (error) {
       this.record(actor, `${id}-${name}`, 'lab-bind', `${input.host} ${input.console} ${input.usb}`, false, (error as Error).message)
       throw new BoardError('hardware', (error as Error).message)
@@ -1400,11 +1400,11 @@ export class BoardService {
     for (const lab of this.labSettings()) {
       const driver = this.labDriver(lab.id)
       const running = this.labWatches.get(lab.id)
-      if (!lab.enabled || !driver.watch) { if (running) { running(); this.labWatches.delete(lab.id) } continue }
+      if (!lab.enabled || !driver.news) { if (running) { running(); this.labWatches.delete(lab.id) } continue }
       if (running) continue
       let config: LabConfig
       try { config = this.labConfig(lab.id) } catch { continue }
-      const stop = driver.watch(config, news => this.labNews(lab.id, news), () => { if (this.labWatches.get(lab.id) === stop) this.labWatches.delete(lab.id) })
+      const stop = driver.news.watch(config, news => this.labNews(lab.id, news), () => { if (this.labWatches.get(lab.id) === stop) this.labWatches.delete(lab.id) })
       this.labWatches.set(lab.id, stop)
     }
   }
@@ -1412,7 +1412,7 @@ export class BoardService {
   /** A lab's news: a host's cables changed, so its free ports and boards are asked for again and the page is told. */
   private labNews(id: string, news: LabNews) {
     if (news.kind === 'ports') {
-      if (this.labDriver(id).slots) void this.refreshPorts(id)
+      if (this.labDriver(id).ports) void this.refreshPorts(id)
       void this.syncLab(id).catch(() => {})
       if (news.added.length || news.removed.length) {
         this.record('boardd', null, 'lab-ports', `${id} ${news.host}`, true, [news.added.length ? `新接上 ${news.added.join(', ')}` : '', news.removed.length ? `拔掉 ${news.removed.join(', ')}` : ''].filter(Boolean).join('；'))
@@ -1437,7 +1437,7 @@ export class BoardService {
       this.setSetting(`lab.${id}.sync_message`, message)
     }
     let all: LabDevice[]
-    try { all = await this.labDriver(id).devices(config) }
+    try { all = await this.labDriver(id).inventory!.devices(config) }
     catch (error) {
       status(false, (error as Error).message)
       this.changed(null)
@@ -1528,9 +1528,9 @@ export class BoardService {
     if (board.lab) {
       // A lab with its own registry forgets the board there; other labs' boards follow the lab's listing.
       const driver = this.labDriver(board.lab.id)
-      if (!driver.remove) throw new BoardError('invalid', `${name} 跟着实验室 ${board.lab.id} 的设置走：改设备范围或关掉实验室`)
+      if (!driver.inventory?.remove) throw new BoardError('invalid', `${name} 跟着实验室 ${board.lab.id} 的设置走：改设备范围或关掉实验室`)
       if (board.lab.heldBy) throw new BoardError('locked', `${name} 在实验室里正被 ${board.lab.heldBy} 使用`)
-      try { await driver.remove(this.labConfig(board.lab.id), board.lab.device) }
+      try { await driver.inventory.remove(this.labConfig(board.lab.id), board.lab.device) }
       catch (error) {
         this.record(actor, name, 'remove', board.lab.id, false, (error as Error).message)
         throw new BoardError('hardware', (error as Error).message)
@@ -1874,9 +1874,9 @@ export class BoardService {
       const name = (given[proposal.id] ?? String(proposal.change.name)).trim()
       if (decision === 'apply') {
         const driver = this.labDriver(id)
-        if (!driver.register) throw new BoardError('invalid', `实验室 ${id} 不能登记板子`)
+        if (!driver.discovery) throw new BoardError('invalid', `实验室 ${id} 不能登记板子`)
         if (!DEVICE_PATTERN.test(name) || name.includes('*')) throw new BoardError('invalid', `板名不合法：${name}（只能用字母、数字、点、横线和下划线）`)
-        try { await driver.register(this.labConfig(id), proposal.change.finding as LabFinding, name) }
+        try { await driver.discovery.register(this.labConfig(id), proposal.change.finding as LabFinding, name) }
         catch (error) {
           failures.push(`${name}：${(error as Error).message}`)
           this.record(actor, `${id}-${name}`, 'proposal-apply', proposal.summary, false, (error as Error).message)

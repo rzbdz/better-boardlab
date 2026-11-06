@@ -6,7 +6,7 @@
  */
 import { execFile, spawn } from 'node:child_process'
 import { Duplex } from 'node:stream'
-import type { LabConfig, LabDevice, LabDriver, LabHolder, LabNews } from '../../core/lab.ts'
+import type { LabConfig, LabDevice, Backend, LabHolder, LabNews } from '../../core/backend.ts'
 import { muxSession, type MuxSession } from '../../core/serial-mux.ts'
 
 /** Holders boardd gives its bsp leases: `boardlab:<holder of the lock>`. */
@@ -39,7 +39,7 @@ interface BspDut {
   needs_human?: { action: string, message: string, waiting_s: number } | null,
 }
 
-export function bspLab(options: BspOptions = {}): LabDriver {
+export function bspLab(options: BspOptions = {}): Backend {
   const bin = options.bin ?? process.env.BOARDS_BSP ?? 'bsp'
   const run: BspRunner = options.run ?? ((args, { env, timeoutMs, onStderr }) => new Promise(resolve => {
     const child = execFile(bin, args, { env, timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
@@ -97,149 +97,166 @@ export function bspLab(options: BspOptions = {}): LabDriver {
     },
     defaultJump: () => '',
 
-    async verify(config) {
-      const hosts = await bsp<Array<{ host: string, duts?: string[], error?: string }>>(config, ['hosts'])
-      const up = hosts.filter(host => !host.error)
-      const down = hosts.filter(host => host.error)
-      if (!up.length) throw new Error(`没有连上任何 bsp 主机${down.length ? `：${down.map(host => `${host.host}（${host.error}）`).join('，')}` : ''}`)
-      const boards = up.reduce((sum, host) => sum + (host.duts?.length ?? 0), 0)
-      return `${up.length} 台 bsp 主机（${up.map(host => host.host).join('、')}），${boards} 块板子${down.length ? `；连不上：${down.map(host => host.host).join('、')}` : ''}`
+    inventory: {
+      async verify(config) {
+        const hosts = await bsp<Array<{ host: string, duts?: string[], error?: string }>>(config, ['hosts'])
+        const up = hosts.filter(host => !host.error)
+        const down = hosts.filter(host => host.error)
+        if (!up.length) throw new Error(`没有连上任何 bsp 主机${down.length ? `：${down.map(host => `${host.host}（${host.error}）`).join('，')}` : ''}`)
+        const boards = up.reduce((sum, host) => sum + (host.duts?.length ?? 0), 0)
+        return `${up.length} 台 bsp 主机（${up.map(host => host.host).join('、')}），${boards} 块板子${down.length ? `；连不上：${down.map(host => host.host).join('、')}` : ''}`
+      },
+
+      async devices(config) {
+        const duts = await bsp<BspDut[]>(config, ['dut', 'list'])
+        return duts.map((dut): LabDevice => ({
+          name: dut.id, host: dut.host, sdks: dut.sdks ?? [], model: dut.board || null, soc: dut.soc || null,
+          online: false, serialPort: dut.console ? `${dut.host}:${dut.console}` : null,
+          // Hosts without console_up predate `bsp dut pipe`; opening the console tells.
+          serialConnected: dut.console_up ?? true,
+          downloadUsbPath: dut.usb ? dut.usb.replace(/^usb:/, '') : null, ip: null,
+          heldBy: dut.lease && !dut.lease.holder.startsWith(HOLDER_PREFIX) ? dut.lease.holder : null,
+          attention: dut.needs_human?.message ?? null,
+        }))
+      },
+      remove: async (config, device) => { await bsp(config, ['dut', 'remove', device]) },
     },
 
-    async devices(config) {
-      const duts = await bsp<BspDut[]>(config, ['dut', 'list'])
-      return duts.map((dut): LabDevice => ({
-        name: dut.id, host: dut.host, sdks: dut.sdks ?? [], model: dut.board || null, soc: dut.soc || null,
-        online: false, serialPort: dut.console ? `${dut.host}:${dut.console}` : null,
-        // Hosts without console_up predate `bsp dut pipe`; opening the console tells.
-        serialConnected: dut.console_up ?? true,
-        downloadUsbPath: dut.usb ? dut.usb.replace(/^usb:/, '') : null, ip: null,
-        heldBy: dut.lease && !dut.lease.holder.startsWith(HOLDER_PREFIX) ? dut.lease.holder : null,
-        attention: dut.needs_human?.message ?? null,
-      }))
+    relay: {
+      // A board reset by a person makes bsp print what to do (`ACTION NEEDED: …`) and wait for `bsp dut confirm`.
+      reset: async (config, { device, lease: token }, notice) => { await bsp(config, ['dut', 'reset', device, '--no-fdl', ...lease(token), '--timeout', '1800'], RESET_TIMEOUT_MS, attention(notice)) },
+      enterDownload: async (config, { device, lease: token }, notice) => { await bsp(config, ['dut', 'reset', device, ...lease(token), '--timeout', '1800'], RESET_TIMEOUT_MS, attention(notice)) },
+      confirm: async (config, { device }, note) => {
+        const result = await bsp<{ confirmed: string, waited_s: number }>(config, ['dut', 'confirm', device, ...(note ? [note] : [])])
+        return `已确认「${result.confirmed}」（等了 ${result.waited_s} 秒）`
+      },
     },
 
-    // A board reset by a person makes bsp print what to do (`ACTION NEEDED: …`) and wait for `bsp dut confirm`.
-    reset: async (config, device, token, notice) => { await bsp(config, ['dut', 'reset', device, '--no-fdl', ...lease(token), '--timeout', '1800'], RESET_TIMEOUT_MS, attention(notice)) },
-    fastboot: async (config, device, token, notice) => { await bsp(config, ['dut', 'reset', device, ...lease(token), '--timeout', '1800'], RESET_TIMEOUT_MS, attention(notice)) },
-    confirm: async (config, device, note) => {
-      const result = await bsp<{ confirmed: string, waited_s: number }>(config, ['dut', 'confirm', device, ...(note ? [note] : [])])
-      return `已确认「${result.confirmed}」（等了 ${result.waited_s} 秒）`
-    },
-
-    async console(config, device) {
-      const child = start([...global(config), 'dut', 'pipe', device], env(config))
-      // A pipe that could not start prints bsp's error envelope instead of protocol frames.
-      let first = ''
-      const peek = (chunk: Buffer) => { first += chunk.toString('utf8'); if (first.length > 4096) child.stream.off('data', peek) }
-      child.stream.on('data', peek)
-      try {
-        const session: MuxSession = await muxSession(child.stream, device, { timeoutMs: 20_000 })
-        child.stream.off('data', peek)
-        return session
-      } catch (error) {
-        let message = (error as Error).message
-        try { const envelope = JSON.parse(first); if (envelope?.error?.message) message = `${envelope.error.message}${envelope.error.hint ? `（${envelope.error.hint}）` : ''}` } catch {}
-        const stderr = child.stderr().trim()
-        throw new Error(`打不开 ${device} 的串口：${message}${stderr && !first ? `：${stderr.split('\n').slice(-3).join(' ')}` : ''}`)
-      }
-    },
-
-    async stage(config, _usbPath, file, timeoutMs = 300_000, target) {
-      if (!target) throw new Error('bsp 加载文件要知道是哪块板')
-      const result = await bsp<{ output: string, file: string, size: number }>(config,
-        ['dut', 'stage', target.device, file.path, ...lease(target.lease), '--timeout', String(Math.ceil(timeoutMs / 1000))], timeoutMs + 120_000)
-      return result.output
-    },
-    async present(config, _usbPath, target) {
-      if (!target) throw new Error('bsp 查下载口要知道是哪块板')
-      return (await bsp<{ present: boolean }>(config, ['dut', 'present', target.device])).present
-    },
-
-    async boot(config, device, files, token, timing) {
-      // `boardlab boot` starts with the board already in download mode, as boardd's own boot does.
-      const job = await bsp<{ lines?: string[], elapsed_s?: number }>(config, ['dut', 'boot', device, '--files', ...files.map(file => file.path), '--no-reset',
-        '--first-wait', String(timing.firstMs / 1000), '--later-wait', String(timing.laterMs / 1000), '--port-timeout', String(timing.waitMs / 1000),
-        ...lease(token), '--timeout', '1800'], BOOT_TIMEOUT_MS)
-      return (job.lines ?? []).join('\n')
-    },
-
-    async discover(config, discovery, progress) {
-      // bsp probe pulses free reset lines on every selected host (or, with a person resetting the boards, works on one
-      // host), watches consoles and USB, and proposes what it finds; without --yes it registers nothing.
-      const args = discovery.human ? [...(discovery.host ? ['-r', discovery.host] : []), 'probe', '--human'] : ['probe']
-      const out = await bsp<{ results: Record<string, { proposals?: Array<{ spec: BspSpec, warnings?: string[] }>, unmatched_consoles?: unknown[] }> }>(config, args, BOOT_TIMEOUT_MS, progress)
-      const found = Object.entries(out.results ?? {}).flatMap(([host, result]) => (result.proposals ?? []).map(({ spec, warnings }) => ({
-        host, name: spec.id, warnings: warnings ?? [], detail: spec,
-        summary: `${host} 上的新板子：${spec.board || '型号未知'}${spec.soc ? `（${spec.soc}）` : ''}，串口 ${spec.console?.alias ?? spec.console?.device ?? '?'}，下载口 ${spec.fastboot?.usb ?? '?'}，${spec.control?.backend === 'human' ? '由人复位' : `复位线 ${spec.control?.reset?.pin ?? '?'}`}`,
-      })))
-      const hosts = Object.keys(out.results ?? {})
-      return { found, message: found.length ? `${hosts.join('、')} 上发现 ${found.length} 块新板子，到「扫描」确认后登记` : `bsp probe 在 ${hosts.join('、') || '（没有主机完成）'} 上没有发现新板子` }
-    },
-    async slots(config) {
-      // A dry-run probe touches nothing: it lists each host's free consoles and the download-mode USB devices on it.
-      const [plans, duts] = await Promise.all([
-        bsp<Record<string, { consoles?: Array<{ id: string, kind: string, alias?: string, device?: string }>, usb?: Array<{ usb: string, product?: string }> }>>(config, ['probe', '--dry-run'], 120_000),
-        bsp<BspDut[]>(config, ['dut', 'list']),
-      ])
-      const used = new Set(duts.map(dut => dut.usb))
-      return Object.entries(plans).map(([host, plan]) => ({
-        host,
-        consoles: (plan.consoles ?? []).map(con => ({ id: con.alias ?? con.device ?? con.id, label: con.alias ? `serial-mux ${con.alias}${con.device ? `（${con.device}）` : ''}` : (con.device ?? con.id) })),
-        usb: (plan.usb ?? []).filter(device => !used.has(device.usb)).map(device => ({ id: device.usb, label: `${device.usb}${device.product ? ` ${device.product}` : ''}` })),
-      }))
-    },
-    async bind(config, host, ports, name) {
-      await bsp(config, ['dut', 'bind', name, '--console', ports.console, '--usb', ports.usb, '--host', host], 180_000)
-    },
-    async register(config, finding, name) {
-      const spec = { ...(finding.detail as BspSpec), id: name }
-      if (!finding.host) throw new Error('不知道这块板子在哪台 bsp 主机上')
-      await bsp(config, ['dut', 'add', finding.host, '--spec', JSON.stringify(spec)], 180_000)
-    },
-    remove: async (config, device) => { await bsp(config, ['dut', 'remove', device]) },
-
-    async bootSdk(config, device, sdk, token, progress) {
-      // The board host pulls the SDK's build from its build server and runs the SDK's boot recipe.
-      const job = await bsp<{ lines?: string[] }>(config, ['dut', 'boot', device, '--sdk', sdk.sdk, '--method', sdk.method,
-        ...(sdk.variant ? ['--variant', sdk.variant] : []), ...lease(token), '--timeout', '3600'], 3_600_000 + 60_000, progress)
-      return (job.lines ?? []).join('\n')
-    },
-
-    watch(config, onNews, ended) {
-      // Hosts tell the registry when their cables change; one stream from it covers every host.
-      const child = start([...global(config), 'watch', '--registry'], env(config))
-      let buffer = '', stopped = false
-      child.stream.setEncoding('utf8')
-      child.stream.on('data', (chunk: string) => {
-        buffer += chunk
-        const lines = buffer.split('\n')
-        buffer = lines.pop() ?? ''
-        for (const line of lines) {
-          let event: { host?: string, topic?: string, data?: Record<string, any> }
-          try { event = JSON.parse(line) } catch { continue }
-          const data = event.data ?? {}
-          const host = String(data.host ?? '')
-          if (event.topic === 'registry.ports' && host) {
-            const flat = (side: Record<string, string[]> | undefined) => [...(side?.tty ?? []), ...(side?.usb ?? []).map(item => item.split(' ')[0]!)]
-            onNews({ kind: 'ports', host, added: flat(data.added), removed: flat(data.removed) } satisfies LabNews)
-          } else if (event.topic === 'registry.announced' && host) onNews({ kind: 'hosts', host })
+    serial: {
+      async open(config, { device }) {
+        const child = start([...global(config), 'dut', 'pipe', device], env(config))
+        // A pipe that could not start prints bsp's error envelope instead of protocol frames.
+        let first = ''
+        const peek = (chunk: Buffer) => { first += chunk.toString('utf8'); if (first.length > 4096) child.stream.off('data', peek) }
+        child.stream.on('data', peek)
+        try {
+          const session: MuxSession = await muxSession(child.stream, device, { timeoutMs: 20_000 })
+          child.stream.off('data', peek)
+          return session
+        } catch (error) {
+          let message = (error as Error).message
+          try { const envelope = JSON.parse(first); if (envelope?.error?.message) message = `${envelope.error.message}${envelope.error.hint ? `（${envelope.error.hint}）` : ''}` } catch {}
+          const stderr = child.stderr().trim()
+          throw new Error(`打不开 ${device} 的串口：${message}${stderr && !first ? `：${stderr.split('\n').slice(-3).join(' ')}` : ''}`)
         }
-      })
-      // The stream is half bsp's stdin, which never ends: its output ending (or the stream failing) is the end.
-      let over = false
-      const finish = () => { if (over) return; over = true; if (!stopped) ended(child.stderr().trim().split('\n').at(-1) || 'bsp watch 结束了') }
-      child.stream.on('end', finish)
-      child.stream.on('close', finish)
-      child.stream.on('error', finish)
-      return () => { stopped = true; child.stream.destroy() }
+      },
     },
 
-    async lock(config, device, holder: LabHolder) {
-      const result = await bsp<{ token: string }>(config, ['dut', 'acquire', device, '--holder', holder.holder, '--purpose', holder.purpose,
-        '--ttl', String(LEASE_TTL_S), ...lease(holder.token)])
-      return result.token
+    download: {
+      async stage(config, target, file, timeoutMs = 300_000) {
+        const result = await bsp<{ output: string, file: string, size: number }>(config,
+          ['dut', 'stage', target.device, file.path, ...lease(target.lease), '--timeout', String(Math.ceil(timeoutMs / 1000))], timeoutMs + 120_000)
+        return result.output
+      },
+      async present(config, target) {
+        return (await bsp<{ present: boolean }>(config, ['dut', 'present', target.device])).present
+      },
+
+      async boot(config, { device, lease: token }, files, timing) {
+        // `boardlab boot` starts with the board already in download mode, as boardd's own boot does.
+        const job = await bsp<{ lines?: string[], elapsed_s?: number }>(config, ['dut', 'boot', device, '--files', ...files.map(file => file.path), '--no-reset',
+          '--first-wait', String(timing.firstMs / 1000), '--later-wait', String(timing.laterMs / 1000), '--port-timeout', String(timing.waitMs / 1000),
+          ...lease(token), '--timeout', '1800'], BOOT_TIMEOUT_MS)
+        return (job.lines ?? []).join('\n')
+      },
     },
-    unlock: async (config, device, token) => { await bsp(config, ['dut', 'release', device, ...lease(token)]) },
+
+    discovery: {
+      async discover(config, discovery, progress) {
+        // bsp probe pulses free reset lines on every selected host (or, with a person resetting the boards, works on one
+        // host), watches consoles and USB, and proposes what it finds; without --yes it registers nothing.
+        const args = discovery.human ? [...(discovery.host ? ['-r', discovery.host] : []), 'probe', '--human'] : ['probe']
+        const out = await bsp<{ results: Record<string, { proposals?: Array<{ spec: BspSpec, warnings?: string[] }>, unmatched_consoles?: unknown[] }> }>(config, args, BOOT_TIMEOUT_MS, progress)
+        const found = Object.entries(out.results ?? {}).flatMap(([host, result]) => (result.proposals ?? []).map(({ spec, warnings }) => ({
+          host, name: spec.id, warnings: warnings ?? [], detail: spec,
+          summary: `${host} 上的新板子：${spec.board || '型号未知'}${spec.soc ? `（${spec.soc}）` : ''}，串口 ${spec.console?.alias ?? spec.console?.device ?? '?'}，下载口 ${spec.fastboot?.usb ?? '?'}，${spec.control?.backend === 'human' ? '由人复位' : `复位线 ${spec.control?.reset?.pin ?? '?'}`}`,
+        })))
+        const hosts = Object.keys(out.results ?? {})
+        return { found, message: found.length ? `${hosts.join('、')} 上发现 ${found.length} 块新板子，到「扫描」确认后登记` : `bsp probe 在 ${hosts.join('、') || '（没有主机完成）'} 上没有发现新板子` }
+      },
+      async register(config, finding, name) {
+        const spec = { ...(finding.detail as BspSpec), id: name }
+        if (!finding.host) throw new Error('不知道这块板子在哪台 bsp 主机上')
+        await bsp(config, ['dut', 'add', finding.host, '--spec', JSON.stringify(spec)], 180_000)
+      },
+    },
+
+    ports: {
+      async list(config) {
+        // A dry-run probe touches nothing: it lists each host's free consoles and the download-mode USB devices on it.
+        const [plans, duts] = await Promise.all([
+          bsp<Record<string, { consoles?: Array<{ id: string, kind: string, alias?: string, device?: string }>, usb?: Array<{ usb: string, product?: string }> }>>(config, ['probe', '--dry-run'], 120_000),
+          bsp<BspDut[]>(config, ['dut', 'list']),
+        ])
+        const used = new Set(duts.map(dut => dut.usb))
+        return Object.entries(plans).map(([host, plan]) => ({
+          host,
+          consoles: (plan.consoles ?? []).map(con => ({ id: con.alias ?? con.device ?? con.id, label: con.alias ? `serial-mux ${con.alias}${con.device ? `（${con.device}）` : ''}` : (con.device ?? con.id) })),
+          usb: (plan.usb ?? []).filter(device => !used.has(device.usb)).map(device => ({ id: device.usb, label: `${device.usb}${device.product ? ` ${device.product}` : ''}` })),
+        }))
+      },
+      async bind(config, host, ports, name) {
+        await bsp(config, ['dut', 'bind', name, '--console', ports.console, '--usb', ports.usb, '--host', host], 180_000)
+      },
+    },
+
+    builds: {
+      async boot(config, { device, lease: token }, sdk, progress) {
+        // The board host pulls the SDK's build from its build server and runs the SDK's boot recipe.
+        const job = await bsp<{ lines?: string[] }>(config, ['dut', 'boot', device, '--sdk', sdk.sdk, '--method', sdk.method,
+          ...(sdk.variant ? ['--variant', sdk.variant] : []), ...lease(token), '--timeout', '3600'], 3_600_000 + 60_000, progress)
+        return (job.lines ?? []).join('\n')
+      },
+    },
+
+    news: {
+      watch(config, onNews, ended) {
+        // Hosts tell the registry when their cables change; one stream from it covers every host.
+        const child = start([...global(config), 'watch', '--registry'], env(config))
+        let buffer = '', stopped = false
+        child.stream.setEncoding('utf8')
+        child.stream.on('data', (chunk: string) => {
+          buffer += chunk
+          const lines = buffer.split('\n')
+          buffer = lines.pop() ?? ''
+          for (const line of lines) {
+            let event: { host?: string, topic?: string, data?: Record<string, any> }
+            try { event = JSON.parse(line) } catch { continue }
+            const data = event.data ?? {}
+            const host = String(data.host ?? '')
+            if (event.topic === 'registry.ports' && host) {
+              const flat = (side: Record<string, string[]> | undefined) => [...(side?.tty ?? []), ...(side?.usb ?? []).map(item => item.split(' ')[0]!)]
+              onNews({ kind: 'ports', host, added: flat(data.added), removed: flat(data.removed) } satisfies LabNews)
+            } else if (event.topic === 'registry.announced' && host) onNews({ kind: 'hosts', host })
+          }
+        })
+        // The stream is half bsp's stdin, which never ends: its output ending (or the stream failing) is the end.
+        let over = false
+        const finish = () => { if (over) return; over = true; if (!stopped) ended(child.stderr().trim().split('\n').at(-1) || 'bsp watch 结束了') }
+        child.stream.on('end', finish)
+        child.stream.on('close', finish)
+        child.stream.on('error', finish)
+        return () => { stopped = true; child.stream.destroy() }
+      },
+    },
+
+    lease: {
+      async take(config, device, holder: LabHolder) {
+        const result = await bsp<{ token: string }>(config, ['dut', 'acquire', device, '--holder', holder.holder, '--purpose', holder.purpose,
+          '--ttl', String(LEASE_TTL_S), ...lease(holder.token)])
+        return result.token
+      },
+      give: async (config, device, token) => { await bsp(config, ['dut', 'release', device, ...lease(token)]) },
+    },
   }
 }

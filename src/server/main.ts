@@ -13,7 +13,7 @@ import { spacemitBmc } from '../modules/bmc/driver.ts'
 import { fireflyAbmc } from '../modules/firefly/driver.ts'
 import { bspLab } from '../modules/bsp/driver.ts'
 import { bspSdk } from '../modules/bsp/sdk.ts'
-import { sshShell } from '../core/lab.ts'
+import { sshShell } from '../modules/jump-host.ts'
 import { SerialMux, startAlias, stopAlias, stopAll } from '../core/serial-mux.ts'
 import { BoardService } from '../core/service.ts'
 

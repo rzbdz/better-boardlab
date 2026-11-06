@@ -16,7 +16,8 @@ import { encodeMessage, FrameDecoder, SerialMux, startAlias, type MuxSession } f
 import { BoardService, type ServiceOptions } from '../src/core/service.ts'
 import { spacemitBmc, usbPathOf } from '../src/modules/bmc/driver.ts'
 import { fireflyAbmc } from '../src/modules/firefly/driver.ts'
-import { deviceFilter, jumpStage, type LabConfig, type LabDevice, type LabDriver, type Shell } from '../src/core/lab.ts'
+import { deviceFilter, type Backend, type BoardTarget, type DownloadCapability, type LabConfig, type LabDevice, type PortTiming, type RelayCapability } from '../src/core/backend.ts'
+import { jumpStage, type Shell } from '../src/modules/jump-host.ts'
 
 /** A bench of boards behind fake HA, serial-mux, USB and fastboot. */
 class Bench {
@@ -584,8 +585,18 @@ describe('console and firmware', () => {
 })
 
 /** A remote lab behind a fake BMC: power, consoles, and download ports on its jump host. */
-class FakeLab implements LabDriver {
+class FakeLab implements Backend {
   kind = '测试 BMC'
+  inventory: NonNullable<Backend['inventory']> = { verify: config => this.verify(config), devices: () => this.devices() }
+  relay: RelayCapability = {
+    reset: (config, target, notice) => this.reset(config, target.device, target.lease, notice),
+    enterDownload: (config, target, notice) => this.fastboot(config, target.device, target.lease, notice),
+  }
+  serial: Backend['serial'] = { open: (config, target, options) => this.console(config, target.device, options) }
+  download: DownloadCapability = {
+    stage: (config, target, file) => this.stage(config, target.usbPath!, file),
+    present: (config, target) => this.present(config, target.usbPath!),
+  }
   calls: string[] = []
   sent: string[] = []
   staged: Array<{ usbPath: string, sha256: string }> = []
@@ -600,10 +611,10 @@ class FakeLab implements LabDriver {
     return 'BMC 登录正常，3 台设备'
   }
   async devices() { return this.listed.map(device => ({ ...device })) }
-  async reset(_config: LabConfig, device: string) { this.calls.push(`reset ${device}`) }
+  async reset(_config: LabConfig, device: string, _lease?: string | null, _notice?: (message: string | null) => void): Promise<void> { this.calls.push(`reset ${device}`) }
   /** Set for a lab that learns a board's download port when it appears. */
   learned: string | null = null
-  async fastboot(_config: LabConfig, device: string) { this.calls.push(`fastboot ${device}`); return this.learned ?? undefined }
+  async fastboot(_config: LabConfig, device: string, _lease?: string | null, _notice?: (message: string | null) => void) { this.calls.push(`fastboot ${device}`); return this.learned ?? undefined }
   consoles: Array<{ device: string, history: boolean | undefined }> = []
   async console(_config: LabConfig, device: string, options: { history?: boolean } = {}): Promise<MuxSession> {
     this.consoles.push({ device, history: options.history })
@@ -756,6 +767,7 @@ describe('remote labs', () => {
       }
       leaseSeen: Array<string | null | undefined> = []
       async reset(config: LabConfig, device: string, lease?: string | null) { this.leaseSeen.push(lease); return super.reset(config, device) }
+      lease = { take: (config: LabConfig, device: string, who: { holder: string, purpose: string, token: string | null }) => this.lock(config, device, who), give: (config: LabConfig, device: string, token: string) => this.unlock(config, device, token) }
     }
     const lab = new LeasedLab()
     const { svc } = labService(lab)
@@ -797,10 +809,11 @@ describe('remote labs', () => {
   it('hands a lab that boots by itself the whole file sequence in one call', async () => {
     class BootingLab extends FakeLab {
       boots: unknown[] = []
-      async boot(_config: LabConfig, device: string, files: Array<{ path: string, sha256: string }>, lease: string | null, timing: { firstMs: number }) {
+      async boot(_config: LabConfig, device: string, files: Array<{ path: string, sha256: string }>, lease: string | null, timing: PortTiming) {
         this.boots.push({ device, files: files.map(file => file.sha256), lease, first: timing.firstMs })
         return 'job boot-1 succeeded'
       }
+      constructor() { super(); this.download.boot = (config, target, files, timing) => this.boot(config, target.device, files, target.lease, timing) }
     }
     const lab = new BootingLab()
     const { svc } = labService(lab)
@@ -830,6 +843,9 @@ describe('remote labs', () => {
         this.listed.push({ ...this.listed[0]!, name, heldBy: null }); this.calls.push(`register ${name} ${JSON.stringify(finding.detail)}`)
       }
       async remove(_config: LabConfig, device: string) { this.listed = this.listed.filter(item => item.name !== device); this.calls.push(`remove ${device}`) }
+      discovery = { discover: this.discover.bind(this), register: this.register.bind(this) }
+      ports = { list: this.slots.bind(this), bind: this.bind.bind(this) }
+      constructor() { super(); this.inventory.remove = this.remove.bind(this) }
     }
     const lab = new RegistryLab()
     const { svc } = labService(lab)
@@ -882,6 +898,7 @@ describe('remote labs', () => {
         notice?.(null)
       }
       async confirm(_config: LabConfig, device: string, note: string) { this.calls.push(`confirm ${device} ${note}`); this.release?.(); return '已确认「reset」' }
+      constructor() { super(); this.relay.confirm = (config, target, note) => this.confirm(config, target.device, note) }
     }
     const lab = new HumanLab()
     const { svc } = labService(lab)
@@ -936,6 +953,7 @@ describe('remote labs', () => {
         this.boots.push({ device, ...sdk, lease })
         return 'job boot-7 succeeded in 41s'
       }
+      builds = { boot: (config: LabConfig, target: BoardTarget, build: { sdk: string, method: string, variant: string | null }, progress: (line: string) => void) => this.bootSdk(config, target.device, build, target.lease, progress) }
     }
     const lab = new SdkLab()
     lab.listed = lab.listed.map(device => ({ ...device, sdks: ['sdk-a'] }))
@@ -964,6 +982,8 @@ describe('remote labs', () => {
       asks = 0
       watch(_config: LabConfig, onNews: (news: any) => void, ended: (reason: string) => void) { this.watches++; this.tell = onNews; this.end = ended; return () => { this.tell = null } }
       async slots() { this.asks++; return [{ host: 'lab-9', consoles: [{ id: '/dev/ttyUSB3', label: '/dev/ttyUSB3' }], usb: [] }] }
+      news = { watch: this.watch.bind(this) }
+      ports = { list: this.slots.bind(this), bind: async () => {} }
     }
     const lab = new NewsLab()
     const { svc } = labService(lab)
@@ -993,6 +1013,9 @@ describe('remote labs', () => {
     expect(deviceFilter(null)('anything')).toBe(true)
   })
 })
+
+/** A board as a backend's relay and serial port are told about it. */
+const on = (device: string): BoardTarget => ({ board: `lab1-${device}`, device, lease: null, usbPath: null })
 
 /** A jump host that answers commands by their beginning and records them. */
 const shell = (answers: Record<string, { code: number, output: string }> = {}) => {
@@ -1048,23 +1071,23 @@ describe('SpacemiT BMC', () => {
     const bmc = await fakeBmc()
     try {
       const driver = spacemitBmc(shell({ 'f=': { code: 0, output: '/usr/local/bin/fastboot' } }), { sleep: async () => {} })
-      expect(await driver.verify(config(bmc.url))).toBe('BMC 1.0.8 登录正常，3 台设备；跳板机 ubuntu@bmc.test 可登录，fastboot 在 /usr/local/bin/fastboot')
-      expect(await driver.devices(config(bmc.url))).toEqual([
+      expect(await driver.inventory!.verify(config(bmc.url))).toBe('BMC 1.0.8 登录正常，3 台设备；跳板机 ubuntu@bmc.test 可登录，fastboot 在 /usr/local/bin/fastboot')
+      expect(await driver.inventory!.devices(config(bmc.url))).toEqual([
         { name: 'sub0-0', model: 'k3', online: true, serialPort: '/dev/ttyS_0', serialConnected: true, downloadUsbPath: '1-2.1', ip: '192.0.2.72' },
         { name: 'sub0-1', model: 'k3', online: false, serialPort: '/dev/ttyS_1', serialConnected: false, downloadUsbPath: '1-2.2', ip: null },
         { name: 'sub11-0', model: null, online: true, serialPort: null, serialConnected: false, downloadUsbPath: null, ip: '192.0.2.90' },
       ])
       bmc.seen.length = 0
-      await driver.reset(config(bmc.url), 'sub0-0')
-      await driver.fastboot(config(bmc.url), 'sub0-0')
+      await driver.relay.reset(config(bmc.url), on('sub0-0'))
+      await driver.relay.enterDownload(config(bmc.url), on('sub0-0'))
       expect(bmc.seen).toEqual([
         'POST /api/v1/openbmc/devices/sub0-0/reset {"reset_type":"ForceRestart"}', 'POST /api/v1/serial/sub0-0/reconnect',
         'POST /api/v1/openbmc/devices/sub0-0/firmware-update', 'POST /api/v1/serial/sub0-0/reconnect',
         ...Array(3).fill('GET /api/v1/devices/flash-mode?device_names=sub0-0'),
       ])
-      await expect(driver.devices(config(bmc.url, 'wrong'))).rejects.toThrow('BMC 拒绝了账号或密码（401）')
+      await expect(driver.inventory!.devices(config(bmc.url, 'wrong'))).rejects.toThrow('BMC 拒绝了账号或密码（401）')
       const unreachable = spacemitBmc(shell({ 'f=': { code: 255, output: 'Permission denied (publickey)' } }))
-      await expect(unreachable.verify(config(bmc.url))).rejects.toThrow(/跳板机 ubuntu@bmc.test 登录不了.*Permission denied/)
+      await expect(unreachable.inventory!.verify(config(bmc.url))).rejects.toThrow(/跳板机 ubuntu@bmc.test 登录不了.*Permission denied/)
     } finally { await bmc.close() }
   })
 
@@ -1073,7 +1096,7 @@ describe('SpacemiT BMC', () => {
     const driver = spacemitBmc(shell(), {
       socket: url => { const socket = { url, sent: [] as unknown[], closed: false, binaryType: 'blob', send(data: unknown) { this.sent.push(data) }, close() { this.closed = true } }; sockets.push(socket as never); return socket as never },
     })
-    const opening = driver.console(config('https://bmc.test:8443/x'), 'sub0-0')
+    const opening = driver.serial.open(config('https://bmc.test:8443/x'), on('sub0-0'))
     const socket = sockets[0]!
     expect(socket.url).toBe(`wss://bmc.test:8443/api/v1/serial/sub0-0/ws?auth=${encodeURIComponent(Buffer.from('admin:lab-password').toString('base64'))}`)
     socket.onopen!()
@@ -1093,7 +1116,7 @@ describe('SpacemiT BMC', () => {
     socket.onclose!({ code: 1006, reason: '' })
     expect(closed).toEqual(['BMC 串口连接关闭（1006）'])
     // A refused connection fails the open.
-    const refused = driver.console(config('http://bmc.test:8080'), 'sub0-1')
+    const refused = driver.serial.open(config('http://bmc.test:8080'), on('sub0-1'))
     expect(sockets[1]!.url.startsWith('ws://bmc.test:8080/')).toBe(true)
     sockets[1]!.onclose!({ code: 1006, reason: '' })
     await expect(refused).rejects.toThrow('sub0-1 的 BMC 串口连接失败（1006）')
@@ -1231,19 +1254,19 @@ describe('Firefly aBMC', () => {
     const abmc = await fakeAbmc()
     try {
       const { driver } = driverFor(abmc, { 'f=': { code: 0, output: '.cache/troy-boards/bin/fastboot' } })
-      expect(driver.defaultJump(new URL('https://192.0.2.46/'))).toBe('bmc@192.0.2.46:2222')
-      expect(await driver.verify(config(abmc.url))).toBe('aBMC 登录正常，CSB1-N10-K3，3 个节点；跳板机 bmc@abmc.test:2222 可登录，fastboot 在 .cache/troy-boards/bin/fastboot')
-      expect(await driver.devices(config(abmc.url))).toEqual([
+      expect(driver.defaultJump!(new URL('https://192.0.2.46/'))).toBe('bmc@192.0.2.46:2222')
+      expect(await driver.inventory!.verify(config(abmc.url))).toBe('aBMC 登录正常，CSB1-N10-K3，3 个节点；跳板机 bmc@abmc.test:2222 可登录，fastboot 在 .cache/troy-boards/bin/fastboot')
+      expect(await driver.inventory!.devices(config(abmc.url))).toEqual([
         { name: 'sub01', model: 'k3', online: true, serialPort: '/dev/ttydebug_sub01', serialConnected: true, downloadUsbPath: null, ip: null },
         { name: 'sub02', model: 'k3', online: false, serialPort: '/dev/ttydebug_sub02', serialConnected: false, downloadUsbPath: null, ip: null },
       ])
       expect(abmc.logins()).toBe(1)
       abmc.expire()
-      await driver.reset(config(abmc.url), 'sub01')
+      await driver.relay.reset(config(abmc.url), on('sub01'))
       expect(abmc.logins()).toBe(2)
       expect(abmc.resets).toEqual(['sub01 PowerCycle'])
       // Checking the access logs in afresh, so a changed password shows at once.
-      await expect(driver.verify(config(abmc.url, 'wrong'))).rejects.toThrow('aBMC 拒绝了账号或密码（401）')
+      await expect(driver.inventory!.verify(config(abmc.url, 'wrong'))).rejects.toThrow('aBMC 拒绝了账号或密码（401）')
     } finally { await abmc.close() }
   })
 
@@ -1251,15 +1274,15 @@ describe('Firefly aBMC', () => {
     const abmc = await fakeAbmc()
     try {
       const { driver } = driverFor(abmc)
-      expect(await driver.fastboot(config(abmc.url), 'sub01')).toBe('8-1.1')
+      expect(await driver.relay.enterDownload(config(abmc.url), on('sub01'))).toBe('8-1.1')
       expect(abmc.resets).toEqual(['sub01 LoaderByHardware'])
-      expect((await driver.devices(config(abmc.url)))[0]!.downloadUsbPath).toBe('8-1.1')
+      expect((await driver.inventory!.devices(config(abmc.url)))[0]!.downloadUsbPath).toBe('8-1.1')
       // A port that was already in download mode and did not re-enumerate is not taken for this node.
-      await expect(driver.fastboot(config(abmc.url), 'sub02')).rejects.toThrow(/30 秒内跳板机上没有出现新的下载口/)
+      await expect(driver.relay.enterDownload(config(abmc.url), on('sub02'))).rejects.toThrow(/30 秒内跳板机上没有出现新的下载口/)
       // Two ports appearing at once could be either node.
       abmc.usb.set('8-1.1', '361c:0008 10')
       abmc.alongside('8-1.2')
-      await expect(driver.fastboot(config(abmc.url), 'sub01')).rejects.toThrow(/同时出现了几个下载口（8-1.1, 8-1.2），认不出哪个是 sub01/)
+      await expect(driver.relay.enterDownload(config(abmc.url), on('sub01'))).rejects.toThrow(/同时出现了几个下载口（8-1.1, 8-1.2），认不出哪个是 sub01/)
     } finally { await abmc.close() }
   })
 
@@ -1267,7 +1290,7 @@ describe('Firefly aBMC', () => {
     const abmc = await fakeAbmc()
     try {
       const { driver } = driverFor(abmc)
-      const session = await driver.console(config(abmc.url), 'sub01')
+      const session = await driver.serial.open(config(abmc.url), on('sub01'))
       expect(session.history).toEqual(['U-Boot 2022.10', 'k3 login: root (automatic login)', 'root@k3:~# ', ''])
       const output: string[] = []
       session.onOutput(data => output.push(data.toString()))
@@ -1276,7 +1299,7 @@ describe('Firefly aBMC', () => {
       expect(abmc.inputs).toEqual(['uname -a\n'])
       expect(output.join('')).toBe('uname -a\nroot@k3:~# ')
       session.close()
-      const quick = await driver.console(config(abmc.url), 'sub01', { history: false })
+      const quick = await driver.serial.open(config(abmc.url), on('sub01'), { history: false })
       expect(quick.history).toEqual([])
       quick.close()
     } finally { await abmc.close() }
