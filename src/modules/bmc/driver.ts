@@ -2,8 +2,8 @@
  * SpacemiT's BMC cluster manager ("SpaceMit BMC 集群管理系统"): an HTTP API with Basic auth for power and download
  * mode, serial consoles over its WebSocket, and fastboot on the cluster host itself, which is the jump host.
  */
-import { FASTBOOT, jumpPresent, jumpStage, type LabConfig, type LabDevice, type LabDriver, type Shell } from './labs.ts'
-import type { MuxSession } from './serial-mux.ts'
+import { FASTBOOT, jumpPresent, jumpStage, type LabConfig, type LabDevice, type LabDriver, type Shell } from '../../core/lab.ts'
+import type { MuxSession } from '../../core/serial-mux.ts'
 
 const TIMEOUT_MS = 15_000
 const PAGE_SIZE = 100

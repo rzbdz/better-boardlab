@@ -3,9 +3,9 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough, Duplex } from 'node:stream'
-import { bspLab, type BspRunner } from '../src/server/bsp.ts'
-import { encodeMessage, FrameDecoder } from '../src/server/serial-mux.ts'
-import type { LabConfig } from '../src/server/labs.ts'
+import { bspLab, type BspRunner } from '../src/modules/bsp/driver.ts'
+import { encodeMessage, FrameDecoder } from '../src/core/serial-mux.ts'
+import type { LabConfig } from '../src/core/lab.ts'
 
 const ok = (result: unknown) => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: '' })
 const fail = (message: string, hint?: string) => ({ code: 1, stdout: JSON.stringify({ ok: false, error: { code: 'forbidden', message, hint } }), stderr: '' })

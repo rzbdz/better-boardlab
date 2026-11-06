@@ -10,13 +10,13 @@ import type {
 } from '../shared/types.ts'
 import { transaction } from './db.ts'
 import { readFirmware } from './firmware.ts'
-import type { HaClient, HaConfig } from './ha.ts'
-import { adapterPortName, stageAndContinue, type FastbootRunner, type ScriptRunner, type SerialAdapter, type UsbDevice } from './hardware.ts'
-import { BMC_ABOUT, BMC_FIELDS, DEVICE_PATTERN, deviceFilter, JUMP, type LabConfig, type LabDevice, type LabDiscovery, type LabDriver, type LabFinding, type LabNews, type LabSlots } from './labs.ts'
+import type { HaClient, HaConfig } from '../modules/home-assistant/client.ts'
+import { adapterPortName, stageAndContinue, type FastbootRunner, type ScriptRunner, type SerialAdapter, type UsbDevice } from '../modules/local/hardware.ts'
+import { BMC_ABOUT, BMC_FIELDS, DEVICE_PATTERN, deviceFilter, JUMP, type LabConfig, type LabDevice, type LabDiscovery, type LabDriver, type LabFinding, type LabNews, type LabSlots } from './lab.ts'
 import { formatToml, type TomlTable } from './toml.ts'
-import { runScan, ScanCancelled, type ScanTiming } from './scan.ts'
+import { runScan, ScanCancelled, type ScanTiming } from '../modules/local/scan.ts'
 import type { MuxSession } from './serial-mux.ts'
-import { CATALOG_ACTIONS, RAW_REFUSED, SDK_ACTIONS, type SdkGroup, type SdkRunner, type SdkStream } from './sdk.ts'
+import { CATALOG_ACTIONS, RAW_REFUSED, SDK_ACTIONS, type SdkGroup, type SdkRunner, type SdkStream } from '../modules/bsp/sdk.ts'
 
 export class BoardError extends Error {
   constructor(readonly code: 'not-found' | 'invalid' | 'locked' | 'forbidden' | 'conflict' | 'hardware', message: string) { super(message) }

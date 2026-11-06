@@ -7,16 +7,16 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { BoardsClient, sshTransport, webTransport } from '../src/shared/client.ts'
 import { consoleKeys, main, parseArgs } from '../src/cli/main.ts'
-import { openDatabase } from '../src/server/db.ts'
-import { groupEntities, homeAssistant, type HaClient } from '../src/server/ha.ts'
-import { readFirmware } from '../src/server/firmware.ts'
-import { adapterPortName, diffUsb, listSerialAdapters, type SerialAdapter, type UsbDevice } from '../src/server/hardware.ts'
+import { openDatabase } from '../src/core/db.ts'
+import { groupEntities, homeAssistant, type HaClient } from '../src/modules/home-assistant/client.ts'
+import { readFirmware } from '../src/core/firmware.ts'
+import { adapterPortName, diffUsb, listSerialAdapters, type SerialAdapter, type UsbDevice } from '../src/modules/local/hardware.ts'
 import { serve } from '../src/server/http.ts'
-import { encodeMessage, FrameDecoder, SerialMux, startAlias, type MuxSession } from '../src/server/serial-mux.ts'
-import { BoardService, type ServiceOptions } from '../src/server/service.ts'
-import { spacemitBmc, usbPathOf } from '../src/server/bmc.ts'
-import { fireflyAbmc } from '../src/server/firefly.ts'
-import { deviceFilter, jumpStage, type LabConfig, type LabDevice, type LabDriver, type Shell } from '../src/server/labs.ts'
+import { encodeMessage, FrameDecoder, SerialMux, startAlias, type MuxSession } from '../src/core/serial-mux.ts'
+import { BoardService, type ServiceOptions } from '../src/core/service.ts'
+import { spacemitBmc, usbPathOf } from '../src/modules/bmc/driver.ts'
+import { fireflyAbmc } from '../src/modules/firefly/driver.ts'
+import { deviceFilter, jumpStage, type LabConfig, type LabDevice, type LabDriver, type Shell } from '../src/core/lab.ts'
 
 /** A bench of boards behind fake HA, serial-mux, USB and fastboot. */
 class Bench {
@@ -479,7 +479,7 @@ describe('script slots', () => {
   })
 
   it('runs scripts with bash or their own interpreter, with the slot in the environment, and stops hung ones', async () => {
-    const { scriptRunner } = await import('../src/server/hardware.ts')
+    const { scriptRunner } = await import('../src/modules/local/hardware.ts')
     expect(await scriptRunner.run('echo "slot $BOARDS_SLOT $BOARDS_ACTION"; echo oops >&2; exit 3', { BOARDS_SLOT: '5', BOARDS_ACTION: 'reset' }, 5000))
       .toEqual({ code: 3, output: 'slot 5 reset\noops', timedOut: false })
     expect(await scriptRunner.run('#!/bin/sh\necho "from sh"', {}, 5000)).toEqual({ code: 0, output: 'from sh', timedOut: false })

@@ -6,8 +6,8 @@
  */
 import { execFile, spawn } from 'node:child_process'
 import { Duplex } from 'node:stream'
-import type { LabConfig, LabDevice, LabDriver, LabHolder, LabNews } from './labs.ts'
-import { muxSession, type MuxSession } from './serial-mux.ts'
+import type { LabConfig, LabDevice, LabDriver, LabHolder, LabNews } from '../../core/lab.ts'
+import { muxSession, type MuxSession } from '../../core/serial-mux.ts'
 
 /** Holders boardd gives its bsp leases: `boardlab:<holder of the lock>`. */
 export const HOLDER_PREFIX = 'boardlab:'

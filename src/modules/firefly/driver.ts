@@ -7,8 +7,8 @@ import { createHash, randomBytes } from 'node:crypto'
 import { request } from 'node:http'
 import type { Duplex } from 'node:stream'
 import { connect as tlsConnect } from 'node:tls'
-import { FASTBOOT, jumpPresent, jumpStage, type LabConfig, type LabDevice, type LabDriver, type Shell } from './labs.ts'
-import type { MuxSession } from './serial-mux.ts'
+import { FASTBOOT, jumpPresent, jumpStage, type LabConfig, type LabDevice, type LabDriver, type Shell } from '../../core/lab.ts'
+import type { MuxSession } from '../../core/serial-mux.ts'
 
 const TIMEOUT_MS = 20_000
 /** How long the aBMC may take to show the boot ROM's download port after it was asked for download mode. */

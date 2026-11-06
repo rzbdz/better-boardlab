@@ -5,7 +5,7 @@ import { chmodSync, createReadStream, existsSync, readFileSync, statSync, unlink
 import { userInfo } from 'node:os'
 import { extname, join } from 'node:path'
 import type { BoardEvent } from '../shared/types.ts'
-import { BoardError, stripAnsi, type BoardService } from './service.ts'
+import { BoardError, stripAnsi, type BoardService } from '../core/service.ts'
 
 const STATUS: Record<BoardError['code'], number> = { 'not-found': 404, invalid: 400, locked: 423, forbidden: 403, conflict: 409, hardware: 502 }
 const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.map': 'application/json' }
