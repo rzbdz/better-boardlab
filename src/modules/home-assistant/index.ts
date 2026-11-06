@@ -4,6 +4,7 @@
  * hides its slots and never presses them.
  */
 import type { HaDiscovery, HaSettings } from '../../shared/types.ts'
+import { required } from '../../core/api.ts'
 import { transaction } from '../../core/db.ts'
 import { BoardError } from '../../core/errors.ts'
 import type { Module } from '../../core/module.ts'
@@ -103,7 +104,7 @@ export function homeAssistant(options: { client: HaClient }): Module<HomeAssista
       // Pick up controller changes made in HA while boardd was down.
       lab.addService(() => { if (enabled() && configured()) void sync().catch(() => {}) })
 
-      return {
+      const api: HomeAssistantApi = {
         enabled,
         settings: view,
         sync,
@@ -150,6 +151,12 @@ export function homeAssistant(options: { client: HaClient }): Module<HomeAssista
           kernel.changed(null)
         },
       }
+      lab.api.add('home-assistant', [
+        { method: 'POST', path: '/api/ha', about: '设置 Home Assistant 的地址和令牌并验证', handle: ({ body, caller }) => api.configure(caller.holder, { url: required(body.url, 'url'), token: body.token }) },
+        { method: 'POST', path: '/api/ha/enabled', about: '开关 Home Assistant', handle: ({ body, caller }) => api.setEnabled(caller.holder, body.enabled === true) },
+        { method: 'POST', path: '/api/ha/test', about: '重新验证 Home Assistant', handle: ({ caller }) => api.test(caller.holder) },
+      ])
+      return api
     },
   }
 }

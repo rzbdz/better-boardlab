@@ -4,6 +4,7 @@
  * serial-mux input gate follow the board's lock, and scans the slots. Slot drivers come from other modules
  * (`home-assistant`, `script-slots`).
  */
+import { required } from '../../core/api.ts'
 import type { Module } from '../../core/module.ts'
 import type { BoardLab } from '../../core/lab.ts'
 import { localBackend, type Hardware, type Mux } from './backend.ts'
@@ -33,6 +34,12 @@ export function local(options: { mux: Mux, hardware: Hardware, scanTiming?: Scan
       lab.proposals.addOwner({ owns: proposal => scanner.owns(proposal), resolve: (actor, proposals, decision, given) => scanner.resolve(actor, proposals, decision, given) })
       lab.addState(() => ({ slots: slots.list(), scan: scanner.latest() }))
       lab.addHistory(() => ({ scans: scanner.recent() }))
+      lab.api.add(LOCAL, [
+        { method: 'GET', path: '/api/scan', about: '一次扫描的过程和结果', handle: ({ query }) => scanner.get(required(query.get('id'), 'id')) },
+        { method: 'GET', path: '/api/scan/evidence', about: '扫描时读到的串口输出', handle: ({ query }) => scanner.evidence(required(query.get('id'), 'id')) },
+        { method: 'POST', path: '/api/scan', about: '扫描本机的槽位（会复位板子，要 confirmed）', handle: ({ body, caller }) => scanner.start(caller.holder, { slots: body.slots, boards: body.boards, confirmed: body.confirmed === true }) },
+        { method: 'POST', path: '/api/scan/cancel', about: '取消扫描', handle: ({ body, caller }) => { scanner.cancel(caller.holder, required(body.id, 'id')) } },
+      ])
       // Boards keep their consoles across reboots and scans boardd did not live to finish.
       lab.addService(() => { void scanner.restoreConsoles().catch(() => {}) })
       return { slots, scanner }

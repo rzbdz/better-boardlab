@@ -6,6 +6,7 @@
 import { createHash } from 'node:crypto'
 import { createReadStream, existsSync, readFileSync, rmSync } from 'node:fs'
 import { basename } from 'node:path'
+import { EventStream } from '../../core/api.ts'
 import { BoardError } from '../../core/errors.ts'
 import type { Module } from '../../core/module.ts'
 import { bspLab } from './driver.ts'
@@ -27,7 +28,7 @@ export function bsp(options: { bin?: string, stateDir?: string, sdk?: SdkRunner,
     setup(lab) {
       for (const id of options.instances ?? ['bsp']) lab.backends.register(id, bspLab({ bin: options.bin }))
       const runner = options.sdk ?? (options.stateDir ? bspSdk({ bin: options.bin, stateDir: options.stateDir }) : null)
-      return {
+      const api: BspApi = {
         async sdk(holder, args, run) {
           if (!runner) throw new BoardError('invalid', '这个 boardd 没有 bsp 命令行，不能做 SDK 操作')
           const group = run.group ?? 'sdk'
@@ -61,6 +62,19 @@ export function bsp(options: { bin?: string, stateDir?: string, sdk?: SdkRunner,
           return { code, download: sha }
         },
       }
+      lab.api.add('bsp', [{
+        method: 'POST', path: '/api/sdk', about: '跑 bsp sdk|catalog|任意 bsp 命令（group），输出边跑边推送',
+        handle: ({ body, caller, signal }) => {
+          if (!Array.isArray(body.args) || body.args.some((arg: unknown) => typeof arg !== 'string')) throw new BoardError('invalid', 'args 要是字符串数组')
+          const group: SdkGroup = body.group === 'catalog' || body.group === 'raw' ? body.group : 'sdk'
+          return new EventStream(async (emit, end) => {
+            try { emit('exit', await api.sdk(caller.holder, body.args, { json: body.json === true, group, signal, onOutput: (stream, text) => emit('out', { stream, text }) })) }
+            catch (error) { emit('error', { message: (error as Error).message }) }
+            end()
+          })
+        },
+      }])
+      return api
     },
   }
 }

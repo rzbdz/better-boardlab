@@ -49,7 +49,7 @@ export function scriptSlots(options: { runner: ScriptRunner, timeoutMs?: number 
         const kind = local.slots.kindOf(slot)
         return kind === null ? null : local.slots.driver(kind)?.title ?? kind
       }
-      return {
+      const api: ScriptSlotsApi = {
         /** Create or change a script slot. The reset script is required; numbers other kinds of slot use are not available. */
         save(actor, input) {
           const slot = input.slot
@@ -81,6 +81,11 @@ export function scriptSlots(options: { runner: ScriptRunner, timeoutMs?: number 
           kernel.changed(null)
         },
       }
+      lab.api.add('script-slots', [
+        { method: 'POST', path: '/api/slots/script', about: '添加或修改脚本槽位', handle: ({ body, caller }) => api.save(caller.holder, { slot: Number(body.slot), label: typeof body.label === 'string' ? body.label : null, resetScript: String(body.resetScript ?? ''), fastbootScript: typeof body.fastbootScript === 'string' ? body.fastbootScript : null }) },
+        { method: 'POST', path: '/api/slots/script/remove', about: '删除脚本槽位', handle: ({ body, caller }) => { api.remove(caller.holder, Number(body.slot)) } },
+      ])
+      return api
     },
   }
 }

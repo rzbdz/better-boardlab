@@ -1753,6 +1753,41 @@ describe('boardd API', () => {
   })
 })
 
+describe('modules', () => {
+  it('serve only what they bring: a boardd of remote labs alone has no slots, scans or Home Assistant', async () => {
+    const lab = new BoardLab({ db: openDatabase(join(dir, 'labs-only.sqlite')), modules: [{ id: 'test-labs', title: '测试实验室', setup: lab => lab.backends.register('lab1', new FakeLab()) }] })
+    const state = lab.state('user:troy')
+    expect(state.modules).toEqual([{ id: 'test-labs', title: '测试实验室' }])
+    expect(state).not.toHaveProperty('slots')
+    expect(state).not.toHaveProperty('ha')
+    expect(state.labs.map(item => item.id)).toEqual(['lab1'])
+    // A board registered by hand has no backend to reach it through here.
+    lab.boards.add('user:troy', { name: 'orphan', chips: [{ alias: 'orphan' }] })
+    await lab.locks.lock('orphan', 'user:troy', '试')
+    await expect(lab.relay.reset('orphan', { holder: 'user:troy' })).rejects.toThrow(/后端 local 没有装上/)
+    const socketPath = join(dir, 'labs-only.sock')
+    const running = await serve(lab, { port: 42000 + Math.floor(Math.random() * 1000), socketPath, uiDir: null })
+    try {
+      const client = new BoardsClient(socketPath, 'claude:s1')
+      const index = await client.call<{ endpoints: string[], described: Array<{ path: string, module: string }> }>('GET', '/api')
+      expect(index.endpoints).toContain('POST /api/lock')
+      expect(index.endpoints).toContain('POST /api/cli')
+      expect(index.endpoints).not.toContain('POST /api/scan')
+      expect(index.described.find(item => item.path === '/api/labs')?.module).toBe('core')
+      await expect(client.call('POST', '/api/scan', { confirmed: true })).rejects.toMatchObject({ status: 404 })
+    } finally { await running.close() }
+  })
+
+  it('refuse to load without the modules they need, or twice', () => {
+    const lab = new BoardLab({ db: openDatabase(join(dir, 'order.sqlite')) })
+    expect(() => lab.use(scriptSlots({ runner: { run: async () => ({ code: 0, output: '', timedOut: false }) } }))).toThrow(/needs local/)
+    const bench = new Bench([])
+    lab.use(local({ mux: bench.options().mux, hardware: bench.options().hardware }))
+    expect(() => lab.use(local({ mux: bench.options().mux, hardware: bench.options().hardware }))).toThrow(/loaded twice/)
+    expect(lab.modules().map(item => item.id)).toEqual(['local'])
+  })
+})
+
 describe('remote boards CLI', () => {
   it('reaches a boardd elsewhere through an ssh tunnel and through a proxy with a login, as agents of the person', async () => {
     const svc = service()

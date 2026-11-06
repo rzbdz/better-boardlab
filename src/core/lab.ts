@@ -4,10 +4,12 @@
  * deployment can do beyond that, from the hardware on this machine to a remote lab, comes from the modules it loads.
  */
 import type { Action, Lease, State } from '../shared/types.ts'
+import { Api } from './api.ts'
 import { Backends } from './backends.ts'
 import { Boards } from './boards.ts'
 import { Consoles, type ConsoleTiming } from './consoles.ts'
 import { Download, type BootTiming } from './download.ts'
+import { coreEndpoints } from './endpoints.ts'
 import { Files } from './files.ts'
 import { Kernel, type KernelOptions } from './kernel.ts'
 import { Locks } from './locks.ts'
@@ -39,6 +41,8 @@ export class BoardLab {
   readonly files: Files
   readonly backends: Backends
   readonly consoles: Consoles
+  /** Every endpoint, the core's and the modules'; a gateway serves them. */
+  readonly api = new Api()
   private readonly loaded = new Map<string, { module: Module, api: unknown }>()
   private readonly stateParts: Array<(you: string) => Partial<State>> = []
   private readonly historyParts: Array<(limit: number) => Record<string, unknown>> = []
@@ -56,6 +60,7 @@ export class BoardLab {
     this.files = new Files(this.kernel, options.filesDir)
     this.backends = new Backends(this)
     this.consoles = new Consoles(this, { watchIdleMs: 30_000, typingIdleMs: 60_000, watchLines: 2_000, ...options.consoleTiming })
+    this.api.add('core', coreEndpoints(this))
     for (const module of options.modules ?? []) this.use(module)
   }
 
