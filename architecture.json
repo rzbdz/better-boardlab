@@ -4,10 +4,11 @@
     "shared": { "path": "src/shared", "may": [] },
     "core": { "path": "src/core", "may": ["shared"], "typeOnly": ["shared"] },
     "modules": { "path": "src/modules", "may": ["core", "shared"] },
+    "module-ui": { "paths": ["src/modules/*/ui.tsx"], "may": ["shared", "ui"], "typeOnly": ["shared"], "node": false, "packages": ["react"], "$comment": "a module's part of the default page: browser code, beside the module but never using its server side" },
     "module-cli": { "paths": ["src/modules/*/cli.ts"], "may": ["shared", "cli"], "$comment": "a module's commands for the boardlab CLI: client code, beside the module but never using its server side" },
     "server": { "path": "src/server", "may": ["core", "modules", "shared"] },
     "cli": { "path": "src/cli", "may": ["shared", "module-cli"], "entries": ["src/server/main.ts"] },
-    "ui": { "path": "src/ui", "may": ["shared"], "typeOnly": ["shared"], "node": false, "packages": ["react", "react-dom", "@xterm/xterm", "@xterm/addon-fit"] }
+    "ui": { "path": "src/ui", "may": ["shared", "module-ui"], "typeOnly": ["shared"], "node": false, "packages": ["react", "react-dom", "@xterm/xterm", "@xterm/addon-fit"] }
   },
   "modules": {
     "libraries": {
@@ -33,7 +34,6 @@
   },
   "maxLines": 800,
   "debts": {
-    "$comment": "Files over maxLines still to be split; remove an entry once its file is split.",
-    "src/ui/main.tsx": "views into src/ui/views/"
+    "$comment": "Files over maxLines still to be split; remove an entry once its file is split."
   }
 }
