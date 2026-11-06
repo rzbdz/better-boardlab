@@ -1,6 +1,5 @@
 /** boardd's authority: inventory, leases, controls and scans. Every hardware action goes through a held lease. */
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
-import { EventEmitter } from 'node:events'
 import { createReadStream, createWriteStream, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync } from 'node:fs'
 import { basename, isAbsolute, join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
@@ -18,9 +17,12 @@ import { runScan, ScanCancelled, type ScanTiming } from '../modules/local/scan.t
 import type { MuxSession } from './serial-mux.ts'
 import { CATALOG_ACTIONS, RAW_REFUSED, SDK_ACTIONS, type SdkGroup, type SdkRunner, type SdkStream } from '../modules/bsp/sdk.ts'
 
-export class BoardError extends Error {
-  constructor(readonly code: 'not-found' | 'invalid' | 'locked' | 'forbidden' | 'conflict' | 'hardware', message: string) { super(message) }
-}
+import { BoardError } from './errors.ts'
+import { Kernel } from './kernel.ts'
+import { BOARD_NAME, HOLDER, isHuman, str, stripAnsi, type Row } from './text.ts'
+
+export { BoardError } from './errors.ts'
+export { isHuman, stripAnsi } from './text.ts'
 
 export interface Mux {
   /** `token` is the lease's gate token, so boardd's own input passes the port's serial-mux gate. */
@@ -99,23 +101,15 @@ interface ConsoleWatch {
   lastSeen: number
 }
 
-const HOLDER = /^(user|claude|dsh|workspace):[^\s]{1,120}$/
-const BOARD_NAME = /^[A-Za-z0-9_.-]{1,64}$/
 /** Power-cycling through a smart plug can take a while; anything longer is treated as hung. */
 const SCRIPT_TIMEOUT_MS = 120_000
 const SCRIPT_LIMIT = 64 * 1024
-const ANSI = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07]*(\x07|\x1b\\)|\x1b[@-Z\\-_]/g
-
-export const isHuman = (holder: string) => holder.startsWith('user:')
-/** Printable text only: ANSI sequences and control bytes go, so a K3 ROM banner's leading NULs cannot cut stored text short. */
-export const stripAnsi = (text: string) => text.replace(ANSI, '').replace(/\r(?!\n)/g, '').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '')
 const hash = (token: string) => createHash('sha256').update(token).digest('hex')
 const slotKey = (slot: number) => `slot:${slot}`
 
-type Row = Record<string, any>
-
 export class BoardService {
-  readonly events = new EventEmitter()
+  readonly kernel: Kernel
+  readonly events: Kernel['events']
   private readonly db: DatabaseSync
   private readonly now: () => number
   private readonly sleep: (ms: number) => Promise<void>
@@ -147,16 +141,17 @@ export class BoardService {
   private readonly discoveries = new Map<string, { running: boolean, line: string, at: string }>()
 
   constructor(private readonly options: ServiceOptions) {
-    this.db = options.db
-    this.now = options.now ?? Date.now
-    this.sleep = options.sleep ?? (ms => new Promise(resolve => setTimeout(resolve, ms)))
+    this.kernel = new Kernel(options)
+    this.events = this.kernel.events
+    this.db = this.kernel.db
+    this.now = this.kernel.now
+    this.sleep = this.kernel.sleep
     this.db.prepare(`UPDATE scans SET status='failed', finished_at=?, message='boardd 重启，扫描中断' WHERE status='running'`).run(this.iso())
-    this.events.setMaxListeners(100)
   }
 
-  private iso(offset = 0) { return new Date(this.now() + offset).toISOString() }
-  private emit(event: BoardEvent) { this.events.emit('event', event) }
-  private changed(board: string | null) { this.emit({ type: 'changed', board }) }
+  private iso(offset = 0) { return this.kernel.iso(offset) }
+  private emit(event: BoardEvent) { this.kernel.emit(event) }
+  private changed(board: string | null) { this.kernel.changed(board) }
 
   // ---------- reads ----------
 
@@ -235,8 +230,7 @@ export class BoardService {
   }
 
   private record(actor: string, board: string | null, kind: string, detail: string | null, ok: boolean, message: string | null = null) {
-    this.db.prepare('INSERT INTO actions(at, actor, board, kind, detail, ok, message) VALUES(?,?,?,?,?,?,?)')
-      .run(this.iso(), actor, board, kind, detail, ok ? 1 : 0, message)
+    this.kernel.record(actor, board, kind, detail, ok, message)
   }
 
   // ---------- leases ----------
@@ -1031,15 +1025,8 @@ export class BoardService {
 
   // ---------- Home Assistant ----------
 
-  private setting(key: string): string | null {
-    const row = this.db.prepare('SELECT value FROM settings WHERE key=?').get(key)
-    return row ? String(row.value) : null
-  }
-
-  private setSetting(key: string, value: string | null) {
-    if (value === null) this.db.prepare('DELETE FROM settings WHERE key=?').run(key)
-    else this.db.prepare('INSERT INTO settings(key, value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(key, value)
-  }
+  private setting(key: string): string | null { return this.kernel.setting(key) }
+  private setSetting(key: string, value: string | null) { this.kernel.setSetting(key, value) }
 
   /** Home Assistant is on unless someone switched it off (so boardds set up before the switch keep using it). */
   haEnabled(): boolean { return this.setting('ha.enabled') !== '0' }
@@ -1957,7 +1944,6 @@ export function socOf(product: string): string | null {
   return null
 }
 
-const str = (value: unknown) => typeof value === 'string' && value ? value : null
 const toLease = (row: Row): Lease => ({
   id: String(row.id), board: String(row.board), holder: String(row.holder), purpose: String(row.purpose),
   startedAt: String(row.started_at), status: row.status, endedAt: str(row.ended_at), endReason: str(row.end_reason),
