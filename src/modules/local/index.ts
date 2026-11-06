@@ -17,6 +17,26 @@ export type { SlotAction, SlotDriver } from './slots.ts'
 
 export const LOCAL = 'local'
 
+/** Control slots (each kind's columns are its driver's), and scans with their steps and the evidence they read. */
+const SCHEMA = `
+  CREATE TABLE IF NOT EXISTS slots (
+    slot INTEGER PRIMARY KEY, reset_entity TEXT, fastboot_entity TEXT, device TEXT, confirmed_at TEXT,
+    kind TEXT NOT NULL DEFAULT 'ha', label TEXT, reset_script TEXT, fastboot_script TEXT
+  );
+  CREATE TABLE IF NOT EXISTS scans (
+    id TEXT PRIMARY KEY, holder TEXT NOT NULL, scope TEXT NOT NULL, status TEXT NOT NULL,
+    started_at TEXT NOT NULL, finished_at TEXT, message TEXT, result TEXT NOT NULL DEFAULT '[]'
+  );
+  CREATE TABLE IF NOT EXISTS scan_steps (
+    scan_id TEXT NOT NULL REFERENCES scans(id) ON DELETE CASCADE, seq INTEGER NOT NULL, at TEXT NOT NULL,
+    slot INTEGER, kind TEXT NOT NULL, summary TEXT NOT NULL, data TEXT NOT NULL, PRIMARY KEY(scan_id, seq)
+  );
+  CREATE TABLE IF NOT EXISTS scan_evidence (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, scan_id TEXT NOT NULL REFERENCES scans(id) ON DELETE CASCADE,
+    slot INTEGER, kind TEXT NOT NULL, label TEXT NOT NULL, body TEXT NOT NULL, at TEXT NOT NULL
+  );
+`
+
 export interface LocalApi {
   slots: Slots
   scanner: Scanner
@@ -27,6 +47,10 @@ export function local(options: { mux: Mux, hardware: Hardware, scanTiming?: Scan
     id: LOCAL,
     title: '本机板子（槽位、串口、fastboot、扫描）',
     setup(lab) {
+      lab.kernel.schema(SCHEMA, [
+        // Slots from before slot kinds were all on a Home Assistant controller.
+        ['slots', 'kind', "TEXT NOT NULL DEFAULT 'ha'"], ['slots', 'label', 'TEXT'], ['slots', 'reset_script', 'TEXT'], ['slots', 'fastboot_script', 'TEXT'],
+      ])
       const slots = new Slots(lab)
       const scanner = new Scanner(lab, slots, options.mux, options.hardware, options.scanTiming)
       lab.backends.register(LOCAL, localBackend(slots, options.mux, options.hardware), { configurable: false, isDefault: true })

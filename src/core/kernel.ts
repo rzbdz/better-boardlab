@@ -5,6 +5,7 @@
 import { EventEmitter } from 'node:events'
 import type { DatabaseSync } from 'node:sqlite'
 import type { BoardEvent } from '../shared/types.ts'
+import { addColumn } from './db.ts'
 
 export interface KernelOptions {
   db: DatabaseSync
@@ -30,6 +31,12 @@ export class Kernel {
     this.now = options.now ?? Date.now
     this.sleep = options.sleep ?? (ms => new Promise(resolve => setTimeout(resolve, ms)))
     this.events.setMaxListeners(100)
+  }
+
+  /** Make a module's tables: `sql` creates them if missing, `columns` adds what tables made by older versions lack. */
+  schema(sql: string, columns: Array<[table: string, column: string, declaration: string]> = []) {
+    this.db.exec(sql)
+    for (const [table, column, declaration] of columns) addColumn(this.db, table, column, declaration)
   }
 
   iso(offset = 0) { return new Date(this.now() + offset).toISOString() }
