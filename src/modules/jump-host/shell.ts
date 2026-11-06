@@ -11,7 +11,7 @@ import type { LabFields } from '../../shared/types.ts'
 const USB_PATH = /^\d+-[\d.]+$/
 const SHA256 = /^[0-9a-f]{64}$/
 /** boardd's directory on a jump host. */
-const CACHE = '.cache/troy-boards'
+const CACHE = '.cache/boardlab'
 /** Files staged through a jump host, by sha256; ones unused for a few days go, and nothing else there is touched. */
 const FILES = `${CACHE}/files`
 /** A jump host without fastboot installed can keep one under boardd's directory instead. */

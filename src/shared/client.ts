@@ -14,8 +14,15 @@ import type {
 
 export const DEFAULT_PORT = 38127
 
+/** A directory under `base` named `name`, or the one an older version made under `legacy` while there is no new one. */
+function named(base: string, name: string, legacy: string): string {
+  const path = join(base, name)
+  return !existsSync(path) && existsSync(join(base, legacy)) ? join(base, legacy) : path
+}
+
+/** boardd's state: `$BOARDS_STATE_DIR`, else `~/.local/state/boardlab` (or the `troy-boards` an older boardlab made). */
 export function defaultStateDir(): string {
-  return process.env.BOARDS_STATE_DIR ?? join(process.env.XDG_STATE_HOME ?? join(homedir(), '.local/state'), 'troy-boards')
+  return process.env.BOARDS_STATE_DIR ?? named(process.env.XDG_STATE_HOME ?? join(homedir(), '.local/state'), 'boardlab', 'troy-boards')
 }
 
 export const socketPathFor = (stateDir: string) => join(stateDir, 'boardd.sock')
@@ -91,7 +98,7 @@ export function webTransport(url: string, login?: { user: string, password: stri
 export interface RemoteConfig { url: string, user?: string, password?: string }
 
 export function remoteConfigPath(): string {
-  return join(process.env.XDG_CONFIG_HOME ?? join(homedir(), '.config'), 'boards', 'remote.json')
+  return join(named(process.env.XDG_CONFIG_HOME ?? join(homedir(), '.config'), 'boardlab', 'boards'), 'remote.json')
 }
 
 /** The boardd to use: $BOARDS_REMOTE, else the saved remote, else the local socket. */

@@ -1108,7 +1108,7 @@ const shell = (answers: Record<string, { code: number, output: string }> = {}) =
   }
   return fake
 }
-const STAGE = (remote: string) => `f="$(command -v fastboot || echo .cache/troy-boards/bin/fastboot)"; "$f" -s usb:1-2.1 stage ${remote} && "$f" -s usb:1-2.1 continue`
+const STAGE = (remote: string) => `f="$(command -v fastboot || echo .cache/boardlab/bin/fastboot)"; "$f" -s usb:1-2.1 stage ${remote} && "$f" -s usb:1-2.1 continue`
 
 describe('SpacemiT BMC', () => {
   const config = (url: string, password = 'lab-password'): LabConfig => ({ url, username: 'admin', password, jump: 'ubuntu@bmc.test' })
@@ -1204,12 +1204,12 @@ describe('SpacemiT BMC', () => {
 
   it('copies a file to the jump host once, checked by its sha256, and stages it with fastboot there', async () => {
     const file = { path: join(dir, 'FSBL.bin'), sha256: sha('fsbl') }
-    const remote = `.cache/troy-boards/files/${file.sha256}`
+    const remote = `.cache/boardlab/files/${file.sha256}`
     const missing = shell({ 'test -s': { code: 1, output: '' }, 'f=': { code: 0, output: 'Sending OKAY\nResuming boot OKAY' } })
     expect(await jumpStage(missing, 'ubuntu@bmc.test', '1-2.1', file)).toBe('Sending OKAY\nResuming boot OKAY')
     expect(missing.runs).toEqual([
       `test -s ${remote} && touch ${remote}`,
-      'mkdir -p .cache/troy-boards/files && find .cache/troy-boards/files -type f -mtime +3 -delete',
+      'mkdir -p .cache/boardlab/files && find .cache/boardlab/files -type f -mtime +3 -delete',
       `copy ${file.path} ${remote}.part`,
       `echo '${file.sha256}  ${remote}.part' | sha256sum -c --quiet && mv ${remote}.part ${remote}`,
       STAGE(remote),
@@ -1333,9 +1333,9 @@ describe('Firefly aBMC', () => {
   it('logs in once and again when the session expires, lists present nodes, and refuses a wrong password', async () => {
     const abmc = await fakeAbmc()
     try {
-      const { driver } = driverFor(abmc, { 'f=': { code: 0, output: '.cache/troy-boards/bin/fastboot' } })
+      const { driver } = driverFor(abmc, { 'f=': { code: 0, output: '.cache/boardlab/bin/fastboot' } })
       expect(driver.defaultJump!(new URL('https://192.0.2.46/'))).toBe('bmc@192.0.2.46:2222')
-      expect(await driver.inventory!.verify(config(abmc.url))).toBe('aBMC 登录正常，CSB1-N10-K3，3 个节点；跳板机 bmc@abmc.test:2222 可登录，fastboot 在 .cache/troy-boards/bin/fastboot')
+      expect(await driver.inventory!.verify(config(abmc.url))).toBe('aBMC 登录正常，CSB1-N10-K3，3 个节点；跳板机 bmc@abmc.test:2222 可登录，fastboot 在 .cache/boardlab/bin/fastboot')
       expect(await driver.inventory!.devices(config(abmc.url))).toEqual([
         { name: 'sub01', model: 'k3', online: true, serialPort: '/dev/ttydebug_sub01', serialConnected: true, downloadUsbPath: null, ip: null },
         { name: 'sub02', model: 'k3', online: false, serialPort: '/dev/ttydebug_sub02', serialConnected: false, downloadUsbPath: null, ip: null },
