@@ -45,6 +45,9 @@ const USAGE = `用法：boardlab <命令> [参数] [--json] [--as <持有人>]�
                                        用空闲的串口和下载口登记一块由人复位的板子，临时调试用；默认名 tmp-<主机>-<串口>
   remove <board> | export              实验室的板子在实验室里登记的，remove 会让实验室忘掉它
   serve [--port ${DEFAULT_PORT}] [--host <额外监听地址,…>] [--origin <反向代理的网页地址,…>] [--state-dir <dir>]
+        [--config <boardd.json>] [--modules <模块,…>] [--ui <网页目录> | --no-ui]
+                                       运行 boardd：装哪些模块和设置见 --config（默认 <state-dir>/boardd.json，没有就全装）；
+                                       --ui 换一个网页，--no-ui 只提供 /api
 
   install [--dir <目录>] | install -g  把随 boardlab 安装的 skill 写到当前目录（SKILL.md 和它用到的文件），给在这里工作的 agent 用；
                                        -g 装进这台机器上每个装了的 agent 的 skill 目录（Claude Code、codex、opencode、hermes），覆盖旧版本
@@ -58,7 +61,7 @@ interface Args { positional: string[], flags: Map<string, string | true> }
 export function parseArgs(argv: string[]): Args {
   const positional: string[] = []
   const flags = new Map<string, string | true>()
-  const booleans = new Set(['json', 'wait', 'yes', 'raw', 'all', 'confirm', 'token-stdin', 'password-stdin', 'help', 'human', 'agents', 'interactive', 'global'])
+  const booleans = new Set(['json', 'wait', 'yes', 'raw', 'all', 'confirm', 'token-stdin', 'password-stdin', 'help', 'human', 'agents', 'interactive', 'global', 'no-ui'])
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!
     if (arg === '-i') { flags.set('interactive', true); continue }
@@ -462,7 +465,8 @@ export async function main(argv: string[]) {
   if (command === 'serve') {
     const { startBoardd } = await import('../server/main.ts')
     const here = dirname(fileURLToPath(import.meta.url))
-    const uiDir = [join(here, 'ui'), join(here, '../../dist/ui')].find(dir => existsSync(join(dir, 'index.html'))) ?? null
+    // The default UI built with boardlab, another one given, or none (an API-only boardd).
+    const uiDir = flags.has('no-ui') ? null : flag('ui') ? resolve(flag('ui')!) : [join(here, 'ui'), join(here, '../../dist/ui')].find(dir => existsSync(join(dir, 'index.html'))) ?? null
     // dist/ and src/cli/ both sit at the repository root.
     const firmwareDir = [join(here, '../firmware'), join(here, '../../firmware')].find(dir => existsSync(join(dir, 'firmware.json')))
     const hosts = (flag('host') ?? process.env.BOARDS_HOSTS)?.split(',').map(host => host.trim()).filter(Boolean)
@@ -471,8 +475,10 @@ export async function main(argv: string[]) {
     const origins = (flag('origin') ?? process.env.BOARDS_ORIGINS)?.split(',').map(origin => origin.trim()).filter(Boolean)
     // boardd runs this same CLI for older clients' unknown commands (POST /api/cli).
     const cli = process.argv[1] && existsSync(process.argv[1]) ? realpathSync(process.argv[1]) : undefined
-    const boardd = await startBoardd({ stateDir, port: flag('port') ? Number(flag('port')) : undefined, hosts, origins, uiDir, firmwareDir, bspBin, cli })
-    console.log(`boardd 已启动：${boardd.hosts.map(host => `http://${host}:${boardd.port}/`).join('  ')}  socket ${socketPathFor(stateDir)}${uiDir ? '' : '（网页未构建）'}`)
+    const modules = flag('modules')?.split(',').map(id => id.trim()).filter(Boolean)
+    const boardd = await startBoardd({ stateDir, port: flag('port') ? Number(flag('port')) : undefined, hosts, origins, uiDir, firmwareDir, bspBin, cli, config: flag('config'), modules })
+    console.log(`boardd 已启动：${boardd.hosts.map(host => `http://${host}:${boardd.port}/`).join('  ')}  socket ${socketPathFor(stateDir)}${boardd.uiDir ? '' : flags.has('no-ui') ? '（不带网页）' : '（网页未构建）'}`)
+    console.log(`模块：${boardd.lab.modules().map(item => item.id).join(', ') || '（无）'}${boardd.config.source ? `（配置 ${boardd.config.source}）` : ''}`)
     const stop = async () => { await boardd.close(); process.exit(0) }
     process.on('SIGINT', stop); process.on('SIGTERM', stop)
     return

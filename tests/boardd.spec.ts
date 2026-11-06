@@ -1788,6 +1788,27 @@ describe('modules', () => {
   })
 })
 
+describe('boardd configuration', () => {
+  it('loads every module by default, or those listed, with their settings', async () => {
+    const { parseConfig } = await import('../src/server/config.ts')
+    const { createModules } = await import('../src/server/modules.ts')
+    expect(Object.keys(parseConfig({}).modules)).toEqual(['local', 'home-assistant', 'script-slots', 'bmc', 'firefly', 'bsp'])
+    expect(parseConfig({ modules: ['bsp'] }).modules).toEqual({ bsp: {} })
+    expect(parseConfig({ timing: { boot: { firstMs: 5000 }, syncMs: 30000 } }).timing).toMatchObject({ boot: { firstMs: 5000 }, syncMs: 30000 })
+    expect(() => parseConfig({ modules: 'bsp' })).toThrow(/modules 要是/)
+    expect(() => parseConfig({ timing: { boot: { firstMs: 'soon' } } })).toThrow(/timing.boot/)
+    const context = { stateDir: dir, shell: () => shell(), mux: () => new Bench([]).options().mux }
+    // A lab server with only remote hosts: bsp and two BMC racks, under the names its people know them by.
+    const lab = new BoardLab({ db: openDatabase(join(dir, 'config.sqlite')), modules: createModules({ bmc: { instances: ['rack-a', 'rack-b'] }, bsp: {} }, context) })
+    expect(lab.modules().map(item => item.id)).toEqual(['bmc', 'bsp'])
+    expect(lab.backends.labSettings().map(item => item.id)).toEqual(['rack-a', 'rack-b', 'bsp'])
+    expect(() => createModules({ bmc: { instances: ['bad name'] } }, context)).toThrow(/模块 bmc 的设置不对/)
+    expect(() => createModules({ zigbee: {} }, context)).toThrow(/没有这些模块：zigbee/)
+    // Modules come in catalog order whatever order they are listed in, so those others need come first.
+    expect(createModules({ 'script-slots': {}, local: {} }, context).map(item => item.id)).toEqual(['local', 'script-slots'])
+  })
+})
+
 describe('remote boards CLI', () => {
   it('reaches a boardd elsewhere through an ssh tunnel and through a proxy with a login, as agents of the person', async () => {
     const svc = service()
