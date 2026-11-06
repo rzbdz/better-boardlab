@@ -1,0 +1,38 @@
+{
+  "$comment": "boardlab's layering, enforced by scripts/check-architecture.mjs at build and test time. Each layer may import only the layers it lists; modules may import only core, shared, and the modules they declare. See README (Architecture).",
+  "layers": {
+    "shared": { "path": "src/shared", "may": [] },
+    "core": { "path": "src/core", "may": ["shared"], "typeOnly": ["shared"] },
+    "modules": { "path": "src/modules", "may": ["core", "shared"] },
+    "server": { "path": "src/server", "may": ["core", "modules", "shared"] },
+    "cli": { "path": "src/cli", "may": ["shared"], "entries": ["src/server/main.ts"] },
+    "ui": { "path": "src/ui", "may": ["shared"], "typeOnly": ["shared"], "node": false, "packages": ["react", "react-dom", "@xterm/xterm", "@xterm/addon-fit"] }
+  },
+  "modules": {
+    "libraries": {
+      "serial-mux": "the serial-mux protocol and daemons",
+      "jump-host": "reaching boards through a jump host: ssh, scp, fastboot there"
+    },
+    "dependencies": {
+      "local": [],
+      "home-assistant": ["local"],
+      "script-slots": ["local"],
+      "bmc": ["jump-host"],
+      "firefly": ["jump-host"],
+      "bsp": ["serial-mux"],
+      "serial-mux": [],
+      "jump-host": []
+    },
+    "catalog": "src/server/modules.ts"
+  },
+  "core": {
+    "$comment": "The core knows backends only through the Backend contract: no product, vendor or transport names in its code (comments may give examples).",
+    "forbidden": ["\\bbsp\\b", "home.?assistant", "serial.?mux", "firefly", "spacemit", "\\ba?bmc\\b", "\\bha\\b", "redfish", "smtty"],
+    "env": false
+  },
+  "maxLines": 800,
+  "debts": {
+    "$comment": "Files over maxLines still to be split; remove an entry once its file is split.",
+    "src/ui/main.tsx": "views into src/ui/views/"
+  }
+}

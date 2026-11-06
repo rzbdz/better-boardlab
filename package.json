@@ -21,7 +21,8 @@
     }
   },
   "scripts": {
-    "build": "node scripts/build.mjs",
+    "build": "node scripts/check-architecture.mjs && node scripts/build.mjs",
+    "check": "node scripts/check-architecture.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
