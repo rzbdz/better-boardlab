@@ -9,12 +9,14 @@ import { stripAnsi } from './text.ts'
 export function coreEndpoints(lab: BoardLab): Endpoint[] {
   const token = (body: any) => typeof body?.token === 'string' ? body.token : null
   const who = (holder: string, body: any) => ({ holder, token: token(body) })
-  const board = (body: any) => required(body.board, 'board')
+  // A board by its name or its slot (`<host>/s3`, `slot:5`).
+  const board = (body: any) => lab.boards.resolve(required(body.board, 'board'))
+  const named = (value: string | null, what = 'board') => lab.boards.resolve(required(value, what))
   return [
     { method: 'GET', path: '/api', about: '列出所有接口和模块', handle: () => ({ endpoints: lab.api.list().map(item => `${item.method} ${item.path}`), described: lab.api.list(), modules: lab.modules() }) },
     { method: 'GET', path: '/api/modules', about: '装了哪些模块', handle: () => lab.modules() },
     { method: 'GET', path: '/api/state', about: '全貌：板子、锁、后端、建议，和各模块的部分', handle: ({ caller }) => lab.state(caller.holder) },
-    { method: 'GET', path: '/api/board', about: '一块板子的详情和最近的操作', handle: ({ query }) => lab.boards.detail(required(query.get('name'), 'name')) },
+    { method: 'GET', path: '/api/board', about: '一块板子的详情和最近的操作', handle: ({ query }) => lab.boards.detail(named(query.get('name'), 'name')) },
     { method: 'GET', path: '/api/history', about: '最近的操作和锁', handle: () => lab.history() },
     { method: 'GET', path: '/api/export.toml', about: '手工和扫描登记的板子，TOML', handle: () => new TextReply(lab.boards.exportToml()) },
     {
@@ -35,7 +37,7 @@ export function coreEndpoints(lab: BoardLab): Endpoint[] {
     // ---------- relay ----------
     { method: 'POST', path: '/api/reset', about: '复位', handle: async ({ body, caller }) => { await lab.relay.reset(board(body), who(caller.holder, body)) } },
     { method: 'POST', path: '/api/fastboot', about: '进下载模式', handle: async ({ body, caller }) => { await lab.relay.fastboot(board(body), who(caller.holder, body)) } },
-    { method: 'GET', path: '/api/relay', about: '板子的继电器和按钮（后端能单独控制时）', handle: ({ query }) => lab.relay.channels(required(query.get('board'), 'board')) },
+    { method: 'GET', path: '/api/relay', about: '板子的继电器和按钮（后端能单独控制时）', handle: ({ query }) => lab.relay.channels(named(query.get('board'))) },
     {
       method: 'POST', path: '/api/relay', about: '控制板子的一个继电器或按钮：on、off、toggle、pulse、press、release、click（要拿锁）',
       handle: async ({ body, caller }) => ({ message: await lab.relay.setChannel(board(body), who(caller.holder, body), { channel: required(body.channel, 'channel'), action: required(body.action, 'action') as ChannelAction, ms: typeof body.ms === 'number' ? body.ms : null }) }),
@@ -45,7 +47,7 @@ export function coreEndpoints(lab: BoardLab): Endpoint[] {
     // ---------- consoles ----------
     {
       method: 'GET', path: '/api/console', about: '看串口：先给最近的输出，再实时推送（raw=1 保留转义序列）', handle: async ({ query }) => {
-        const session = await lab.consoles.open(query.get('board') ?? '', query.get('die') ?? undefined)
+        const session = await lab.consoles.open(named(query.get('board')), query.get('die') ?? undefined)
         const clean = query.get('raw') === '1' ? (text: string) => text : stripAnsi
         return new EventStream((emit, end, signal) => {
           emit('history', session.history.slice(-500).map(clean))
@@ -57,7 +59,7 @@ export function coreEndpoints(lab: BoardLab): Endpoint[] {
       },
     },
     { method: 'GET', path: '/api/consoles', about: '开着的串口会话', handle: () => lab.consoles.reap() },
-    { method: 'GET', path: '/api/log', about: '串口最近的输出', handle: async ({ query }) => ({ lines: (await lab.consoles.log(required(query.get('board'), 'board'), query.get('die') ?? undefined, Number(query.get('lines') ?? 200))).map(stripAnsi) }) },
+    { method: 'GET', path: '/api/log', about: '串口最近的输出', handle: async ({ query }) => ({ lines: (await lab.consoles.log(named(query.get('board')), query.get('die') ?? undefined, Number(query.get('lines') ?? 200))).map(stripAnsi) }) },
     { method: 'POST', path: '/api/console/input', about: '往串口打字（人可以不拿锁：human）', handle: async ({ body, caller }) => { await lab.consoles.input(board(body), who(caller.holder, body), { die: body.die, data: String(body.data ?? ''), human: body.human === true }) } },
     { method: 'POST', path: '/api/send', about: '往串口发一行，可以等某个输出', handle: ({ body, caller }) => lab.consoles.send(board(body), who(caller.holder, body), { die: body.die, text: String(body.text ?? ''), newline: body.newline, wait: body.wait, timeoutMs: body.timeoutMs }) },
 
@@ -86,8 +88,8 @@ export function coreEndpoints(lab: BoardLab): Endpoint[] {
 
     // ---------- inventory ----------
     { method: 'POST', path: '/api/boards/add', about: '手工登记板子', handle: ({ body, caller }) => { lab.boards.add(caller.holder, body) } },
-    { method: 'POST', path: '/api/boards/remove', about: '移除板子', handle: async ({ body, caller }) => { await lab.boards.remove(caller.holder, required(body.name, 'name')) } },
-    { method: 'POST', path: '/api/board', about: '改板子的备注或槽位', handle: ({ body, caller }) => { lab.boards.update(caller.holder, required(body.name, 'name'), { notes: body.notes, slot: body.slot }) } },
+    { method: 'POST', path: '/api/boards/remove', about: '移除板子', handle: async ({ body, caller }) => { await lab.boards.remove(caller.holder, named(body.name, 'name')) } },
+    { method: 'POST', path: '/api/board', about: '改板子的备注或槽位', handle: ({ body, caller }) => { lab.boards.update(caller.holder, named(body.name, 'name'), { notes: body.notes, slot: body.slot }) } },
     { method: 'POST', path: '/api/proposals', about: '应用或拒绝改动建议', handle: async ({ body, caller }) => { await lab.proposals.resolve(caller.holder, body.ids ?? [], body.decision === 'apply' ? 'apply' : 'reject', body.names && typeof body.names === 'object' ? body.names : {}) } },
 
     // ---------- backends ----------
@@ -99,6 +101,11 @@ export function coreEndpoints(lab: BoardLab): Endpoint[] {
     { method: 'POST', path: '/api/labs/test', about: '检查实验室的访问并重新列板子', handle: ({ body, caller }) => lab.backends.test(caller.holder, required(body.id, 'id')) },
     { method: 'GET', path: '/api/labs/slots', about: '实验室的空闲端口（fresh=1 等最新的）', handle: ({ query }) => lab.backends.ports(required(query.get('id'), 'id'), { fresh: query.get('fresh') === '1' }) },
     { method: 'POST', path: '/api/labs/bind', about: '用空闲端口登记板子', handle: async ({ body, caller }) => ({ board: await lab.backends.bind(caller.holder, required(body.id, 'id'), { host: required(body.host, 'host'), console: required(body.console, 'console'), usb: required(body.usb, 'usb'), name: optional(body.name) }) }) },
-    { method: 'POST', path: '/api/labs/discover', about: '让实验室发现新板子', handle: ({ body, caller }) => lab.backends.discover(caller.holder, required(body.id, 'id'), body.confirmed === true, { human: body.human === true, host: optional(body.host) }) },
+    {
+      method: 'POST', path: '/api/labs/discover', about: '让实验室发现新板子（slots：只发现这些槽位）', handle: ({ body, caller }) => {
+        const slots = Array.isArray(body.slots) ? body.slots.map(String) : typeof body.slots === 'string' && body.slots ? body.slots.split(',') : []
+        return lab.backends.discover(caller.holder, required(body.id, 'id'), body.confirmed === true, { human: body.human === true, host: optional(body.host), slots })
+      },
+    },
   ]
 }

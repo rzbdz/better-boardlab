@@ -130,6 +130,7 @@ export class Backends {
       board.lab = {
         id: instance.id, device: record.device ?? board.name, online: !!device?.online, ip: device?.ip ?? null,
         heldBy: device?.heldBy ?? null, leaseError: this.leaseErrors.get(board.name) ?? null,
+        empty: !!device?.empty,
         attention: this.lab.relay.attention(board.name) ?? device?.attention ?? null, canConfirm: !!instance.backend.relay.confirm,
         sdks: device?.sdks ?? [], progress: this.lab.download.progress(board.name),
       }
@@ -218,9 +219,10 @@ export class Backends {
 
   private labSetting(id: string): LabSettings { return this.labSettings().find(lab => lab.id === id)! }
 
-  /** A held lease on any of the instance's boards, here. */
-  private heldIn(id: string) {
-    return this.lab.kernel.db.prepare(`SELECT leases.board, leases.holder FROM leases JOIN boards ON boards.name = leases.board WHERE boards.lab=? AND leases.status='held' LIMIT 1`).get(id)
+  /** A held lease on any of the instance's boards here, except those `ignore` names. */
+  private heldIn(id: string, ignore: (board: string) => boolean = () => false) {
+    return this.lab.kernel.db.prepare(`SELECT leases.board, leases.holder FROM leases JOIN boards ON boards.name = leases.board WHERE boards.lab=? AND leases.status='held'`).all(id)
+      .find(row => !ignore(String(row.board)))
   }
 
   /**
@@ -290,22 +292,28 @@ export class Backends {
    * Have an instance look for new boards, as proposals for a person to apply. Finding boards can reset them, so it
    * needs confirmation and none of the instance's boards may be held, here or in the backend.
    */
-  async discover(actor: string, id: string, confirmed: boolean, options: LabDiscovery = {}): Promise<{ message: string, proposals: number }> {
+  async discover(actor: string, id: string, confirmed: boolean, options: LabDiscovery = {}): Promise<{ message: string, proposals: number, registered: string[] }> {
     const { backend } = this.configurable(id)
     if (!backend.discovery) throw new BoardError('invalid', `实验室 ${id} 不能自己发现板子`)
     if (!confirmed) throw new BoardError('forbidden', '发现板子可能复位实验室里的板子，需要用户确认')
     const config = this.config(id)
-    const held = this.heldIn(id)
+    // An empty slot has no board to reset: whoever holds one (to watch its console, say) may have it discovered.
+    const held = this.heldIn(id, name => !!this.devices.get(name)?.empty)
     if (held) throw new BoardError('locked', `${String(held.board)} 正被 ${String(held.holder)} 使用，发现板子会复位板子，未开始`)
     const outside = [...this.devices].find(([name, device]) => name.startsWith(`${id}-`) && device.heldBy)
     if (outside) throw new BoardError('locked', `${outside[0]} 在实验室里正被 ${outside[1].heldBy} 使用，发现板子会复位板子，未开始`)
     if (this.discoveries.get(id)?.running) throw new BoardError('conflict', `实验室 ${id} 已经在发现板子`)
     if (options.host && !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/.test(options.host)) throw new BoardError('invalid', `主机名不合法：${options.host}`)
+    const badSlot = (options.slots ?? []).find(slot => !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}\/s\d+$/.test(slot))
+    if (badSlot) throw new BoardError('invalid', `槽位要写成 <主机>/s<N>：${badSlot}`)
     const report = (line: string, running = true) => { this.discoveries.set(id, { running, line, at: this.lab.kernel.iso() }); this.lab.kernel.changed(null) }
     report(options.human ? `开始人工发现${options.host ? `（${options.host}）` : ''}：按提示逐块让未登记的板子进下载模式` : '开始发现板子')
-    const detail = `${id}${options.human ? ` 人工${options.host ? ` ${options.host}` : ''}` : ''}`
+    const detail = `${id}${options.human ? ` 人工${options.host ? ` ${options.host}` : ''}` : ''}${options.slots?.length ? ` ${options.slots.join(',')}` : ''}`
     let result: { message: string, found: LabFinding[] }
-    try { result = await backend.discovery.discover(config, { human: !!options.human, host: options.host ?? null }, line => report(line)) }
+    const registered: string[] = []
+    // Each board the backend registers as it goes is listed at once, while the discovery goes on.
+    const onRegistered = (device: string) => { registered.push(device); void this.sync(id, actor).catch(() => {}) }
+    try { result = await backend.discovery.discover(config, { human: !!options.human, host: options.host ?? null, slots: options.slots ?? [] }, line => report(line), onRegistered) }
     catch (error) {
       report(`失败：${(error as Error).message}`, false)
       this.lab.kernel.record(actor, null, 'lab-discover', detail, false, (error as Error).message)
@@ -320,10 +328,11 @@ export class Backends {
         this.lab.proposals.add(scanId, 'new-board', null, null, summary, { lab: id, name: finding.name, finding })
       }
     })
+    if (registered.length) await this.sync(id, actor).catch(() => {})
     report(result.message, false)
     this.lab.kernel.record(actor, null, 'lab-discover', detail, true, result.message)
     this.lab.kernel.changed(null)
-    return { message: result.message, proposals: result.found.length }
+    return { message: result.message, proposals: result.found.length, registered }
   }
 
   /** Proposals from a discovery: applying registers each board in its backend, under the name given or suggested. */
@@ -452,7 +461,8 @@ export class Backends {
 
   /** News: a host's cables changed, so its free ports and boards are asked for again and the page is told. */
   private news(id: string, news: LabNews) {
-    if (news.kind !== 'ports') return
+    // A host announced a change (a board registered or removed, a slot came online): list the boards again.
+    if (news.kind === 'hosts') return void this.sync(id).catch(() => {})
     if (this.get(id).backend.ports) void this.refreshPorts(id)
     void this.sync(id).catch(() => {})
     if (news.added.length || news.removed.length) {
@@ -489,18 +499,30 @@ export class Backends {
     const known = () => JSON.stringify([...this.devices].filter(([name]) => name.startsWith(`${id}-`)))
     const before = listing(), beforeStatus = known()
     const seen = this.lab.kernel.iso()
-    const listed = new Set<string>(), clashes: string[] = []
+    const listed = new Set<string>(), clashes: string[] = [], moved: string[] = []
     let kept: string[] = []
     transaction(db, () => {
       for (const device of devices) {
         const name = `${id}-${device.name}`
+        const address = device.address ?? device.name
+        // A board in a slot boardlab knows under another name (registered into an empty slot, swapped and read again,
+        // renamed) is that slot's record: renamed in place, so its lock, queue and history stay with the slot.
+        if (device.slot && BOARD_NAME.test(name) && !this.lab.boards.exists(name)) {
+          const prior = db.prepare('SELECT name FROM boards WHERE lab=? AND lab_slot=?').get(id, device.slot)
+          if (prior) {
+            this.lab.boards.rename(String(prior.name), name)
+            db.prepare('UPDATE boards SET lab_device=? WHERE name=?').run(address, name)
+            this.devices.delete(String(prior.name))
+            moved.push(`${String(prior.name)} → ${name}`)
+          }
+        }
         const existing = db.prepare('SELECT lab, lab_device FROM boards WHERE name=?').get(name)
-        if (!BOARD_NAME.test(name) || (existing && (existing.lab !== id || existing.lab_device !== device.name))) { clashes.push(device.name); continue }
+        if (!BOARD_NAME.test(name) || (existing && (existing.lab !== id || existing.lab_device !== address))) { clashes.push(device.name); continue }
         listed.add(name)
         const soc = device.soc?.toLowerCase() ?? (device.model && /^k\d+$/i.test(device.model) ? device.model.toLowerCase() : null)
-        db.prepare(`INSERT INTO boards(name, product, soc, source, lab, lab_device, last_seen_at) VALUES(?,?,?,'lab',?,?,?)
-          ON CONFLICT(name) DO UPDATE SET product=COALESCE(excluded.product, boards.product), soc=COALESCE(excluded.soc, boards.soc), last_seen_at=excluded.last_seen_at`)
-          .run(name, device.model, soc, id, device.name, seen)
+        db.prepare(`INSERT INTO boards(name, product, soc, source, lab, lab_device, lab_slot, last_seen_at) VALUES(?,?,?,'lab',?,?,?,?)
+          ON CONFLICT(name) DO UPDATE SET product=COALESCE(excluded.product, boards.product), soc=COALESCE(excluded.soc, boards.soc), lab_slot=excluded.lab_slot, last_seen_at=excluded.last_seen_at`)
+          .run(name, device.model, soc, id, address, device.slot ?? null, seen)
         // A download port learned when the board last entered download mode stays until the backend names another.
         this.lab.boards.upsertChip(name, 'die0', { serial_path: device.serialPort, last_seen_at: seen, ...(device.downloadUsbPath ? { download_usb_path: device.downloadUsbPath } : {}) })
       }
@@ -517,6 +539,7 @@ export class Backends {
     }
     const message = [
       `列出 ${listed.size} 块（实验室共 ${all.length} 台${range ? `，范围 ${range}` : ''}）`,
+      ...(moved.length ? [`槽位里换了板子：${moved.join(', ')}`] : []),
       ...(clashes.length ? [`和已有的板子重名，没有列出：${clashes.join(', ')}`] : []),
       ...(kept.length ? [`${kept.join(', ')} 已经不在范围里，有人在用，先留着`] : []),
     ].join('；')

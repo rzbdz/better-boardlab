@@ -12,6 +12,11 @@ import { COMMAND_GROUPS } from './commands/index.ts'
 
 export { consoleKeys } from './console.ts'
 
+/** A slot reference: `<host>/s3`, `<lab>/<host>/s3`, or `slot:5` on boardd's own machine. */
+const SLOT_REF = /^(?:[A-Za-z0-9_.-]+\/){1,2}s\d+(?:\.die\d+)?$|^slot:\d+$/
+/** Commands that hand their arguments on rather than name a board. */
+const PASSTHROUGH = new Set(['sdk', 'registry', 'bsp', 'lab', 'slots', 'bind'])
+
 const COMMANDS = new Map<string, Command>(COMMAND_GROUPS.flatMap(group => group.commands.map(command => [command.name, command] as const)))
 
 /** Terminal cells a string takes: CJK and fullwidth characters take two. */
@@ -91,9 +96,16 @@ export async function main(argv: string[]) {
   }
   if (help) return console.log(usage())
   if (!command) throw new Error(`未知命令：${name}\n\n${usage()}`)
+  // A board named by its slot (`k3-com260/s3`, `slot:5`) is the board in it: resolved once, so lock tokens stay keyed by name.
+  let resolved: { board: string, die: string | undefined } | null = null
+  if (args[0] && SLOT_REF.test(args[0]) && !PASSTHROUGH.has(name)) {
+    const [, ref, die] = args[0].match(/^(.*?)(?:\.(die\d+))?$/)!
+    resolved = { board: (await client.board(ref!)).board.name, die }
+  }
+  const named = resolved ? () => resolved! : target
   const context: CommandContext = {
-    ...base, client, holder, remote, target,
-    token: board => tokens.get(holder, board ?? target().board),
+    ...base, client, holder, remote, target: named,
+    token: board => tokens.get(holder, board ?? named().board),
     keepToken: (board, token) => tokens.set(holder, board, token),
   }
   return command.run(context)

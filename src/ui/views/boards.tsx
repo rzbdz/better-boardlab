@@ -37,17 +37,20 @@ function BoardCard(props: { board: Board, state: PageState, busy: boolean, onPro
   // A lab's listing can be a minute old, so its boards' consoles are offered and the lab is asked on opening.
   const online = board.chips.some(chip => chip.online) || (!!board.lab && board.chips.length > 0)
   const next = board.waiters[0]
-  const canReset = board.lab ? true : !!slot?.canReset
-  const canFastboot = board.lab ? true : !!slot?.canFastboot
+  // An empty slot in a lab is only a console so far: no reset line or download port is known.
+  const vacant = !!board.lab?.empty
+  const canReset = board.lab ? !vacant : !!slot?.canReset
+  const canFastboot = board.lab ? !vacant : !!slot?.canFastboot
+  const labSlot = board.lab && board.slotRef ? board.slotRef.split('/').slice(1).join('/') : null
   return (
-    <article className={`card ${mine ? 'card-mine' : ''} ${online ? 'card-console' : ''}`} data-board={board.name}
+    <article className={`card ${mine ? 'card-mine' : ''} ${online ? 'card-console' : ''} ${vacant ? 'card-vacant' : ''}`} data-board={board.name}
       title={online ? '点卡片打开串口' : undefined}
       onClick={event => { if (online && !(event.target as HTMLElement).closest('button, a, input, select, textarea, label')) props.onConsole(board) }}>
       <header className="card-head">
         <div className="title">
-          <span className="slot-tag">{board.lab ? `实验室 ${board.lab.id} · ${board.lab.device}` : <>槽位 {board.slot ?? '—'}{slot?.label ? ` · ${slot.label}` : ''}</>}</span>
-          <h3>{board.name}</h3>
-          <p className="sub">{board.product ?? '型号未知'}{board.soc ? ` · ${board.soc.toUpperCase()}` : ''} · {MODE[board.mode]}{board.lab?.online ? ` · 系统在线${board.lab.ip ? ` ${board.lab.ip}` : ''}` : ''}</p>
+          <span className="slot-tag" title={labSlot ? `也可以用槽位名操作：boardlab console ${labSlot}` : undefined}>{board.lab ? `实验室 ${board.lab.id} · ${labSlot ? `槽位 ${labSlot}` : board.lab.device}` : <>槽位 {board.slot ?? '—'}{slot?.label ? ` · ${slot.label}` : ''}</>}</span>
+          <h3>{vacant ? `空槽位 ${labSlot ?? board.name}` : board.name}</h3>
+          <p className="sub">{vacant ? '还没有登记板子，串口已经可以看和输入' : board.product ?? '型号未知'}{board.soc ? ` · ${board.soc.toUpperCase()}` : ''} · {MODE[board.mode]}{board.lab?.online ? ` · 系统在线${board.lab.ip ? ` ${board.lab.ip}` : ''}` : ''}</p>
         </div>
         {!board.lease && board.lab?.heldBy ? <Pill tone="warn">实验室占用</Pill> : !board.lease ? <Pill tone="ok">空闲</Pill> : mine ? <Pill tone="mine">你在使用</Pill> : <Pill tone="warn">使用中</Pill>}
       </header>
@@ -87,15 +90,19 @@ function BoardCard(props: { board: Board, state: PageState, busy: boolean, onPro
           <button disabled={props.busy || !canReset} onClick={() => props.onPrompt({ kind: 'confirm', title: `复位 ${board.name}`, body: '板子会立即重启。', action: '复位', run: () => api.reset(board.name) })}>复位</button>
           <button disabled={props.busy || !canFastboot} title={slot && !canFastboot ? '这个槽位只能复位' : undefined} onClick={() => props.onPrompt({ kind: 'confirm', title: `${board.name} 进入 fastboot`, body: '板子会重启进入 boot ROM 下载模式。', action: '进入 fastboot', run: () => api.fastboot(board.name) })}>fastboot</button>
           {!!board.lab?.sdks.length && <button disabled={props.busy || !!board.lab.progress} onClick={() => props.onPrompt({ kind: 'sdkboot', board })}>用 SDK 启动</button>}
-          {board.lab && state.labs.find(lab => lab.id === board.lab!.id)?.canRelay && <button disabled={props.busy} onClick={() => props.onPrompt({ kind: 'relay', board })}>继电器</button>}
+          {board.lab && !vacant && state.labs.find(lab => lab.id === board.lab!.id)?.canRelay && <button disabled={props.busy} onClick={() => props.onPrompt({ kind: 'relay', board })}>继电器</button>}
           <button disabled={props.busy} onClick={() => props.onRun(next ? `已放锁，交给 ${who(next.holder)}` : '已放锁', () => api.unlock(board.name))}>{next ? `放锁并交给 ${who(next.holder)}` : '放锁'}</button>
         </>}
         {board.lease && !mine && (place >= 0
           ? <button disabled={props.busy} onClick={() => props.onRun('已退出排队', () => api.unqueue(board.name))}>退出排队 · 第 {place + 1} 位</button>
           : <button className="primary" disabled={props.busy} onClick={() => props.onPrompt({ kind: 'queue', board })}>排队</button>)}
         <button disabled={!online} title={online ? undefined : '没有在线的串口'} onClick={() => props.onConsole(board)}>控制台</button>
+        {vacant && labSlot && state.labs.find(lab => lab.id === board.lab!.id)?.canDiscover && <button disabled={props.busy || !!state.labs.find(lab => lab.id === board.lab!.id)?.discovery?.running}
+          onClick={() => props.onPrompt({ kind: 'confirm', title: `发现 ${labSlot} 上的板子`, action: '开始发现', danger: true,
+            body: `逐个拉还没用过的复位线，看哪根让这个串口有反应、哪个下载口出现，找到就登记（以前用过的线先试）。会复位接在这些线上的板子。`,
+            run: () => { void api.discoverLab(board.lab!.id, { slots: [labSlot] }).catch(() => {}); return Promise.resolve() } })}>发现这块板</button>}
         {board.lease && !mine && <button className="link danger push" disabled={props.busy} onClick={() => props.onPrompt({ kind: 'steal', board })}>抢锁</button>}
-        {!board.lease && board.lab && state.labs.find(lab => lab.id === board.lab!.id)?.canRemove && <button className="link danger push" disabled={props.busy} onClick={() => props.onPrompt({ kind: 'confirm', title: `从实验室移除 ${board.name}`, body: `实验室 ${board.lab!.id} 会忘掉 ${board.lab!.device}，要再用得重新发现或登记。`, action: '移除', danger: true, run: () => api.removeBoard(board.name) })}>移除</button>}
+        {!board.lease && board.lab && !vacant && state.labs.find(lab => lab.id === board.lab!.id)?.canRemove && <button className="link danger push" disabled={props.busy} onClick={() => props.onPrompt({ kind: 'confirm', title: `从实验室移除 ${board.name}`, body: `实验室 ${board.lab!.id} 会忘掉 ${board.lab!.device}，要再用得重新发现或登记。`, action: '移除', danger: true, run: () => api.removeBoard(board.name) })}>移除</button>}
       </footer>
     </article>
   )

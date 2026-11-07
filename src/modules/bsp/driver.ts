@@ -33,12 +33,20 @@ interface BspSpec {
   control?: { backend?: string, reset?: { pin?: string } }
 }
 
+/** A slot as `bsp --json slot list` reports it: a serial console on a host, with or without a board. */
+interface BspSlot { id: string, host: string, ref: string, alias?: string | null, online: boolean, console_up?: boolean, dut?: string | null }
+
+/** An empty slot is addressed as `<host>/s4`; a board by its DUT name. */
+const isSlot = (device: string) => device.includes('/')
+/** The lease boardd holds on an empty slot: bsp leases boards, and an empty slot has none yet. */
+const SLOT_LEASE = 'slot'
+
 /** A header pin as `bsp --json gpio list` reports it (the fields boardd uses). */
 interface BspPin { target: string, label?: string, aliases?: string[], state?: string, actions?: string[], channel?: { mode?: string } }
 
 /** A bsp DUT as `bsp --json dut list` reports it (the fields boardd uses). */
 interface BspDut {
-  id: string, host: string, board?: string | null, soc?: string | null, usb?: string | null, console?: string | null,
+  id: string, host: string, slot?: string | null, board?: string | null, soc?: string | null, usb?: string | null, console?: string | null,
   stage?: string, console_up?: boolean, sdks?: string[], lease?: { holder: string, purpose?: string, expires_in_s?: number } | null,
   needs_human?: { action: string, message: string, waiting_s: number } | null,
 }
@@ -86,7 +94,7 @@ export function bspLab(options: BspOptions = {}): Backend {
     const text = `${result.stdout}\n${result.stderr}`.trim().split('\n').slice(-4).join('\n')
     throw new Error(`bsp ${args.slice(0, 2).join(' ')} 失败${result.code === null ? '（超时或没能运行）' : `（退出码 ${result.code}）`}${text ? `：${text}` : ''}`)
   }
-  const lease = (token: string | null | undefined) => token ? ['--lease', token] : []
+  const lease = (token: string | null | undefined) => token && token !== SLOT_LEASE ? ['--lease', token] : []
   /** Progress lines of a reset: what a person is asked to do, and when it is done. */
   const attention = (notice?: (message: string | null) => void) => notice && ((line: string) => {
     const asked = line.match(/ACTION NEEDED: (.*)$/)
@@ -126,15 +134,23 @@ export function bspLab(options: BspOptions = {}): Backend {
       async devices(config) {
         const duts = await bsp<BspDut[]>(config, ['dut', 'list'])
         for (const dut of duts) hostOf.set(dut.id, dut.host)
-        return duts.map((dut): LabDevice => ({
+        // Slots with no board yet are listed too, by their console: watchable, discoverable. Hosts without slots have none.
+        const slots = await bsp<BspSlot[]>(config, ['slot', 'list']).catch(() => [] as BspSlot[])
+        const empty = slots.filter(slot => !slot.dut && slot.online).map((slot): LabDevice => ({
+          name: `${slot.host}-${slot.id}`, address: slot.ref, slot: slot.ref, empty: true, host: slot.host, model: null, online: false,
+          serialPort: `${slot.host}:${slot.alias ?? slot.id}`, serialConnected: slot.console_up ?? true, downloadUsbPath: null, ip: null,
+        }))
+        return [...duts.map((dut): LabDevice => ({
+          slot: dut.slot ? `${dut.host}/${dut.slot}` : null,
           name: dut.id, host: dut.host, sdks: dut.sdks ?? [], model: dut.board || null, soc: dut.soc || null,
           online: false, serialPort: dut.console ? `${dut.host}:${dut.console}` : null,
           // Hosts without console_up predate `bsp dut pipe`; opening the console tells.
           serialConnected: dut.console_up ?? true,
-          downloadUsbPath: dut.usb ? dut.usb.replace(/^usb:/, '') : null, ip: null,
+          // A board found without a download cable has `usb:UNKNOWN` until its port is known.
+          downloadUsbPath: dut.usb && !/UNKNOWN/.test(dut.usb) ? dut.usb.replace(/^usb:/, '') : null, ip: null,
           heldBy: dut.lease && !dut.lease.holder.startsWith(HOLDER_PREFIX) ? dut.lease.holder : null,
           attention: dut.needs_human?.message ?? null,
-        }))
+        })), ...empty]
       },
       remove: async (config, device) => { await bsp(config, ['dut', 'remove', device]) },
     },
@@ -211,17 +227,37 @@ export function bspLab(options: BspOptions = {}): Backend {
     },
 
     discovery: {
-      async discover(config, discovery, progress) {
-        // bsp probe pulses free reset lines on every selected host (or, with a person resetting the boards, works on one
-        // host), watches consoles and USB, and proposes what it finds; without --yes it registers nothing.
-        const args = discovery.human ? [...(discovery.host ? ['-r', discovery.host] : []), 'probe', '--human'] : ['probe']
-        const out = await bsp<{ results: Record<string, { proposals?: Array<{ spec: BspSpec, warnings?: string[] }>, unmatched_consoles?: unknown[] }> }>(config, args, BOOT_TIMEOUT_MS, progress)
-        const found = Object.entries(out.results ?? {}).flatMap(([host, result]) => (result.proposals ?? []).map(({ spec, warnings }) => ({
-          host, name: spec.id, warnings: warnings ?? [], detail: spec,
-          summary: `${host} 上的新板子：${spec.board || '型号未知'}${spec.soc ? `（${spec.soc}）` : ''}，串口 ${spec.console?.alias ?? spec.console?.device ?? '?'}，下载口 ${spec.fastboot?.usb ?? '?'}，${spec.control?.backend === 'human' ? '由人复位' : `复位线 ${spec.control?.reset?.pin ?? '?'}`}`,
+      async discover(config, discovery, progress, registered) {
+        // bsp probe pulses free reset lines on the free slots of every selected host (or, with a person resetting the
+        // boards, works on one host), watches consoles and USB, and registers each board the moment it is found.
+        const slots = discovery.slots ?? []
+        const hosts = [...new Set(slots.map(slot => slot.split('/')[0]!))]
+        if (hosts.length > 1) throw new Error(`一次只能发现一台主机上的槽位（这里有 ${hosts.join('、')}）`)
+        const host = hosts[0] ?? (discovery.human ? discovery.host ?? undefined : undefined)
+        const args = ['probe', '--register', ...(discovery.human ? ['--human'] : []), ...(slots.length ? ['--slots', slots.map(slot => slot.split('/')[1]).join(',')] : [])]
+        const onLine = (line: string) => {
+          progress(line)
+          const done = line.match(/\bregistered (\S+)(?: in slot \S+)?$/)
+          if (done) registered?.(done[1]!)
+        }
+        type Result = { proposals?: Array<{ spec: BspSpec, warnings?: string[], registered?: { dut: string } }>, registered?: Array<{ dut: string }>, reasons?: string[] }
+        const out = await bsp<{ results: Record<string, Result> }>(config, args, BOOT_TIMEOUT_MS, onLine, host)
+        const results = Object.entries(out.results ?? {})
+        // What bsp could not register (a name taken, say) is left for a person to apply as a proposal.
+        const found = results.flatMap(([at, result]) => (result.proposals ?? []).filter(item => !item.registered).map(({ spec, warnings }) => ({
+          host: at, name: spec.id, warnings: warnings ?? [], detail: spec,
+          summary: `${at} 上的新板子：${spec.board || '型号未知'}${spec.soc ? `（${spec.soc}）` : ''}，串口 ${spec.console?.alias ?? spec.console?.device ?? '?'}，下载口 ${spec.fastboot?.usb ?? '?'}，${spec.control?.backend === 'human' ? '由人复位' : `复位线 ${spec.control?.reset?.pin ?? '?'}`}`,
         })))
-        const hosts = Object.keys(out.results ?? {})
-        return { found, message: found.length ? `${hosts.join('、')} 上发现 ${found.length} 块新板子，到「扫描」确认后登记` : `bsp probe 在 ${hosts.join('、') || '（没有主机完成）'} 上没有发现新板子` }
+        const added = results.flatMap(([at, result]) => (result.registered ?? []).map(item => `${at}/${item.dut}`))
+        const reasons = results.flatMap(([at, result]) => (result.reasons ?? []).map(reason => `${at}：${reason}`))
+        const where = results.map(([at]) => at).join('、') || '（没有主机完成）'
+        const message = [
+          ...(added.length ? [`登记了 ${added.length} 块：${added.join('、')}`] : []),
+          ...(found.length ? [`${where} 上发现 ${found.length} 块${added.length ? '没能自动登记的' : '新'}板子，到「扫描」确认后登记`] : []),
+          ...(!added.length && !found.length ? [`bsp probe 在 ${where} 上没有发现新板子`] : []),
+          ...reasons,
+        ].join('；')
+        return { found, message }
       },
       async register(config, finding, name) {
         const spec = { ...(finding.detail as BspSpec), id: name }
@@ -291,11 +327,12 @@ export function bspLab(options: BspOptions = {}): Backend {
 
     lease: {
       async take(config, device, holder: LabHolder) {
+        if (isSlot(device)) return SLOT_LEASE
         const result = await bsp<{ token: string }>(config, ['dut', 'acquire', device, '--holder', holder.holder, '--purpose', holder.purpose,
           '--ttl', String(LEASE_TTL_S), ...lease(holder.token)])
         return result.token
       },
-      give: async (config, device, token) => { await bsp(config, ['dut', 'release', device, ...lease(token)]) },
+      give: async (config, device, token) => { if (!isSlot(device) && token !== SLOT_LEASE) await bsp(config, ['dut', 'release', device, ...lease(token)]) },
     },
   }
 }

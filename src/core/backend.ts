@@ -10,9 +10,17 @@ import type { ConsoleSession } from './console.ts'
 /** What reaching a backend takes, as entered in its settings. */
 export interface LabConfig { url: string, username: string, password: string, jump: string }
 
-/** One board as its backend lists it. */
+/** One board as its backend lists it, or an empty slot: a place for a board that so far has only a console. */
 export interface LabDevice {
+  /** What boardlab calls it, after the backend's prefix: `<backend>-<name>`. */
   name: string
+  /** How the backend addresses it, when that is not `name` (an empty slot: `<host>/s4`). */
+  address?: string
+  /** The slot it sits in (`<host>/s3`), for backends whose boards sit in slots. A board swapped, renamed or registered
+   * into a slot keeps boardlab's record of the slot: its lock, queue and history. */
+  slot?: string | null
+  /** A slot with no board registered: only its console is there. */
+  empty?: boolean
   model: string | null
   /** The machine in the backend the board is attached to, for backends of several hosts. */
   host?: string | null
@@ -65,7 +73,12 @@ export type LabNews =
  * How a backend looks for boards: by itself (pulsing reset lines), or with a person resetting each unregistered board
  * into download mode on one `host` while the backend pairs consoles with download ports.
  */
-export interface LabDiscovery { human?: boolean, host?: string | null }
+export interface LabDiscovery {
+  human?: boolean
+  host?: string | null
+  /** Only these slots (`<host>/s4`). */
+  slots?: string[]
+}
 /** A board a scan found: what it suggests calling it, a line for people, and what registering it takes. */
 export interface LabFinding { host: string | null, name: string, summary: string, warnings: string[], detail: unknown }
 /** One host's ports no board uses: what a new cable shows up as before it is a board. */
@@ -155,11 +168,11 @@ export interface LeaseCapability {
 /** For a backend that can find boards itself. */
 export interface DiscoveryCapability {
   /**
-   * Look for new boards and report them without registering anything; a person reviews them as proposals, and applying
-   * one calls `register`. It may reset boards, so boardd only runs it on a person's confirmation while none of the
-   * backend's boards is held.
+   * Look for new boards. A backend that can registers each the moment it is found and says so through `registered`;
+   * the rest are reported as findings for a person to review as proposals, and applying one calls `register`. It may
+   * reset boards, so boardd only runs it on a person's confirmation while none of the backend's boards is held.
    */
-  discover(config: LabConfig, options: LabDiscovery, progress: (line: string) => void): Promise<{ message: string, found: LabFinding[] }>
+  discover(config: LabConfig, options: LabDiscovery, progress: (line: string) => void, registered?: (device: string) => void): Promise<{ message: string, found: LabFinding[] }>
   /** Register a board a scan found, under `name` (the backend's own name for it). */
   register(config: LabConfig, finding: LabFinding, name: string): Promise<void>
 }

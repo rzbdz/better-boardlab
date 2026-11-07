@@ -696,8 +696,8 @@ describe('remote labs', () => {
     expect(lab.calls).toEqual(['verify admin ubuntu@bmc.test'])
     const listed = svc.boards.list().filter(board => board.lab)
     expect(listed.map(board => [board.name, board.lab, board.source, board.soc, board.slot])).toEqual([
-      ['lab1-sub0-0', { id: 'lab1', device: 'sub0-0', online: true, ip: '10.0.0.10', heldBy: null, leaseError: null, attention: null, canConfirm: false, sdks: [], progress: null }, 'lab', 'k3', null],
-      ['lab1-sub0-1', { id: 'lab1', device: 'sub0-1', online: true, ip: '10.0.0.11', heldBy: null, leaseError: null, attention: null, canConfirm: false, sdks: [], progress: null }, 'lab', 'k3', null],
+      ['lab1-sub0-0', { id: 'lab1', device: 'sub0-0', online: true, ip: '10.0.0.10', heldBy: null, leaseError: null, attention: null, canConfirm: false, empty: false, sdks: [], progress: null }, 'lab', 'k3', null],
+      ['lab1-sub0-1', { id: 'lab1', device: 'sub0-1', online: true, ip: '10.0.0.11', heldBy: null, leaseError: null, attention: null, canConfirm: false, empty: false, sdks: [], progress: null }, 'lab', 'k3', null],
     ])
     expect(listed.map(board => board.chips.map(chip => [chip.serialPath, chip.downloadUsbPath, chip.online, chip.alias]))).toEqual([[['/dev/ttyS_0', '1-2.1', true, null]], [['/dev/ttyS_1', '1-2.2', false, null]]])
     // A board whose system has not reported its model yet keeps the one it had.
@@ -902,7 +902,7 @@ describe('remote labs', () => {
     svc.locks.unlock('lab1-sub0-0', { holder: 'claude:s1', token })
     const seen: string[] = []
     svc.events.on('event', () => { const line = svc.backends.labSettings()[0]!.discovery?.line; if (line && seen.at(-1) !== line) seen.push(line) })
-    expect(await svc.backends.discover('user:troy', 'lab1', true, { human: true, host: 'lab-9' })).toEqual({ message: '发现 1 块新板子', proposals: 1 })
+    expect(await svc.backends.discover('user:troy', 'lab1', true, { human: true, host: 'lab-9' })).toEqual({ message: '发现 1 块新板子', proposals: 1, registered: [] })
     expect(seen.slice(0, 2)).toEqual(['开始人工发现（lab-9）：按提示逐块让未登记的板子进下载模式', 'ACTION NEEDED (board 1): put ONE unregistered board into download mode'])
     expect(svc.backends.labSettings()[0]!.discovery).toMatchObject({ running: false, line: '发现 1 块新板子' })
     // Nothing is registered until the proposal is applied, under the name the person gives.
@@ -1052,6 +1052,59 @@ describe('remote labs', () => {
     } finally { console.log = log; await running.close() }
     expect(lines[0]).toMatch(/^sub0-0\/power +relay +on +on off pulse$/)
     expect(lab.switched.at(-1)).toBe('sub0-0 sub0-0/power off null')
+  })
+
+  it('names boards by their slot, and keeps a slot\'s lock when a board is registered into it', async () => {
+    /** A lab whose boards sit in slots: s1 holds a board, s2 is only a console so far. */
+    class SlotLab extends FakeLab {
+      refreshed: string[] = []
+      constructor() {
+        super()
+        this.listed = [
+          { name: 'k3-deb1', slot: 'h1/s1', model: 'k3', online: true, serialPort: 'h1:s1', serialConnected: true, downloadUsbPath: '1-2.1', ip: null },
+          { name: 'h1-s2', address: 'h1/s2', slot: 'h1/s2', empty: true, model: null, online: false, serialPort: 'h1:s2', serialConnected: true, downloadUsbPath: null, ip: null },
+        ]
+      }
+      discovery = {
+        discover: async (_config: LabConfig, options: { slots?: string[] }, _progress: (line: string) => void, registered?: (device: string) => void) => {
+          this.calls.push(`discover ${options.slots?.join(',')}`)
+          this.listed[1] = { name: 'k3-new', slot: 'h1/s2', model: 'k3', online: true, serialPort: 'h1:s2', serialConnected: true, downloadUsbPath: '1-2.2', ip: null }
+          registered?.('k3-new')
+          return { message: '登记了 1 块：h1/k3-new', found: [] }
+        },
+        register: async () => {},
+      }
+    }
+    const lab = new SlotLab()
+    const { svc } = labService(lab)
+    await enable(svc, { devices: '' })
+    expect(svc.boards.list().filter(board => board.lab).map(board => [board.name, board.slotRef, board.lab!.empty])).toEqual([
+      ['lab1-h1-s2', 'lab1/h1/s2', true], ['lab1-k3-deb1', 'lab1/h1/s1', false],
+    ])
+    expect(svc.boards.resolve('h1/s1')).toBe('lab1-k3-deb1')
+    expect(svc.boards.resolve('lab1/h1/s2')).toBe('lab1-h1-s2')
+    expect(() => svc.boards.resolve('h1/s9')).toThrow(/没有槽位 h1\/s9/)
+    // Someone watching an empty slot's console holds it; discovering that slot is still allowed, and its board takes
+    // over the slot's record and lock.
+    const watching = await svc.locks.lock('lab1-h1-s2', 'user:troy', '看串口接线')
+    expect(watching.lease).toBeTruthy()
+    expect(await svc.backends.discover('user:troy', 'lab1', true, { slots: ['h1/s2'] })).toMatchObject({ registered: ['k3-new'] })
+    expect(lab.calls.at(-1)).toBe('discover h1/s2')
+    expect(svc.boards.get('lab1-k3-new')).toMatchObject({ slotRef: 'lab1/h1/s2', lease: { holder: 'user:troy', purpose: '看串口接线' } })
+    expect(svc.boards.exists('lab1-h1-s2')).toBe(false)
+    // The CLI takes a slot wherever a board goes, and keeps the lock's token under the board's name.
+    const running = await serve(svc, { port: 47000 + Math.floor(Math.random() * 1000), socketPath: join(dir, 'boardd.sock'), uiDir: null })
+    const log = console.log
+    console.log = () => {}
+    svc.locks.unlock('lab1-k3-new', { holder: 'user:troy' })
+    try {
+      await main(['lock', 'h1/s2', '--for', '槽位测试', '--state-dir', dir, '--as', 'claude:cli'])
+      await expect(main(['lock', 'h1/s2', '--for', 'x', '--state-dir', dir, '--as', 'claude:other'])).rejects.toThrow(/正被 claude:cli/)
+      await main(['reset', 'lab1-k3-new', '--state-dir', dir, '--as', 'claude:cli'])
+      await main(['unlock', 'lab1/h1/s2', '--state-dir', dir, '--as', 'claude:cli'])
+    } finally { console.log = log; await running.close() }
+    expect(lab.calls.filter(call => call.startsWith('reset'))).toEqual(['reset k3-new'])
+    expect(svc.boards.get('lab1-k3-new').lease).toBeNull()
   })
 
   it('follows a lab\'s news: a cable plugged into a host refreshes its free ports and tells the page', async () => {

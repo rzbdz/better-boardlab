@@ -108,9 +108,9 @@ describe('bsp lab driver', () => {
     expect(found.message).toBe('h1 上发现 1 块新板子，到「扫描」确认后登记')
     expect(found.found).toEqual([{ host: 'h1', name: 'k3-board', warnings: ['no download-mode signature seen'], detail: spec,
       summary: 'h1 上的新板子：deb1（k3），串口 ttyUSB3，下载口 usb:2-1.3，由人复位' }])
-    expect(probe.calls[0]!.args.slice(2)).toEqual(['probe'])
+    expect(probe.calls[0]!.args.slice(2)).toEqual(['probe', '--register'])
     await bspLab({ run: probe.run }).discovery!.discover(config, { human: true, host: 'h1' }, () => {})
-    expect(probe.calls[1]!.args.slice(2)).toEqual(['-r', 'h1', 'probe', '--human'])
+    expect(probe.calls[1]!.args.slice(2)).toEqual(['-r', 'h1', 'probe', '--register', '--human'])
     const ports = fakeBsp(args => args[0] === 'probe' ? ok({ h1: { consoles: [{ id: 'ttyUSB3', kind: 'tty', device: '/dev/ttyUSB3' }, { id: 'k9', kind: 'serial-mux', alias: 'k9', device: '/dev/ttyUSB9' }], usb: [{ usb: 'usb:2-1.2', product: 'DFU' }, { usb: 'usb:2-1.7', product: 'USB download gadget' }] } }) : ok(DUTS))
     expect(await bspLab({ run: ports.run }).ports!.list(config)).toEqual([{ host: 'h1',
       consoles: [{ id: '/dev/ttyUSB3', label: '/dev/ttyUSB3' }, { id: 'k9', label: 'serial-mux k9（/dev/ttyUSB9）' }],
@@ -120,6 +120,31 @@ describe('bsp lab driver', () => {
     expect(ports.calls.at(-1)!.args.slice(2)).toEqual(['dut', 'bind', 'tmp-h1-ttyUSB3', '--console', '/dev/ttyUSB3', '--usb', 'usb:2-1.7', '--host', 'h1'])
     await bspLab({ run: probe.run }).discovery!.register(config, found.found[0]!, 'slot-3')
     expect(probe.calls[2]!.args.slice(2)).toEqual(['dut', 'add', 'h1', '--spec', JSON.stringify({ ...spec, id: 'slot-3' })])
+  })
+
+  it('registers boards as bsp finds them, on the slots asked for, and says why a slot found nothing', async () => {
+    const seen: string[] = []
+    const bsp = fakeBsp(() => ok({ results: { h1: { proposals: [{ spec: { id: 'k3-s4' }, warnings: [], registered: { dut: 'k3-s4' } }], registered: [{ dut: 'k3-s4', slot: 's4' }], reasons: ['no reset line made console(s) s5 speak'] } } }))
+    const run: BspRunner = async (args, options) => { options.onStderr?.('[h1]  [   4.7s] registered k3-s4 in slot s4'); return bsp.run(args, options) }
+    const found = await bspLab({ run }).discovery!.discover(config, { slots: ['h1/s4', 'h1/s5'] }, () => {}, device => seen.push(device))
+    expect(bsp.calls[0]!.args.slice(2)).toEqual(['-r', 'h1', 'probe', '--register', '--slots', 's4,s5'])
+    expect(seen).toEqual(['k3-s4'])
+    expect(found).toEqual({ found: [], message: '登记了 1 块：h1/k3-s4；h1：no reset line made console(s) s5 speak' })
+    await expect(bspLab({ run }).discovery!.discover(config, { slots: ['h1/s4', 'h2/s1'] }, () => {})).rejects.toThrow(/一次只能发现一台主机/)
+  })
+
+  it('lists empty slots by their console, which have no bsp lease to take', async () => {
+    const bsp = fakeBsp(args => args.includes('slot') ? ok([{ id: 's3', host: 'h1', ref: 'h1/s3', alias: 's3', online: true, console_up: true, dut: 'k3-a' }, { id: 's4', host: 'h1', ref: 'h1/s4', alias: 's4', online: true, console_up: true, dut: null }, { id: 's5', host: 'h1', ref: 'h1/s5', online: false, dut: null }])
+      : ok([{ ...DUTS[0], slot: 's3' }]))
+    const lab = bspLab({ run: bsp.run })
+    const devices = await lab.inventory!.devices(config)
+    expect(devices.map(d => [d.name, d.address ?? null, d.slot, !!d.empty, d.serialPort])).toEqual([
+      ['k3-a', null, 'h1/s3', false, 'h1:board1'], ['h1-s4', 'h1/s4', 'h1/s4', true, 'h1:s4'],
+    ])
+    // An empty slot has no bsp lease to take; its console is reached by its slot.
+    expect(await lab.lease!.take(config, 'h1/s4', { holder: 'boardlab:user:a', purpose: 'p', token: null })).toBe('slot')
+    await lab.lease!.give(config, 'h1/s4', 'slot')
+    expect(bsp.calls.filter(call => call.args.includes('acquire') || call.args.includes('release'))).toEqual([])
     // A board a person resets: bsp's progress lines become the notice on its card.
     const notices: Array<string | null> = []
     const human = bspLab({ run: async (args, { onStderr }) => {

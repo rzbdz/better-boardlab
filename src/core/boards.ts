@@ -62,8 +62,9 @@ export class Boards {
     return db.prepare('SELECT * FROM boards ORDER BY slot IS NULL, slot, name').all().map(row => {
       const name = String(row.name)
       const record: BoardRecord = { backend: str(row.lab) ?? this.lab.backends.defaultId, device: str(row.lab_device) }
+      const slotRef = row.slot !== null ? `slot:${Number(row.slot)}` : str(row.lab_slot) ? `${String(row.lab)}/${String(row.lab_slot)}` : null
       const board: Board = {
-        name, slot: row.slot === null ? null : Number(row.slot), serial: str(row.serial), product: str(row.product),
+        name, slot: row.slot === null ? null : Number(row.slot), slotRef, serial: str(row.serial), product: str(row.product),
         baseMac: str(row.base_mac), soc: str(row.soc), notes: str(row.notes), source: row.source as Board['source'],
         mode: row.mode as BoardMode, lastSeenAt: str(row.last_seen_at), backend: record.backend,
         chips: chips.filter(chip => chip.board === name).map(chip => ({ ...chip })), lease: leases.get(name) ?? null,
@@ -78,6 +79,24 @@ export class Boards {
     const board = this.list().find(item => item.name === name)
     if (!board) throw new BoardError('not-found', `没有这块板：${name}`)
     return board
+  }
+
+  /**
+   * The board a reference names: its name, or its slot — `slot:5` here, `<lab>/<host>/s3` in a lab, or the shorter
+   * `<host>/s3` while only one lab has that host. A reference to a slot with no board is returned as it is (a local
+   * `slot:N` is a lock target of its own).
+   */
+  resolve(ref: string): string {
+    if (this.exists(ref) || !ref) return ref
+    const db = this.lab.kernel.db
+    const local = ref.match(/^slot:(\d+)$/)
+    if (local) return str(db.prepare('SELECT name FROM boards WHERE slot=?').get(Number(local[1]))?.name) ?? ref
+    if (!ref.includes('/')) return ref
+    const rows = db.prepare('SELECT name, lab, lab_slot FROM boards WHERE lab_slot IS NOT NULL').all()
+      .filter(row => `${String(row.lab)}/${String(row.lab_slot)}` === ref || String(row.lab_slot) === ref)
+    if (rows.length > 1) throw new BoardError('invalid', `${ref} 在几个实验室里都有：${rows.map(row => `${String(row.lab)}/${ref}`).join('、')}，写全`)
+    if (!rows.length) throw new BoardError('not-found', `没有槽位 ${ref}（boardlab list 列出各板的槽位）`)
+    return String(rows[0]!.name)
   }
 
   /** One of a board's chips: the one named, or its first. */

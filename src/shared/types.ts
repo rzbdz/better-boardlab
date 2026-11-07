@@ -48,6 +48,12 @@ export interface Board {
   lastSeenAt: string | null
   /** The backend instance the board is on: `local` (this machine), or a lab's id. */
   backend: string
+  /**
+   * The slot it sits in, a second name for it: `slot:5` on this machine, `<lab>/<host>/s3` in a lab. Any command takes
+   * it in place of the board's name (`<host>/s3` when no other lab has that host), and a board swapped into the slot
+   * keeps the slot's lock, queue and history.
+   */
+  slotRef: string | null
   /** Set for a board a backend lists itself (a lab): which lab, its own name for the board, and what it says now. */
   lab: BoardInLab | null
 }
@@ -65,6 +71,8 @@ export interface BoardInLab {
   /** A person is asked to act on the board (press RESET, …); `boards confirm` tells the lab it is done. */
   attention: string | null
   canConfirm: boolean
+  /** A slot in the lab with no board registered yet: only its console is there (discover or bind the board). */
+  empty: boolean
   /** SDKs the lab can boot the board with (`boardlab boot --sdk`), and the line a running one last reported. */
   sdks: string[]
   progress: string | null

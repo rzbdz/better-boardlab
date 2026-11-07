@@ -3,11 +3,12 @@ import { confirm, type Command, type CommandGroup } from '../command.ts'
 
 const commands: Command[] = [
   {
-    name: 'lab', usage: ['lab discover <实验室> [--yes] [--human [--host <主机>]]\t让实验室找新板子（bsp probe，会复位板子），找到的列成改动建议，用 proposals apply 登记（--name 改名）；--human：没接复位线的板子，由人按提示逐块进下载模式'],
+    name: 'lab', usage: ['lab discover <实验室> [--slot <主机>/s<N>,…] [--yes] [--human [--host <主机>]]\t让实验室在空槽位上找板子（bsp probe，会复位没登记的线），找到一块登记一块；--slot 只找这些槽位；--human：没接复位线的板子，由人按提示逐块进下载模式'],
     async run({ client, args, flag, flags, out }) {
       if (args[0] !== 'discover' || !args[1]) throw new Error('lab 子命令：discover <实验室>')
+      const slots = flag('slot')?.split(',').map(item => item.trim()).filter(Boolean)
       if (!flags.has('yes') && !(await confirm(`发现板子可能复位实验室 ${args[1]} 里的板子。继续？`))) throw new Error('发现板子需要确认（交互确认或 --yes）')
-      const result = await client.discoverLab(args[1], { human: flags.has('human'), host: flag('host') })
+      const result = await client.discoverLab(args[1], { human: flags.has('human'), host: flag('host'), slots })
       out(result, () => console.log(`${result.message}${result.proposals ? '\n用 boardlab proposals 查看，boardlab proposals apply <id> [--name <板名>] 登记' : ''}`))
     },
   },
