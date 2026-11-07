@@ -134,6 +134,15 @@ const commands: Command[] = [
     },
   },
   {
+    name: 'refresh', usage: ['refresh <board|槽位> [--name <新名字> | --rename]\t槽位里换了板子以后重新读取它（型号、SoC、下载口），不用删了重加；要拿锁，锁跟着槽位走'],
+    async run({ client, flag, flags, json, out, target, token }) {
+      const { board } = target()
+      if (!json) console.error(`${board}：复位进下载模式，重新读取板子…`)
+      const result = await client.refresh(board, { name: flag('name'), rename: flags.has('rename') }, token())
+      out(result, () => console.log(`${result.message}${result.board !== board ? `\n现在叫 ${result.board}，锁还在你手里` : ''}`))
+    },
+  },
+  {
     name: 'confirm', usage: ['confirm <board> [<备注>]\t由人复位的板子：照提示按了 RESET 之后告诉实验室（不需要锁）'],
     async run({ client, args, out, target }) { const result = await client.confirm(target().board, args.slice(1).join(' ')); out(result, () => console.log(result.message)) },
   },

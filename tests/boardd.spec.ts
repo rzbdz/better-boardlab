@@ -696,8 +696,8 @@ describe('remote labs', () => {
     expect(lab.calls).toEqual(['verify admin ubuntu@bmc.test'])
     const listed = svc.boards.list().filter(board => board.lab)
     expect(listed.map(board => [board.name, board.lab, board.source, board.soc, board.slot])).toEqual([
-      ['lab1-sub0-0', { id: 'lab1', device: 'sub0-0', online: true, ip: '10.0.0.10', heldBy: null, leaseError: null, attention: null, canConfirm: false, empty: false, sdks: [], progress: null }, 'lab', 'k3', null],
-      ['lab1-sub0-1', { id: 'lab1', device: 'sub0-1', online: true, ip: '10.0.0.11', heldBy: null, leaseError: null, attention: null, canConfirm: false, empty: false, sdks: [], progress: null }, 'lab', 'k3', null],
+      ['lab1-sub0-0', { id: 'lab1', device: 'sub0-0', online: true, ip: '10.0.0.10', heldBy: null, leaseError: null, attention: null, canConfirm: false, empty: false, canRefresh: false, sdks: [], progress: null }, 'lab', 'k3', null],
+      ['lab1-sub0-1', { id: 'lab1', device: 'sub0-1', online: true, ip: '10.0.0.11', heldBy: null, leaseError: null, attention: null, canConfirm: false, empty: false, canRefresh: false, sdks: [], progress: null }, 'lab', 'k3', null],
     ])
     expect(listed.map(board => board.chips.map(chip => [chip.serialPath, chip.downloadUsbPath, chip.online, chip.alias]))).toEqual([[['/dev/ttyS_0', '1-2.1', true, null]], [['/dev/ttyS_1', '1-2.2', false, null]]])
     // A board whose system has not reported its model yet keeps the one it had.
@@ -1054,7 +1054,7 @@ describe('remote labs', () => {
     expect(lab.switched.at(-1)).toBe('sub0-0 sub0-0/power off null')
   })
 
-  it('names boards by their slot, and keeps a slot\'s lock when a board is registered into it', async () => {
+  it('names boards by their slot, keeps a slot\'s lock when its board is registered or swapped, and reads a swapped board again', async () => {
     /** A lab whose boards sit in slots: s1 holds a board, s2 is only a console so far. */
     class SlotLab extends FakeLab {
       refreshed: string[] = []
@@ -1064,6 +1064,11 @@ describe('remote labs', () => {
           { name: 'k3-deb1', slot: 'h1/s1', model: 'k3', online: true, serialPort: 'h1:s1', serialConnected: true, downloadUsbPath: '1-2.1', ip: null },
           { name: 'h1-s2', address: 'h1/s2', slot: 'h1/s2', empty: true, model: null, online: false, serialPort: 'h1:s2', serialConnected: true, downloadUsbPath: null, ip: null },
         ]
+        this.inventory.refresh = async (_config, target, options) => {
+          this.refreshed.push(`${target.device} ${target.lease ?? '-'} ${options.name ?? ''}`)
+          this.listed[0] = { ...this.listed[0]!, name: options.name ?? target.device, model: 'k3' }
+          return { device: options.name ?? target.device, message: '读到 k3_com260' }
+        }
       }
       discovery = {
         discover: async (_config: LabConfig, options: { slots?: string[] }, _progress: (line: string) => void, registered?: (device: string) => void) => {
@@ -1078,8 +1083,8 @@ describe('remote labs', () => {
     const lab = new SlotLab()
     const { svc } = labService(lab)
     await enable(svc, { devices: '' })
-    expect(svc.boards.list().filter(board => board.lab).map(board => [board.name, board.slotRef, board.lab!.empty])).toEqual([
-      ['lab1-h1-s2', 'lab1/h1/s2', true], ['lab1-k3-deb1', 'lab1/h1/s1', false],
+    expect(svc.boards.list().filter(board => board.lab).map(board => [board.name, board.slotRef, board.lab!.empty, board.lab!.canRefresh])).toEqual([
+      ['lab1-h1-s2', 'lab1/h1/s2', true, false], ['lab1-k3-deb1', 'lab1/h1/s1', false, true],
     ])
     expect(svc.boards.resolve('h1/s1')).toBe('lab1-k3-deb1')
     expect(svc.boards.resolve('lab1/h1/s2')).toBe('lab1-h1-s2')
@@ -1092,6 +1097,14 @@ describe('remote labs', () => {
     expect(lab.calls.at(-1)).toBe('discover h1/s2')
     expect(svc.boards.get('lab1-k3-new')).toMatchObject({ slotRef: 'lab1/h1/s2', lease: { holder: 'user:troy', purpose: '看串口接线' } })
     expect(svc.boards.exists('lab1-h1-s2')).toBe(false)
+    // The board in s1 is swapped for another: read it again under the lock, by its slot; the new name keeps the lock.
+    const { token } = await svc.locks.lock(svc.boards.resolve('h1/s1'), 'claude:s1', '换板后重新读取')
+    await expect(svc.backends.refresh('lab1-k3-deb1', { holder: 'claude:s2' })).rejects.toThrow(/正被 claude:s1 使用/)
+    expect(await svc.backends.refresh('lab1-k3-deb1', { holder: 'claude:s1', token }, { name: 'k3-com260' })).toEqual({ board: 'lab1-k3-com260', message: '读到 k3_com260' })
+    expect(lab.refreshed).toEqual(['k3-deb1 - k3-com260'])
+    expect(svc.boards.get('lab1-k3-com260')).toMatchObject({ slotRef: 'lab1/h1/s1', lease: { holder: 'claude:s1' } })
+    svc.locks.authorize('lab1-k3-com260', { holder: 'claude:s1', token })
+    expect(svc.history().actions.find(action => action.kind === 'refresh')).toMatchObject({ board: 'lab1-k3-com260', ok: true })
     // The CLI takes a slot wherever a board goes, and keeps the lock's token under the board's name.
     const running = await serve(svc, { port: 47000 + Math.floor(Math.random() * 1000), socketPath: join(dir, 'boardd.sock'), uiDir: null })
     const log = console.log
@@ -1105,6 +1118,11 @@ describe('remote labs', () => {
     } finally { console.log = log; await running.close() }
     expect(lab.calls.filter(call => call.startsWith('reset'))).toEqual(['reset k3-new'])
     expect(svc.boards.get('lab1-k3-new').lease).toBeNull()
+    // An empty slot has nothing to read yet.
+    lab.listed.push({ name: 'h1-s3', address: 'h1/s3', slot: 'h1/s3', empty: true, model: null, online: false, serialPort: 'h1:s3', serialConnected: true, downloadUsbPath: null, ip: null })
+    await svc.backends.sync('lab1')
+    await svc.locks.lock('lab1-h1-s3', 'user:troy', '看')
+    await expect(svc.backends.refresh('lab1-h1-s3', { holder: 'user:troy' })).rejects.toThrow(/空槽位/)
   })
 
   it('follows a lab\'s news: a cable plugged into a host refreshes its free ports and tells the page', async () => {

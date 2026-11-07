@@ -149,6 +149,11 @@ export interface DownloadCapability {
 export interface InventoryCapability {
   verify(config: LabConfig): Promise<string>
   devices(config: LabConfig): Promise<LabDevice[]>
+  /**
+   * Read the board in a slot again after someone swapped it: identify it and update the backend's record of it, under
+   * its lease. `name` renames it, `rename` names it after what was read. Returns its name afterwards.
+   */
+  refresh?(config: LabConfig, target: BoardTarget, options: { name?: string | null, rename?: boolean }, progress: (line: string) => void): Promise<{ device: string, message: string }>
   /** For a backend that keeps a board registry: forget a board there. boardd only asks while nobody holds it. */
   remove?(config: LabConfig, device: string): Promise<void>
 }

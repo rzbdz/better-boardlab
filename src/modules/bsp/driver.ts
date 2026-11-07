@@ -152,6 +152,17 @@ export function bspLab(options: BspOptions = {}): Backend {
           attention: dut.needs_human?.message ?? null,
         })), ...empty]
       },
+      async refresh(config, target, options, progress) {
+        const args = ['dut', 'refresh', target.device, ...lease(target.lease), '--timeout', String(RESET_TIMEOUT_MS / 1000),
+          ...(options.name ? ['--name', options.name] : options.rename ? ['--rename'] : [])]
+        const job = await bsp<{ status?: string, error?: { message?: string }, result?: { dut: string, changed?: string[], board?: string, usb?: string, identified?: boolean } }>(config, args, RESET_TIMEOUT_MS + 60_000, progress)
+        if (job.status && job.status !== 'succeeded') throw new Error(job.error?.message ?? `bsp dut refresh ${job.status}`)
+        const r = job.result ?? { dut: target.device }
+        return {
+          device: r.dut,
+          message: `${r.dut}：${r.identified ? `读到 ${r.board ?? '型号未知'}` : '没有读到型号（没有下载口或 SoC 不支持识别）'}${r.changed?.length ? `，改了 ${r.changed.join('、')}` : '，没有变化'}`,
+        }
+      },
       remove: async (config, device) => { await bsp(config, ['dut', 'remove', device]) },
     },
 

@@ -133,9 +133,10 @@ describe('bsp lab driver', () => {
     await expect(bspLab({ run }).discovery!.discover(config, { slots: ['h1/s4', 'h2/s1'] }, () => {})).rejects.toThrow(/一次只能发现一台主机/)
   })
 
-  it('lists empty slots by their console, which have no bsp lease to take', async () => {
+  it('lists empty slots by their console, and reads a swapped board again under its lease', async () => {
     const bsp = fakeBsp(args => args.includes('slot') ? ok([{ id: 's3', host: 'h1', ref: 'h1/s3', alias: 's3', online: true, console_up: true, dut: 'k3-a' }, { id: 's4', host: 'h1', ref: 'h1/s4', alias: 's4', online: true, console_up: true, dut: null }, { id: 's5', host: 'h1', ref: 'h1/s5', online: false, dut: null }])
-      : ok([{ ...DUTS[0], slot: 's3' }]))
+      : args.includes('refresh') ? ok({ status: 'succeeded', result: { dut: 'k3-com260-32g', changed: ['board', 'id'], board: 'k3_com260', identified: true } })
+        : ok([{ ...DUTS[0], slot: 's3' }]))
     const lab = bspLab({ run: bsp.run })
     const devices = await lab.inventory!.devices(config)
     expect(devices.map(d => [d.name, d.address ?? null, d.slot, !!d.empty, d.serialPort])).toEqual([
@@ -145,6 +146,9 @@ describe('bsp lab driver', () => {
     expect(await lab.lease!.take(config, 'h1/s4', { holder: 'boardlab:user:a', purpose: 'p', token: null })).toBe('slot')
     await lab.lease!.give(config, 'h1/s4', 'slot')
     expect(bsp.calls.filter(call => call.args.includes('acquire') || call.args.includes('release'))).toEqual([])
+    const lines: string[] = []
+    expect(await lab.inventory!.refresh!(config, on('k3-a', 'T1'), { rename: true }, line => lines.push(line))).toEqual({ device: 'k3-com260-32g', message: 'k3-com260-32g：读到 k3_com260，改了 board、id' })
+    expect(bsp.calls.at(-1)!.args.slice(2)).toEqual(['dut', 'refresh', 'k3-a', '--lease', 'T1', '--timeout', '1800', '--rename'])
     // A board a person resets: bsp's progress lines become the notice on its card.
     const notices: Array<string | null> = []
     const human = bspLab({ run: async (args, { onStderr }) => {

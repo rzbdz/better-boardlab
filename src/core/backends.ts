@@ -9,6 +9,7 @@ import { DEVICE_PATTERN, deviceFilter, JUMP, type Backend, type BoardTarget, typ
 import { transaction } from './db.ts'
 import { BoardError } from './errors.ts'
 import type { BoardLab } from './lab.ts'
+import type { Caller } from './locks.ts'
 import { BOARD_NAME, str } from './text.ts'
 
 export interface Instance {
@@ -130,7 +131,7 @@ export class Backends {
       board.lab = {
         id: instance.id, device: record.device ?? board.name, online: !!device?.online, ip: device?.ip ?? null,
         heldBy: device?.heldBy ?? null, leaseError: this.leaseErrors.get(board.name) ?? null,
-        empty: !!device?.empty,
+        empty: !!device?.empty, canRefresh: !!instance.backend.inventory.refresh && !device?.empty,
         attention: this.lab.relay.attention(board.name) ?? device?.attention ?? null, canConfirm: !!instance.backend.relay.confirm,
         sdks: device?.sdks ?? [], progress: this.lab.download.progress(board.name),
       }
@@ -223,6 +224,37 @@ export class Backends {
   private heldIn(id: string, ignore: (board: string) => boolean = () => false) {
     return this.lab.kernel.db.prepare(`SELECT leases.board, leases.holder FROM leases JOIN boards ON boards.name = leases.board WHERE boards.lab=? AND leases.status='held'`).all(id)
       .find(row => !ignore(String(row.board)))
+  }
+
+  /**
+   * Read the board in a slot again after someone swapped it, under its lock. The backend identifies it and updates its
+   * record; a new name comes back at the next listing as the same slot's board, which keeps its lock. Returns the
+   * board's name afterwards.
+   */
+  async refresh(board: string, caller: Caller, options: { name?: string | null, rename?: boolean } = {}): Promise<{ board: string, message: string }> {
+    const lease = this.lab.locks.authorize(board, caller)
+    const route = this.route(board)
+    const refresh = route.backend.inventory?.refresh
+    if (!refresh || !route.isBoard) throw new BoardError('invalid', `${board} 所在的后端 ${route.id} 不能重新读取板子`)
+    if (this.devices.get(board)?.empty) throw new BoardError('invalid', `${board} 是空槽位，还没有登记板子：先发现它（boardlab lab discover ${route.id} --slot ${this.devices.get(board)?.slot ?? '<槽位>'}）`)
+    if (options.name && !/^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/.test(options.name)) throw new BoardError('invalid', `板名不合法：${options.name}`)
+    const detail = options.name ? `改名为 ${options.name}` : options.rename ? '按读到的型号改名' : null
+    let out: { device: string, message: string }
+    try {
+      out = await refresh(route.config, route.target, options, line => {
+        const asked = line.match(/ACTION NEEDED: (.*)$/)
+        if (asked) this.lab.relay.attend(board, asked[1]!)
+      })
+    } catch (error) {
+      this.lab.kernel.record(lease.holder, board, 'refresh', detail, false, (error as Error).message)
+      throw new BoardError('hardware', (error as Error).message)
+    } finally { this.lab.relay.attend(board, null) }
+    await this.sync(route.id).catch(() => {})
+    const now = str(this.lab.kernel.db.prepare('SELECT name FROM boards WHERE lab=? AND lab_device=?').get(route.id, out.device)?.name) ?? board
+    this.lab.kernel.record(lease.holder, now, 'refresh', detail, true, out.message)
+    this.lab.boards.setMode(now, 'unknown')
+    this.lab.kernel.changed(now)
+    return { board: now, message: out.message }
   }
 
   /**

@@ -273,6 +273,8 @@ export class BoardsClient {
   setHaEnabled(enabled: boolean) { return this.call<HaSettings>('POST', '/api/ha/enabled', { enabled }) }
   testHa() { return this.call<HaSettings>('POST', '/api/ha/test') }
   discoverLab(id: string, options: { human?: boolean, host?: string, slots?: string[] } = {}) { return this.call<{ message: string, proposals: number, registered?: string[] }>('POST', '/api/labs/discover', { id, confirmed: true, ...options }) }
+  /** Read the board in a slot again after a swap; returns its name afterwards. */
+  refresh(board: string, options: { name?: string, rename?: boolean } = {}, token?: string | null) { return this.call<{ board: string, message: string }>('POST', '/api/boards/refresh', { board, ...options, token }) }
   labSlots(id: string, fresh = true) { return this.call<LabPorts>('GET', `/api/labs/slots?id=${encodeURIComponent(id)}${fresh ? '&fresh=1' : ''}`) }
   bindLab(id: string, input: { host: string, console: string, usb: string, name?: string }) { return this.call<{ board: string }>('POST', '/api/labs/bind', { id, ...input }) }
   removeBoard(name: string) { return this.call<{ ok: true }>('POST', '/api/boards/remove', { name }) }

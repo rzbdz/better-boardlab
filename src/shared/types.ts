@@ -73,6 +73,8 @@ export interface BoardInLab {
   canConfirm: boolean
   /** A slot in the lab with no board registered yet: only its console is there (discover or bind the board). */
   empty: boolean
+  /** The lab can read the board in its slot again after a swap (`boardlab refresh`). */
+  canRefresh: boolean
   /** SDKs the lab can boot the board with (`boardlab boot --sdk`), and the line a running one last reported. */
   sdks: string[]
   progress: string | null

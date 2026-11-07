@@ -125,6 +125,7 @@ function PromptDialog({ prompt, onClose, onRun, onIdentity }: { prompt: Exclude<
   const [text, setText] = useState(prompt.kind === 'identity' ? identity.get() : '')
   const [sdk, setSdk] = useState(prompt.kind === 'sdkboot' ? prompt.board.lab?.sdks[0] ?? '' : '')
   const [method, setMethod] = useState<'load' | 'download'>('load')
+  const [rename, setRename] = useState(false)
   const value = text.trim()
   const submit = async () => {
     onClose()
@@ -135,13 +136,15 @@ function PromptDialog({ prompt, onClose, onRun, onIdentity }: { prompt: Exclude<
       case 'identity': identity.set(value); return onIdentity()
       case 'confirm': return onRun(`${prompt.title}：完成`, prompt.run)
       // The boot runs for minutes; the card shows its progress, and the result comes as a notice.
+      // Reading the board takes a reset and a minute or two; the card shows when a person is needed.
+      case 'refresh': return onRun(`${prompt.board.name}：已重新读取`, async () => { const result = await api.refresh(prompt.board.name, value ? { name: value } : { rename }); return result })
       case 'sdkboot': return onRun(`${prompt.board.name}：${method === 'download' ? '刷机' : '内存启动'} ${sdk} 完成`, () => api.bootSdk(prompt.board.name, sdk, method))
     }
   }
-  const valid = prompt.kind === 'confirm' || (prompt.kind === 'sdkboot' ? !!sdk : false) || (prompt.kind === 'identity' ? value === '' || /^[A-Za-z0-9_.@-]{1,40}$/.test(value) : !!value)
+  const valid = prompt.kind === 'confirm' || (prompt.kind === 'sdkboot' ? !!sdk : false) || (prompt.kind === 'refresh' ? value === '' || /^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/.test(value) : false) || (prompt.kind === 'identity' ? value === '' || /^[A-Za-z0-9_.@-]{1,40}$/.test(value) : !!value)
   const board = 'board' in prompt ? prompt.board : null
-  const title = { lock: `拿 ${board?.name} 的锁`, queue: `排队 ${board?.name}`, steal: `抢 ${board?.name} 的锁`, identity: '我是谁', sdkboot: `用 SDK 启动 ${board?.name}`, confirm: prompt.kind === 'confirm' ? prompt.title : '' }[prompt.kind]
-  const action = prompt.kind === 'confirm' ? prompt.action : { lock: '拿锁', queue: '排队', steal: '抢锁', identity: '保存', sdkboot: method === 'download' ? '刷机' : '内存启动' }[prompt.kind]
+  const title = { lock: `拿 ${board?.name} 的锁`, queue: `排队 ${board?.name}`, steal: `抢 ${board?.name} 的锁`, identity: '我是谁', sdkboot: `用 SDK 启动 ${board?.name}`, refresh: `重新读取 ${board?.name}`, confirm: prompt.kind === 'confirm' ? prompt.title : '' }[prompt.kind]
+  const action = prompt.kind === 'confirm' ? prompt.action : { lock: '拿锁', queue: '排队', steal: '抢锁', identity: '保存', refresh: '重新读取', sdkboot: method === 'download' ? '刷机' : '内存启动' }[prompt.kind]
   const danger = prompt.kind === 'steal' || (prompt.kind === 'confirm' && prompt.danger)
   return (
     <Dialog title={title} onClose={onClose} actions={<>
@@ -166,6 +169,11 @@ function PromptDialog({ prompt, onClose, onRun, onIdentity }: { prompt: Exclude<
           <label>名字<input autoFocus value={text} onChange={event => setText(event.target.value)} placeholder="字母、数字、. _ - @" /></label>
         </>}
         {prompt.kind === 'confirm' && <p>{prompt.body}</p>}
+        {prompt.kind === 'refresh' && <>
+          <p className="muted">槽位里换了块板子时用：板子复位进下载模式，重新读它的型号、SoC，下载线换了口也会跟上；锁、槽位和历史都留着，不用删了重加。</p>
+          <label>新名字<input autoFocus value={text} onChange={event => setText(event.target.value)} placeholder="留空保持现在的名字" /></label>
+          <label className="switch"><input type="checkbox" checked={rename} disabled={!!value} onChange={event => setRename(event.target.checked)} />按读到的型号改名</label>
+        </>}
         {prompt.kind === 'sdkboot' && <>
           <p className="muted">板子所在的主机自己去构建服务器取这个 SDK 编好的产物，按 SDK 的启动流程进下载模式、加载或烧录；进度显示在卡片上。由人复位的板子会在卡片上提示你按 RESET。</p>
           <label>SDK<select value={sdk} onChange={event => setSdk(event.target.value)}>{prompt.board.lab?.sdks.map(item => <option key={item} value={item}>{item}</option>)}</select></label>
