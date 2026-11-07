@@ -83,6 +83,7 @@ Home Assistant 控制器管不到的板子（例如接在米家插座上、靠�
 - 串口「在线」指实验室那边的串口读取正常，来自最近一次刷新；打开控制台和输入时不看它，直接问实验室。BMC 在板子断电重启后会读不到串口，boardd 每次复位和进下载模式后都会让它重新打开串口。
 - 文件按 sha256 存在跳板机的 `~/.cache/boardlab/files/` 里，传完先核对 sha256 才用；同一个文件不重复传，3 天没用的会删掉。跳板机的账号要能打开 SpacemiT 的下载口（USB 厂商号 `361c`），否则 `boot` 会报没有 USB 权限，要在跳板机上加 udev 规则。跳板机上没装 `fastboot` 时，boardd 用 `~/.cache/boardlab/bin/fastboot`。
 - 实验室的串口没有 boardd 的输入闸门：能登录实验室后台的人都能输入，锁只约束经过 boardd 的操作。
+- **槽位**：bsp 主机上每个串口（插在某个物理 USB 口上的 USB 转串口）就是一个槽位，主机一看到它就给它起一个 serial-mux 串口。复位线、下载口和板子都是后来挂到槽位上的。还没有板子的槽位在 boardlab 里是一张「空槽位」卡片：可以拿锁、打开串口看和输入，点「发现这块板」（或 `boardlab lab discover bsp --slot <主机>/s4`）就在这个槽位上找板子，找到一块马上登记一块。每块板都有槽位名（卡片上的「槽位 k3-com260/s3」），所有命令都能用它代替板名：`boardlab console k3-com260/s4`、`boardlab lock k3-com260/s3 --for …`。槽位里换了一块板子时不用删了重加：`boardlab refresh k3-com260/s3 [--name <新名字> | --rename]`（卡片上的「重新读取」）重新读型号、SoC 和下载口；换了名字的板子还是这个槽位的记录，锁、排队和历史都跟着槽位走。重新理线以后，bsp 先试槽位以前用过的复位线。
 - 后端的继电器控制器能单独控制板子的每根线时（bsp 主机的 gpio_relay），拿着锁可以直接断电重启、按住 BOOT：`boardlab relay <板子>` 列出这块板的继电器和按钮，`boardlab relay <板子> power pulse --ms 3000` 控制其中一个，网页卡片上是「继电器」。bsp 里别名在 `<板子>/` 下的线（`<板子>/reset`、`<板子>/power`……）都算这块板的。
 
 ## 锁
