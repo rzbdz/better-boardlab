@@ -18,7 +18,9 @@ export function printBoards(boards: Board[]) {
   for (const board of boards) {
     const place = board.lab ? `[实验室 ${board.lab.id} ${board.lab.empty ? '空槽位' : board.lab.device}]` : board.slot === null ? '  -' : `[${board.slot}]`
     const slot = board.lab && board.slotRef ? `  槽位 ${board.slotRef.split('/').slice(1).join('/')}` : ''
-    console.log(`${place} ${board.name}  ${board.lab?.empty ? '还没有登记板子，只有串口' : board.product ?? '型号未知'}${slot}  ${leaseText(board)}`)
+    const media = board.lab?.mediaBoot && board.lab.mediaBoot.method !== 'reset'
+      ? `  复位：${board.lab.mediaBoot.available ? `经 ${board.lab.mediaBoot.method} 从介质启动` : '停在下载模式'}` : ''
+    console.log(`${place} ${board.name}  ${board.lab?.empty ? '还没有登记板子，只有串口' : board.product ?? '型号未知'}${slot}${media}  ${leaseText(board)}`)
     for (const chip of board.chips) {
       if (board.lab) { console.log(`      ${chip.die}: 串口 ${chip.serialPath ?? '-'}（实验室那边${chip.online ? '在线' : '没有连上'}）  下载口 ${chip.downloadUsbPath ?? '-'}`); continue }
       console.log(`      ${chip.die}: 串口 ${chip.serialPath ?? '-'}${chip.alias ? `（serial-mux ${chip.alias}${chip.online ? '' : '，未绑定设备'}）` : ''}  下载口 ${chip.downloadUsbPath ?? '-'}${chip.usbId ? ` (${chip.usbId})` : ''}`)

@@ -75,6 +75,11 @@ export interface BoardInLab {
   empty: boolean
   /** The lab can read the board in its slot again after a swap (`boardlab refresh`). */
   canRefresh: boolean
+  /**
+   * Whether a reset boots the board's own media: `reset` when its download mode is not strapped, a method such as
+   * `brom-reentry` when the lab boots it around the strap, or null with `why` when a reset leaves it in download mode.
+   */
+  mediaBoot: { method: string | null, available: boolean, why: string | null } | null
   /** SDKs the lab can boot the board with (`boardlab boot --sdk`), and the line a running one last reported. */
   sdks: string[]
   progress: string | null

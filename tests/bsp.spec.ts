@@ -136,9 +136,10 @@ describe('bsp lab driver', () => {
   it('lists empty slots by their console, and reads a swapped board again under its lease', async () => {
     const bsp = fakeBsp(args => args.includes('slot') ? ok([{ id: 's3', host: 'h1', ref: 'h1/s3', alias: 's3', online: true, console_up: true, dut: 'k3-a' }, { id: 's4', host: 'h1', ref: 'h1/s4', alias: 's4', online: true, console_up: true, dut: null }, { id: 's5', host: 'h1', ref: 'h1/s5', online: false, dut: null }])
       : args.includes('refresh') ? ok({ status: 'succeeded', result: { dut: 'k3-com260-32g', changed: ['board', 'id'], board: 'k3_com260', identified: true } })
-        : ok([{ ...DUTS[0], slot: 's3' }]))
+        : ok([{ ...DUTS[0], slot: 's3', media_boot: { method: 'brom-reentry', available: true } }]))
     const lab = bspLab({ run: bsp.run })
     const devices = await lab.inventory!.devices(config)
+    expect(devices[0]!.mediaBoot).toEqual({ method: 'brom-reentry', available: true })
     expect(devices.map(d => [d.name, d.address ?? null, d.slot, !!d.empty, d.serialPort])).toEqual([
       ['k3-a', null, 'h1/s3', false, 'h1:board1'], ['h1-s4', 'h1/s4', 'h1/s4', true, 'h1:s4'],
     ])

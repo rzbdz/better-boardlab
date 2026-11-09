@@ -40,6 +40,7 @@ boardlab unlock com260                       # 锁没有时间限制，用完一
 - 实验室的板子都在槽位里（`boardlab list` 里的「槽位 k3-com260/s3」）。所有命令都可以用槽位名代替板名：`boardlab lock k3-com260/s3 --for …`、`boardlab console k3-com260/s3`。在同一个槽位上换着板子反复测试时，用槽位名，不用管板子叫什么。
 - 「空槽位」是还没登记板子的串口：可以拿锁、`boardlab console` 看，用户要求时 `boardlab lab discover bsp --slot <主机>/s4 --yes` 在上面找板子（会复位没登记的线），找到就登记。
 - 用户说槽位里换了板子：拿锁后 `boardlab refresh <槽位>`（`--name <新名字>` 或 `--rename` 按读到的型号改名），不要 remove 再重新发现；锁跟着槽位走。
+- `boardlab reset` 是让板子启动它自己的系统。下载模式短接的板子：`boardlab list` 写着「复位：经 … 从介质启动」时，复位会从板载介质启动；写着「停在下载模式」时，复位后它停在下载模式，要用 `boardlab boot` 从内存启动。
 - 多芯片板用 `<board>.<die>` 指定芯片，例如 `boardlab send evb.die1 ...`。
 - 每条命令都支持 `--json`，解析结果用它。
 

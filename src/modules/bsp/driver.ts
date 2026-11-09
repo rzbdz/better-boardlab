@@ -49,6 +49,7 @@ interface BspDut {
   id: string, host: string, slot?: string | null, board?: string | null, soc?: string | null, usb?: string | null, console?: string | null,
   stage?: string, console_up?: boolean, sdks?: string[], lease?: { holder: string, purpose?: string, expires_in_s?: number } | null,
   needs_human?: { action: string, message: string, waiting_s: number } | null,
+  media_boot?: { method: string | null, available: boolean, why?: string } | null,
 }
 
 export function bspLab(options: BspOptions = {}): Backend {
@@ -142,6 +143,7 @@ export function bspLab(options: BspOptions = {}): Backend {
         }))
         return [...duts.map((dut): LabDevice => ({
           slot: dut.slot ? `${dut.host}/${dut.slot}` : null,
+          mediaBoot: dut.media_boot ?? null,
           name: dut.id, host: dut.host, sdks: dut.sdks ?? [], model: dut.board || null, soc: dut.soc || null,
           online: false, serialPort: dut.console ? `${dut.host}:${dut.console}` : null,
           // Hosts without console_up predate `bsp dut pipe`; opening the console tells.

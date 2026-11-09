@@ -251,3 +251,4 @@ label.inline { display: flex; align-items: center; gap: 8px; }
 label.inline input { width: 110px; }
 .card-vacant { border-style: dashed; background: var(--layer); }
 .card-vacant h3 { color: var(--fg2); }
+.small { font-size: 12px; }

@@ -21,6 +21,11 @@ export interface LabDevice {
   slot?: string | null
   /** A slot with no board registered: only its console is there. */
   empty?: boolean
+  /**
+   * What a reset does for a board whose backend can tell: boot its own media (`reset`, or a backend's way around a
+   * strapped download mode such as `brom-reentry`), or not (`why`).
+   */
+  mediaBoot?: { method: string | null, available: boolean, why?: string | null } | null
   model: string | null
   /** The machine in the backend the board is attached to, for backends of several hosts. */
   host?: string | null
