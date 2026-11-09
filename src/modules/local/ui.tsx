@@ -1,9 +1,9 @@
 /** The local module on the page: scanning this machine's slots, and what the latest scan found. */
 import { useEffect, useState } from 'react'
-import type { Scan, ScanRow } from '../../shared/types.ts'
-import { call, type History } from '../../ui/api.ts'
-import type { ModuleUi, ViewProps } from '../../ui/extensions.ts'
-import { Pill, Section, STATUS, shortLink, shortenLinks, time, who } from '../../ui/kit.tsx'
+import type { Scan, ScanRow } from 'boardlab-core/shared/types.ts'
+import { call, type History } from 'boardlab-core/ui/api.ts'
+import type { ModuleUi, ViewProps } from 'boardlab-core/ui/extensions.ts'
+import { Pill, Section, STATUS, shortLink, shortenLinks, time, who } from 'boardlab-core/ui/kit.tsx'
 
 const scanApi = {
   start: (slots: number[]) => call<Scan>('POST', 'api/scan', { slots, confirmed: true }),
@@ -123,4 +123,4 @@ function ScanHistory({ history }: { history: History }) {
   )
 }
 
-export const localUi: ModuleUi = { module: 'local', scan: ScanSlots, scanResult: ScanProgress, history: ScanHistory }
+export const ui: ModuleUi = { module: 'local', scan: ScanSlots, scanResult: ScanProgress, history: ScanHistory }

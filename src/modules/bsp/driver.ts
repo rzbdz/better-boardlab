@@ -6,8 +6,8 @@
  */
 import { execFile, spawn } from 'node:child_process'
 import { Duplex } from 'node:stream'
-import { CHANNEL_ACTIONS, type LabConfig, type LabDevice, type Backend, type LabHolder, type LabNews } from '../../core/backend.ts'
-import type { ConsoleSession } from '../../core/console.ts'
+import { CHANNEL_ACTIONS, type LabConfig, type LabDevice, type Backend, type LabHolder, type LabNews } from 'boardlab-core/core/backend.ts'
+import type { ConsoleSession } from 'boardlab-core/core/console.ts'
 import { muxSession } from '../serial-mux/client.ts'
 
 /** Holders boardd gives its bsp leases: `boardlab:<holder of the lock>`. */

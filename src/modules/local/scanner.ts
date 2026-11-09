@@ -4,12 +4,12 @@
  * serial-mux daemon after its board, which is also how consoles come back after a reboot or a scan.
  */
 import { randomUUID } from 'node:crypto'
-import type { Proposal, ProposalKind, Scan, ScanRow } from '../../shared/types.ts'
-import { socOf } from '../../core/boards.ts'
-import { transaction } from '../../core/db.ts'
-import { BoardError } from '../../core/errors.ts'
-import type { BoardLab } from '../../core/lab.ts'
-import { BOARD_NAME, str, stripAnsi } from '../../core/text.ts'
+import type { Proposal, ProposalKind, Scan, ScanRow } from 'boardlab-core/shared/types.ts'
+import { socOf } from 'boardlab-core/core/boards.ts'
+import { transaction } from 'boardlab-core/core/db.ts'
+import { BoardError } from 'boardlab-core/core/errors.ts'
+import type { BoardLab } from 'boardlab-core/core/lab.ts'
+import { BOARD_NAME, str, stripAnsi } from 'boardlab-core/core/text.ts'
 import type { Hardware, Mux } from './backend.ts'
 import { adapterPortName, stageAndContinue } from './hardware.ts'
 import { runScan, ScanCancelled, type ScanTiming } from './scan.ts'

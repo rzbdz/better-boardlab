@@ -1,5 +1,5 @@
 /** The `firefly` module: Firefly aBMC racks, reached through their Redfish API and a jump host next to the boards. */
-import type { Module } from '../../core/module.ts'
+import type { Module } from 'boardlab-core/core/module.ts'
 import type { Shell } from '../jump-host/shell.ts'
 import { fireflyAbmc } from './driver.ts'
 

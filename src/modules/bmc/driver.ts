@@ -3,8 +3,8 @@
  * mode, serial consoles over its WebSocket, and fastboot on the cluster host itself, which is the jump host.
  */
 import { FASTBOOT, JUMP_LAB_ABOUT, JUMP_LAB_FIELDS, jumpPresent, jumpStage, type Shell } from '../jump-host/shell.ts'
-import type { Backend, LabConfig, LabDevice } from '../../core/backend.ts'
-import type { ConsoleSession } from '../../core/console.ts'
+import type { Backend, LabConfig, LabDevice } from 'boardlab-core/core/backend.ts'
+import type { ConsoleSession } from 'boardlab-core/core/console.ts'
 
 const TIMEOUT_MS = 15_000
 const PAGE_SIZE = 100

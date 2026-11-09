@@ -2,9 +2,9 @@
  * The local backend: boards wired to this machine. Its relay is the board's control slot, its serial ports are
  * serial-mux daemons named after the boards (gated by the lock), and its download path is the fastboot here.
  */
-import type { Backend } from '../../core/backend.ts'
-import type { ConsoleSession } from '../../core/console.ts'
-import { BoardError } from '../../core/errors.ts'
+import type { Backend } from 'boardlab-core/core/backend.ts'
+import type { ConsoleSession } from 'boardlab-core/core/console.ts'
+import { BoardError } from 'boardlab-core/core/errors.ts'
 import { stageAndContinue, type FastbootRunner, type SerialAdapter, type UsbDevice } from './hardware.ts'
 import type { Slots } from './slots.ts'
 

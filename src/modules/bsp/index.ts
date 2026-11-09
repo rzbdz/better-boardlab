@@ -6,9 +6,9 @@
 import { createHash } from 'node:crypto'
 import { createReadStream, existsSync, readFileSync, rmSync } from 'node:fs'
 import { basename } from 'node:path'
-import { EventStream } from '../../core/api.ts'
-import { BoardError } from '../../core/errors.ts'
-import type { Module } from '../../core/module.ts'
+import { EventStream } from 'boardlab-core/core/api.ts'
+import { BoardError } from 'boardlab-core/core/errors.ts'
+import type { Module } from 'boardlab-core/core/module.ts'
 import { bspLab } from './driver.ts'
 import { bspSdk, CATALOG_ACTIONS, RAW_REFUSED, SDK_ACTIONS, type SdkGroup, type SdkRunner, type SdkStream } from './sdk.ts'
 

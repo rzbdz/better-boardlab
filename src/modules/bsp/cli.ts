@@ -5,8 +5,8 @@
 import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import type { BoardsClient } from '../../shared/client.ts'
-import { write, type Command, type CommandGroup } from '../../cli/command.ts'
+import type { BoardsClient } from 'boardlab-core/shared/client.ts'
+import { write, type Command, type CommandGroup } from 'boardlab-core/cli/command.ts'
 
 /**
  * `boardlab sdk <bsp sdk arguments>`: SDK work on the build servers, run by boardd's bsp. Local files given to `put` are
@@ -77,17 +77,17 @@ async function runCatalog(client: BoardsClient, raw: string[], json: boolean) {
 }
 
 const sdk: Command = {
-  name: 'sdk', usage: ['sdk <操作> …\tSDK：在构建服务器上租源码树、编译、读写文件、跑命令（boardd 那边的 bsp sdk 执行，见 boardlab sdk help）'],
+  name: 'sdk', noBoard: true, usage: ['sdk <操作> …\tSDK：在构建服务器上租源码树、编译、读写文件、跑命令（boardd 那边的 bsp sdk 执行，见 boardlab sdk help）'],
   run: ({ client, argv, json }) => sdkCommand(client, argv, json),
 }
 
 const registry: Command = {
-  name: 'registry', usage: ['registry sdk <操作> … | registry hosts\tSDK 目录（SDK、启动和刷机流程、构建服务器）：看、改、回滚，改动推到各板卡主机（见 boardlab registry help）'],
+  name: 'registry', noBoard: true, usage: ['registry sdk <操作> … | registry hosts\tSDK 目录（SDK、启动和刷机流程、构建服务器）：看、改、回滚，改动推到各板卡主机（见 boardlab registry help）'],
   run: ({ client, argv, json }) => registryCommand(client, argv, json),
 }
 
 const bsp: Command = {
-  name: 'bsp', usage: ['bsp <bsp 命令> …\t任何 bsp 命令，在 boardd 那边执行（本机不用装 bsp），例如 boardlab bsp hosts'],
+  name: 'bsp', noBoard: true, usage: ['bsp <bsp 命令> …\t任何 bsp 命令，在 boardd 那边执行（本机不用装 bsp），例如 boardlab bsp hosts'],
   async run({ client, argv, json }) {
     // Any bsp command, run by boardd's bsp: the whole lab without installing or configuring bsp here.
     const args = argv.filter(arg => arg !== '--json')
@@ -97,4 +97,4 @@ const bsp: Command = {
   },
 }
 
-export const bspCommands: CommandGroup = { title: 'bsp：SDK 和构建', commands: [sdk, registry, bsp] }
+export const commands: CommandGroup = { title: 'bsp：SDK 和构建', commands: [sdk, registry, bsp] }

@@ -8,7 +8,7 @@ import type { Duplex } from 'node:stream'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import type { ConsoleHello, ConsoleSession } from '../../core/console.ts'
+import type { ConsoleHello, ConsoleSession } from 'boardlab-core/core/console.ts'
 
 const MAX_MSG_SIZE = 1024 * 1024
 

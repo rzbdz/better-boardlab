@@ -1,9 +1,9 @@
 /** The home-assistant module on the page: its access and switch, on the settings tab. */
 import { useState } from 'react'
-import type { HaSettings, Slot } from '../../shared/types.ts'
-import { call } from '../../ui/api.ts'
-import type { ModuleUi, ViewProps } from '../../ui/extensions.ts'
-import { Pill, Section, time, type Run } from '../../ui/kit.tsx'
+import type { HaSettings, Slot } from 'boardlab-core/shared/types.ts'
+import { call } from 'boardlab-core/ui/api.ts'
+import type { ModuleUi, ViewProps } from 'boardlab-core/ui/extensions.ts'
+import { Pill, Section, time, type Run } from 'boardlab-core/ui/kit.tsx'
 
 const haApi = {
   configure: (url: string, token?: string) => call<HaSettings>('POST', 'api/ha', { url, token: token || undefined }),
@@ -40,4 +40,4 @@ function HaSettingsSection({ state, onRun }: ViewProps) {
   return state.ha ? <HaSection ha={state.ha} slots={state.slots} onRun={onRun} /> : null
 }
 
-export const homeAssistantUi: ModuleUi = { module: 'home-assistant', settings: HaSettingsSection }
+export const ui: ModuleUi = { module: 'home-assistant', settings: HaSettingsSection }

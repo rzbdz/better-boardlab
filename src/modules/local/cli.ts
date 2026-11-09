@@ -1,6 +1,6 @@
 /** The local module's commands: scanning this machine's slots. */
-import type { Scan } from '../../shared/types.ts'
-import { confirm, type Command, type CommandGroup } from '../../cli/command.ts'
+import type { Scan } from 'boardlab-core/shared/types.ts'
+import { confirm, type Command, type CommandGroup } from 'boardlab-core/cli/command.ts'
 
 function printScan(scan: Scan) {
   console.log(`扫描 ${scan.id.slice(0, 8)}：${scan.status}${scan.message ? `（${scan.message}）` : ''}`)
@@ -32,4 +32,4 @@ const scan: Command = {
   },
 }
 
-export const localCommands: CommandGroup = { title: '本机', commands: [scan] }
+export const commands: CommandGroup = { title: '本机', commands: [scan] }

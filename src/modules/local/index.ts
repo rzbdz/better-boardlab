@@ -4,9 +4,9 @@
  * serial-mux input gate follow the board's lock, and scans the slots. Slot drivers come from other modules
  * (`home-assistant`, `script-slots`).
  */
-import { required } from '../../core/api.ts'
-import type { Module } from '../../core/module.ts'
-import type { BoardLab } from '../../core/lab.ts'
+import { required } from 'boardlab-core/core/api.ts'
+import type { Module } from 'boardlab-core/core/module.ts'
+import type { BoardLab } from 'boardlab-core/core/lab.ts'
 import { localBackend, type Hardware, type Mux } from './backend.ts'
 import type { ScanTiming } from './scan.ts'
 import { Scanner } from './scanner.ts'

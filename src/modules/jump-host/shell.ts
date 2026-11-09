@@ -4,9 +4,11 @@
  * machine.
  */
 import { execFile, spawn } from 'node:child_process'
+import { mkdirSync } from 'node:fs'
+import { join } from 'node:path'
 import { Duplex } from 'node:stream'
-import { JUMP } from '../../core/backend.ts'
-import type { LabFields } from '../../shared/types.ts'
+import { JUMP } from 'boardlab-core/core/backend.ts'
+import type { LabFields } from 'boardlab-core/shared/types.ts'
 
 const USB_PATH = /^\d+-[\d.]+$/
 const SHA256 = /^[0-9a-f]{64}$/
@@ -30,6 +32,19 @@ export interface Shell {
  * ssh and scp as boardd's user, with its own keys and no prompts. Connections are shared for a while, so polling a
  * download port or staging several files does not log in each time.
  */
+const shells = new Map<string, Shell>()
+
+/** One ssh shell per state directory, shared by the modules that reach labs through jump hosts (its control sockets in <state>/ssh). */
+export function sharedShell(stateDir: string): Shell {
+  const controlDir = join(stateDir, 'ssh')
+  let shell = shells.get(controlDir)
+  if (!shell) {
+    mkdirSync(controlDir, { recursive: true, mode: 0o700 })
+    shells.set(controlDir, shell = sshShell(controlDir))
+  }
+  return shell
+}
+
 export function sshShell(controlDir: string): Shell {
   const options = ['-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', '-o', 'StrictHostKeyChecking=accept-new',
     '-o', 'ControlMaster=auto', '-o', `ControlPath=${controlDir}/%C`, '-o', 'ControlPersist=120']

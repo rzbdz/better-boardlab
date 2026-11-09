@@ -3,11 +3,11 @@
  * `board_N_fastboot_mode` buttons). It keeps the slot table in step with the controller and can be switched off, which
  * hides its slots and never presses them.
  */
-import type { HaDiscovery, HaSettings } from '../../shared/types.ts'
-import { required } from '../../core/api.ts'
-import { transaction } from '../../core/db.ts'
-import { BoardError } from '../../core/errors.ts'
-import type { Module } from '../../core/module.ts'
+import type { HaDiscovery, HaSettings } from 'boardlab-core/shared/types.ts'
+import { required } from 'boardlab-core/core/api.ts'
+import { transaction } from 'boardlab-core/core/db.ts'
+import { BoardError } from 'boardlab-core/core/errors.ts'
+import type { Module } from 'boardlab-core/core/module.ts'
 import { LOCAL, type LocalApi } from '../local/index.ts'
 import type { SlotDriver } from '../local/slots.ts'
 import type { HaClient, HaConfig } from './client.ts'

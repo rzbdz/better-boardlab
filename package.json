@@ -13,16 +13,17 @@
   },
   "exports": {
     "./client": {
-      "types": "./src/shared/client.ts",
+      "types": "./core/src/shared/client.ts",
       "default": "./dist/client.js"
     },
     "./types": {
-      "types": "./src/shared/types.ts"
+      "types": "./core/src/shared/types.ts"
     }
   },
   "scripts": {
-    "build": "node scripts/check-architecture.mjs && node scripts/build.mjs",
-    "check": "node scripts/check-architecture.mjs",
+    "modules": "node scripts/modules.mjs",
+    "build": "node scripts/modules.mjs --check && node core/scripts/check-architecture.mjs && node core/scripts/build.mjs --cli src/boardlab.ts --page src/page.tsx",
+    "check": "node scripts/modules.mjs --check && node core/scripts/check-architecture.mjs",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },
@@ -37,5 +38,8 @@
     "react-dom": "18.3.1",
     "typescript": "6.0.3",
     "vitest": "4.1.12"
+  },
+  "dependencies": {
+    "boardlab-core": "workspace:*"
   }
 }

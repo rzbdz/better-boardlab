@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { PassThrough, Duplex } from 'node:stream'
 import { bspLab, type BspRunner } from '../src/modules/bsp/driver.ts'
 import { encodeMessage, FrameDecoder } from '../src/modules/serial-mux/client.ts'
-import type { BoardTarget, LabConfig } from '../src/core/backend.ts'
+import type { BoardTarget, LabConfig } from 'boardlab-core/core/backend.ts'
 
 const on = (device: string, lease: string | null = null): BoardTarget => ({ board: `bsp-${device}`, device, lease, die: 'die0', usbPath: null, port: null, gate: null })
 const ok = (result: unknown) => ({ code: 0, stdout: JSON.stringify({ ok: true, result }), stderr: '' })
@@ -78,7 +78,7 @@ describe('bsp lab driver', () => {
       return ok({})
     })
     const lab = bspLab({ run: bsp.run })
-    expect(await lab.lease!.take(config, 'k3-a', { holder: 'boardlab:user:troy', purpose: '调试', token: null })).toBe('T1')
+    expect(await lab.lease!.take(config, 'k3-a', { holder: 'boardlab:user:dana', purpose: '调试', token: null })).toBe('T1')
     expect(await lab.lease!.take(config, 'k3-a', { holder: 'boardlab:claude:s1', purpose: '接着调', token: 'T1' })).toBe('T1')
     await expect(lab.lease!.take(config, 'k3-a', { holder: 'boardlab:x', purpose: 'p', token: 'OLD' })).rejects.toThrow('bsp dut acquire：DUT k3-a is leased by alice（wait）')
     await lab.relay.reset(config, on('k3-a', 'T1'))
@@ -90,7 +90,7 @@ describe('bsp lab driver', () => {
     await lab.lease!.give(config, 'k3-a', 'T1')
     await lab.inventory!.remove!(config, 'k3-a')
     expect(bsp.calls.map(call => call.args.slice(2).join(' '))).toEqual([
-      'dut acquire k3-a --holder boardlab:user:troy --purpose 调试 --ttl 600',
+      'dut acquire k3-a --holder boardlab:user:dana --purpose 调试 --ttl 600',
       'dut acquire k3-a --holder boardlab:claude:s1 --purpose 接着调 --ttl 600 --lease T1',
       'dut acquire k3-a --holder boardlab:x --purpose p --ttl 600 --lease OLD',
       'dut reset k3-a --no-fdl --lease T1 --timeout 1800',
@@ -135,7 +135,7 @@ describe('bsp lab driver', () => {
 
   it('lists empty slots by their console, and reads a swapped board again under its lease', async () => {
     const bsp = fakeBsp(args => args.includes('slot') ? ok([{ id: 's3', host: 'h1', ref: 'h1/s3', alias: 's3', online: true, console_up: true, dut: 'k3-a' }, { id: 's4', host: 'h1', ref: 'h1/s4', alias: 's4', online: true, console_up: true, dut: null }, { id: 's5', host: 'h1', ref: 'h1/s5', online: false, dut: null }])
-      : args.includes('refresh') ? ok({ status: 'succeeded', result: { dut: 'k3-com260-32g', changed: ['board', 'id'], board: 'k3_com260', identified: true } })
+      : args.includes('refresh') ? ok({ status: 'succeeded', result: { dut: 'k3-board-32g', changed: ['board', 'id'], board: 'k3_com260', identified: true } })
         : ok([{ ...DUTS[0], slot: 's3', media_boot: { method: 'brom-reentry', available: true } }]))
     const lab = bspLab({ run: bsp.run })
     const devices = await lab.inventory!.devices(config)
@@ -148,7 +148,7 @@ describe('bsp lab driver', () => {
     await lab.lease!.give(config, 'h1/s4', 'slot')
     expect(bsp.calls.filter(call => call.args.includes('acquire') || call.args.includes('release'))).toEqual([])
     const lines: string[] = []
-    expect(await lab.inventory!.refresh!(config, on('k3-a', 'T1'), { rename: true }, line => lines.push(line))).toEqual({ device: 'k3-com260-32g', message: 'k3-com260-32g：读到 k3_com260，改了 board、id' })
+    expect(await lab.inventory!.refresh!(config, on('k3-a', 'T1'), { rename: true }, line => lines.push(line))).toEqual({ device: 'k3-board-32g', message: 'k3-board-32g：读到 k3_com260，改了 board、id' })
     expect(bsp.calls.at(-1)!.args.slice(2)).toEqual(['dut', 'refresh', 'k3-a', '--lease', 'T1', '--timeout', '1800', '--rename'])
     // A board a person resets: bsp's progress lines become the notice on its card.
     const notices: Array<string | null> = []

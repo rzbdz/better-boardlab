@@ -8,8 +8,8 @@ import { request } from 'node:http'
 import type { Duplex } from 'node:stream'
 import { connect as tlsConnect } from 'node:tls'
 import { FASTBOOT, JUMP_LAB_ABOUT, JUMP_LAB_FIELDS, jumpPresent, jumpStage, type Shell } from '../jump-host/shell.ts'
-import type { Backend, LabConfig, LabDevice } from '../../core/backend.ts'
-import type { ConsoleSession } from '../../core/console.ts'
+import type { Backend, LabConfig, LabDevice } from 'boardlab-core/core/backend.ts'
+import type { ConsoleSession } from 'boardlab-core/core/console.ts'
 
 const TIMEOUT_MS = 20_000
 /** How long the aBMC may take to show the boot ROM's download port after it was asked for download mode. */

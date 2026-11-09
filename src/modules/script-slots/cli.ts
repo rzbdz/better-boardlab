@@ -1,6 +1,6 @@
 /** The script-slots module's commands: slots driven by scripts. */
 import { readFileSync } from 'node:fs'
-import type { Command, CommandGroup } from '../../cli/command.ts'
+import type { Command, CommandGroup } from 'boardlab-core/cli/command.ts'
 
 const slot: Command = {
   name: 'slot',
@@ -21,4 +21,4 @@ const slot: Command = {
   },
 }
 
-export const scriptSlotCommands: CommandGroup = { title: '脚本槽位', commands: [slot] }
+export const commands: CommandGroup = { title: '脚本槽位', commands: [slot] }

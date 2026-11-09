@@ -71,7 +71,7 @@ boardd 管下载口，不要直接跑 `fastboot`，也不要跑别的加载脚�
 
 `boardlab list` 里标着 `[实验室 …]` 的板子按上面同样的步骤内存启动，命令不变。不同的地方：
 
-- 下载口在实验室那边（BMC 集群的跳板机，或 bsp 主机）。`boardlab boot` 照样给文件路径或固件名，boardd 按 sha256 把文件传过去再加载。
+- 下载口在实验室那边（例如 bsp 主机）。`boardlab boot` 照样给文件路径或固件名，boardd 按 sha256 把文件传过去再加载。
 - 板子 EEPROM 里的型号决定 U-Boot 选 FIT 里哪个 configuration；[boards.csv](fit/spacemit/k3/boards.csv) 里没有它，或内核里没有对应的 DTB 时，打出的 FIT 里就没有它，U-Boot 会用默认的第一项，设备树就不对：先问用户用哪个 DTB。
 - 卡片上有「继电器」的实验室板子，还能单独控制它的继电器和按钮（断电重启、按住 BOOT），见 `boardlab relay <板子>`。
 - 这些板子平时跑着自己的系统，别人也会用。用完先 `boardlab reset`，看到它自己系统的登录提示再放锁。

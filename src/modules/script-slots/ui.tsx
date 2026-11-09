@@ -1,9 +1,9 @@
 /** The script-slots module on the page: slots driven by scripts, on the settings tab. */
 import { useState } from 'react'
-import type { Slot } from '../../shared/types.ts'
-import { call } from '../../ui/api.ts'
-import type { ModuleUi, ViewProps } from '../../ui/extensions.ts'
-import { Section } from '../../ui/kit.tsx'
+import type { Slot } from 'boardlab-core/shared/types.ts'
+import { call } from 'boardlab-core/ui/api.ts'
+import type { ModuleUi, ViewProps } from 'boardlab-core/ui/extensions.ts'
+import { Section } from 'boardlab-core/ui/kit.tsx'
 
 const slotApi = {
   save: (input: { slot: number, label: string, resetScript: string, fastbootScript: string }) => call<Slot>('POST', 'api/slots/script', input),
@@ -68,4 +68,4 @@ function ScriptSlots(props: ViewProps) {
   )
 }
 
-export const scriptSlotsUi: ModuleUi = { module: 'script-slots', settings: ScriptSlots }
+export const ui: ModuleUi = { module: 'script-slots', settings: ScriptSlots }

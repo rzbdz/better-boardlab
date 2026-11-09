@@ -1,6 +1,6 @@
 /** The home-assistant module's commands: its access, and switching it on or off. */
 import { readFileSync } from 'node:fs'
-import type { Command, CommandGroup } from '../../cli/command.ts'
+import type { Command, CommandGroup } from 'boardlab-core/cli/command.ts'
 
 const ha: Command = {
   name: 'ha', usage: ['ha set <url> [--token-stdin] | ha test | ha on | ha off\t验证通过后自动从 HA 同步槽位；off 不再用 HA 控制器、隐藏它的槽位'],
@@ -18,4 +18,4 @@ const ha: Command = {
   },
 }
 
-export const homeAssistantCommands: CommandGroup = { title: 'Home Assistant', commands: [ha] }
+export const commands: CommandGroup = { title: 'Home Assistant', commands: [ha] }

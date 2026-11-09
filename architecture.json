@@ -1,14 +1,19 @@
 {
-  "$comment": "boardlab's layering, enforced by scripts/check-architecture.mjs at build and test time. Each layer may import only the layers it lists; modules may import only core, shared, and the modules they declare. See README (Architecture).",
+  "$comment": "This distribution's layering, enforced by core/scripts/check-architecture.mjs at build and test time. The core's own layers are checked in boardlab-core; here its files are mapped in (aliases) so modules use only what they may. Modules import only core, shared and the modules they declare.",
+  "roots": ["src"],
+  "aliases": { "boardlab-core/": "core/src/" },
   "layers": {
-    "shared": { "path": "src/shared", "may": [] },
-    "core": { "path": "src/core", "may": ["shared"], "typeOnly": ["shared"] },
+    "shared": { "path": "core/src/shared", "may": [] },
+    "core": { "path": "core/src/core", "may": ["shared"], "typeOnly": ["shared"] },
+    "server": { "path": "core/src/server", "may": ["core", "shared"] },
+    "cli": { "path": "core/src/cli", "may": ["shared"] },
+    "ui": { "path": "core/src/ui", "may": ["shared"], "node": false },
     "modules": { "path": "src/modules", "may": ["core", "shared"] },
+    "module-catalog": { "paths": ["src/modules/*/catalog.ts"], "may": ["modules", "core", "shared", "server"], "$comment": "a module's catalog entry: how boardd makes it from its settings" },
     "module-ui": { "paths": ["src/modules/*/ui.tsx"], "may": ["shared", "ui"], "typeOnly": ["shared"], "node": false, "packages": ["react"], "$comment": "a module's part of the default page: browser code, beside the module but never using its server side" },
     "module-cli": { "paths": ["src/modules/*/cli.ts"], "may": ["shared", "cli"], "$comment": "a module's commands for the boardlab CLI: client code, beside the module but never using its server side" },
-    "server": { "path": "src/server", "may": ["core", "modules", "shared"] },
-    "cli": { "path": "src/cli", "may": ["shared", "module-cli"], "entries": ["src/server/main.ts"] },
-    "ui": { "path": "src/ui", "may": ["shared", "module-ui"], "typeOnly": ["shared"], "node": false, "packages": ["react", "react-dom", "@xterm/xterm", "@xterm/addon-fit"] }
+    "entry": { "paths": ["src/boardlab.ts", "src/catalog.ts", "src/commands.ts"], "may": ["cli", "module-cli", "module-catalog", "server"], "$comment": "the CLI entry and the registries scripts/modules.mjs writes" },
+    "page": { "paths": ["src/page.tsx", "src/uis.ts"], "may": ["ui", "module-ui"], "node": false, "$comment": "the page entry and its registry" }
   },
   "modules": {
     "libraries": {
@@ -16,7 +21,7 @@
       "jump-host": "reaching boards through a jump host: ssh, scp, fastboot there"
     },
     "dependencies": {
-      "local": [],
+      "local": ["serial-mux"],
       "home-assistant": ["local"],
       "script-slots": ["local"],
       "bmc": ["jump-host"],
@@ -24,16 +29,7 @@
       "bsp": ["serial-mux"],
       "serial-mux": [],
       "jump-host": []
-    },
-    "catalog": "src/server/modules.ts"
+    }
   },
-  "core": {
-    "$comment": "The core knows backends only through the Backend contract: no product, vendor or transport names in its code (comments may give examples).",
-    "forbidden": ["\\bbsp\\b", "home.?assistant", "serial.?mux", "firefly", "spacemit", "\\ba?bmc\\b", "\\bha\\b", "redfish", "smtty"],
-    "env": false
-  },
-  "maxLines": 800,
-  "debts": {
-    "$comment": "Files over maxLines still to be split; remove an entry once its file is split."
-  }
+  "maxLines": 800
 }

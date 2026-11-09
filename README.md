@@ -4,7 +4,9 @@
 
 boardlab 是一套开发板管理平台：分布在各处的刷机主机（复位、下载口、串口）的登记处、网关和用户界面。它包含服务 boardd、命令行 `boardlab`、默认网页，以及教 Claude 使用命令行的 skill（`skills/boardlab`，启动内核另见 `skills/boardlab/boot.md`）。人和 Claude 共用同一套开发板锁和排队。
 
-boardd 自己不碰硬件，板子都在某个后端上：本机（`local` 模块：Home Assistant 或脚本控制的槽位、serial-mux 串口、本机 `fastboot`），或远程实验室（bsp 板卡主机、BMC 集群，只通过它们自己的接口和跳板机）。装哪些后端、哪些功能，由 boardd 加载的模块决定，见「模块和配置」。
+这个仓库是 boardlab 的一个发行版：[boardlab-core](https://github.com/rzbdz/boardlab-core)（子模块 `core/`）加上它带的模块。
+
+boardd 自己不碰硬件，板子都在某个后端上：本机（`local` 模块：Home Assistant 或脚本控制的槽位、serial-mux 串口、本机 `fastboot`），或远程实验室（例如 bsp 板卡主机，只通过它们自己的接口）。装哪些后端、哪些功能，由 boardd 加载的模块决定，见「模块和配置」。
 
 ## 整体架构
 
@@ -23,7 +25,7 @@ flowchart LR
     direction TB
     local["Local Backend<br/>本机槽位 · serial-mux · fastboot"]
     bsp["BSP Remote Backend<br/>bsp-hostd 板卡主机"]
-    other["… Backend<br/>BMC 集群等"]
+    other["… Backend<br/>别的实验室"]
   end
   dut["DUT<br/>开发板"]
   dev -- "ssh 隧道 / HTTP" --> api
@@ -35,22 +37,20 @@ flowchart LR
 | --- | --- | --- |
 | Dev & Compile Machine | 只有 `boardlab` 命令行和 skill（`scripts/install-client.sh`），连到 Registry；不装 bsp，不用知道有哪些主机 | 构建服务器、笔记本 |
 | Boardlab Registry | boardd：所有人和 agent 的请求都到这里，锁、排队、清单、API；默认网页只是 API 上的一个前端 | 一台内网服务器 |
-| CtrlD backends | 真正接着板子的控制端：Local（boardd 自己机器上的板子）、BSP Remote（各处的 bsp-hostd，向 bsp registry 上报自己）、BMC 集群……每种是 boardd 的一个模块 | bsp 板卡主机 |
+| CtrlD backends | 真正接着板子的控制端：Local（boardd 自己机器上的板子）、BSP Remote（各处的 bsp-hostd，向 bsp registry 上报自己）……每种是 boardd 的一个模块 | bsp 板卡主机 |
 | DUT | 开发板：复位线、下载口、串口；坐在某个槽位上 | K1、K3 板子 |
 
 代码分层，`architecture.json` 写明每层能依赖什么，`pnpm check`（构建和测试也会跑）逐条检查：
 
 | 目录 | 是什么 | 只能用 |
 | --- | --- | --- |
-| `src/core` | 内核和子系统：锁、清单、后端登记、继电器、串口、下载、文件、改动建议、API 登记；不认识任何具体产品 | `shared` 的类型 |
-| `src/modules/<id>` | 模块：`index.ts` 把后端、接口、状态、服务挂到核心上；`cli.ts` 是它的命令，`ui.tsx` 是它在默认网页上的部分 | 核心、`shared`，和 `architecture.json` 里声明依赖的模块 |
-| `src/server` | boardd：按配置装模块、HTTP 网关 | 核心、模块 |
-| `src/cli` | `boardlab` 命令行：命令登记表，模块的命令也在里面 | `shared`、模块的 `cli.ts` |
-| `src/ui` | 默认网页，只是 `/api` 上的一个 UI | `shared`、模块的 `ui.tsx` |
-| `src/shared` | 客户端库和共用的类型，命令行、网页和别的程序都用它 | — |
-| `externals/<模块>` | 模块包装的外部系统，git 子模块，按模块命名：`externals/bsp` 是 `bsp` 模块驱动的 bsp-dev-loop | 在它自己的仓库里改 |
+| `core/` | [boardlab-core](https://github.com/rzbdz/boardlab-core)，git 子模块，也是 pnpm workspace 包 `boardlab-core`：内核和子系统（锁、清单、后端登记、继电器、串口、下载、文件、改动建议、API 登记，不认识任何具体产品）、HTTP 网关、命令行框架、默认网页、客户端库 | 在它自己的仓库里改 |
+| `src/modules/<id>` | 模块：`index.ts` 把后端、接口、状态、服务挂到核心上；`catalog.ts` 把它交给 boardd（按 `boardd.json` 的设置创建）；`cli.ts` 是它的命令，`ui.tsx` 是它在默认网页上的部分 | 核心、`shared`，和 `architecture.json` 里声明依赖的模块 |
+| `src/catalog.ts`、`src/commands.ts`、`src/uis.ts` | 模块登记表，由 `scripts/modules.mjs` 按 `src/modules` 里有哪些模块生成（`pnpm modules`），过期了 `pnpm check` 会报 | — |
+| `src/boardlab.ts`、`src/page.tsx` | 命令行入口（`boardlab serve` 运行 boardd）和网页入口 | 核心的 `cli`、`ui` 和登记表 |
+| `externals/<模块>` | 模块包装的外部系统，git 子模块，按模块命名：`externals/bsp` 是 `bsp` 模块驱动的 [bsp-remote-dev-workflow](https://github.com/rzbdz/bsp-remote-dev-workflow) | 在它自己的仓库里改 |
 
-后端是一个契约（`src/core/backend.ts` 的 `Backend`）：每个后端都有继电器（复位、进下载模式）、串口和下载口三样，其余按需提供——列板子、租约、发现板子、空闲端口、用 SDK 启动、消息、单独控制继电器和按钮。网页和命令行只显示后端能做的。下载分两条路：本机下载口（boardd 自己跑 fastboot），远程下载口（实验室的驱动，bsp 经 bsp 命令行）。开发机只配一个 boardd 地址，不需要知道有哪些主机。
+后端是一个契约（`core/src/core/backend.ts` 的 `Backend`）：每个后端都有继电器（复位、进下载模式）、串口和下载口三样，其余按需提供——列板子、租约、发现板子、空闲端口、用 SDK 启动、消息、单独控制继电器和按钮。网页和命令行只显示后端能做的。下载分两条路：本机下载口（boardd 自己跑 fastboot），远程下载口（实验室的驱动，bsp 经 bsp 命令行）。开发机只配一个 boardd 地址，不需要知道有哪些主机。
 
 ## 模型
 
@@ -78,17 +78,17 @@ Home Assistant 控制器管不到的板子（例如接在米家插座上、靠�
 - `bmc` 模块：SpacemiT BMC 集群管理系统（默认实例名 `bmc`）。复位和进下载模式走 BMC 的 HTTP 接口（Basic 认证），串口走 BMC 的 WebSocket，`stage` 和 `boot` 通过 ssh 在集群主机上跑 `fastboot`。
 - `firefly` 模块：Firefly aBMC 机架（默认实例名 `firefly`）。aBMC 本身就是跳板机，boardd 全部经 ssh 过去：接口（会话令牌）和串口（aBMC 的 webtty WebSocket，历史来自它自己采集的串口日志）都走 `ssh -W` 转发的连接，复位用 `PowerCycle`，进下载模式用 `LoaderByHardware`。aBMC 不告诉哪个 USB 口是哪块板，boardd 在板子进下载模式时看跳板机上新出现的下载口记下来，所以同一时间只让一块板进下载模式；`boot` 之前要先 `fastboot` 过一次。
 
-- `bsp` 模块：bsp 管理的板卡主机（[bsp-dev-loop](externals/bsp)）。boardd 只通过 bsp 命令行（`--json --stateless`）操作它们：列表、租约、复位、进下载模式、`stage`、`boot` 都是 `bsp dut …` 命令，串口走 `bsp dut pipe`（在板卡主机上把 serial-mux 的协议原样转过来，boardd 用自己的 serial-mux 客户端读写）。有哪些主机由 bsp 自己的配置决定：bsp site 的 `remotes.json`，或主机自己上报的 registry（设置里填 registry 地址）。拿锁时 boardd 同时持有这块板的 bsp 租约（持有人 `boardlab:<你>`），每分钟续一次，锁转给别人时改名，放锁后归还；有人直接在 bsp 里租着板子时，卡片上显示「实验室占用」，拿锁会排队，等对方释放后自动交给排第一的人。`boot` 整个交给 `bsp dut boot --files`，由 bsp 的忙碌保护和日志覆盖整个过程。
+- `bsp` 模块：bsp 管理的板卡主机（[bsp-remote-dev-workflow](https://github.com/rzbdz/bsp-remote-dev-workflow)，子模块 `externals/bsp`）。boardd 只通过 bsp 命令行（`--json --stateless`）操作它们：列表、租约、复位、进下载模式、`stage`、`boot` 都是 `bsp dut …` 命令，串口走 `bsp dut pipe`（在板卡主机上把 serial-mux 的协议原样转过来，boardd 用自己的 serial-mux 客户端读写）。有哪些主机由 bsp 自己的配置决定：bsp site 的 `remotes.json`，或主机自己上报的 registry（设置里填 registry 地址）。拿锁时 boardd 同时持有这块板的 bsp 租约（持有人 `boardlab:<你>`），每分钟续一次，锁转给别人时改名，放锁后归还；有人直接在 bsp 里租着板子时，卡片上显示「实验室占用」，拿锁会排队，等对方释放后自动交给排第一的人。`boot` 整个交给 `bsp dut boot --files`，由 bsp 的忙碌保护和日志覆盖整个过程。
 
-在网页「设置」里开启实验室，填后台地址、账号和密码（`bsp` 实验室这三项都可以留空）；跳板机留空时用驱动的默认值（BMC 集群是 `ubuntu@<后台主机>`，Firefly aBMC 是 `bmc@<后台主机>:2222`），ssh 用 boardd 所在用户自己的密钥，不提示密码。跳板机要经别的机器才能到时，在这个用户的 `~/.ssh/config` 里给它配 `ProxyJump`，boardd 不用改。「只用这些板子」填设备名或带 `*` 的模式（例如 `sub0-* sub1-*`），留空列出全部。
+在网页「设置」里开启实验室，填后台地址、账号和密码（`bsp` 实验室这三项都可以留空）；跳板机（经跳板机访问的实验室才有）留空时用驱动的默认值，ssh 用 boardd 所在用户自己的密钥，不提示密码。跳板机要经别的机器才能到时，在这个用户的 `~/.ssh/config` 里给它配 `ProxyJump`，boardd 不用改。「只用这些板子」填设备名或带 `*` 的模式（例如 `sub0-* sub1-*`），留空列出全部。
 
-- 开启时先验证后台和跳板机，再列出板子；之后每分钟刷新一次，boardd 启动时也会刷新。每块板登记成 `<实验室>-<设备名>`（例如 `bmc-sub0-0`），芯片的串口和下载口是实验室那边的（BMC 读的串口、跳板机上的 USB 路径）。
+- 开启时先验证后台和跳板机，再列出板子；之后每分钟刷新一次，boardd 启动时也会刷新。每块板登记成 `<实验室>-<设备名>`（例如 `bsp-k3-a`），芯片的串口和下载口是实验室那边的。
 - 板卡主机接上或拔掉串口线、USB 线时，会马上告诉 bsp registry；boardd 一直跟着 registry 的消息（`bsp watch --registry`），收到后马上重新问空闲端口、刷新板子，网页弹出提示（「lab-1 新接上 /dev/ttyUSB3」）。这条消息流断了，下一次每分钟的刷新会重新接上。
 - 实验室的板子不占槽位，不参加扫描，不导出 TOML，也不能手工删除：改范围或关掉实验室，它们就从清单里去掉。有人拿着锁的板子先留着，放锁后下次刷新再去掉；有锁时不能关实验室。
-- 串口「在线」指实验室那边的串口读取正常，来自最近一次刷新；打开控制台和输入时不看它，直接问实验室。BMC 在板子断电重启后会读不到串口，boardd 每次复位和进下载模式后都会让它重新打开串口。
+- 串口「在线」指实验室那边的串口读取正常，来自最近一次刷新；打开控制台和输入时不看它，直接问实验室。有的实验室在板子断电重启后会读不到串口，boardd 每次复位和进下载模式后都会让它重新打开串口。
 - 文件按 sha256 存在跳板机的 `~/.cache/boardlab/files/` 里，传完先核对 sha256 才用；同一个文件不重复传，3 天没用的会删掉。跳板机的账号要能打开 SpacemiT 的下载口（USB 厂商号 `361c`），否则 `boot` 会报没有 USB 权限，要在跳板机上加 udev 规则。跳板机上没装 `fastboot` 时，boardd 用 `~/.cache/boardlab/bin/fastboot`。
 - 实验室的串口没有 boardd 的输入闸门：能登录实验室后台的人都能输入，锁只约束经过 boardd 的操作。
-- **槽位**：bsp 主机上每个串口（插在某个物理 USB 口上的 USB 转串口）就是一个槽位，主机一看到它就给它起一个 serial-mux 串口。复位线、下载口和板子都是后来挂到槽位上的。还没有板子的槽位在 boardlab 里是一张「空槽位」卡片：可以拿锁、打开串口看和输入，点「发现这块板」（或 `boardlab lab discover bsp --slot <主机>/s4`）就在这个槽位上找板子，找到一块马上登记一块。每块板都有槽位名（卡片上的「槽位 k3-com260/s3」），所有命令都能用它代替板名：`boardlab console k3-com260/s4`、`boardlab lock k3-com260/s3 --for …`。槽位里换了一块板子时不用删了重加：`boardlab refresh k3-com260/s3 [--name <新名字> | --rename]`（卡片上的「重新读取」）重新读型号、SoC 和下载口；换了名字的板子还是这个槽位的记录，锁、排队和历史都跟着槽位走。重新理线以后，bsp 先试槽位以前用过的复位线。
+- **槽位**：bsp 主机上每个串口（插在某个物理 USB 口上的 USB 转串口）就是一个槽位，主机一看到它就给它起一个 serial-mux 串口。复位线、下载口和板子都是后来挂到槽位上的。还没有板子的槽位在 boardlab 里是一张「空槽位」卡片：可以拿锁、打开串口看和输入，点「发现这块板」（或 `boardlab lab discover bsp --slot <主机>/s4`）就在这个槽位上找板子，找到一块马上登记一块。每块板都有槽位名（卡片上的「槽位 host1/s3」），所有命令都能用它代替板名：`boardlab console host1/s4`、`boardlab lock host1/s3 --for …`。槽位里换了一块板子时不用删了重加：`boardlab refresh host1/s3 [--name <新名字> | --rename]`（卡片上的「重新读取」）重新读型号、SoC 和下载口；换了名字的板子还是这个槽位的记录，锁、排队和历史都跟着槽位走。重新理线以后，bsp 先试槽位以前用过的复位线。
 - **下载模式短接的板子也能从介质启动**：很多板子的 FDL（下载）按键一直短接，复位总是停在下载模式，只能从内存启动。SoC 有办法绕过时（K3：在下载模式下跑一段 RAM helper，让 boot ROM 当作没按 FDL、从 NOR 启动；只对核实过的 boot ROM 版本和启动 strap 用），`boardlab reset` 就从板载介质启动，刷机流程最后的冷启动校验也照常做。卡片和 `boardlab list` 写着复位会怎样。helper 不开源，放在私有 site 里按 sha256 拉取。
 - 后端的继电器控制器能单独控制板子的每根线时（bsp 主机的 gpio_relay），拿着锁可以直接断电重启、按住 BOOT：`boardlab relay <板子>` 列出这块板的继电器和按钮，`boardlab relay <板子> power pulse --ms 3000` 控制其中一个，网页卡片上是「继电器」。bsp 里别名在 `<板子>/` 下的线（`<板子>/reset`、`<板子>/power`……）都算这块板的。
 
@@ -127,7 +127,7 @@ Home Assistant 控制器管不到的板子（例如接在米家插座上、靠�
 
 ## 自带固件
 
-boardd 用的固件放在仓库的 [`firmware/`](firmware/README.md) 里，[`firmware.json`](firmware/firmware.json) 就是登记表：每条写 SoC、用途（名字）、文件和 sha256。每次加载前 boardd 都重新核对 sha256，对不上就拒绝；要换或加固件就改这里再提交，没有别的登记方式。`boardlab firmware` 和网页「设置」里能看到当前这份清单。
+boardd 用的固件放在仓库的 `firmware/` 里（没有这个目录的发行版不带固件，需要时自己放），其中的 `firmware.json` 就是登记表：每条写 SoC、用途（名字）、文件和 sha256。每次加载前 boardd 都重新核对 sha256，对不上就拒绝；要换或加固件就改这里再提交，没有别的登记方式。`boardlab firmware` 和网页「设置」里能看到当前这份清单。
 
 | 名字 | 用途 |
 | --- | --- |
@@ -261,11 +261,13 @@ location /boardlab/ {
 ## 开发
 
 ```sh
+git submodule update --init       # core/（和需要 bsp 时的 externals/bsp）
+pnpm install
 pnpm run typecheck
 pnpm check        # 分层检查（architecture.json），构建和测试也会跑
 pnpm test
 ```
 
-加一个后端：在 `src/modules/<id>/` 里实现 `Backend`，`index.ts` 导出一个模块（`id`、`title`、`setup(lab)`，在 `setup` 里 `lab.backends.register(...)`），加进 `src/server/modules.ts` 的目录和 `architecture.json` 的模块依赖；要命令就写 `cli.ts`，要网页上的部分就写 `ui.tsx`。
+加一个后端：在 `src/modules/<id>/` 里实现 `Backend`，`index.ts` 导出一个模块（`id`、`title`、`setup(lab)`，在 `setup` 里 `lab.backends.register(...)`），`catalog.ts` 导出 `entry`（怎样按设置创建它），在 `architecture.json` 里声明它的依赖，再跑 `pnpm modules` 更新登记表；要命令就在 `cli.ts` 里导出 `commands`，要网页上的部分就在 `ui.tsx` 里导出 `ui`。去掉一个模块就是删掉它的目录再跑 `pnpm modules`。核心本身的改动在 boardlab-core 里做。
 
 状态目录默认是 `~/.local/state/boardlab`（老版本建的 `troy-boards` 还在、新的不存在时用老的），可以用 `BOARDS_STATE_DIR` 或 `--state-dir` 改。端口用 `--port` 改；额外的监听地址用 `--host` 或 `BOARDS_HOSTS`（逗号分隔）。完整命令列表见 `boardlab help`。
