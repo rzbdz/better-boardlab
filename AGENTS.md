@@ -10,6 +10,7 @@ boardlab is the development board lab: the boardd service, the `boardlab` CLI (a
 - `src/cli`: the `boardlab` CLI and its command registry; `boardlab serve` runs boardd.
 - `src/shared`: the client library and the types the CLI, the web page and other programs share.
 - `src/ui`: the default web page, one UI on boardd's API (`serve --ui` replaces it, `--no-ui` drops it).
+- `externals/<module>`: the external systems a module wraps, as git submodules named after that module: `externals/bsp` is bsp-dev-loop, the bsp CLI and board-host daemon the `bsp` module drives. Change them in their own repositories, then move the submodule.
 - `architecture.json`: the layering, checked by `scripts/check-architecture.mjs` (`pnpm check`, the build and the tests). Change the rules there, not around them.
 - `firmware/`: the firmware boardd loads, registered in `firmware.json` with each file's sha256.
 - `skills/boardlab`: the Claude skill for the `boardlab` CLI.

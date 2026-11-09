@@ -48,6 +48,7 @@ flowchart LR
 | `src/cli` | `boardlab` 命令行：命令登记表，模块的命令也在里面 | `shared`、模块的 `cli.ts` |
 | `src/ui` | 默认网页，只是 `/api` 上的一个 UI | `shared`、模块的 `ui.tsx` |
 | `src/shared` | 客户端库和共用的类型，命令行、网页和别的程序都用它 | — |
+| `externals/<模块>` | 模块包装的外部系统，git 子模块，按模块命名：`externals/bsp` 是 `bsp` 模块驱动的 bsp-dev-loop | 在它自己的仓库里改 |
 
 后端是一个契约（`src/core/backend.ts` 的 `Backend`）：每个后端都有继电器（复位、进下载模式）、串口和下载口三样，其余按需提供——列板子、租约、发现板子、空闲端口、用 SDK 启动、消息、单独控制继电器和按钮。网页和命令行只显示后端能做的。下载分两条路：本机下载口（boardd 自己跑 fastboot），远程下载口（实验室的驱动，bsp 经 bsp 命令行）。开发机只配一个 boardd 地址，不需要知道有哪些主机。
 
@@ -77,7 +78,7 @@ Home Assistant 控制器管不到的板子（例如接在米家插座上、靠�
 - `bmc` 模块：SpacemiT BMC 集群管理系统（默认实例名 `bmc`）。复位和进下载模式走 BMC 的 HTTP 接口（Basic 认证），串口走 BMC 的 WebSocket，`stage` 和 `boot` 通过 ssh 在集群主机上跑 `fastboot`。
 - `firefly` 模块：Firefly aBMC 机架（默认实例名 `firefly`）。aBMC 本身就是跳板机，boardd 全部经 ssh 过去：接口（会话令牌）和串口（aBMC 的 webtty WebSocket，历史来自它自己采集的串口日志）都走 `ssh -W` 转发的连接，复位用 `PowerCycle`，进下载模式用 `LoaderByHardware`。aBMC 不告诉哪个 USB 口是哪块板，boardd 在板子进下载模式时看跳板机上新出现的下载口记下来，所以同一时间只让一块板进下载模式；`boot` 之前要先 `fastboot` 过一次。
 
-- `bsp` 模块：bsp 管理的板卡主机（[bsp-dev-loop](vendor/bsp-dev-loop)）。boardd 只通过 bsp 命令行（`--json --stateless`）操作它们：列表、租约、复位、进下载模式、`stage`、`boot` 都是 `bsp dut …` 命令，串口走 `bsp dut pipe`（在板卡主机上把 serial-mux 的协议原样转过来，boardd 用自己的 serial-mux 客户端读写）。有哪些主机由 bsp 自己的配置决定：bsp site 的 `remotes.json`，或主机自己上报的 registry（设置里填 registry 地址）。拿锁时 boardd 同时持有这块板的 bsp 租约（持有人 `boardlab:<你>`），每分钟续一次，锁转给别人时改名，放锁后归还；有人直接在 bsp 里租着板子时，卡片上显示「实验室占用」，拿锁会排队，等对方释放后自动交给排第一的人。`boot` 整个交给 `bsp dut boot --files`，由 bsp 的忙碌保护和日志覆盖整个过程。
+- `bsp` 模块：bsp 管理的板卡主机（[bsp-dev-loop](externals/bsp)）。boardd 只通过 bsp 命令行（`--json --stateless`）操作它们：列表、租约、复位、进下载模式、`stage`、`boot` 都是 `bsp dut …` 命令，串口走 `bsp dut pipe`（在板卡主机上把 serial-mux 的协议原样转过来，boardd 用自己的 serial-mux 客户端读写）。有哪些主机由 bsp 自己的配置决定：bsp site 的 `remotes.json`，或主机自己上报的 registry（设置里填 registry 地址）。拿锁时 boardd 同时持有这块板的 bsp 租约（持有人 `boardlab:<你>`），每分钟续一次，锁转给别人时改名，放锁后归还；有人直接在 bsp 里租着板子时，卡片上显示「实验室占用」，拿锁会排队，等对方释放后自动交给排第一的人。`boot` 整个交给 `bsp dut boot --files`，由 bsp 的忙碌保护和日志覆盖整个过程。
 
 在网页「设置」里开启实验室，填后台地址、账号和密码（`bsp` 实验室这三项都可以留空）；跳板机留空时用驱动的默认值（BMC 集群是 `ubuntu@<后台主机>`，Firefly aBMC 是 `bmc@<后台主机>:2222`），ssh 用 boardd 所在用户自己的密钥，不提示密码。跳板机要经别的机器才能到时，在这个用户的 `~/.ssh/config` 里给它配 `ProxyJump`，boardd 不用改。「只用这些板子」填设备名或带 `*` 的模式（例如 `sub0-* sub1-*`），留空列出全部。
 
@@ -200,7 +201,7 @@ node dist/cli.js scan         # 发现板子；确认后用 boardlab proposals a
 node dist/cli.js list
 ```
 
-要用 `bsp` 实验室时，bsp 的命令行在子模块 `vendor/bsp-dev-loop` 里（`git submodule update --init vendor/bsp-dev-loop`），boardd 默认用它的 `bin/bsp`，也可以用 `BOARDS_BSP` 指定。它需要 Python ≥ 3.8 和 PyYAML；bsp 的 site（主机列表、registry 等）放在 boardd 所在用户的 `~/.config/bsp/site`，或用 `BSP_SITE` 指定。`bsp dut pipe` 走 bsp 主机配置里的 ssh 路线，boardd 所在用户要能免密 ssh 到板卡主机。不要在 bsp 板卡主机上跑 boardd 的本机槽位和扫描：扫描会停掉所有 serial-mux 守护进程，破坏 bsp 的串口和租约。
+要用 `bsp` 实验室时，bsp 的命令行在子模块 `externals/bsp` 里（`git submodule update --init externals/bsp`），boardd 默认用它的 `bin/bsp`，也可以用 `BOARDS_BSP` 指定。它需要 Python ≥ 3.8 和 PyYAML；bsp 的 site（主机列表、registry 等）放在 boardd 所在用户的 `~/.config/bsp/site`，或用 `BSP_SITE` 指定。`bsp dut pipe` 走 bsp 主机配置里的 ssh 路线，boardd 所在用户要能免密 ssh 到板卡主机。不要在 bsp 板卡主机上跑 boardd 的本机槽位和扫描：扫描会停掉所有 serial-mux 守护进程，破坏 bsp 的串口和租约。
 
 Claude 用的 `boardlab` 命令和 skill 要装到它能找到的地方：
 

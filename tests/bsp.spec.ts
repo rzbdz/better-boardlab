@@ -231,7 +231,7 @@ describe.skipIf(!MOCK)('bsp lab driver against a bsp mock host', () => {
   beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'bsp-')) })
   afterEach(() => rmSync(dir, { recursive: true, force: true }))
   it('lists, leases and resets the mock board', async () => {
-    const lab = bspLab({ bin: process.env.BOARDS_BSP ?? join(__dirname, '../vendor/bsp-dev-loop/bin/bsp') })
+    const lab = bspLab({ bin: process.env.BOARDS_BSP ?? join(__dirname, '../externals/bsp/bin/bsp') })
     const mock: LabConfig = { url: '', username: '', password: '', jump: '' }
     process.env.BSP_URL = MOCK
     const devices = await lab.inventory!.devices(mock)

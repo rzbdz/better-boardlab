@@ -101,8 +101,8 @@ const serve: Command = {
     const uiDir = flags.has('no-ui') ? null : flag('ui') ? resolve(flag('ui')!) : shipped('dist/ui').find(dir => existsSync(join(dir, 'index.html'))) ?? null
     const firmwareDir = shipped('firmware').find(dir => existsSync(join(dir, 'firmware.json')))
     const hosts = (flag('host') ?? process.env.BOARDS_HOSTS)?.split(',').map(host => host.trim()).filter(Boolean)
-    // The bsp client: $BOARDS_BSP, else the bsp submodule in this checkout, else `bsp` on PATH.
-    const bspBin = process.env.BOARDS_BSP ?? shipped('vendor/bsp-dev-loop/bin/bsp').find(file => existsSync(file))
+    // The bsp client: $BOARDS_BSP, else the bsp the `bsp` module wraps, shipped in externals/bsp, else `bsp` on PATH.
+    const bspBin = process.env.BOARDS_BSP ?? shipped('externals/bsp/bin/bsp').find(file => existsSync(file))
     const origins = (flag('origin') ?? process.env.BOARDS_ORIGINS)?.split(',').map(origin => origin.trim()).filter(Boolean)
     // boardd runs this same CLI for older clients' unknown commands (POST /api/cli).
     const cli = process.argv[1] && existsSync(process.argv[1]) ? realpathSync(process.argv[1]) : undefined
