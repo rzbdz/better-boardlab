@@ -47,7 +47,7 @@ interface BspPin { target: string, label?: string, aliases?: string[], state?: s
 /** A bsp DUT as `bsp --json dut list` reports it (the fields boardd uses). */
 interface BspDut {
   id: string, host: string, slot?: string | null, board?: string | null, soc?: string | null, usb?: string | null, console?: string | null,
-  stage?: string, console_up?: boolean, sdks?: string[], lease?: { holder: string, purpose?: string, expires_in_s?: number } | null,
+  stage?: string, console_up?: boolean, slot_online?: boolean | null, sdks?: string[], lease?: { holder: string, purpose?: string, expires_in_s?: number } | null,
   needs_human?: { action: string, message: string, waiting_s: number } | null,
   media_boot?: { method: string | null, available: boolean, why?: string } | null,
 }
@@ -148,6 +148,8 @@ export function bspLab(options: BspOptions = {}): Backend {
           online: false, serialPort: dut.console ? `${dut.host}:${dut.console}` : null,
           // Hosts without console_up predate `bsp dut pipe`; opening the console tells.
           serialConnected: dut.console_up ?? true,
+          // Its slot's adapter is unplugged or moved: after re-cabling the host wants a rebuild.
+          slotGone: dut.slot_online === false,
           // A board found without a download cable has `usb:UNKNOWN` until its port is known.
           downloadUsbPath: dut.usb && !/UNKNOWN/.test(dut.usb) ? dut.usb.replace(/^usb:/, '') : null, ip: null,
           heldBy: dut.lease && !dut.lease.holder.startsWith(HOLDER_PREFIX) ? dut.lease.holder : null,
@@ -240,14 +242,17 @@ export function bspLab(options: BspOptions = {}): Backend {
     },
 
     discovery: {
+      rebuild: true,
       async discover(config, discovery, progress, registered) {
         // bsp probe pulses free reset lines on the free slots of every selected host (or, with a person resetting the
         // boards, works on one host), watches consoles and USB, and registers each board the moment it is found.
         const slots = discovery.slots ?? []
         const hosts = [...new Set(slots.map(slot => slot.split('/')[0]!))]
         if (hosts.length > 1) throw new Error(`一次只能发现一台主机上的槽位（这里有 ${hosts.join('、')}）`)
-        const host = hosts[0] ?? (discovery.human ? discovery.host ?? undefined : undefined)
-        const args = ['probe', '--register', ...(discovery.human ? ['--human'] : []), ...(slots.length ? ['--slots', slots.map(slot => slot.split('/')[1]).join(',')] : [])]
+        const host = hosts[0] ?? (discovery.human || discovery.rebuild ? discovery.host ?? undefined : undefined)
+        // A rebuild starts the host's wiring over: it forgets the host's boards and slots and finds them all again.
+        const args = discovery.rebuild ? ['probe', '--rebuild', '--yes']
+          : ['probe', '--register', ...(discovery.human ? ['--human'] : []), ...(slots.length ? ['--slots', slots.map(slot => slot.split('/')[1]).join(',')] : [])]
         const onLine = (line: string) => {
           progress(line)
           const done = line.match(/\bregistered (\S+)(?: in slot \S+)?$/)
