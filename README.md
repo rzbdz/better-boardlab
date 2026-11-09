@@ -75,8 +75,10 @@ Home Assistant 控制器管不到的板子（例如接在米家插座上、靠�
 
 每个实验室是某个后端模块的一个实例，实例名写在 boardd 的配置里（见「模块和配置」），板子登记成 `<实例名>-<设备名>`。现在有的后端：
 
+<!-- dist:internal -->
 - `bmc` 模块：SpacemiT BMC 集群管理系统（默认实例名 `bmc`）。复位和进下载模式走 BMC 的 HTTP 接口（Basic 认证），串口走 BMC 的 WebSocket，`stage` 和 `boot` 通过 ssh 在集群主机上跑 `fastboot`。
 - `firefly` 模块：Firefly aBMC 机架（默认实例名 `firefly`）。aBMC 本身就是跳板机，boardd 全部经 ssh 过去：接口（会话令牌）和串口（aBMC 的 webtty WebSocket，历史来自它自己采集的串口日志）都走 `ssh -W` 转发的连接，复位用 `PowerCycle`，进下载模式用 `LoaderByHardware`。aBMC 不告诉哪个 USB 口是哪块板，boardd 在板子进下载模式时看跳板机上新出现的下载口记下来，所以同一时间只让一块板进下载模式；`boot` 之前要先 `fastboot` 过一次。
+<!-- /dist:internal -->
 
 - `bsp` 模块：bsp 管理的板卡主机（[bsp-remote-dev-workflow](https://github.com/rzbdz/bsp-remote-dev-workflow)，子模块 `externals/bsp`）。boardd 只通过 bsp 命令行（`--json --stateless`）操作它们：列表、租约、复位、进下载模式、`stage`、`boot` 都是 `bsp dut …` 命令，串口走 `bsp dut pipe`（在板卡主机上把 serial-mux 的协议原样转过来，boardd 用自己的 serial-mux 客户端读写）。有哪些主机由 bsp 自己的配置决定：bsp site 的 `remotes.json`，或主机自己上报的 registry（设置里填 registry 地址）。拿锁时 boardd 同时持有这块板的 bsp 租约（持有人 `boardlab:<你>`），每分钟续一次，锁转给别人时改名，放锁后归还；有人直接在 bsp 里租着板子时，卡片上显示「实验室占用」，拿锁会排队，等对方释放后自动交给排第一的人。`boot` 整个交给 `bsp dut boot --files`，由 bsp 的忙碌保护和日志覆盖整个过程。
 
@@ -86,7 +88,9 @@ Home Assistant 控制器管不到的板子（例如接在米家插座上、靠�
 - 板卡主机接上或拔掉串口线、USB 线时，会马上告诉 bsp registry；boardd 一直跟着 registry 的消息（`bsp watch --registry`），收到后马上重新问空闲端口、刷新板子，网页弹出提示（「lab-1 新接上 /dev/ttyUSB3」）。这条消息流断了，下一次每分钟的刷新会重新接上。
 - 实验室的板子不占槽位，不参加扫描，不导出 TOML，也不能手工删除：改范围或关掉实验室，它们就从清单里去掉。有人拿着锁的板子先留着，放锁后下次刷新再去掉；有锁时不能关实验室。
 - 串口「在线」指实验室那边的串口读取正常，来自最近一次刷新；打开控制台和输入时不看它，直接问实验室。有的实验室在板子断电重启后会读不到串口，boardd 每次复位和进下载模式后都会让它重新打开串口。
+<!-- dist:internal -->
 - 文件按 sha256 存在跳板机的 `~/.cache/boardlab/files/` 里，传完先核对 sha256 才用；同一个文件不重复传，3 天没用的会删掉。跳板机的账号要能打开 SpacemiT 的下载口（USB 厂商号 `361c`），否则 `boot` 会报没有 USB 权限，要在跳板机上加 udev 规则。跳板机上没装 `fastboot` 时，boardd 用 `~/.cache/boardlab/bin/fastboot`。
+<!-- /dist:internal -->
 - 实验室的串口没有 boardd 的输入闸门：能登录实验室后台的人都能输入，锁只约束经过 boardd 的操作。
 - **槽位**：bsp 主机上每个串口（插在某个物理 USB 口上的 USB 转串口）就是一个槽位，主机一看到它就给它起一个 serial-mux 串口。复位线、下载口和板子都是后来挂到槽位上的。还没有板子的槽位在 boardlab 里是一张「空槽位」卡片：可以拿锁、打开串口看和输入，点「发现这块板」（或 `boardlab lab discover bsp --slot <主机>/s4`）就在这个槽位上找板子，找到一块马上登记一块。每块板都有槽位名（卡片上的「槽位 host1/s3」），所有命令都能用它代替板名：`boardlab console host1/s4`、`boardlab lock host1/s3 --for …`。槽位里换了一块板子时不用删了重加：`boardlab refresh host1/s3 [--name <新名字> | --rename]`（卡片上的「重新读取」）重新读型号、SoC 和下载口；换了名字的板子还是这个槽位的记录，锁、排队和历史都跟着槽位走。重新理线以后，bsp 先试槽位以前用过的复位线。
 - **下载模式短接的板子也能从介质启动**：很多板子的 FDL（下载）按键一直短接，复位总是停在下载模式，只能从内存启动。SoC 有办法绕过时（K3：在下载模式下跑一段 RAM helper，让 boot ROM 当作没按 FDL、从 NOR 启动；只对核实过的 boot ROM 版本和启动 strap 用），`boardlab reset` 就从板载介质启动，刷机流程最后的冷启动校验也照常做。卡片和 `boardlab list` 写着复位会怎样。helper 不开源，放在私有 site 里按 sha256 拉取。
@@ -161,7 +165,9 @@ boardd 用的固件放在仓库的 `firmware/` 里（没有这个目录的发行
 - Home Assistant 的服务调用每次都新建连接。只有在连接都没建立、请求肯定没到达时才重试；连接建立后从不重发，避免一次操作按下两次。
 - CLI 通过状态目录里的 Unix socket（权限 600）访问 boardd。
 - Home Assistant 令牌和实验室密码只能写入：它们不出现在接口返回、网页、日志或操作记录里。
+<!-- dist:internal -->
 - 去实验室跳板机的 ssh 用 boardd 所在用户的密钥（`BatchMode`，连接复用的 socket 在状态目录的 `ssh/` 下）。boardd 只在跳板机上跑固定的命令：检查和传文件、`fastboot -s usb:<路径> stage|continue`、读 sysfs 里的 USB 设备；Firefly aBMC 还经 `ssh -W` 连 aBMC 自己的 web 端口，连接已经由 ssh 认证到了跳板机，所以不校验 aBMC 自签名的证书。
+<!-- /dist:internal -->
 - 自定义槽位的脚本以 boardd 的用户身份执行，能访问网页的人都能修改它们。
 - 锁和串口闸门用来防止误操作，不是安全边界：同一个系统用户总能绕过 boardd 停掉守护进程、直接打开设备。闸门 token 和锁一起存在数据库里，只在拿锁的结果里返回给持有人。
 

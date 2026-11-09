@@ -23,6 +23,19 @@ boardlab is standalone. It must not depend on any agent framework, chat host or 
 - `README.md` and the files under `skills/` are public. Do not copy internal plans or acceptance records into them, and keep out personal information, private addresses, credentials, Home Assistant tokens and local logs.
 - Do not commit state databases, CLI tokens, dependencies or build output. Before committing, inspect `git diff --cached --name-only` and the staged content.
 
+<!-- dist:internal -->
+## Distributions
+
+This repository is published as two distributions, each from its own branch:
+
+- **internal** (`main`, on the internal GitLab): every module, `firmware/`, and the export tooling.
+- **github** (the `github` branch, pushed to `https://github.com/rzbdz/better-boardlab` `main`): only what `distributions/github.json` keeps (the `local` and `bsp` backends and their slot drivers, no internal firmware), with `<!-- dist:internal -->` blocks removed from Markdown. It has its own history and never contains commits from `main`.
+
+Publish with `node scripts/distribution.mjs github <dir>` into a checkout of the `github` branch, commit there (signed, Signed-off-by only), and push. The export rebuilds the registries and `architecture.json` for the modules kept, and refuses to write anything while a file matches one of the forbidden patterns. Fix the source rather than the patterns. `scripts/distribution.mjs` and `distributions/` are never exported.
+
+Submodules in a public distribution must point at public repositories: `core` (boardlab-core) and `externals/bsp` (bsp-remote-dev-workflow) are on GitHub only, with no internal information.
+
+<!-- /dist:internal -->
 ## Branches and Merging
 
 - Develop every change on a dedicated branch, never directly on `main`.

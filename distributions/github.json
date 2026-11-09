@@ -1,0 +1,47 @@
+{
+  "$comment": "The public GitHub distribution: local and bsp backends only. Internal: never exported.",
+  "exclude": [
+    "src/modules/bmc",
+    "src/modules/firefly",
+    "src/modules/jump-host",
+    "tests/bmc.spec.ts",
+    "tests/firefly.spec.ts",
+    "tests/jump-host.spec.ts",
+    "tests/jump-host.fakes.ts",
+    "firmware",
+    "tests/firmware.spec.ts"
+  ],
+  "dropLines": {
+    "skills/boardlab/fit/spacemit/k3/boards.csv": [
+      "^k3_BS01DCMA,"
+    ],
+    "README.md": [
+      "^\\| `(bmc|firefly)` \\|"
+    ]
+  },
+  "forbidden": [
+    "dc\\.com",
+    "gitlab",
+    "goumin",
+    "\\bsw1\\b",
+    "\\bsnode\\b",
+    "usbtest",
+    "k3-com260(?!-ifx)",
+    "bs01dcma",
+    "/home/troy",
+    "\\bbyy\\b",
+    "bianbu",
+    "panjunzhong",
+    "8443",
+    "feishu",
+    "飞书",
+    "\\b10\\.(?!0\\.0\\.)\\d+\\.\\d+\\.\\d+\\b",
+    "192\\.168\\.(?!1\\.50\\b)",
+    "\\ba?bmc\\b",
+    "firefly",
+    "jump-host",
+    "brom-nor-chain",
+    "com260-control-kit",
+    "ai-bsp-catalog"
+  ]
+}
