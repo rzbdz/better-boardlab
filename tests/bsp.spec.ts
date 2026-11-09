@@ -132,9 +132,9 @@ describe('bsp lab driver', () => {
     expect(found).toEqual({ found: [], message: '登记了 1 块：h1/k3-s4；h1：no reset line made console(s) s5 speak' })
     await expect(bspLab({ run }).discovery!.discover(config, { slots: ['h1/s4', 'h2/s1'] }, () => {})).rejects.toThrow(/一次只能发现一台主机/)
     // A rebuild starts one host over: bsp forgets its boards and slots and registers each board it finds again.
-    expect(bspLab({ run }).discovery!.rebuild).toBe(true)
-    await bspLab({ run }).discovery!.discover(config, { host: 'h1', rebuild: true }, () => {})
+    const rebuilt = await bspLab({ run }).discovery!.rebuild!(config, 'h1', () => {}, device => seen.push(device))
     expect(bsp.calls.at(-1)!.args.slice(2)).toEqual(['-r', 'h1', 'probe', '--rebuild', '--yes'])
+    expect(rebuilt.message).toBe('登记了 1 块：h1/k3-s4；h1：no reset line made console(s) s5 speak')
   })
 
   it('greys a board whose slot lost its adapter', async () => {
