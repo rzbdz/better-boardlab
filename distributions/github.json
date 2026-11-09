@@ -9,16 +9,9 @@
     "tests/jump-host.spec.ts",
     "tests/jump-host.fakes.ts",
     "firmware",
-    "tests/firmware.spec.ts"
+    "tests/firmware.spec.ts",
+    "AGENTS.md"
   ],
-  "dropLines": {
-    "skills/boardlab/fit/spacemit/k3/boards.csv": [
-      "^k3_BS01DCMA,"
-    ],
-    "README.md": [
-      "^\\| `(bmc|firefly)` \\|"
-    ]
-  },
   "forbidden": [
     "dc\\.com",
     "gitlab",
@@ -42,6 +35,17 @@
     "jump-host",
     "brom-nor-chain",
     "com260-control-kit",
-    "ai-bsp-catalog"
-  ]
+    "ai-bsp-catalog",
+    "介质启动.*helper",
+    "helper 不开源",
+    "私有 site",
+    "brom",
+    "reentry",
+    "troy-boards"
+  ],
+  "dropLines": {
+    "skills/boardlab/fit/spacemit/k3/boards.csv": [
+      "^k3_BS01DCMA,"
+    ]
+  }
 }

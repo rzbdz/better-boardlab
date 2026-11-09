@@ -20,22 +20,19 @@ boardlab is standalone. It must not depend on any agent framework, chat host or 
 - `internal/` holds local, private materials such as plans, development notes, acceptance reports, screenshots and raw serial logs.
 - **Never commit, publish, or include any part of `internal/` in release artifacts.** Keep the `/internal/` rule in `.gitignore`. Do not bypass it with `git add -f` or any other mechanism.
 - Preserve internal materials locally; do not delete them when organizing the repository. Their absence in a fresh clone must not prevent building or running the project.
-- `README.md` and the files under `skills/` are public. Do not copy internal plans or acceptance records into them, and keep out personal information, private addresses, credentials, Home Assistant tokens and local logs.
+- `README.md`, `docs/` and the files under `skills/` are public. Do not copy internal plans or acceptance records into them, and keep out personal information, private addresses, credentials, Home Assistant tokens and local logs.
 - Do not commit state databases, CLI tokens, dependencies or build output. Before committing, inspect `git diff --cached --name-only` and the staged content.
 
-<!-- dist:internal -->
 ## Distributions
 
-This repository is published as two distributions, each from its own branch:
+This repository (internal GitLab `main`) is the line we deploy and maintain. The public GitHub distribution, `github.com/rzbdz/better-boardlab`, lives on the local `github` branch in its own worktree (`../better-boardlab-github`). It has its own history and never shares commits with `main`.
 
-- **internal** (`main`, on the internal GitLab): every module, `firmware/`, and the export tooling.
-- **github** (the `github` branch, pushed to `https://github.com/rzbdz/better-boardlab` `main`): only what `distributions/github.json` keeps (the `local` and `bsp` backends and their slot drivers, no internal firmware), with `<!-- dist:internal -->` blocks removed from Markdown. It has its own history and never contains commits from `main`.
+- The GitHub distribution keeps the generic modules only. Internal modules (`bmc`, `firefly`, `jump-host`), `firmware/`, this file's internal rules, `scripts/distribution.mjs` and `distributions/` never reach it.
+- Anything internal-only that a generic module needs (site-specific boot steps, private images, host lists) goes in the bsp site / catalog repository, never in this repository's public files.
+- To bring a change to GitHub, cherry-pick its non-internal commits onto the `github` branch (or export with `node scripts/distribution.mjs github ../better-boardlab-github`), review the staged diff, commit signed with Signed-off-by, and push `github:main`. The export refuses to write files that match `distributions/github.json`'s forbidden patterns; fix the source, not the patterns.
+- Public text (README, docs, skills, code comments, commit messages) is written for users: what the software does and how to use it. No internal decisions, review notes, distribution differences, internal hosts or vendor-private mechanisms.
+- Submodules point at public repositories (`core`, `externals/bsp`).
 
-Publish with `node scripts/distribution.mjs github <dir>` into a checkout of the `github` branch, commit there (signed, Signed-off-by only), and push. The export rebuilds the registries and `architecture.json` for the modules kept, and refuses to write anything while a file matches one of the forbidden patterns. Fix the source rather than the patterns. `scripts/distribution.mjs` and `distributions/` are never exported.
-
-Submodules in a public distribution must point at public repositories: `core` (boardlab-core) and `externals/bsp` (bsp-remote-dev-workflow) are on GitHub only, with no internal information.
-
-<!-- /dist:internal -->
 ## Branches and Merging
 
 - Develop every change on a dedicated branch, never directly on `main`.
