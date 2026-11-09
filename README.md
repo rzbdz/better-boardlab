@@ -8,31 +8,35 @@ boardd 自己不碰硬件，板子都在某个后端上：本机（`local` 模�
 
 ## 整体架构
 
-部署只有三类机器：
-
-| 类别 | 跑什么 | 例子 |
-| --- | --- | --- |
-| 开发机（编译机） | 只有 `boardlab` 命令行和 skill（`scripts/install-client.sh`），连到中心的 boardd | 构建服务器、笔记本 |
-| 中心 boardd | boardd（锁、排队、网页、API）、bsp 命令行、bsp 主机 registry；所有 agent 和人的请求都到这里 | 一台内网服务器 |
-| 板卡主机 | 本机：boardd 自己机器上的板子（`local` 模块）；远程：各处的 bsp-hostd，向 registry 上报自己的地址 | bsp 板卡主机 |
+四个独立的部分，一个框是一类机器（或一块板子），只通过箭头上的接口相连：
 
 ```mermaid
 flowchart LR
-  dev["开发机<br/>boardlab CLI · agent"] -- "ssh 隧道或 HTTP" --> api
-  web["网页（默认或别的 UI）"] --> api
-  subgraph center["中心 boardd"]
-    api["HTTP 网关<br/>/api"] --> core["核心<br/>锁 · 清单 · 后端 · 继电器 · 串口 · 下载 · 文件 · 建议"]
-    core --> local["local 模块<br/>槽位（HA、脚本）· serial-mux · fastboot · 扫描"]
-    core --> bspm["bsp 模块<br/>bsp 命令行"]
-    core --> bmc["bmc / firefly 模块"]
-    registry["bsp registry"]
+  dev["Dev & Compile Machine<br/>boardlab CLI · agent"]
+  subgraph registry["Boardlab Registry"]
+    direction TB
+    ui["Frontend<br/>默认网页，可换"]
+    api["API server<br/>boardd：锁 · 排队 · 清单 · /api"]
+    ui --> api
   end
-  bspm -- "HTTP / ssh" --> hosts["远程板卡主机<br/>bsp-hostd"]
-  hosts -- "上报地址" --> registry
-  bspm -- "ssh（bsp sdk）" --> build["构建服务器上的 SDK 源码树"]
-  hosts -- "取 SDK 产物" --> build
-  bmc -- "后台接口 · 跳板机" --> racks["BMC 集群"]
+  subgraph ctrld["CtrlD backends"]
+    direction TB
+    local["Local Backend<br/>本机槽位 · serial-mux · fastboot"]
+    bsp["BSP Remote Backend<br/>bsp-hostd 板卡主机"]
+    other["… Backend<br/>BMC 集群等"]
+  end
+  dut["DUT<br/>开发板"]
+  dev -- "ssh 隧道 / HTTP" --> api
+  api --> ctrld
+  ctrld -- "复位 · 下载口 · 串口" --> dut
 ```
+
+| 部分 | 是什么 | 例子 |
+| --- | --- | --- |
+| Dev & Compile Machine | 只有 `boardlab` 命令行和 skill（`scripts/install-client.sh`），连到 Registry；不装 bsp，不用知道有哪些主机 | 构建服务器、笔记本 |
+| Boardlab Registry | boardd：所有人和 agent 的请求都到这里，锁、排队、清单、API；默认网页只是 API 上的一个前端 | 一台内网服务器 |
+| CtrlD backends | 真正接着板子的控制端：Local（boardd 自己机器上的板子）、BSP Remote（各处的 bsp-hostd，向 bsp registry 上报自己）、BMC 集群……每种是 boardd 的一个模块 | bsp 板卡主机 |
+| DUT | 开发板：复位线、下载口、串口；坐在某个槽位上 | K1、K3 板子 |
 
 代码分层，`architecture.json` 写明每层能依赖什么，`pnpm check`（构建和测试也会跑）逐条检查：
 
