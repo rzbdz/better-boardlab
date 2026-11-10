@@ -11,7 +11,7 @@ export let state = mockState()
 export function resetMock() { state = mockState(); calls.length = 0; document.cookie = 'boardlab-frontend=; max-age=0' }
 
 const history = {
-  actions: [{ id: 1, at: state.now, actor: 'user:bob', board: 'bsp-k3-com260', kind: 'reset', detail: null, ok: false, message: 'no sign of download mode' }],
+  actions: [{ id: 1, at: state.now, actor: 'user:bob', board: 'bsp-k3-cm1', kind: 'reset', detail: null, ok: false, message: 'no sign of download mode' }],
   leases: [{ id: 'l1', board: 'bsp-k3-deb1', holder: 'user:alice', purpose: '临时调试', startedAt: state.now, status: 'held', endedAt: null, endReason: null }],
   scans: [],
 }

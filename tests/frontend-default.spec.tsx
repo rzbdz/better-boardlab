@@ -19,7 +19,7 @@ describe('TroyMitchellDefault frontend', () => {
     expect(await screen.findByText('desk-k1', {}, wait)).toBeTruthy()
     await tab('实验室 bsp')
     expect(await screen.findByText('bsp-k1-musecard', {}, wait)).toBeTruthy()
-    expect(screen.getByText('bsp-k3-com260')).toBeTruthy()
+    expect(screen.getByText('bsp-k3-cm1')).toBeTruthy()
   })
 
   it('draws the modules\' settings from their views, and offers the other frontend', async () => {

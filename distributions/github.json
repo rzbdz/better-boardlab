@@ -10,7 +10,8 @@
     "tests/jump-host.fakes.ts",
     "firmware",
     "tests/firmware.spec.ts",
-    "AGENTS.md"
+    "AGENTS.md",
+    ".gitlab-ci.yml"
   ],
   "forbidden": [
     "dc\\.com",
