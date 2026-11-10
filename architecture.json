@@ -101,7 +101,12 @@
         "shared"
       ],
       "node": false,
-      "$comment": "the layer between modules and frontends: the view contract and the browser API client"
+      "$comment": "the layer between modules and frontends: the view contract, the browser API client, and what every frontend shares (logs, notifications, the serial console, formatting)",
+      "packages": [
+        "react",
+        "@xterm/xterm",
+        "@xterm/addon-fit"
+      ]
     },
     "frontends": {
       "path": "frontends",
