@@ -1,0 +1,19 @@
+# The same checks as .github/workflows/ci.yml: typecheck, layering, build (CLI and every frontend), tests (the
+# frontends run in jsdom against the mock boardd; no hardware anywhere).
+variables:
+  GIT_SUBMODULE_STRATEGY: recursive
+
+test:
+  image: node:24
+  cache:
+    key: pnpm
+    paths: [.pnpm-store]
+  before_script:
+    - corepack enable
+    - pnpm config set store-dir .pnpm-store
+    - pnpm install --frozen-lockfile
+  script:
+    - pnpm run typecheck
+    - pnpm check
+    - pnpm run build
+    - pnpm test
