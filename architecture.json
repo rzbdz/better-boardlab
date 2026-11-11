@@ -168,7 +168,8 @@
       ],
       "serial-mux": [],
       "jump-host": [],
-      "boardlab": []
+      "boardlab": [],
+      "terminal": []
     }
   },
   "maxLines": 800
