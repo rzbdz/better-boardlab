@@ -1,7 +1,8 @@
 /**
  * Setting up a bsp board host from boardd: reach it over ssh (any way in that works; see the hosts library), ship the
  * bsp tree this distribution carries, and run its `deploy/bspd-install.sh`, which makes bspd's config from what the
- * machine is. The lab then drives that bspd through an ssh tunnel to its loopback port, with the token made here.
+ * machine is. The lab then drives that bspd through an ssh tunnel to its loopback port (on boardd's own machine,
+ * that port directly), with the token made here.
  * Installing again updates it in place; uninstalling takes it away.
  */
 import { execFile } from 'node:child_process'
@@ -50,8 +51,8 @@ export async function installHost(hosts: Hosts, bspTree: string, setup: HostSetu
       { timeoutMs: 1_800_000, onLine: line => { if (line.trim()) progress(line) } })
     const ready = /BSPD-READY (\S+) (\d+) (\S+)/.exec(run.stdout)
     if (run.code !== 0 || !ready) throw new Error(`装 bspd 失败：${(run.stderr || run.stdout).trim().split('\n').slice(-4).join(' / ')}`)
-    // Reached from here through an ssh tunnel to its loopback port, as boardd's own key gets in.
-    const url = `bspd+ssh://${exec.target}:${port}`
+    // This very machine: its loopback port. Another: through an ssh tunnel to its loopback port, as boardd's key gets in.
+    const url = exec.local ? `bspd+http://127.0.0.1:${port}` : `bspd+ssh://${exec.target}:${port}`
     return { target: exec.target, port, token: made, version: ready[3]!, url }
   } finally { rmSync(dir, { recursive: true, force: true }) }
 }

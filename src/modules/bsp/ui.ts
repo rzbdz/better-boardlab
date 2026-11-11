@@ -42,7 +42,8 @@ const ACCESS = [
 ]
 
 function install(lab: LabSettings | null): Element[] {
-  const host = lab?.url?.replace(/^bspd\+ssh:\/\//, '') ?? ''
+  // `bspd+ssh://user@host:port`, or this machine's own bspd on its loopback port.
+  const host = lab?.url?.startsWith('bspd+http://127.0.0.1') ? 'root@localhost' : lab?.url?.replace(/^bspd\+ssh:\/\//, '') ?? ''
   const [user, address] = host.includes('@') ? host.split('@') as [string, string] : ['root', host]
   return [
     text(lab ? `重新装一遍（升级、修好），或者换一台机器。` : '新的板卡主机：boardd 用 ssh 过去，装好 bspd（Python 服务，管这台机器的复位线、串口和下载口），接入成一个实验室。'),
