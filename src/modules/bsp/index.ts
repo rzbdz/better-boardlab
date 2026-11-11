@@ -84,10 +84,15 @@ export function bsp(options: { bin?: string, stateDir?: string, sdk?: SdkRunner,
           const how = access(body)
           return new EventStream(async (emit, end) => {
             try {
-              const done = await installHost(hosts, options.tree!, { id, access: how, board: String(body.board ?? '').trim() || undefined }, null, line => emit('out', { text: line }))
-              emit('out', { text: `bspd ${done.version} 在 ${done.target} 上跑起来了，接入实验室 ${id}…` })
-              await lab.backends.configure(caller.holder, id, { enabled: true, url: done.url, username: '', password: done.token, devices: '' })
-              const tested = await lab.backends.test(caller.holder, id).catch(error => ({ verifyMessage: (error as Error).message, verifyOk: false }))
+              // The lab shows it is being installed, with the latest line, to every page until it is done.
+              const { done, tested } = await lab.kernel.doing([`lab:${id}`], 'install', '安装中', caller.holder, async line => {
+                const say = (text: string) => { emit('out', { text }); line(text) }
+                const done = await installHost(hosts, options.tree!, { id, access: how, board: String(body.board ?? '').trim() || undefined }, null, say)
+                say(`bspd ${done.version} 在 ${done.target} 上跑起来了，接入实验室 ${id}…`)
+                await lab.backends.configure(caller.holder, id, { enabled: true, url: done.url, username: '', password: done.token, devices: '' })
+                const tested = await lab.backends.test(caller.holder, id).catch(error => ({ verifyMessage: (error as Error).message, verifyOk: false }))
+                return { done, tested }
+              })
               lab.kernel.record(caller.holder, null, 'lab-install', `${id} ${done.target}`, true, done.version)
               emit('exit', { ok: true, message: `装好了：${(tested as { verifyMessage?: string | null }).verifyMessage ?? ''}`, target: done.target, version: done.version })
             } catch (error) {
@@ -105,11 +110,13 @@ export function bsp(options: { bin?: string, stateDir?: string, sdk?: SdkRunner,
           const settings = lab.backends.labSettings().find(item => item.id === id)
           if (!settings) throw new BoardError('not-found', `没有实验室 ${id}`)
           const url = settings.url?.replace(/^bspd\+/, '') ?? ''
-          if (url.startsWith('ssh://')) {
-            const parsed = new URL(url)
-            await uninstallHost(hosts, { address: parsed.hostname, user: decodeURIComponent(parsed.username) || undefined }, body.purge === true, () => {})
-          }
-          await lab.backends.removeLab(caller.holder, id)
+          await lab.kernel.doing([`lab:${id}`], 'remove', '删除中', caller.holder, async line => {
+            if (url.startsWith('ssh://')) {
+              const parsed = new URL(url)
+              await uninstallHost(hosts, { address: parsed.hostname, user: decodeURIComponent(parsed.username) || undefined }, body.purge === true, line)
+            } else if (url.startsWith('http://127.0.0.1')) await uninstallHost(hosts, { address: 'localhost' }, body.purge === true, line)
+            await lab.backends.removeLab(caller.holder, id)
+          })
           return { ok: true }
         },
       }, {
