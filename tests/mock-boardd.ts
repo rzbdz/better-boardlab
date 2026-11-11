@@ -94,8 +94,13 @@ export async function startMock(uiDir: string, port = 0): Promise<{ url: string,
       res.write(`event: history\ndata: ${JSON.stringify(['U-Boot SPL 2022.10 (Nov 10 2026)', 'DDR: 8 GiB', 'Hit any key to stop autoboot:  0', 'root@k1:~# '])}\n\n`)
       return
     }
+    if (path.startsWith('/api/files/')) {
+      if (req.method === 'PUT') { let size = 0; for await (const chunk of req) size += chunk.length; return json(res, { sha256: path.slice('/api/files/'.length), size, stored: true }) }
+      return json(res, { sha256: path.slice('/api/files/'.length), present: false })
+    }
     if (req.method === 'POST') {
       const input = await body(req)
+      if (path === '/api/flash/package') return json(res, { output: `[   0.0s] ${input.url ? `download ${input.url}` : 'upload package'}\n[  41.0s] flash done` })
       if (path === '/api/lock') { const b = state.boards.find(item => item.name === input.board)!; b.lease = lease(b.name, state.you, input.purpose) as Board['lease']; return json(res, { lease: b.lease, token: 't', gateToken: null, queued: null }) }
       if (path === '/api/unlock') { const b = state.boards.find(item => item.name === input.board)!; b.lease = null; return json(res, { ok: true }) }
       return json(res, { ok: true, message: 'ok' })
