@@ -1,17 +1,20 @@
 /**
  * The `bsp` module, boardlab's wrapper of bsp: bsp board hosts become a backend (boards, leases, relay, download,
  * consoles, builds, discovery, free ports, news), and bsp's SDK work and its registry's catalog are offered to boardlab's
- * clients (`boardlab sdk`, `boardlab registry`, `boardlab bsp`), all through the bsp CLI on boardd's machine.
+ * clients (`boardlab sdk`, `boardlab registry`, `boardlab bsp`), all through the bsp CLI on boardd's machine. The site
+ * every host reads (SoC profiles, the SDK catalog, hooks) is kept here and synced to the hosts (site.ts, site-api.ts).
  */
 import { createHash } from 'node:crypto'
 import { createReadStream, existsSync, readFileSync, rmSync } from 'node:fs'
-import { basename } from 'node:path'
+import { basename, join } from 'node:path'
 import { EventStream } from 'boardlab-core/core/api.ts'
 import { BoardError } from 'boardlab-core/core/errors.ts'
 import type { Module } from 'boardlab-core/core/module.ts'
 import { bspLab, FDL_STRATEGIES, type BspBackend, type BspBoardChange } from './driver.ts'
 import { hostsFor } from '../hosts/ssh.ts'
 import { installHost, uninstallHost } from './provision.ts'
+import { Site } from './site.ts'
+import { siteEndpoints } from './site-api.ts'
 import { bspSdk, CATALOG_ACTIONS, RAW_REFUSED, SDK_ACTIONS, type SdkGroup, type SdkRunner, type SdkStream } from './sdk.ts'
 
 export interface BspApi {
@@ -38,6 +41,22 @@ export function bsp(options: { bin?: string, stateDir?: string, sdk?: SdkRunner,
         const address = String(body.address ?? '').trim()
         if (!address) throw new BoardError('invalid', '要填主机地址：IP、域名或 ssh 配置里的名字')
         return { address, user: String(body.user ?? '').trim() || undefined, port: body.sshPort ? Number(body.sshPort) : undefined, password: typeof body.password === 'string' && body.password ? body.password : undefined, jump: String(body.jump ?? '').trim() || undefined }
+      }
+      // The site every host gets (SoC profiles, the SDK catalog, hooks, images), kept here: see site.ts.
+      // Its images are fetched with the same bsp CLI as everything else.
+      const site = options.stateDir ? new Site(join(options.stateDir, 'bsp', 'site'), lab.kernel.settings('bsp.site'), {
+        tree: options.tree, sshCommands: hosts ? () => hosts.sshCommands() : undefined, bin: options.bin ?? process.env.BOARDS_BSP ?? 'bsp',
+      }) : null
+      /** The site for a host being installed (its images fetched first), and the revision it is; nothing when there is none. */
+      const siteFor = (say: (line: string) => void) => {
+        let revision: string | null = null
+        const bundle = site ? async (dir: string) => {
+          if (!site.shippable()) return null
+          const out = join(dir, 'site.tgz')
+          revision = (await site.ship(out, say)).revision
+          return out
+        } : undefined
+        return { bundle, revision: () => revision }
       }
       const runner = options.sdk ?? (options.stateDir ? bspSdk({ bin: options.bin, stateDir: options.stateDir }) : null)
       const api: BspApi = {
@@ -87,7 +106,10 @@ export function bsp(options: { bin?: string, stateDir?: string, sdk?: SdkRunner,
               // The lab shows it is being installed, with the latest line, to every page until it is done.
               const { done, tested } = await lab.kernel.doing([`lab:${id}`], 'install', '安装中', caller.holder, async line => {
                 const say = (text: string) => { emit('out', { text }); line(text) }
-                const done = await installHost(hosts, options.tree!, { id, access: how, board: String(body.board ?? '').trim() || undefined }, null, say)
+                const shipped = siteFor(say)
+                const done = await installHost(hosts, options.tree!, { id, access: how, board: String(body.board ?? '').trim() || undefined }, null, say, shipped.bundle)
+                const revision = shipped.revision()
+                if (site && revision) site.recordHost(id, { revision, at: new Date().toISOString(), ok: true, message: '安装时放的' })
                 say(`bspd ${done.version} 在 ${done.target} 上跑起来了，接入实验室 ${id}…`)
                 await lab.backends.configure(caller.holder, id, { enabled: true, url: done.url, username: '', password: done.token, devices: '' })
                 const tested = await lab.backends.test(caller.holder, id).catch(error => ({ verifyMessage: (error as Error).message, verifyOk: false }))
@@ -117,6 +139,7 @@ export function bsp(options: { bin?: string, stateDir?: string, sdk?: SdkRunner,
             } else if (url.startsWith('http://127.0.0.1')) await uninstallHost(hosts, { address: 'localhost' }, body.purge === true, line)
             await lab.backends.removeLab(caller.holder, id)
           })
+          site?.recordHost(id, null)
           return { ok: true }
         },
       }, {
@@ -154,7 +177,7 @@ export function bsp(options: { bin?: string, stateDir?: string, sdk?: SdkRunner,
             end()
           })
         },
-      }])
+      }, ...(site ? siteEndpoints(lab, site, hosts) : [])])
       return api
     },
   }
