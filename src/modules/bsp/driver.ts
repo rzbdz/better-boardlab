@@ -53,7 +53,20 @@ interface BspDut {
   media_boot?: { method: string | null, available: boolean, why?: string } | null,
 }
 
-export function bspLab(options: BspOptions = {}): Backend {
+/** How a board's bsp record may be changed from boardlab (`bsp dut set`); fields left out stay as they are. */
+export interface BspBoardChange {
+  board?: string, soc?: string, description?: string, usb?: string,
+  resetPin?: string, pulseMs?: number, fdl?: 'strapped' | 'button' | 'unset', fdlPin?: string, sdks?: string[],
+}
+export const FDL_STRATEGIES = ['strapped', 'button', 'unset'] as const
+
+/** The bsp backend, and what only the bsp module asks of it. */
+export interface BspBackend extends Backend {
+  /** Change a board's record in bspd, holding its lease (`token`); says which fields changed. */
+  change(config: LabConfig, device: string, token: string | null, change: BspBoardChange): Promise<string[]>
+}
+
+export function bspLab(options: BspOptions = {}): BspBackend {
   const bin = options.bin ?? process.env.BOARDS_BSP ?? 'bsp'
   const run: BspRunner = options.run ?? ((args, { env, timeoutMs, onStderr }) => new Promise(resolve => {
     const child = execFile(bin, args, { env, timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 }, (error, stdout, stderr) => {
@@ -380,6 +393,14 @@ export function bspLab(options: BspOptions = {}): Backend {
         return result.token
       },
       give: async (config, device, token) => { if (!isSlot(device) && token !== SLOT_LEASE) await bsp(config, ['dut', 'release', device, ...lease(token)]) },
+    },
+    async change(config, device, token, change) {
+      const flags: Array<[string, string | number | undefined]> = [['--board', change.board], ['--soc', change.soc], ['--description', change.description], ['--usb', change.usb],
+        ['--reset-pin', change.resetPin], ['--pulse-ms', change.pulseMs], ['--fdl', change.fdl], ['--fdl-pin', change.fdlPin], ['--sdks', change.sdks?.join(',')]]
+      const given = flags.filter(([, value]) => value !== undefined && value !== '').flatMap(([flag, value]) => [flag, String(value)])
+      if (!given.length) throw new Error('没有要改的')
+      const done = await bsp<{ changed: string[] }>(config, ['dut', 'set', device, ...lease(token), ...given], 120_000)
+      return done.changed ?? []
     },
   }
 }

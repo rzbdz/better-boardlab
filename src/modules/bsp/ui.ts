@@ -64,10 +64,38 @@ function install(lab: LabSettings | null): Element[] {
   ]
 }
 
+/** A bsp board's record, changed in bspd while you hold its lock: only the fields filled in change. */
+function boardForm(board: string): Element[] {
+  const keep = '不填：不改'
+  return [
+    text('改这块板子在 bsp 里的登记（要拿着锁）。只改填了的项。'),
+    {
+      kind: 'form',
+      fields: [
+        { kind: 'choice', id: 'fdl', label: '怎么进下载模式', initial: '', options: [
+          { value: '', label: '不改' }, { value: 'strapped', label: '复位就进（FDL 拨码/短接了）' },
+          { value: 'button', label: '按住 FDL 线再复位（要填 FDL 线）' }, { value: 'unset', label: '还不知道' }] },
+        { kind: 'text', id: 'fdlPin', label: 'FDL 线', placeholder: `GPIO 引脚，例如 P15；${keep}` },
+        { kind: 'text', id: 'resetPin', label: '复位线', placeholder: `GPIO 引脚，例如 P33；${keep}` },
+        { kind: 'text', id: 'usb', label: '下载口', placeholder: `usb:2-1.3（fastboot devices -l 里看）；${keep}` },
+        { kind: 'text', id: 'model', label: '型号', placeholder: `例如 k3_deb1；${keep}` },
+        { kind: 'text', id: 'soc', label: 'SoC', placeholder: `例如 k3；${keep}` },
+      ],
+      submitLabel: '保存',
+      submit: action('save', '保存', async input => (await call<{ message: string }>('POST', 'api/bsp/board', { board, ...input })).message, { intent: 'primary' }),
+    },
+  ]
+}
+
 export const ui: ModuleUi = {
   module: 'bsp',
-  views(state): View[] {
+  views(state, context): View[] {
     const labs = state.labs.filter(lab => lab.addedAs === 'bsp')
+    const board = context.board ? state.boards.find(item => item.name === context.board) : undefined
+    if (board) {
+      const bspBoard = !!board.lab && !board.lab.empty && labs.some(lab => lab.id === board.lab!.id)
+      return bspBoard ? [{ id: 'bsp-board', slot: 'board', title: 'bsp 登记', body: [{ kind: 'actions', actions: [open('edit', '改登记…', `${board.name.toUpperCase()} 的 bsp 登记`, () => boardForm(board.name))] }] }] : []
+    }
     return [{
       id: 'bsp-hosts', slot: 'settings', title: 'bsp 板卡主机',
       status: labs.length ? { tone: labs.every(lab => lab.enabled && lab.verifyOk !== false) ? 'ok' : 'warn', text: `${labs.length} 台` } : undefined,
