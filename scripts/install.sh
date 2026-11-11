@@ -11,15 +11,16 @@
 # As root it sets boardlab up as a service: the program in /opt/boardlab (releases/<version>, `current` links the one in
 # use), state in /var/lib/boardlab, the `boardd` systemd unit, and `boardlab` on PATH. As another user it installs only
 # the CLI under ~/.local. Updating swaps `current` and restarts boardd once no board is locked; the state, boardd.json
-# and the page's settings are kept. Node >= 24 comes from PATH, /opt/node, or is fetched.
+# and the page's settings are kept. Node >= 24 comes from --node (a node binary, a Node tarball, or its URL), PATH,
+# /opt/node, or is fetched from nodejs.org, else from a mirror (BOARDLAB_NODE_MIRROR, npmmirror.com by default).
 set -eu
 BASE=${BOARDLAB_RELEASE:-@RELEASE_SOURCE@}
 case $BASE in @*) BASE="" ;; esac
-FROM="" UNINSTALL="" PURGE="" PORT=38127 HOSTS="" ORIGIN="" FORCE=""
+FROM="" UNINSTALL="" PURGE="" PORT=38127 HOSTS="" ORIGIN="" FORCE="" NODE_GIVEN=""
 while [ $# -gt 0 ]; do
   case $1 in
     --from) FROM=$2; shift 2 ;; --port) PORT=$2; shift 2 ;; --host) HOSTS="$HOSTS --host $2"; shift 2 ;; --origin) ORIGIN="$ORIGIN --origin $2"; shift 2 ;;
-    --uninstall) UNINSTALL=1; shift ;; --purge) PURGE=1; shift ;; --force) FORCE=1; shift ;;
+    --node) NODE_GIVEN=$2; shift 2 ;; --uninstall) UNINSTALL=1; shift ;; --purge) PURGE=1; shift ;; --force) FORCE=1; shift ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
 done
@@ -47,16 +48,40 @@ fi
 # Node >= 24. On RISC-V, Node's Sparkplug compiler crashes some cores: off there, from the first run on.
 FLAGS=""; [ "$(uname -m)" = riscv64 ] && FLAGS="--no-sparkplug"
 NODE=""
-for n in "$(command -v node 2>/dev/null || true)" /opt/node/bin/node "$PREFIX/node/bin/node"; do
-  [ -n "$n" ] && [ -x "$n" ] && [ "$("$n" $FLAGS -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)" -ge 24 ] && { NODE=$n; break; }
+node_ok() { [ -n "$1" ] && [ -x "$1" ] && [ "$("$1" $FLAGS -p 'process.versions.node.split(".")[0]' 2>/dev/null || echo 0)" -ge 24 ]; }
+# A Node tarball (path or URL) unpacked as this install's own Node.
+unpack_node() {
+  rm -rf "$PREFIX/node.new"; mkdir -p "$PREFIX/node.new"
+  case $1 in
+    http://*|https://*) curl -fsSL --connect-timeout 15 "$1" ;;
+    *) cat "$1" ;;
+  esac | case $1 in *.tar.gz|*.tgz) tar -xz -C "$PREFIX/node.new" --strip-components=1 ;; *) tar -xJ -C "$PREFIX/node.new" --strip-components=1 ;; esac 2>/dev/null \
+    && node_ok "$PREFIX/node.new/bin/node" && rm -rf "$PREFIX/node" && mv "$PREFIX/node.new" "$PREFIX/node"
+}
+if [ -n "$NODE_GIVEN" ]; then
+  case $NODE_GIVEN in
+    *.tar.xz|*.tar.gz|*.tgz) mkdir -p "$PREFIX"; unpack_node "$NODE_GIVEN" || die "--node $NODE_GIVEN: not a Node >= 24 tarball for this machine" ;;
+    *) node_ok "$NODE_GIVEN" || die "--node $NODE_GIVEN: not a Node >= 24 that runs here"
+       mkdir -p "$PREFIX/node/bin"; [ "$NODE_GIVEN" -ef "$PREFIX/node/bin/node" ] || cp "$NODE_GIVEN" "$PREFIX/node/bin/node.new"; [ -f "$PREFIX/node/bin/node.new" ] && mv -f "$PREFIX/node/bin/node.new" "$PREFIX/node/bin/node" ;;
+  esac
+fi
+for n in "$PREFIX/node/bin/node" "$(command -v node 2>/dev/null || true)" /opt/node/bin/node; do
+  node_ok "$n" && { NODE=$n; break; }
 done
 if [ -z "$NODE" ]; then
-  case $(uname -m) in x86_64) NA=x64; NB=https://nodejs.org/dist ;; aarch64) NA=arm64; NB=https://nodejs.org/dist ;; riscv64) NA=riscv64; NB=https://unofficial-builds.nodejs.org/download/release ;; *) die "no Node >= 24 here and none to fetch for $(uname -m): install it" ;; esac
+  case $(uname -m) in
+    x86_64) NA=x64; NB="https://nodejs.org/dist ${BOARDLAB_NODE_MIRROR:-https://npmmirror.com/mirrors/node}" ;;
+    aarch64) NA=arm64; NB="https://nodejs.org/dist ${BOARDLAB_NODE_MIRROR:-https://npmmirror.com/mirrors/node}" ;;
+    riscv64) NA=riscv64; NB="https://unofficial-builds.nodejs.org/download/release ${BOARDLAB_NODE_MIRROR:-}" ;;
+    *) die "no Node >= 24 here and none to fetch for $(uname -m): install one, or give it with --node <path|tarball>" ;;
+  esac
   V=${BOARDLAB_NODE:-v24.13.0}; [ "$NA" = riscv64 ] && V=${BOARDLAB_NODE:-v24.11.1}
-  say "fetching Node $V for $(uname -m)"
-  mkdir -p "$PREFIX/node"
-  curl -fsSL "$NB/$V/node-$V-linux-$NA.tar.xz" | tar -xJ -C "$PREFIX/node" --strip-components=1 || die "could not fetch Node $V"
-  NODE=$PREFIX/node/bin/node
+  mkdir -p "$PREFIX"
+  for base in $NB; do
+    say "fetching Node $V for $(uname -m) from $base"
+    unpack_node "$base/$V/node-$V-linux-$NA.tar.xz" && { NODE=$PREFIX/node/bin/node; break; }
+  done
+  [ -n "$NODE" ] || die "could not fetch Node $V (no internet here?): copy a Node >= 24 for $(uname -m) and run again with --node <path to node or its tarball>"
 fi
 
 # The release: a tarball by URL or path, a directory holding release.json, or the release this script came from.
