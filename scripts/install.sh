@@ -5,29 +5,34 @@
 #   curl -fsSL <release>/install.sh | sh -s -- --from <source>   # another release
 #   sh install.sh --uninstall [--purge]
 #
-# A source is a release directory (URL or path, holding release.json and the tarball), a tarball, or a git repository
-# with the release on a branch (`git@host:group/repo.git#release`, for a server only reachable over ssh).
+# A source is a release directory (URL or path, holding release.json and the tarball), a tarball, a git repository
+# with the release on a branch (`git@host:group/repo.git#release`, for a server only reachable over ssh), or a GitLab
+# project's API with the release on a branch (`https://gitlab.example/api/v4/projects/<id>#release`), where a private
+# project takes a token (--token or BOARDLAB_TOKEN; kept, readable by this user only, for updates):
+#
+#   curl -fsSL -H "PRIVATE-TOKEN: $T" "https://gitlab.example/api/v4/projects/<id>/repository/files/install.sh/raw?ref=release" \
+#     | BOARDLAB_TOKEN=$T sh
 #
 # As root it sets boardlab up as a service: the program in /opt/boardlab (releases/<version>, `current` links the one in
 # use), state in /var/lib/boardlab, the `boardd` systemd unit, and `boardlab` on PATH. As another user it installs only
-# the CLI under ~/.local. Updating swaps `current` and restarts boardd once no board is locked; the state, boardd.json
+# the CLI under ~/.local (so does --cli, as root too). Updating swaps `current` and restarts boardd once no board is locked; the state, boardd.json
 # and the page's settings are kept. Node >= 24 comes from --node (a node binary, a Node tarball, or its URL), PATH,
 # /opt/node, or is fetched from nodejs.org, else from a mirror (BOARDLAB_NODE_MIRROR, npmmirror.com by default).
 set -eu
 BASE=${BOARDLAB_RELEASE:-@RELEASE_SOURCE@}
 case $BASE in @*) BASE="" ;; esac
-FROM="" UNINSTALL="" PURGE="" PORT=38127 HOSTS="" ORIGIN="" FORCE="" NODE_GIVEN=""
+FROM="" UNINSTALL="" PURGE="" PORT=38127 HOSTS="" ORIGIN="" FORCE="" NODE_GIVEN="" TOKEN=${BOARDLAB_TOKEN:-} CLI_ONLY=""
 while [ $# -gt 0 ]; do
   case $1 in
     --from) FROM=$2; shift 2 ;; --port) PORT=$2; shift 2 ;; --host) HOSTS="$HOSTS --host $2"; shift 2 ;; --origin) ORIGIN="$ORIGIN --origin $2"; shift 2 ;;
-    --node) NODE_GIVEN=$2; shift 2 ;; --uninstall) UNINSTALL=1; shift ;; --purge) PURGE=1; shift ;; --force) FORCE=1; shift ;;
+    --node) NODE_GIVEN=$2; shift 2 ;; --token) TOKEN=$2; shift 2 ;; --cli) CLI_ONLY=1; shift ;; --uninstall) UNINSTALL=1; shift ;; --purge) PURGE=1; shift ;; --force) FORCE=1; shift ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
 done
 say() { printf '==> %s\n' "$*"; }
 die() { printf '!! %s\n' "$*" >&2; exit 1; }
 
-if [ "$(id -u)" = 0 ]; then PREFIX=/opt/boardlab STATE=/var/lib/boardlab BIN=/usr/local/bin SERVICE=1; else PREFIX=$HOME/.local/share/boardlab STATE=$HOME/.local/state/boardlab BIN=$HOME/.local/bin SERVICE=""; fi
+if [ "$(id -u)" = 0 ] && [ -z "$CLI_ONLY" ]; then PREFIX=/opt/boardlab STATE=/var/lib/boardlab BIN=/usr/local/bin SERVICE=1; else PREFIX=$HOME/.local/share/boardlab STATE=$HOME/.local/state/boardlab BIN=$HOME/.local/bin SERVICE=""; fi
 # How boardd was set up the first time (port, extra addresses, the proxy's origin): an update keeps it unless told
 # otherwise.
 if [ -f "$STATE/install.env" ]; then
@@ -37,6 +42,9 @@ if [ -f "$STATE/install.env" ]; then
   [ -n "$GIVEN_HOSTS" ] && HOSTS=$GIVEN_HOSTS
   [ -n "$GIVEN_ORIGIN" ] && ORIGIN=$GIVEN_ORIGIN
 fi
+
+# The token a private release source takes, kept from the first install.
+[ -z "$TOKEN" ] && [ -r "$PREFIX/release-token" ] && TOKEN=$(cat "$PREFIX/release-token")
 
 if [ -n "$UNINSTALL" ]; then
   [ -n "$SERVICE" ] && { systemctl disable --now boardd.service 2>/dev/null || true; rm -f /etc/systemd/system/boardd.service; systemctl daemon-reload; }
@@ -86,7 +94,18 @@ fi
 
 # The release: a tarball by URL or path, a directory holding release.json, or the release this script came from.
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
-fetch() { case $1 in http://*|https://*) curl -fsSL "$1" -o "$2" ;; *) cp "$1" "$2" ;; esac; }
+fetch() { case $1 in http://*|https://*) curl -fsSL --connect-timeout 15 "$1" -o "$2" ;; *) cp "$1" "$2" ;; esac; }
+# The token goes only to the GitLab API the source names.
+fetch_api() { if [ -n "$TOKEN" ]; then curl -fsSL --connect-timeout 15 -H "PRIVATE-TOKEN: $TOKEN" "$1" -o "$2"; else curl -fsSL --connect-timeout 15 "$1" -o "$2"; fi; }
+# The release's files: from a directory, or through a GitLab project's API from the release branch.
+release_file() {
+  case $SRC in
+    */api/v4/projects/*) API=${SRC%%#*}; REF=release; case $SRC in *\#*) REF=${SRC#*#} ;; esac
+       HOW="with the token given"; [ -n "$TOKEN" ] || HOW="without a token (a private project needs --token)"
+       fetch_api "$API/repository/files/$1/raw?ref=$REF" "$2" || die "could not fetch $1 from $API, branch $REF, $HOW" ;;
+    *) fetch "$SRC/$1" "$2" || die "could not fetch $SRC/$1" ;;
+  esac
+}
 SRC=${FROM:-$BASE}
 [ -n "$SRC" ] || die "say where the release is: --from <url|file>, or BOARDLAB_RELEASE=<url>"
 case $SRC in
@@ -98,9 +117,9 @@ case $SRC in
      cp "$TMP/git/$FILE" "$TMP/boardlab.tar.gz"
      [ "$(sha256sum "$TMP/boardlab.tar.gz" | cut -d' ' -f1)" = "$SUM" ] || die "the tarball's sha256 does not match release.json" ;;
   *.tar.gz) fetch "$SRC" "$TMP/boardlab.tar.gz" ;;
-  *) SRC=${SRC%/}; fetch "$SRC/release.json" "$TMP/release.json"
+  *) SRC=${SRC%/}; release_file release.json "$TMP/release.json"
      FILE=$(sed -n 's/.*"file": *"\([^"]*\)".*/\1/p' "$TMP/release.json"); SUM=$(sed -n 's/.*"sha256": *"\([^"]*\)".*/\1/p' "$TMP/release.json")
-     fetch "$SRC/$FILE" "$TMP/boardlab.tar.gz"
+     release_file "$FILE" "$TMP/boardlab.tar.gz"
      [ "$(sha256sum "$TMP/boardlab.tar.gz" | cut -d' ' -f1)" = "$SUM" ] || die "the tarball's sha256 does not match release.json" ;;
 esac
 mkdir -p "$TMP/x"; tar -xzf "$TMP/boardlab.tar.gz" -C "$TMP/x"
@@ -112,6 +131,7 @@ mkdir -p "$PREFIX/releases" "$STATE" "$BIN"
 rm -rf "$PREFIX/releases/$VERSION-$REV"; mv "$DIR" "$PREFIX/releases/$VERSION-$REV"
 # Where updates come from: the release this came from (boardd checks it, `boardlab update` installs from it).
 case $SRC in *.tar.gz) ;; *) printf '%s\n' "$SRC" > "$PREFIX/release-source" ;; esac
+if [ -n "$TOKEN" ]; then (umask 077; printf '%s\n' "$TOKEN" > "$PREFIX/release-token"); fi
 # Replaced by a rename, never written over: this very script may be the one running (sh reads it as it goes).
 cp "$PREFIX/releases/$VERSION-$REV/install.sh" "$PREFIX/install.sh.new" 2>/dev/null && mv -f "$PREFIX/install.sh.new" "$PREFIX/install.sh" || true
 # On a service install, `boardlab` on this machine talks to the service's boardd (its state directory's socket).
@@ -153,6 +173,8 @@ EOF
   for i in $(seq 1 30); do curl -fsS -m 2 -o /dev/null -H "Host: 127.0.0.1:$PORT" "http://127.0.0.1:$PORT/api/state" 2>/dev/null && break; sleep 1; done
   ls -1dt "$PREFIX"/releases/* | tail -n +4 | xargs -r rm -rf
   say "boardd $VERSION is up: http://127.0.0.1:$PORT/ (on this machine; open it from elsewhere with --host <address> or through a proxy)"
+  command -v python3 >/dev/null || say "WARNING: no python3 here: the bsp module (board hosts, SDKs) runs the bsp CLI with it; install python3"
+  command -v ssh >/dev/null || say "WARNING: no ssh client here: boardd reaches board hosts and CLI machines with it; install openssh-client"
   say "next, on the page: Settings → bsp 板卡主机 → 添加板卡主机"
 else
   ln -sfn "releases/$VERSION-$REV" "$PREFIX/current.new" && mv -Tf "$PREFIX/current.new" "$PREFIX/current"

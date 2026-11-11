@@ -78,17 +78,21 @@ On the machine that will run boardlab (as root, to set it up as a service):
 curl -fsSL https://github.com/rzbdz/better-boardlab/releases/latest/download/install.sh | sh
 ```
 
-It installs boardlab in `/opt/boardlab` (Node 24 is fetched if the machine has none), keeps its state in
-`/var/lib/boardlab`, starts the `boardd` service, and prints its address. Add `-s -- --host <address>` to open the page on
-the network, or put it behind your reverse proxy (`--origin https://proxy/`). Run as another user, it installs only the
-CLI under `~/.local`.
+It installs boardlab in `/opt/boardlab` (Node 24 is fetched if the machine has none; offline, give one with
+`--node <node or its tarball>`), keeps its state in `/var/lib/boardlab`, starts the `boardd` service, and prints its
+address. Add `-s -- --host <address>` to open the page on the network, or put it behind your reverse proxy
+(`--origin https://proxy/`). Run as another user, or with `--cli`, it installs only the CLI under `~/.local`.
+
+A release can also be served from a git repository's branch (`--from git@host:group/repo.git#release`) or a GitLab
+project's API (`--from https://gitlab.example/api/v4/projects/<id>#release`, with `--token` for a private project);
+updates come from the same place.
 
 Everything else is done on the page:
 
 - **Board hosts.** Settings → bsp 板卡主机 → 添加板卡主机: give the machine's address (an IP, a DNS name, or a name from
   this machine's ssh config) and a password, or nothing when this machine's ssh keys already get in. boardlab logs in,
   puts its own key there, installs bspd (it works out the machine's GPIO header itself), and adds the host as a lab.
-  Then 发现 finds the boards on it.
+  The host can be this machine itself (`localhost`). Then 发现 finds the boards on it.
 - **Updates.** Settings → 版本 → 检查更新 / 升级, or `boardlab update`. boardd checks for a newer release every few hours,
   installs it once no board is locked, and restarts; locks, queues and settings are kept, and the page reloads itself.
 - **Terminals.** Turn on `{ "terminal": { "enabled": true } }` in `/var/lib/boardlab/boardd.json` for a 终端 tab: shells on
