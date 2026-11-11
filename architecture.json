@@ -168,6 +168,9 @@
         "hosts",
         "serial-mux"
       ],
+      "clients": [
+        "hosts"
+      ],
       "serial-mux": [],
       "jump-host": [],
       "boardlab": [],
