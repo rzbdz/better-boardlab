@@ -172,7 +172,8 @@
       "jump-host": [],
       "boardlab": [],
       "terminal": [],
-      "hosts": []
+      "hosts": [],
+      "system": []
     }
   },
   "maxLines": 800
