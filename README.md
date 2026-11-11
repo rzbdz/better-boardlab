@@ -122,7 +122,8 @@ cd better-boardlab
 pnpm install
 pnpm run build
 node dist/cli.js serve             # http://127.0.0.1:38127/
-node scripts/release.mjs           # or make a release: release/install.sh, the tarball and release.json
+node scripts/release.mjs --source <where>   # or make a release: release/install.sh, the tarball and release.json
+node scripts/publish.mjs git <repo>         # and publish it (or: publish.mjs github <owner/repo>)
 ```
 
 ## Configuration

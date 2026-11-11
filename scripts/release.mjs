@@ -6,7 +6,7 @@
  *   node scripts/release.mjs [--out release] [--version 0.2.0] [--source <where it is published>]
  *
  * Writes <out>/boardlab-<version>.tar.gz, <out>/install.sh, and <out>/release.json ({version, revision, file, sha256}),
- * which install.sh and `boardlab update` read. Run `pnpm run build` first.
+ * which install.sh and `boardlab update` read; scripts/publish.mjs puts it where they fetch it from.
  */
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
