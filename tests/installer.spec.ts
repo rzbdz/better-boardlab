@@ -1,11 +1,12 @@
 /**
  * scripts/install.sh, run for real as a CLI-only install into a temporary home: from a GitLab project's API with a
- * token (sent only there, kept for updates), and refusing a tarball whose sha256 does not match release.json.
+ * token (sent only there, kept for updates), and refusing a tarball whose sha256 does not match release.json; and the
+ * service install's boardd.json step on its own.
  */
 import { describe, expect, it } from 'vitest'
-import { execFile } from 'node:child_process'
+import { execFile, execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { dir, useTempDir } from './fakes.ts'
@@ -67,6 +68,34 @@ describe('install.sh', () => {
       expect((await run(['--from', api.url])).out).toContain('already installed')
       expect(api.asked.every(line => line.startsWith('/api/v4/projects/7/'))).toBe(true)
     } finally { api.close() }
+  })
+
+  it('adds a module a release brings to boardd.json once, keeping the rest of it, and not again once taken out', () => {
+    // The service install's step, run on its own (a service install needs root and systemd).
+    const step = /^OFFER=.*\n^offer_modules\(\) \{\n[\s\S]*?^\}\n/m.exec(readFileSync(installer, 'utf8'))![0]
+    const state = join(dir, 'state'), config = join(state, 'boardd.json')
+    mkdirSync(state, { recursive: true })
+    const offer = (offered: string) => execFileSync('sh', ['-c', `say() { echo "==> $*"; }\n${step}\nOFFERED="${offered}"; offer_modules; echo "OFFERED=$OFFERED"`],
+      { env: { ...process.env, STATE: state, NODE: process.execPath, FLAGS: '' }, encoding: 'utf8' }).trim()
+    // First install: the default config, everything offered.
+    expect(offer('')).toBe('OFFERED=system clients')
+    expect(Object.keys(JSON.parse(readFileSync(config, 'utf8')).modules)).toEqual(['bsp', 'system', 'clients', 'terminal'])
+    // An update from a release that had none of them, to a config with no modules at all.
+    writeFileSync(config, '{ "modules": {}, "port": 1 }\n'); chmodSync(config, 0o600)
+    expect(offer('')).toBe('OFFERED=system clients')
+    expect(JSON.parse(readFileSync(config, 'utf8'))).toEqual({ modules: { system: {}, clients: {} }, port: 1 })
+    expect(statSync(config).mode & 0o777).toBe(0o600)
+    // Taken out afterwards: stays out.
+    writeFileSync(config, '{ "modules": { "bsp": { "x": 1 } } }\n')
+    expect(offer('system clients')).toBe('OFFERED=system clients')
+    expect(JSON.parse(readFileSync(config, 'utf8'))).toEqual({ modules: { bsp: { x: 1 } } })
+    // Offered before one of them existed: only the new one is added.
+    expect(offer('system')).toBe('OFFERED=system clients')
+    expect(JSON.parse(readFileSync(config, 'utf8'))).toEqual({ modules: { bsp: { x: 1 }, clients: {} } })
+    // A config it cannot read is left alone, and offered again next time.
+    writeFileSync(config, '{ modules: oops')
+    expect(offer('')).toMatch(/could not add the system module[\s\S]*OFFERED=$/)
+    expect(readFileSync(config, 'utf8')).toBe('{ modules: oops')
   })
 
   it('refuses a tarball that does not match release.json', async () => {

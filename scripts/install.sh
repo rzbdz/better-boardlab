@@ -35,6 +35,7 @@ die() { printf '!! %s\n' "$*" >&2; exit 1; }
 if [ "$(id -u)" = 0 ] && [ -z "$CLI_ONLY" ]; then PREFIX=/opt/boardlab STATE=/var/lib/boardlab BIN=/usr/local/bin SERVICE=1; else PREFIX=$HOME/.local/share/boardlab STATE=$HOME/.local/state/boardlab BIN=$HOME/.local/bin SERVICE=""; fi
 # How boardd was set up the first time (port, extra addresses, the proxy's origin): an update keeps it unless told
 # otherwise.
+OFFERED=""
 if [ -f "$STATE/install.env" ]; then
   GIVEN_PORT=$PORT GIVEN_HOSTS=$HOSTS GIVEN_ORIGIN=$ORIGIN
   . "$STATE/install.env"
@@ -137,6 +138,32 @@ cp "$PREFIX/releases/$VERSION-$REV/install.sh" "$PREFIX/install.sh.new" 2>/dev/n
 # On a service install, `boardlab` on this machine talks to the service's boardd (its state directory's socket).
 printf '%s\n' '#!/bin/sh' ${SERVICE:+": \${BOARDS_STATE_DIR:=$STATE}; export BOARDS_STATE_DIR"} "exec $NODE $FLAGS \"$PREFIX/current/dist/cli.js\" \"\$@\"" > "$BIN/boardlab"; chmod 755 "$BIN/boardlab"; ln -sf boardlab "$BIN/boards"
 
+# boardd's config, made on the first install. Modules a release brings (updates and CLI machines on the page) are added
+# to an existing one once, by the first update that has them: one taken out afterwards stays out. OFFERED (kept in
+# install.env): those offered already.
+OFFER="system clients"
+offer_modules() {
+  if [ ! -f "$STATE/boardd.json" ]; then
+    printf '%s\n' '{ "modules": { "bsp": {}, "system": {}, "clients": {}, "terminal": { "enabled": true } } }' > "$STATE/boardd.json"
+    OFFERED=$OFFER; return 0
+  fi
+  for m in $OFFER; do
+    case " $OFFERED " in *" $m "*) continue ;; esac
+    if "$NODE" $FLAGS -e '
+      const fs = require("fs"), [file, id] = process.argv.slice(1), config = JSON.parse(fs.readFileSync(file, "utf8"))
+      const isMap = value => value !== null && typeof value === "object" && !Array.isArray(value)
+      if (!isMap(config)) process.exit(1)
+      config.modules ??= {}
+      if (!isMap(config.modules)) process.exit(1)
+      if (!(id in config.modules)) {
+        config.modules[id] = {}
+        fs.writeFileSync(file + ".new", JSON.stringify(config, null, 2) + "\n", { mode: fs.statSync(file).mode & 0o777 })
+        fs.renameSync(file + ".new", file)
+      }' "$STATE/boardd.json" "$m" 2>/dev/null; then OFFERED="${OFFERED:+$OFFERED }$m"
+    else say "could not add the $m module to $STATE/boardd.json (not a JSON object with \"modules\"?): add it there by hand"; fi
+  done
+}
+
 if [ -n "$SERVICE" ]; then
   # Swap in the new version once no board is locked (a running boardd answers; a stopped one has nothing to wait for).
   if systemctl is-active -q boardd.service 2>/dev/null; then
@@ -149,10 +176,8 @@ if [ -n "$SERVICE" ]; then
     done
   fi
   ln -sfn "releases/$VERSION-$REV" "$PREFIX/current.new" && mv -Tf "$PREFIX/current.new" "$PREFIX/current"
-  [ -f "$STATE/boardd.json" ] || printf '%s\n' '{ "modules": { "bsp": {}, "system": {}, "terminal": { "enabled": true } } }' > "$STATE/boardd.json"
-  # Updating from a release that had no system module: add it, so updates show on the page.
-  grep -q '"system"' "$STATE/boardd.json" || sed -i 's/"modules": *{/"modules": { "system": {},/' "$STATE/boardd.json"
-  printf 'PORT=%s\nHOSTS="%s"\nORIGIN="%s"\n' "$PORT" "$HOSTS" "$ORIGIN" > "$STATE/install.env"
+  offer_modules
+  printf 'PORT=%s\nHOSTS="%s"\nORIGIN="%s"\nOFFERED="%s"\n' "$PORT" "$HOSTS" "$ORIGIN" "$OFFERED" > "$STATE/install.env"
   cat > /etc/systemd/system/boardd.service <<EOF
 [Unit]
 Description=boardd: the board lab (boardlab $VERSION)
