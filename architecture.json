@@ -145,7 +145,8 @@
   "modules": {
     "libraries": {
       "serial-mux": "the serial-mux protocol and daemons",
-      "jump-host": "reaching boards through a jump host: ssh, scp, fastboot there"
+      "jump-host": "reaching boards through a jump host: ssh, scp, fastboot there",
+      "hosts": "reaching other machines over ssh from boardd, for modules that set them up"
     },
     "dependencies": {
       "local": [
@@ -164,12 +165,14 @@
         "jump-host"
       ],
       "bsp": [
+        "hosts",
         "serial-mux"
       ],
       "serial-mux": [],
       "jump-host": [],
       "boardlab": [],
-      "terminal": []
+      "terminal": [],
+      "hosts": []
     }
   },
   "maxLines": 800
