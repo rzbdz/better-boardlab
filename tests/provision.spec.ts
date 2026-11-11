@@ -14,7 +14,7 @@ useTempDir()
 
 /**
  * Fake ssh: `-i <key>` logs in when that key is in the remote's authorized_keys; no key (inherit) never does; a
- * password (SSH_ASKPASS) logs in when it is "bianbu". The command runs with $HOME and / mapped to the remote directory.
+ * password (SSH_ASKPASS) logs in when it is "opensesame". The command runs with $HOME and / mapped to the remote directory.
  */
 function fakeSsh(remote: string) {
   const bin = join(dir, 'bin'); mkdirSync(bin, { recursive: true }); mkdirSync(join(remote, 'root/.ssh'), { recursive: true })
@@ -26,7 +26,7 @@ target=\${args[0]}; cmd=\${args[@]:1}
 echo "ssh $target key=\${key:+yes} askpass=\${SSH_ASKPASS:+yes} :: $cmd" >> ${log}
 ok=""
 if [[ -n $key ]] && grep -qF "$(cat $key.pub)" ${remote}/root/.ssh/authorized_keys 2>/dev/null; then ok=1; fi
-if [[ -n $SSH_ASKPASS && "$($SSH_ASKPASS)" == bianbu ]]; then ok=1; fi
+if [[ -n $SSH_ASKPASS && "$($SSH_ASKPASS)" == opensesame ]]; then ok=1; fi
 [[ -n $ok ]] || { echo "Permission denied (publickey,password)." >&2; exit 255; }
 cd ${remote}; export HOME=${remote}/root
 cmd=\${cmd//\\/tmp\\//${remote}/tmp/}
@@ -62,11 +62,11 @@ describe('setting up a bsp board host', () => {
     const lines: string[] = []
     // Without a password nothing gets in, and the error says what was tried.
     await expect(hosts.reach({ address: 'lab-1', user: 'root' })).rejects.toThrow(/boardd 自己的密钥.*继承.*给出密码试试/)
-    const done = await installHost(hosts, fakeBspTree(), { id: 'com260', access: { address: 'lab-1', user: 'root', password: 'bianbu' } }, null, line => lines.push(line))
+    const done = await installHost(hosts, fakeBspTree(), { id: 'lab1', access: { address: 'lab-1', user: 'root', password: 'opensesame' } }, null, line => lines.push(line))
     expect(done).toMatchObject({ target: 'root@lab-1', port: 8765, version: 'f61b6f8', url: 'bspd+ssh://root@lab-1:8765' })
     expect(done.token).toMatch(/^[0-9a-f]{48}$/)
     expect(lines).toContain('用密码连上了 root@lab-1，放 boardd 的密钥上去')
-    expect(lines).toContain('--> installing com260')
+    expect(lines).toContain('--> installing lab1')
     expect(lines).toContain('token-len 48')
     // boardd's key is there now: the next time gets in with it, no password.
     expect(readFileSync(join(remote, 'root/.ssh/authorized_keys'), 'utf8')).toContain(await hosts.publicKey())
