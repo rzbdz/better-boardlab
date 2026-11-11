@@ -6,11 +6,11 @@
 #   sh install.sh --uninstall [--purge]
 #
 # A source is a release directory (URL or path, holding release.json and the tarball), a tarball, a git repository
-# with the release on a branch (`git@host:group/repo.git#release`, for a server only reachable over ssh), or a GitLab
-# project's API with the release on a branch (`https://gitlab.example/api/v4/projects/<id>#release`), where a private
+# with the release on a branch (`git@host:group/repo.git#release`, for a server only reachable over ssh), or a git
+# server's project API with the release on a branch (`https://git.example/api/v4/projects/<id>#release`), where a private
 # project takes a token (--token or BOARDLAB_TOKEN; kept, readable by this user only, for updates):
 #
-#   curl -fsSL -H "PRIVATE-TOKEN: $T" "https://gitlab.example/api/v4/projects/<id>/repository/files/install.sh/raw?ref=release" \
+#   curl -fsSL -H "PRIVATE-TOKEN: $T" "https://git.example/api/v4/projects/<id>/repository/files/install.sh/raw?ref=release" \
 #     | BOARDLAB_TOKEN=$T sh
 #
 # As root it sets boardlab up as a service: the program in /opt/boardlab (releases/<version>, `current` links the one in
@@ -96,9 +96,9 @@ fi
 # The release: a tarball by URL or path, a directory holding release.json, or the release this script came from.
 TMP=$(mktemp -d); trap 'rm -rf "$TMP"' EXIT
 fetch() { case $1 in http://*|https://*) curl -fsSL --connect-timeout 15 "$1" -o "$2" ;; *) cp "$1" "$2" ;; esac; }
-# The token goes only to the GitLab API the source names.
+# The token goes only to the project API the source names.
 fetch_api() { if [ -n "$TOKEN" ]; then curl -fsSL --connect-timeout 15 -H "PRIVATE-TOKEN: $TOKEN" "$1" -o "$2"; else curl -fsSL --connect-timeout 15 "$1" -o "$2"; fi; }
-# The release's files: from a directory, or through a GitLab project's API from the release branch.
+# The release's files: from a directory, or through a project API from the release branch.
 release_file() {
   case $SRC in
     */api/v4/projects/*) API=${SRC%%#*}; REF=release; case $SRC in *\#*) REF=${SRC#*#} ;; esac

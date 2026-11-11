@@ -50,7 +50,7 @@ export function system(options: { root: string | null, ttlMs?: number, fetch?: (
         if (!force && checkedAt && lab.kernel.now() - Date.parse(checkedAt) < ttl) return state()
         try {
           const release = JSON.parse(await (/\/api\/v4\/projects\//.test(source)
-            // A GitLab project's API: release.json on its release branch, with the token install.sh kept (a private project).
+            // A git server's project API (/api/v4/projects/<id>): release.json on its release branch, with the token install.sh kept (a private project).
             ? get(`${source.split('#')[0]}/repository/files/release.json/raw?ref=${encodeURIComponent(source.split('#')[1] ?? 'release')}`, token() ? { 'PRIVATE-TOKEN': token()! } : {})
             : get(/^(git\+)?(git@|ssh:\/\/)|\.git(#|$)/.test(source) ? source : `${source.replace(/\/$/, '')}/release.json`))) as { version: string, revision: string }
           latest = { version: release.version, revision: release.revision }; error = null

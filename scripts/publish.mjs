@@ -4,7 +4,7 @@
  *
  *   node scripts/publish.mjs git <repository> [--branch release] [--out release]
  *       the release as the only commit of a branch (replaced each time): for a server reached over ssh
- *       (`--source <repository>#release`) or through a GitLab project's API (`--source <api>/projects/<id>#release`)
+ *       (`--source <repository>#release`) or through a git server's project API (`--source <api>/projects/<id>#release`)
  *   node scripts/publish.mjs github <owner/repo> [--out release]
  *       a GitHub release v<version> with the tarball, release.json and install.sh, marked latest
  *       (`--source https://github.com/<owner/repo>/releases/latest/download`)

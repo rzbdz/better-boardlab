@@ -83,8 +83,8 @@ It installs boardlab in `/opt/boardlab` (Node 24 is fetched if the machine has n
 address. Add `-s -- --host <address>` to open the page on the network, or put it behind your reverse proxy
 (`--origin https://proxy/`). Run as another user, or with `--cli`, it installs only the CLI under `~/.local`.
 
-A release can also be served from a git repository's branch (`--from git@host:group/repo.git#release`) or a GitLab
-project's API (`--from https://gitlab.example/api/v4/projects/<id>#release`, with `--token` for a private project);
+A release can also be served from a git repository's branch (`--from git@host:group/repo.git#release`) or a git
+server's project API (`--from https://git.example/api/v4/projects/<id>#release`, with `--token` for a private project);
 updates come from the same place.
 
 Everything else is done on the page:

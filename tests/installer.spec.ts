@@ -1,5 +1,5 @@
 /**
- * scripts/install.sh, run for real as a CLI-only install into a temporary home: from a GitLab project's API with a
+ * scripts/install.sh, run for real as a CLI-only install into a temporary home: from a git server's project API with a
  * token (sent only there, kept for updates), and refusing a tarball whose sha256 does not match release.json; and the
  * service install's boardd.json step on its own.
  */
@@ -30,8 +30,8 @@ function release(version: string) {
   }))
 }
 
-/** A GitLab API serving a project's files from its release branch, to the right token only. */
-async function gitlab(files: Record<string, Buffer | string>, token: string) {
+/** A project API serving a project's files from its release branch, to the right token only. */
+async function projectApi(files: Record<string, Buffer | string>, token: string) {
   const asked: string[] = []
   const server = createServer((req, res) => {
     asked.push(`${req.url} token=${req.headers['private-token'] ?? ''}`)
@@ -50,9 +50,9 @@ const run = (args: string[], env: Record<string, string> = {}) => new Promise<{ 
     (error, stdout, stderr) => resolve({ code: error ? Number((error as { code?: number }).code ?? 1) : 0, out: stdout + stderr })))
 
 describe('install.sh', () => {
-  it('installs from a private GitLab project with a token, and keeps the token for updates', async () => {
+  it('installs from a private project API with a token, and keeps the token for updates', async () => {
     const { file, json } = await release('0.9.0')
-    const api = await gitlab({ 'release.json': json, 'boardlab-0.9.0.tar.gz': readFileSync(file) }, 'glpat-test')
+    const api = await projectApi({ 'release.json': json, 'boardlab-0.9.0.tar.gz': readFileSync(file) }, 'glpat-test')
     try {
       const denied = await run(['--from', api.url])
       expect(denied.code).not.toBe(0)
@@ -100,7 +100,7 @@ describe('install.sh', () => {
 
   it('refuses a tarball that does not match release.json', async () => {
     const { json } = await release('0.9.1')
-    const api = await gitlab({ 'release.json': json, 'boardlab-0.9.1.tar.gz': 'not the tarball' }, 't')
+    const api = await projectApi({ 'release.json': json, 'boardlab-0.9.1.tar.gz': 'not the tarball' }, 't')
     try {
       const done = await run(['--from', api.url, '--token', 't'])
       expect(done.code).not.toBe(0)
