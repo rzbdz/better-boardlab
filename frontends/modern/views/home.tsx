@@ -5,6 +5,34 @@ import { prefs } from '../../../src/ui/notify.ts'
 import type { Board } from 'boardlab-core/shared/types.ts'
 import { age, clock, Icon, middle, model, slotOf, Ticking, upper, useUI, Who, type Model } from '../kit.tsx'
 import { canRediscover, useBoardActions } from '../actions.tsx'
+import { viewsFor } from '../render.tsx'
+
+/**
+ * A boardlab with no boards yet: what to set up, in order, each step a link to its place in settings, ticked off as
+ * boardd's state shows it done. Only the steps whose modules are installed show.
+ */
+export function FirstSteps({ state }: { state: PageState }) {
+  const views = new Map(viewsFor(state, 'settings').map(view => [view.id, view]))
+  const hosts = state.labs.length > 0, boards = state.boards.some(b => !b.lab?.empty)
+  const steps: Array<{ id: string, title: string, about: string, href: string, done: boolean, optional?: boolean }> = [
+    ...(views.has('bsp-hosts') ? [{ id: 'hosts', title: '添加板卡主机', about: '接着板子的机器（也可以就是这台）：给地址和登录方式，boardd 过去装好。', href: '#/settings/bsp-hosts', done: hosts }] : []),
+    ...(views.has('bsp-site') ? [{ id: 'site', title: 'SDK 与站点', about: 'SDK 在哪、怎么刷，同步到每台板卡主机。', href: '#/settings/bsp-site', done: views.get('bsp-site')?.status?.tone === 'ok' }] : []),
+    { id: 'discover', title: '发现板子', about: '在每台主机上按复位线、看串口，认出接着的板子。', href: '#/discover', done: boards },
+    ...(views.has('cli-machines') ? [{ id: 'cli', title: '命令行机器', about: '编译服务器和笔记本装上 boardlab 命令行，连到这里。', href: '#/settings/cli-machines', done: views.get('cli-machines')?.status?.tone === 'ok', optional: true }] : []),
+  ]
+  const next = steps.find(step => !step.done && !step.optional)
+  return (
+    <section className="panel first-steps"><h2><Icon name="rocket" />开始</h2><p className="lead">还没有板子。按顺序设置好，之后都在这里用。</p>
+      <ol className="steps">{steps.map((step, i) => (
+        <li key={step.id} className={step.done ? 'done' : step === next ? 'next' : ''}>
+          <span className="n">{step.done ? <Icon name="check" /> : i + 1}</span>
+          <div><b>{step.title}{step.optional && <span className="sub">（可选）</span>}</b><span className="sub">{step.about}</span></div>
+          <a className={`pill sm${step === next ? ' dark' : ''}`} href={step.href}>{step.done ? '看看' : '去设置'}</a>
+        </li>
+      ))}</ol>
+    </section>
+  )
+}
 
 type Filter = 'all' | 'free' | 'mine' | 'need'
 type Layout = 'cards' | 'hosts' | 'list'
@@ -38,6 +66,7 @@ export function HomePage({ state, watched, open }: { state: PageState, watched: 
       <section className="hero"><h1>板子</h1>
         <p>{real.length} 块，<b>{n(x => x.lock === 'free' && !x.flags.gone && !x.flags.attn)} 块空闲</b>{n(x => x.mine) ? `，你在用 ${n(x => x.mine)} 块` : ''}
           {n(x => !!x.flags.attn) ? <>，<b className="warn-t">{n(x => !!x.flags.attn)} 块等人操作</b></> : null}{n(x => x.flags.gone) ? `，${n(x => x.flags.gone)} 块串口离线` : ''}</p></section>
+      {!real.length && <FirstSteps state={state} />}
       <div className="bar">
         {layout !== 'hosts' && <div className="seg">{(Object.keys(FILTERS) as Filter[]).map(k => <button key={k} className={filter === k ? 'on' : ''} onClick={() => setFilter(k)}>{FILTERS[k][0]}<em>{state.boards.filter(b => m(b).lock !== 'empty' && FILTERS[k][1](m(b), b)).length}</em></button>)}</div>}
         <div className="seg" aria-label="排列">{([['cards', 'grid', '卡片'], ['hosts', 'server', '按主机'], ['list', 'queue', '列表']] as const).map(([k, ic, l]) => <button key={k} className={layout === k ? 'on' : ''} onClick={() => setLayout(k)}><Icon name={ic} />{l}</button>)}</div>

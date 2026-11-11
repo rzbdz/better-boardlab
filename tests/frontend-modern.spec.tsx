@@ -153,6 +153,25 @@ describe('Modern frontend', () => {
     await waitFor(() => expect(calls.find(c => c.path === 'api/labs/rebuild')?.body).toEqual({ id: 'bsp', host: 'host-b', confirmed: true, keepInUse: true }), wait)
   })
 
+  it('walks a boardlab with no boards through its first steps', async () => {
+    const { render } = await import('@testing-library/react')
+    const { FirstSteps } = await import('../frontends/modern/views/home.tsx')
+    const { mockState } = await import('./mock-boardd.ts')
+    const empty = { ...mockState(), boards: [], labs: [] }
+    const { container, unmount } = render(<FirstSteps state={empty as never} />)
+    const steps = [...container.querySelectorAll('.steps li')].map(li => li.querySelector('b')?.textContent)
+    expect(steps[0]).toBe('添加板卡主机')
+    expect(steps).toContain('发现板子')
+    expect(container.querySelector('li.next a')?.getAttribute('href')).toBe('#/settings/bsp-hosts')
+    unmount()
+  })
+
+  it('opens a settings section by its address', async () => {
+    go('#/settings/bsp-hosts')
+    await waitFor(() => expect(document.querySelector('.settings-nav button.on')?.textContent).toBe('bsp 板卡主机'), wait)
+    go('#/')
+  })
+
   it('switches the frontend boardd serves from settings', async () => {
     go('#/settings')
     fireEvent.click(await screen.findByText('TroyMitchellDefault', {}, wait))
