@@ -93,6 +93,93 @@ describe('the bsp site', () => {
     await expect(site.push()).rejects.toThrow(/先拉取/)
   })
 
+  it('never loses work of the copy\'s when its source is set again or changed, unless told to', async () => {
+    const { remote } = remoteSite()
+    const elsewhere = join(dir, 'elsewhere.git')
+    execFileSync('git', ['clone', '-q', '--bare', remote, elsewhere])
+    const settings = memory()
+    const site = new Site(join(dir, 'state', 'bsp', 'site'), settings)
+    // A copy left aside by an earlier version, with work in it: never deleted.
+    mkdirSync(`${site.dir}.old`, { recursive: true }); writeFileSync(`${site.dir}.old/unpushed`, 'x')
+    await site.setSource('user:alice', { source: 'git', url: remote })
+    const server = join(site.dir, 'sdk/servers/build-c.yaml')
+    await site.putServer('user:alice', { id: 'build-c', host: 'build-c.example.test', user: 'dev' })
+
+    // The same source again: fetched in place, the commit made here kept on top.
+    expect(await site.setSource('user:alice', { source: 'git', url: remote })).toMatch(/这里的提交排在它之后/)
+    expect(existsSync(server)).toBe(true)
+    expect((await site.status()).ahead).toBe(1)
+
+    // Another source that lacks it: refused, nothing changed.
+    const head = git(site.dir, 'rev-parse', 'HEAD')
+    await expect(site.setSource('user:alice', { source: 'git', url: elsewhere })).rejects.toThrow(/有 .* 里没有的1 个提交：换过去就丢了/)
+    expect(settings.values.get('url')).toBe(remote)
+    expect(git(site.dir, 'remote', 'get-url', 'origin')).toBe(remote)
+    expect(git(site.dir, 'rev-parse', 'HEAD')).toBe(head)
+    // Pushed, it is no longer lost; a change not committed still is.
+    await site.push()
+    writeFileSync(join(site.dir, 'notes.txt'), 'draft\n')
+    await expect(site.setSource('user:alice', { source: 'git', url: elsewhere })).rejects.toThrow(/没提交的改动/)
+    expect(readFileSync(join(site.dir, 'notes.txt'), 'utf8')).toBe('draft\n')
+
+    // Told to: switched, the copy's work kept in a local branch.
+    const done = await site.setSource('user:alice', { source: 'git', url: elsewhere, discard: true })
+    const kept = /本地分支 (discarded-\d+)/.exec(done)?.[1]
+    expect(kept).toBeTruthy()
+    expect(git(site.dir, 'show', `${kept}:notes.txt`)).toBe('draft')
+    expect(existsSync(server)).toBe(false)
+    expect(existsSync(join(site.dir, 'notes.txt'))).toBe(false)
+    expect(git(site.dir, 'rev-parse', 'HEAD')).toBe(git(elsewhere, 'rev-parse', 'main'))
+    expect(readFileSync(`${site.dir}.old/unpushed`, 'utf8')).toBe('x')
+
+    // A branch the source does not have, though one ends in its name: the copy becomes it at the first push.
+    git(dir, 'clone', '-q', elsewhere, join(dir, 'x')); git(join(dir, 'x'), 'push', '-q', 'origin', 'main:refs/heads/team/dev')
+    expect(await site.setSource('user:alice', { source: 'git', url: elsewhere, branch: 'dev' })).toMatch(/还没有分支 dev/)
+  })
+
+  it('keeps a site edited here when a git source is chosen that lacks it, unless told to', async () => {
+    const { remote } = remoteSite()
+    const fresh = new Site(join(dir, 'fresh'), memory())
+    await fresh.status()                                                            // started empty here: nothing to lose
+    expect(await fresh.setSource('user:alice', { source: 'git', url: remote })).toMatch(/^取下了/)
+    expect(existsSync(join(fresh.dir, 'sdk/servers'))).toBe(true)
+
+    const site = new Site(join(dir, 'site'), memory())
+    await site.putDoc('user:bob', 'servers', 'build-a', SERVER)
+    await expect(site.setSource('user:bob', { source: 'git', url: remote })).rejects.toThrow(/1 个提交/)
+    expect(site.source).toBe('managed')
+    expect(readFileSync(join(site.dir, 'sdk/servers/build-a.yaml'), 'utf8')).toBe(SERVER)
+    expect(await site.setSource('user:bob', { source: 'git', url: remote, discard: true })).toMatch(/本地分支 discarded-/)
+    expect(site.source).toBe('git')
+  })
+
+  it('never writes over another document\'s file, and lets a pack\'s document take over from the site\'s', async () => {
+    const tree = join(dir, 'tree')
+    mkdirSync(join(tree, 'packs/base/sdk/servers'), { recursive: true })
+    writeFileSync(join(tree, 'packs/base/sdk/servers/build-p.yaml'), 'id: build-p\nhost: build-p.example.test\nuser: dev\n')
+    const site = new Site(join(dir, 'site'), memory(), { tree })
+    await site.putDoc('user:bob', 'families', 'make-bsp', readFileSync(join(EXAMPLE, 'sdk/families/make-bsp.yaml'), 'utf8'))
+    await site.putServer('user:bob', { id: 'build-a', host: 'build-a.example.test', user: 'dev' })
+    // A file whose name is not its id.
+    writeFileSync(join(site.dir, 'sdk/servers/build-b.yaml'), 'id: lab-b\nhost: build-b.example.test\nuser: dev\n')
+    git(site.dir, 'add', '-A'); git(site.dir, 'commit', '-qm', 'lab-b')
+    await expect(site.putServer('user:bob', { id: 'build-b', host: 'h.example.test', user: 'u' })).rejects.toThrow(/已经有 sdk\/servers\/build-b.yaml 了（里面是 lab-b）/)
+    await expect(site.putServer('user:bob', { id: 'build-b', host: 'h.example.test', user: 'u', original: 'build-a' })).rejects.toThrow(/已经有 sdk\/servers\/build-b.yaml/)
+    expect(readFileSync(join(site.dir, 'sdk/servers/build-b.yaml'), 'utf8')).toContain('id: lab-b')
+    expect(existsSync(join(site.dir, 'sdk/servers/build-a.yaml'))).toBe(true)
+
+    // The site's own build-p over the pack's, used by an SDK: taking it out leaves the pack's in its place.
+    await site.putServer('user:bob', { id: 'build-p', host: 'build-p.lab.example.test', user: 'builder' })
+    await site.putSdk('user:bob', { id: 'vendor-p', family: 'make-bsp', server: 'build-p', path: '/p' })
+    await expect(site.remove('user:bob', 'servers', 'build-a')).resolves.toMatch(/删掉了 build-a/)
+    expect(await site.remove('user:bob', 'servers', 'build-p')).toMatch(/删掉了 build-p.*packs\/base/)
+    const status = await site.status()
+    expect(status.docs.find(doc => doc.id === 'build-p')).toMatchObject({ layer: 'base', fields: { host: 'build-p.example.test' } })
+    expect(status.problems).toEqual([])
+    // With nothing under it, still refused while used.
+    await expect(site.remove('user:bob', 'families', 'make-bsp')).rejects.toThrow(/还在用：vendor-p/)
+  })
+
   it('tries the next way into the source only when one does not get in, and keeps what the source said', async () => {
     const { remote, other } = remoteSite()
     const bin = join(dir, 'ways'), log = join(dir, 'ways.log')

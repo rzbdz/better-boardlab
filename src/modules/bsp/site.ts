@@ -198,12 +198,17 @@ export class Site {
     if (!/^\/?\.blobs\/?$/m.test(now)) writeFileSync(file, `${now}${now && !now.endsWith('\n') ? '\n' : ''}.blobs/\n`)
   }
 
-  /** Fetch the git source into the copy: a clone beside it swapped in (the old copy kept as `<dir>.old`). */
-  private async fetchSource(holder: string): Promise<string> {
+  /**
+   * Fetch the git source into the copy. A copy that is there becomes the source's branch in place (see `adopt`); with
+   * none yet, a clone beside it is put in.
+   */
+  private async fetchSource(holder: string, discard = false): Promise<string> {
     mkdirSync(dirname(this.dir), { recursive: true })
-    const heads = await this.remote(['ls-remote', '--heads', '--', this.url, this.branch], dirname(this.dir))
+    const ref = `refs/heads/${this.branch}`
+    const heads = await this.remote(['ls-remote', '--', this.url, ref], dirname(this.dir))
     if (heads.code !== 0) throw new BoardError('invalid', `取不到 ${this.url}：${last(heads)}`)
-    if (!heads.stdout.trim()) {
+    // That branch exactly (a pattern also matches `refs/heads/<anything>/<branch>`).
+    if (!heads.stdout.split('\n').some(line => line.split('\t')[1]?.trim() === ref)) {
       // The source has no such branch yet: this copy (or a new one) becomes it at the first push.
       if (!this.ready) await this.init(this.dir, holder)
       await this.git(['remote', 'remove', 'origin'])
@@ -211,16 +216,72 @@ export class Site {
       this.exclude(this.dir)
       return `${this.url} 还没有分支 ${this.branch}：推送时用这里的站点建它`
     }
+    if (this.ready) return this.adopt(holder, discard)
     const fresh = `${this.dir}.new`
     const cloned = await this.remote(['clone', '-q', '-b', this.branch, '--', this.url, fresh], dirname(this.dir), () => rmSync(fresh, { recursive: true, force: true }))
     if (cloned.code !== 0) { rmSync(fresh, { recursive: true, force: true }); throw new BoardError('invalid', `克隆 ${this.url} 失败：${last(cloned)}`) }
     this.exclude(fresh)
-    const old = `${this.dir}.old`
-    rmSync(old, { recursive: true, force: true })
-    const kept = existsSync(this.dir)
-    if (kept) renameSync(this.dir, old)
+    // Not a repository: nothing in it is a commit of the site's, but it is not thrown away either.
+    let aside: string | null = null
+    if (existsSync(this.dir)) {
+      if (readdirSync(this.dir).length) { aside = `${this.dir}.old-${Date.now()}`; renameSync(this.dir, aside) }
+      else rmSync(this.dir, { recursive: true, force: true })
+    }
     renameSync(fresh, this.dir)
-    return `取下了 ${this.url} 的 ${this.branch}${kept ? `（原来的副本留在 ${old}）` : ''}`
+    return `取下了 ${this.url} 的 ${this.branch}${aside ? `（原来目录里的东西留在 ${aside}）` : ''}`
+  }
+
+  /**
+   * Make the copy there the source's branch, in place (its images stay). A copy that already follows that branch keeps
+   * its own commits, rebased onto the source's (a conflict changes nothing). Any other copy (another source, or a site
+   * kept here) is replaced by the branch only when it has nothing the branch lacks: no commits of its own, no changes
+   * not committed. Otherwise it is refused, unless `discard`; then the copy's commits are kept in a local branch.
+   */
+  private async adopt(holder: string, discard: boolean): Promise<string> {
+    const was = (await this.git(['remote', 'get-url', 'origin'])).stdout.trim() || null
+    const on = (await this.git(['symbolic-ref', '--short', '-q', 'HEAD'])).stdout.trim()
+    const origin = async (url: string | null) => {
+      await this.git(['remote', 'remove', 'origin'])
+      if (url) await this.git(['remote', 'add', 'origin', url])
+    }
+    await origin(this.url)
+    this.exclude(this.dir)
+    const theirs = `refs/remotes/origin/${this.branch}`
+    const fetched = await this.remote(['fetch', '-q', 'origin', `+refs/heads/${this.branch}:${theirs}`])
+    if (fetched.code !== 0) { await origin(was); throw new BoardError('invalid', `取 ${this.url} 失败：${last(fetched)}`) }
+    const what = `${this.url} 的 ${this.branch}`
+
+    if (was === this.url && on === this.branch) {
+      if ((await this.git(['status', '--porcelain'])).stdout.trim()) await this.commit(holder, 'Files changed in the copy')
+      const moved = await this.git(['-c', `user.name=${holder}`, '-c', 'user.email=boardlab@localhost', 'rebase', '-q', theirs])
+      if (moved.code === 0) return `取下了 ${what}${await this.ahead() ? '，这里的提交排在它之后' : ''}`
+      await this.git(['rebase', '--abort'])
+      if (!discard) throw new BoardError('conflict', `${what} 和这里的提交冲突，什么都没变：${last(moved)}。要丢掉这里的提交，勾上“丢掉这里的改动”再换`)
+    }
+
+    // The copy's own work: changes not committed, and commits that change more than .gitignore (a site started here has
+    // one that only adds it) and are not in the branch.
+    const dirty = Boolean((await this.git(['status', '--porcelain'])).stdout.trim())
+    const hasHead = (await this.git(['rev-parse', '-q', '--verify', 'HEAD'])).code === 0
+    const own = hasHead ? await this.git(['rev-list', '--cherry-pick', '--right-only', '--no-merges', `${theirs}...HEAD`, '--', '.', ':(exclude).gitignore']) : null
+    if (own && own.code !== 0) { await origin(was); throw new BoardError('invalid', `看不出这里的站点有没有 ${what} 里没有的提交：${last(own)}`) }
+    const commits = own ? own.stdout.split('\n').filter(Boolean).length : 0
+    let keptIn: string | null = null
+    if (commits || dirty) {
+      const lost = [commits ? `${commits} 个提交` : '', dirty ? '没提交的改动' : ''].filter(Boolean).join('和')
+      if (!discard) {
+        await origin(was)
+        throw new BoardError('conflict', `这里的站点有 ${what} 里没有的${lost}：换过去就丢了，什么都没变。先把它们推送到原来的来源（或拉取后推送），确定不要了再勾上“丢掉这里的改动”换`)
+      }
+      if (dirty) await this.commit(holder, 'Files changed in the copy')
+      keptIn = `discarded-${new Date().toISOString().replace(/\D/g, '').slice(0, 14)}`
+      await this.git(['branch', '-f', keptIn, 'HEAD'])
+    }
+    const switched = await this.git(['checkout', '-q', '-f', '-B', this.branch, theirs])
+    if (switched.code !== 0) { await origin(was); throw new BoardError('invalid', `换到 ${what} 失败：${last(switched)}`) }
+    await this.git(['reset', '-q', '--hard', theirs])
+    await this.git(['clean', '-q', '-fd'])
+    return `取下了 ${what}${keptIn ? `（丢掉的改动留在这里的本地分支 ${keptIn}）` : ''}`
   }
 
   /** Make sure there is a copy to edit: a site kept here starts empty. */
@@ -230,8 +291,11 @@ export class Site {
     await this.init(this.dir, holder)
   }
 
-  /** Change where the site comes from. A git source is fetched now; going back to "managed here" keeps the copy. */
-  setSource(holder: string, input: { source: string, url?: string, branch?: string }): Promise<string> {
+  /**
+   * Change where the site comes from. A git source is fetched now, refused when the copy has work it lacks unless
+   * `discard` (see `adopt`); going back to "managed here" keeps the copy.
+   */
+  setSource(holder: string, input: { source: string, url?: string, branch?: string, discard?: boolean }): Promise<string> {
     return this.serial(async () => {
       if (input.source === 'managed') {
         if (this.ready) await this.git(['remote', 'remove', 'origin'])
@@ -246,7 +310,7 @@ export class Site {
       const before = { source: this.settings.get('source'), url: this.settings.get('url'), branch: this.settings.get('branch') }
       this.settings.set('source', 'git'); this.settings.set('url', url); this.settings.set('branch', branch)
       let message: string
-      try { message = await this.fetchSource(holder) }
+      try { message = await this.fetchSource(holder, input.discard === true) }
       catch (error) { for (const [key, value] of Object.entries(before)) this.settings.set(key, value); throw error }
       const images = await this.fetchImages()
       return images ? `${message}；${images.message}` : message
@@ -319,13 +383,16 @@ export class Site {
     return out
   }
 
-  private load(): { docs: Docs, problems: string[] } {
+  /** The catalog as the hosts load it (`skip`: as it would be without that file). */
+  private load(skip?: string): { docs: Docs, problems: string[] } {
     const docs = Object.fromEntries(KINDS.map(kind => [kind, new Map<string, Loaded>()])) as Docs, problems: string[] = []
     for (const layer of this.layers()) for (const kind of KINDS) {
       const at = join(layer.root, 'sdk', kind)
       if (!existsSync(at)) continue
       for (const name of readdirSync(at).filter(name => name.endsWith('.yaml')).sort()) {
-        const file = join(at, name), rel = layer.name === 'site' ? relative(this.dir, file) : `packs/${layer.name}/sdk/${kind}/${name}`
+        const file = join(at, name)
+        if (file === skip) continue
+        const rel = layer.name === 'site' ? relative(this.dir, file) : `packs/${layer.name}/sdk/${kind}/${name}`
         const text = readFileSync(file, 'utf8')
         const parsed = parseDocument(text)
         if (parsed.errors.length) { problems.push(`${rel}：YAML 写错了：${parsed.errors[0]!.message.split('\n')[0]}`); continue }
@@ -387,6 +454,11 @@ export class Site {
       const data = parsed.toJS() as unknown
       if (!isData(data) || String(data.id) !== id) throw new BoardError('invalid', `要是一个映射，id 是 ${id}`)
       const file = old && original === id ? old.file : join(this.dir, 'sdk', kind, `${id}.yaml`)
+      // Another document's file by that name (its id need not be its file's name): not written over.
+      if (file !== old?.file && existsSync(file)) {
+        const there = [...docs[kind].values()].find(doc => doc.file === file)
+        throw new BoardError('conflict', `已经有 ${relative(this.dir, file)} 了${there ? `（里面是 ${there.id}）` : ''}：换个名字，或者改那个文件`)
+      }
       if (old && original !== id) docs[kind].delete(old.id)
       const doc: Loaded = { kind, id, file, rel: relative(this.dir, file), text, data, layer: 'site' }
       docs[kind].set(id, doc)
@@ -448,7 +520,10 @@ export class Site {
     return this.write(holder, kind as Kind, String(id ?? '').trim(), original || undefined, () => text, `${original ? 'Edit' : 'Add'} ${kind.replace(/s$/, '')} ${id}`)
   }
 
-  /** Take a document out; refused while others use it. */
+  /**
+   * Take a document out; refused while others use it, unless one under it (a pack's with that id) takes its place,
+   * and when the catalog would not load without it.
+   */
   remove(holder: string, kind: string, id: string): Promise<string> {
     return this.serial(async () => {
       await this.ensure(holder)
@@ -456,16 +531,17 @@ export class Site {
       const { docs } = this.load()
       const doc = docs[kind as Kind].get(id)
       if (!doc || doc.layer !== 'site') throw new BoardError('not-found', `站点里没有 ${id}`)
+      const { docs: without } = this.load(doc.file)
+      const under = without[kind as Kind].get(id)
       const ref = kind === 'servers' ? 'server' : kind === 'workspaces' ? 'workspace' : kind === 'families' ? 'family' : null
-      const users = ref ? [...docs.instances.values(), ...(ref === 'server' ? docs.workspaces.values() : [])].filter(other => other.data[ref] === id).map(other => other.id) : []
+      const users = ref && !under ? [...docs.instances.values(), ...(ref === 'server' ? docs.workspaces.values() : [])].filter(other => other.data[ref] === id).map(other => other.id) : []
       if (users.length) throw new BoardError('conflict', `${id} 还在用：${users.join('、')}`)
       const before = new Set(validate(docs))
-      docs[kind as Kind].delete(id)
-      const broken = validate(docs).filter(problem => !before.has(problem))
+      const broken = validate(without).filter(problem => !before.has(problem))
       if (broken.length) throw new BoardError('invalid', `删了它，主机就读不进 SDK 目录了：${broken.join('；')}`)
       unlinkSync(doc.file)
       await this.commit(holder, `Remove ${kind.replace(/s$/, '')} ${id}`)
-      return `删掉了 ${id}`
+      return `删掉了 ${id}${under ? `：用回 ${under.rel} 里的` : ''}`
     })
   }
 

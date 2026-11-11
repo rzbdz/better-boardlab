@@ -69,8 +69,8 @@ export function siteEndpoints(lab: BoardLab, site: Site, hosts: Hosts | null): E
     method: 'GET', path: '/api/bsp/site', about: 'bsp 站点：来源、版本、SDK、编译服务器、编译方式、源码树、SoC 资料、问题，和每台主机上的站点版本',
     handle: () => site.status(bspLabs(lab).map(item => item.id)),
   }, {
-    method: 'POST', path: '/api/bsp/site/source', about: '换站点的来源（source：managed 在这里管，或 git 加 url、branch：现在就取下来）',
-    handle: async ({ body, caller }) => ({ message: await done(caller.holder, `source ${text(body.source)} ${text(body.url)}`, () => site.setSource(caller.holder, { source: text(body.source), url: text(body.url), branch: text(body.branch) })) }),
+    method: 'POST', path: '/api/bsp/site/source', about: '换站点的来源（source：managed 在这里管，或 git 加 url、branch：现在就取下来；这里的站点有它没有的改动时拒绝，discard=true 才丢掉）',
+    handle: async ({ body, caller }) => ({ message: await done(caller.holder, `source ${text(body.source)} ${text(body.url)}`, () => site.setSource(caller.holder, { source: text(body.source), url: text(body.url), branch: text(body.branch), discard: body.discard === true })) }),
   }, {
     method: 'POST', path: '/api/bsp/site/pull', about: '从 git 来源拉取站点（这里的提交排在拉下来的之后；冲突时什么都不变）',
     handle: ({ caller }) => done(caller.holder, 'pull', () => site.pull(caller.holder), out => out.message),
