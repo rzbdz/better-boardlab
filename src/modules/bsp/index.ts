@@ -126,7 +126,7 @@ export function bsp(options: { bin?: string, stateDir?: string, sdk?: SdkRunner,
           const route = lab.backends.route(name)
           if (!route.isBoard || !('change' in route.backend)) throw new BoardError('invalid', `${name} 不是 bsp 板子`)
           if (lab.boards.get(name).lab?.empty) throw new BoardError('invalid', `${name} 是空槽位，还没有板子可改`)
-          lab.locks.authorize(name, { holder: caller.holder, token: typeof body.token === 'string' ? body.token : null })
+          const held = lab.locks.authorize(name, { holder: caller.holder, token: typeof body.token === 'string' ? body.token : null })
           const text = (key: string) => typeof body[key] === 'string' && body[key].trim() ? body[key].trim() as string : undefined
           const fdl = text('fdl')
           if (fdl && !(FDL_STRATEGIES as readonly string[]).includes(fdl)) throw new BoardError('invalid', `fdl 只能是 ${FDL_STRATEGIES.join('、')}`)
@@ -135,7 +135,7 @@ export function bsp(options: { bin?: string, stateDir?: string, sdk?: SdkRunner,
             pulseMs: typeof body.pulseMs === 'number' && body.pulseMs > 0 ? body.pulseMs : undefined, fdl: fdl as BspBoardChange['fdl'], fdlPin: text('fdlPin'),
           }
           const changed = await lab.kernel.doing([name], 'configure', '修改中', caller.holder, () =>
-            (route.backend as BspBackend).change(route.config, route.target.device, route.target.lease, change))
+            (route.backend as BspBackend).change(route.config, route.target.device, route.target.lease, change), { lease: held.id })
           lab.kernel.record(caller.holder, name, 'bsp-board', changed.join(','), true)
           await lab.backends.sync(route.id, caller.holder).catch(() => {})
           return { message: `改了 ${changed.join('、')}` }
