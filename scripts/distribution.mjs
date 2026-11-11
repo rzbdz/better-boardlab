@@ -17,7 +17,7 @@
  * In Markdown, `<!-- dist:internal -->` … `<!-- /dist:internal -->` blocks are removed (markers included).
  */
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { registries } from './modules.mjs'
@@ -39,6 +39,8 @@ const tracked = execFileSync('git', ['ls-files', '-s', '-z'], { cwd: root, encod
 })
 const blobs = new Map(tracked.filter(item => item.mode !== '160000' && !excluded(item.path)).map(item => [item.path, item.object]))
 const files = [...blobs.keys()]
+// Executables stay executable (install.sh, the CLI launchers).
+const executable = new Set(tracked.filter(item => item.mode === '100755').map(item => item.path))
 const submodules = tracked.filter(item => item.mode === '160000' && !excluded(item.path)).map(item => ({ path: item.path, commit: item.object }))
 
 // The previous export goes; a checkout's own state stays: .git, submodule checkouts, dependencies and build output.
@@ -48,7 +50,10 @@ clear()
 mkdirSync(out, { recursive: true })
 
 const text = path => !/\.(bin|itb|png|jpe?g|gif|ico|woff2?)$/i.test(path)
-const writeOut = (path, content) => { mkdirSync(dirname(join(out, path)), { recursive: true }); writeFileSync(join(out, path), content) }
+const writeOut = (path, content) => {
+  mkdirSync(dirname(join(out, path)), { recursive: true }); writeFileSync(join(out, path), content)
+  chmodSync(join(out, path), executable.has(path) ? 0o755 : 0o644)
+}
 const contents = new Map()
 for (const path of files) {
   let content = execFileSync('git', ['cat-file', 'blob', blobs.get(path)], { cwd: root, maxBuffer: 1 << 28 })
