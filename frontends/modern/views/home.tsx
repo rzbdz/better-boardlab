@@ -58,8 +58,8 @@ function Actions({ board, m, watched, open }: { board: Board, m: Model, watched:
   const on = watched.includes(board.name)
   const look = (icon = 'eye', title = '看串口') => <button className="pill icon" title={title} aria-label={title} onClick={() => open(board.name)}><Icon name={icon} /></button>
   const watch = <button className={`pill icon${on ? ' on' : ''}`} title={on ? '不再关注' : '空闲时通知我'} aria-label={on ? '不再关注' : '关注'} onClick={() => { prefs.watch(board.name, !on); ui.toast(on ? `不再关注 ${upper(board.name)}` : `关注了 ${upper(board.name)}`, on ? '' : '它空出来时通知你') }}><Icon name="bell" /></button>
-  const confirm = m.flags.attn && m.canConfirm ? <button className="pill dark" disabled={!!act.busy} onClick={act.confirm}><Icon name="check" />我操作好了</button> : null
-  if (m.lock === 'empty') return <button className="pill" onClick={act.discoverSlot}><Icon name="radar" />发现这块板</button>
+  const confirm = m.flags.attn && m.canConfirm ? <button className="pill dark" disabled={act.has('confirm')} onClick={act.confirm}><Icon name="check" />我操作好了</button> : null
+  if (m.lock === 'empty') return <button className="pill" disabled={!!act.busy} onClick={act.discoverSlot}>{act.busy === 'discover' ? <span className="spin" /> : <Icon name="radar" />}发现这块板</button>
   if (m.lock === 'mine') return <>{confirm ?? <button className="pill dark" disabled={!!act.busy} onClick={act.unlock}>{act.busy === 'unlock' && <span className="spin" />}释放</button>}<span className="sp" />
     {!m.flags.gone && <button className="pill icon" title="复位" aria-label="复位" disabled={!!act.busy} onClick={act.reset}>{act.busy === 'reset' ? <span className="spin" /> : <Icon name="power" />}</button>}{look('term', '串口')}</>
   if (m.flags.gone) return <><button className="pill" onClick={canRediscover(board) ? act.rediscover : act.rebuild}><Icon name="rebuild" />{canRediscover(board) ? '重新发现' : '重建'} {slotOf(board).host}</button><span className="sp" />{look()}</>
@@ -91,7 +91,7 @@ function Card({ board, m, you, watched, open }: { board: Board, m: Model, you: s
       onClick={e => { if (!(e.target as HTMLElement).closest('button')) open(board.name) }} onKeyDown={e => { if (e.key === 'Enter' && e.target === e.currentTarget) open(board.name) }}>
       <div className="hd"><div><div className={`nm${name.length > 18 ? ' long' : ''}`} title={name}>{middle(name, 22)}</div><div className="wh">{host} · {slot}{product}</div></div>
         {board.soc && <span className="soc">{board.soc.toUpperCase()}</span>}</div>
-      <div className="mid"><div className="st">{m.word}{m.flags.pct != null && <span className="pct">{m.flags.pct}%</span>}</div><div className="ln">{l1}</div><div className="ln">{l2}</div></div>
+      <div className="mid"><div className="st">{m.flags.busy && <span className="spin" />}{m.word}{m.flags.pct != null && <span className="pct">{m.flags.pct}%</span>}</div><div className="ln">{l1}</div><div className="ln">{l2}</div></div>
       <div className="ft"><Actions board={board} m={m} watched={watched} open={open} /></div>
       {m.flags.pct != null && <div className="meter"><i style={{ width: `${m.flags.pct}%` }} /></div>}
     </article>
@@ -103,7 +103,7 @@ function Row({ board, m, you, watched, open }: { board: Board, m: Model, you: st
   return (
     <div className={`lrow ${m.key}`} tabIndex={0} data-board={board.name} onClick={e => { if (!(e.target as HTMLElement).closest('button')) open(board.name) }} onKeyDown={e => { if (e.key === 'Enter' && e.target === e.currentTarget) open(board.name) }}>
       <span className={`dot ${m.tone}`} /><span className="nm" title={upper(board.name)}>{m.lock === 'empty' ? `${host} / ${slot}`.toUpperCase() : upper(board.name)}</span>
-      <span className="mono sub">{host} · {slot}</span><span>{m.word}{m.flags.pct != null ? ` ${m.flags.pct}%` : ''}</span>
+      <span className="mono sub">{host} · {slot}</span><span>{m.flags.busy && <span className="spin" />}{m.word}{m.flags.pct != null ? ` ${m.flags.pct}%` : ''}</span>
       <span>{m.holder ? <Who id={m.holder} you={you} max={18} /> : <span className="faint">—</span>}</span>
       <span className="sub">{m.since ? <Ticking fn={() => age(m.since)} /> : ''}</span><span className="sub">{m.flags.attn ?? m.purpose ?? ''}</span>
       <span className="ft"><Actions board={board} m={m} watched={watched} open={open} /></span>
