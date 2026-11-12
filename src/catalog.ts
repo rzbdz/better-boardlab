@@ -10,5 +10,6 @@ import { entry as clients } from './modules/clients/catalog.ts'
 import { entry as boardlab } from './modules/boardlab/catalog.ts'
 import { entry as terminal } from './modules/terminal/catalog.ts'
 import { entry as system } from './modules/system/catalog.ts'
+import { entry as spacemitDcCa } from './modules/spacemit-dc-ca/catalog.ts'
 
-export const CATALOG: CatalogEntry[] = [local, homeAssistant, scriptSlots, bmc, firefly, bsp, clients, boardlab, terminal, system]
+export const CATALOG: CatalogEntry[] = [local, homeAssistant, scriptSlots, bmc, firefly, bsp, clients, boardlab, terminal, system, spacemitDcCa]

@@ -50,6 +50,8 @@ if (existsSync(join(bsp, 'deploy/bspd-install.sh'))) {
   writeFileSync(join(stage, 'externals/bsp/REVISION'), execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: bsp, encoding: 'utf8' }))
 }
 writeFileSync(join(stage, 'VERSION'), `${version}\n`)
+// Modules this distribution has on top of the shared ones (the internal one's CA module), for the installer to load.
+if (existsSync(join(root, 'modules.offered'))) writeFileSync(join(stage, 'dist/modules.offered'), readFileSync(join(root, 'modules.offered')))
 // install.sh is the thin bootstrap (fetch a release, run its setup.sh); setup.sh is this release's own installer. Both
 // ship in the tarball: an installed machine keeps install.sh and every update runs the fetched release's setup.sh.
 const installer = readFileSync(join(root, 'scripts/install.sh'), 'utf8').replace('@RELEASE_SOURCE@', source)

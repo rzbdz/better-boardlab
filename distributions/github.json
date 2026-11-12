@@ -10,7 +10,11 @@
     "tests/jump-host.fakes.ts",
     "host-tools",
     "AGENTS.md",
-    ".gitlab-ci.yml"
+    ".gitlab-ci.yml",
+    "src/modules/spacemit-dc-ca",
+    "tests/spacemit-dc-ca.spec.ts",
+    "ca",
+    "modules.offered"
   ],
   "forbidden": [
     "dc\\.com",

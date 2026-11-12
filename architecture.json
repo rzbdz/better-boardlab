@@ -180,7 +180,8 @@
       "boardlab": [],
       "terminal": [],
       "hosts": [],
-      "system": []
+      "system": [],
+      "spacemit-dc-ca": []
     }
   },
   "maxLines": 800
