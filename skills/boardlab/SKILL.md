@@ -151,6 +151,7 @@ boardlab registry hosts                             # 每台主机拿到的目�
 用的时候发现 boardlab 的架构、某个接口或设计做不到你要做的事（少了字段、要绕很多步、行为和文档不符），不要只在回答里说一句：
 `boardlab feedback "<哪里不够用、现在只能怎么绕开、希望提供什么>" [--kind bug|api|design|feature|other] [--subject "<标题>"] [--context '<JSON>']`
 boardd 把它存在数据库里，维护 boardlab 的人下次会看到并修复。先 `boardlab feedback list` 看看有没有人提过，不要重复提同一条；这条是给维护者的，用户要的结果仍然要在回答里给。
+不在 `boardlab` 手边（比如从脚本里）也可以直接走 HTTP：`GET /api/feedback?status=open` 看已经有了什么，`POST /api/feedback`（`kind`、`subject`、`body`、`context`）提一条，维护者用 `POST /api/feedback/resolve`（`id`、`status`、`note`）关掉。地址和 CLI 连的是同一个 boardd（`boardlab remote show`），网页上的「反馈」页也能看到待处理的。
 
 ## 规则
 
