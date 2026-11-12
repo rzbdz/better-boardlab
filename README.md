@@ -140,9 +140,13 @@ cd better-boardlab
 pnpm install
 pnpm run build
 node dist/cli.js serve             # http://127.0.0.1:38127/
-node scripts/release.mjs --source <where>   # or make a release: release/install.sh, the tarball and release.json
-node scripts/publish.mjs git <repo>         # and publish it (or: publish.mjs github <owner/repo>)
+node scripts/release.mjs --source <where>   # release/install.sh, the tarball, CHANGELOG.md and release.json
+node scripts/publish.mjs git <repo>         # the release branch, its CHANGELOG.md and a v<version> tag
+node scripts/publish.mjs github <owner/repo>  # a GitHub release, with the changelog; the newest 3 are kept
 ```
+
+The changelog is the commits since the previous release. A GitHub release carries it as its notes and deleting older
+releases deletes their tarballs too (like an installed machine, which keeps the newest three under `releases/`).
 
 ## Configuration
 
