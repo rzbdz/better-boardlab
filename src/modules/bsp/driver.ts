@@ -344,6 +344,11 @@ export function bspLab(options: BspOptions = {}): BspBackend {
       },
     },
 
+    async cancel(config, { device }) {
+      const done = await bsp<{ cancelled?: string[] }>(config, ['dut', 'cancel', device], 60_000)
+      return `让 ${done.cancelled?.join('、') ?? '它'} 停下`
+    },
+
     builds: {
       async boot(config, { device, lease: token }, sdk, progress) {
         // The board host pulls the SDK's build from its build server and runs the SDK's boot recipe.

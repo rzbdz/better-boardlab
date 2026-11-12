@@ -86,6 +86,7 @@ export function useBoardActions(board: Board) {
     fastboot: () => ask('进下载模式', <>让 <b>{name}</b> 重启进 boot ROM，停在那里等下载文件。</>, '进下载模式', () => void run('fastboot', '进下载模式', () => api.fastboot(board.name))),
     confirm: () => void run('confirm', '确认', () => api.confirm(board.name), `${name} 继续了`),
     boot: (sdk: string, method: 'load' | 'download', brk?: string) => run('boot', method === 'load' ? '内存启动' : '刷机', () => api.bootSdk(board.name, sdk, method, brk)),
+    cancel: () => run('cancel', '取消', () => api.cancelBoard(board.name), `${name} 停下了`),
     flashPackage: (pkg: FlashPackage) => run('boot', '刷机', async () => {
       const file = pkg.file
       try {
