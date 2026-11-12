@@ -55,7 +55,7 @@ export interface ClientsOptions {
 export function clients(options: ClientsOptions): Module {
   return {
     id: 'clients',
-    title: '命令行机器',
+    title: '客户端配置',
     setup(lab) {
       const hosts = options.hosts ?? hostsFor(options.stateDir)
       const hub = options.machine ?? localHub()

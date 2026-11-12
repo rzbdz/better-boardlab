@@ -36,7 +36,7 @@ if (git('status', '--porcelain', '--untracked-files=no', '--', 'src', 'core', 'f
 const stage = join(out, `boardlab-${version}`)
 rmSync(stage, { recursive: true, force: true })
 mkdirSync(stage, { recursive: true })
-const files = ['dist', 'skills', 'LICENSE', 'README.md'].filter(path => existsSync(join(root, path)))
+const files = ['dist', 'skills', 'docs/help', 'LICENSE', 'README.md'].filter(path => existsSync(join(root, path)))
 if (existsSync(join(root, 'firmware'))) files.push('firmware')
 execFileSync('tar', ['-cf', '-', ...files], { cwd: root, maxBuffer: 1 << 30 }).length
 execFileSync('sh', ['-c', `tar -cf - ${files.join(' ')} | tar -xf - -C '${stage}'`], { cwd: root })

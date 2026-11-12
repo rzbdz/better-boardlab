@@ -96,7 +96,7 @@ Everything else is done on the page:
   The host can be this machine itself (`localhost`). Then 发现 finds the boards on it.
 - **SDKs.** Settings → SDK 与站点: where each SDK lives, its build server and how it boots or flashes, kept in one site
   (managed on the page, or a git repository you pull from and push to) and synced to every board host.
-- **Command-line machines.** Settings → 命令行机器: build servers and laptops get the `boardlab` CLI installed over ssh
+- **Clients.** Settings → 客户端配置: build servers and laptops get the `boardlab` CLI installed over ssh
   and pointed at this boardd (boardd brings Node along when the machine has none).
 - **Updates.** Settings → 版本 → 检查更新 / 升级, or `boardlab update`. boardd checks for a newer release every few hours,
   installs it once no board is locked, and restarts; locks, queues and settings are kept, and the page reloads itself.
