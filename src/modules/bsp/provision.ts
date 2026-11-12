@@ -13,6 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
 import type { Access, Executor, Hosts } from '../hosts/ssh.ts'
+import { shipHostTools } from './host-tools.ts'
 
 export interface HostSetup { id: string, access: Access, port?: number, board?: string }
 export interface Installed { target: string, port: number, token: string, version: string, url: string }
@@ -224,8 +225,11 @@ export async function syncHost(hosts: Hosts, url: string | null | undefined, bun
   return takeSite(exec, sudo, where.port, reloads, progress, waitSeconds)
 }
 
-/** `site`: makes the site bundle in the directory given, or says there is none to ship; shipped before bspd starts. */
-export async function installHost(hosts: Hosts, bspTree: string, setup: HostSetup, token: string | null, progress: (line: string) => void, site?: (dir: string) => Promise<string | null>): Promise<Installed> {
+/**
+ * `site`: makes the site bundle in the directory given, or says there is none to ship; shipped before bspd starts.
+ * `hostTools`: the host tools this distribution carries (host-tools.ts), beside the bsp tree; none when it is absent.
+ */
+export async function installHost(hosts: Hosts, bspTree: string, setup: HostSetup, token: string | null, progress: (line: string) => void, site?: (dir: string) => Promise<string | null>, hostTools = join(bspTree, '../../host-tools')): Promise<Installed> {
   if (!existsSync(join(bspTree, 'deploy/bspd-install.sh'))) throw new Error(`这个 boardlab 没带 bsp（${bspTree}/deploy/bspd-install.sh 不在）`)
   progress(`连 ${setup.access.address}…`)
   const exec = await hosts.reach(setup.access, progress)
@@ -241,6 +245,7 @@ export async function installHost(hosts: Hosts, bspTree: string, setup: HostSetu
     progress('传过去…')
     await exec.run(`mkdir -p ${remote}`)
     await exec.put(bundle, `${remote}/bsp.tgz`)
+    await shipHostTools(exec, sudo, hostTools, facts.stdout.split('\n')[0] ?? '', remote, progress)
     const siteBundle = site ? await site(dir) : null
     if (siteBundle) await shipSite(exec, sudo, siteBundle, progress)
     const made = token ?? randomBytes(24).toString('hex')
