@@ -181,6 +181,7 @@
       "terminal": [],
       "hosts": [],
       "system": [],
+      "feedback": [],
       "spacemit-dc-ca": []
     }
   },

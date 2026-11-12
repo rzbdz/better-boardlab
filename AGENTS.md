@@ -54,6 +54,12 @@ This repository (internal GitLab `main`) is the line we deploy and maintain. The
 - People and Claude share one set of board locks. Take the lock before resetting, entering fastboot, booting or typing on a console, and release it afterwards. Tests must use fake hardware, never the real lab.
 - A scan resets every slot it touches; run one on the real lab only when the owner asks for it.
 
+## Feedback from agents
+
+Agents using boardlab file what it cannot do through `boardlab feedback`; requests live in boardd's database. Read the
+open ones at the start of work and before a release (`boardlab feedback list --all` against the deployment), and
+close what is done with `boardlab feedback resolve <id> --status fixed --note "…"`.
+
 ## Validation
 
 ```sh
