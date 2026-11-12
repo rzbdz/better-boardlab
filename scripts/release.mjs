@@ -40,6 +40,8 @@ const files = ['dist', 'skills', 'docs/help', 'LICENSE', 'README.md'].filter(pat
 if (existsSync(join(root, 'firmware'))) files.push('firmware')
 // The tools board hosts get beside bspd (src/modules/bsp/host-tools.ts), when this distribution carries any.
 if (existsSync(join(root, 'host-tools'))) files.push('host-tools')
+// Certificates this distribution carries (the internal one's CA module), if any.
+if (existsSync(join(root, 'ca'))) files.push('ca')
 execFileSync('tar', ['-cf', '-', ...files], { cwd: root, maxBuffer: 1 << 30 }).length
 execFileSync('sh', ['-c', `tar -cf - ${files.join(' ')} | tar -xf - -C '${stage}'`], { cwd: root })
 // The bsp tree board hosts are set up from: the files git tracks there, with serial-mux's.
