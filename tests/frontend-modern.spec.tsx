@@ -203,6 +203,14 @@ describe('Modern frontend', () => {
     unmount()
   })
 
+  it('draws the 模块 page like any other page: a title and a panel, not bare', async () => {
+    go('#/p/modules')
+    await waitFor(() => expect(document.querySelector('.page .hero h1')?.textContent).toBe('模块'), wait)
+    expect(document.querySelector('.page .panel')).toBeTruthy()
+    expect(document.querySelector('.page .panel .mv-list')).toBeTruthy()
+    go('#/')
+  })
+
   it('opens a settings section by its address', async () => {
     go('#/settings/bsp-hosts')
     await waitFor(() => expect(document.querySelector('.settings-nav button.on')?.textContent).toBe('bsp 板卡主机'), wait)
