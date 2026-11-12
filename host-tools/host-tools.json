@@ -1,0 +1,4 @@
+[
+  { "arch": "amd64", "name": "goflash", "sha256": "f96325101f92c0f982bf34ffcc4cb668c9b3e7d1188ceee8f64ee32992e957db" },
+  { "arch": "riscv64", "name": "goflash", "sha256": "41989665bc6fa3184ba883f69efe674513acbe1e441bc96d8eadc0cdc0019068" }
+]

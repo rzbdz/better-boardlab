@@ -8,6 +8,7 @@
     "tests/firefly.spec.ts",
     "tests/jump-host.spec.ts",
     "tests/jump-host.fakes.ts",
+    "host-tools",
     "AGENTS.md",
     ".gitlab-ci.yml"
   ],
