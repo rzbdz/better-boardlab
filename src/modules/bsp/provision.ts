@@ -255,7 +255,7 @@ export async function installHost(hosts: Hosts, bspTree: string, setup: HostSetu
     // and a bar), and the lines under it carry the stage too, so the lab's busy line stays at the latest stage.
     let stage: string | null = null
     const run = await exec.run(
-      `set -e; cd ${remote}; tar -xzf bsp.tgz; ${sudo}bash deploy/bspd-install.sh --id '${setup.id}' --port ${port} --bind 127.0.0.1 --token '${made}' ${setup.board ? `--board '${setup.board}'` : ''}; cd /; rm -rf ${remote}`,
+      `set -e; cd ${remote}; tar -xzf bsp.tgz; ${sudo}bash deploy/bspd-install.sh --id '${setup.id}' --port ${port} --bind 0.0.0.0 --token '${made}' ${setup.board ? `--board '${setup.board}'` : ''}; cd /; rm -rf ${remote}`,
       {
         timeoutMs: 1_800_000, onLine: line => {
           if (!line.trim()) return

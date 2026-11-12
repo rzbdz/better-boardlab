@@ -8,6 +8,7 @@
 import { call, stream } from '../../ui/api.ts'
 import { action, job, notice, open, text, type Element, type ModuleUi, type View } from '../../ui/contract.ts'
 import type { LabSettings } from 'boardlab-core/shared/types.ts'
+import { panelLink } from './panel.ts'
 
 const ACCESS = [
   { kind: 'text' as const, id: 'address', label: '主机地址', placeholder: 'IP、域名、ssh 配置里的名字，或 localhost（就是这台）', required: true },
@@ -378,7 +379,7 @@ export const ui: ModuleUi = {
             key: lab.id, title: lab.id,
             description: [[lab.url?.replace(/^bspd\+/, '') ?? '还没装', lab.verifyMessage ? ` · ${lab.verifyMessage}` : '', hostSite(lab.id)].join(''),
               // The host's own page (GPIO header, lines, events), through boardd, which adds the token.
-              ...(lab.enabled && lab.url ? [' · ', { link: 'GPIO 面板', href: `api/bsp/hosts/${encodeURIComponent(lab.id)}/panel/` }] : [])],
+              ...(lab.enabled && lab.url ? [' · ', { link: 'GPIO 面板', href: panelLink(lab.url, lab.id) }] : [])],
             status: lab.busy ? { tone: 'neutral' as const, text: lab.busy.line ? `${lab.busy.label}：${lab.busy.line.slice(0, 60)}` : `${lab.busy.label}…` }
               : !lab.enabled ? { tone: 'warn' as const, text: '还没装好' } : lab.verifyOk === false ? { tone: 'error' as const, text: '连不上' } : { tone: 'ok' as const, text: '在线' },
             actions: [

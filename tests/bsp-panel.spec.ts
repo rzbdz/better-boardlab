@@ -9,7 +9,7 @@ import { RawReply } from 'boardlab-core/core/api.ts'
 import { openDatabase } from 'boardlab-core/core/db.ts'
 import { BoardLab } from 'boardlab-core/core/lab.ts'
 import { bsp } from '../src/modules/bsp/index.ts'
-import { panelTarget } from '../src/modules/bsp/panel.ts'
+import { panelLink, panelTarget } from '../src/modules/bsp/panel.ts'
 import { dir, useTempDir } from './fakes.ts'
 
 useTempDir()
@@ -62,6 +62,11 @@ describe('a board host\'s page through boardd', () => {
     expect(panelTarget('bspd+http://127.0.0.1:9000')).toEqual({ kind: 'http', host: '127.0.0.1', port: 9000 })
     expect(() => panelTarget('bspd+ssh://root@host-a;id:8765')).toThrow(/不合法|没有 bspd 地址/)
     expect(() => panelTarget(null)).toThrow(/没有 bspd 地址/)
+  })
+
+  it('links to a host\'s page directly, and to its own machine\'s through boardd', () => {
+    expect(panelLink('bspd+ssh://root@host-a:8765', 'lab1')).toBe('http://host-a:8765/')
+    expect(panelLink('bspd+http://127.0.0.1:8765', 'lab1')).toBe('/api/bsp/hosts/lab1/panel/')
   })
 
   it('passes the page, tool calls and event streams on, with the lab\'s token added and the browser\'s own left out', async () => {
