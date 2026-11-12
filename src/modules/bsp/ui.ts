@@ -14,7 +14,7 @@ const ACCESS = [
   { kind: 'text' as const, id: 'user', label: '登录用户', placeholder: '默认 root（要能装系统服务）', initial: 'root' },
   { kind: 'secret' as const, id: 'password', label: '密码（可选）', placeholder: '不填：先试 boardd 自己的密钥，再试这台机器的 ssh 设置；填了只用一次，之后用密钥' },
   { kind: 'text' as const, id: 'jump', label: '跳板机（可选）', placeholder: 'user@jumphost' },
-  { kind: 'text' as const, id: 'board', label: '主机型号（可选）', placeholder: '不填：从设备树自动认（决定 GPIO 引脚）' },
+  { kind: 'choice' as const, id: 'board', label: '主机型号（决定 GPIO 排针图和复位线）', initial: 'auto', options: [] as Array<{ value: string, label: string }> },
 ]
 
 function install(lab: LabSettings | null): Element[] {
@@ -27,7 +27,8 @@ function install(lab: LabSettings | null): Element[] {
       kind: 'form',
       fields: [
         ...(lab ? [] : [{ kind: 'text' as const, id: 'id', label: '实验室名', placeholder: '例如 com260（字母、数字、横线）', required: true, pattern: '[A-Za-z0-9][A-Za-z0-9_-]{0,31}' }]),
-        ...ACCESS.map(field => field.id === 'address' ? { ...field, initial: address.replace(/:\d+$/, '') } : field.id === 'user' ? { ...field, initial: user || 'root' } : field),
+        ...ACCESS.map(field => field.id === 'address' ? { ...field, initial: address.replace(/:\d+$/, '') } : field.id === 'user' ? { ...field, initial: user || 'root' }
+          : field.id === 'board' ? { ...field, options: modelOptions() } : field),
       ],
       submitLabel: lab ? '重新安装' : '添加并安装',
       submit: job('install', lab ? '重新安装' : '添加并安装', async (input, sink, signal) => {
@@ -74,6 +75,11 @@ interface SiteStatus {
   docs: SiteDoc[], socs: Array<{ soc: string, layer: string }>, problems: string[], hosts: Record<string, HostSync>, syncing: boolean
   images: ImagesState | null
 }
+// The host models bsp has a header map for, as boardd's bsp tree lists them; loaded once.
+let hostModels: Array<{ id: string, name: string }> = []
+void call<{ boards: Array<{ id: string, name: string }> }>('GET', 'api/bsp/boards').then(got => { if (Array.isArray(got?.boards)) hostModels = got.boards }).catch(() => {})
+const modelOptions = () => [{ value: 'auto', label: '自动识别（从设备树）' }, ...hostModels.map(item => ({ value: item.id, label: `${item.name}（${item.id}）` })),
+  { value: 'none', label: '没有 GPIO（只靠人工复位）' }]
 let site: SiteStatus | null = null, siteError: string | null = null, loadedAt = 0
 const loadSite = async () => {
   loadedAt = Date.now()
