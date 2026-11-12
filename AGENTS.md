@@ -35,6 +35,19 @@ This repository (internal GitLab `main`) is the line we deploy and maintain. The
 - Public text (README, docs, skills, code comments, commit messages) is written for users: what the software does and how to use it. No internal decisions, review notes, distribution differences, internal hosts or vendor-private mechanisms.
 - Submodules point at public repositories (`core`, `externals/bsp`).
 
+## Releases
+
+- A formal release is a stable version, `0.<minor>.<patch>`: built with `scripts/release.mjs`, published with
+  `scripts/publish.mjs` to the internal release branch and to GitHub with its changelog, and what every machine updates
+  from.
+- Between formal releases the work is cut as `0.<minor>.<patch>rc<N>` (for example `0.4.0rc1`). An RC is not a formal
+  release: do not publish it as a GitHub release, a signed tag or the release branch. Build the tarball, install it on
+  the test deployment, and test it there.
+- Aim at one version a day: everything within a day is one RC after another (rc1, rc2, …), self-deployed and tested;
+  the verified result is the day's stable release. Only stable releases reach other people's machines.
+- An RC carries the same version and revision checks: `boardlab version`, `boardlab status` and `GET /api/version`
+  must agree on it.
+
 ## Branches and Merging
 
 - Develop every change on a dedicated branch, never directly on `main`.

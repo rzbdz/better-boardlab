@@ -111,8 +111,11 @@ Everything else is done on the page:
   (managed on the page, or a git repository you pull from and push to) and synced to every board host.
 - **Clients.** Settings → 客户端配置: build servers and laptops get the `boardlab` CLI installed over ssh
   and pointed at this boardd (boardd brings Node along when the machine has none).
-- **Updates.** Settings → 版本 → 检查更新 / 升级, or `boardlab update`. boardd checks for a newer release every few hours,
-  installs it once no board is locked, and restarts; locks, queues and settings are kept, and the page reloads itself.
+- **Updates.** Settings → 版本 → 检查更新 / 升级, or `boardlab update`. boardd checks for a newer release every few hours
+  and installs it without stopping: new connections, pages and CLIs go to the new version, while consoles, event
+  streams and the tasks a board is running finish on the old one. Locks, queues and settings are kept, and the page
+  reloads itself. A restart only happens when the new release cannot take over (and leaves the browser terminals and
+  board activity running).
 - **Terminals.** Turn on `{ "terminal": { "enabled": true } }` in `/var/lib/boardlab/boardd.json` for a 终端 tab: shells on
   the boardlab machine in tmux sessions that outlive the page.
 
