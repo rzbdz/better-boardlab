@@ -45,12 +45,14 @@ dest=\${args[1]#*:}; dest=\${dest//\\/tmp\\//${remote}/tmp/}; mkdir -p "$(dirnam
   return { bin, log: () => existsSync(log) ? readFileSync(log, 'utf8') : '' }
 }
 
-/** A bsp tree whose installer only says it is ready (and that it ran as root with the token given). */
-function fakeBspTree() {
+/** A bsp tree whose installer only says it is ready (and that it ran as root with the token given), after `steps`. */
+function fakeBspTree(steps = '') {
   const tree = join(dir, 'bsp'); mkdirSync(join(tree, 'deploy'), { recursive: true })
   writeFileSync(join(tree, 'deploy/bspd-install.sh'), `#!/bin/bash
 id=""; token=""; while [[ $# -gt 0 ]]; do case $1 in --id) id=$2; shift 2;; --token) token=$2; shift 2;; *) shift;; esac; done
-echo "--> installing $id"; echo "token-len \${#token}"; echo "BSPD-READY $id 8765 f61b6f8"
+echo "--> installing $id"; echo "token-len \${#token}"
+${steps}
+echo "BSPD-READY $id 8765 f61b6f8"
 `)
   writeFileSync(join(tree, 'REVISION'), 'f61b6f8\n')
   return tree
@@ -76,6 +78,28 @@ describe('setting up a bsp board host', () => {
     const again = await hosts.reach({ address: 'lab-1', user: 'root' })
     expect(again.target).toBe('root@lab-1')
     expect(ssh.log().split('\n').filter(line => line.includes('key=yes')).length).toBeGreaterThan(2)
+  })
+
+  it('passes the installer\'s stages on as step n of N, the lines under a stage carrying it', async () => {
+    const remote = join(dir, 'remote')
+    const ssh = fakeSsh(remote)
+    process.env.PATH = `${ssh.bin}:${process.env.PATH}`
+    const hosts = new Hosts(join(dir, 'state'))
+    const lines: string[] = []
+    const steps = [
+      'echo "--> [1/3] creating the Python environment (a few minutes the first time)"', 'echo "    ... 5s"',
+      'echo "--> [2/3] installing bsp"', 'echo "    Collecting pyyaml"', 'echo "--> [3/3] checking health"',
+    ].join('\n')
+    await installHost(hosts, fakeBspTree(steps), { id: 'lab1', access: { address: 'lab-1', user: 'root', password: 'opensesame' } }, null, line => lines.push(line))
+    expect(lines.slice(lines.indexOf('token-len 48'))).toEqual([
+      'token-len 48',
+      '[1/3] creating the Python environment (a few minutes the first time)',
+      '[1/3] creating the Python environment (a few minutes the first time) · ... 5s',
+      '[2/3] installing bsp',
+      '[2/3] installing bsp · Collecting pyyaml',
+      '[3/3] checking health',
+      'BSPD-READY lab1 8765 f61b6f8',
+    ])
   })
 
   it('gets in by this machine\'s own ssh setup and puts boardd\'s key there too', async () => {

@@ -139,7 +139,7 @@ export interface Outcome { message?: string, data?: unknown }
 
 /** Where a job reports while it runs. */
 export interface Sink {
-  /** A line of what it is doing now. */
+  /** A line of what it is doing now; one starting `[n/N]` says it is at step n of N (frontends may show that). */
   line(text: string): void
   /** How far it is (0..1), when it can tell. */
   progress(fraction: number): void

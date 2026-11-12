@@ -251,9 +251,19 @@ export async function installHost(hosts: Hosts, bspTree: string, setup: HostSetu
     const made = token ?? randomBytes(24).toString('hex')
     const port = setup.port ?? 8765
     progress('在那台机器上装 bspd（第一次要建 Python 环境，几分钟）…')
+    // The installer starts each stage with `--> [n/N] <what>`: passed on as `[n/N] <what>` (the page shows step n of N
+    // and a bar), and the lines under it carry the stage too, so the lab's busy line stays at the latest stage.
+    let stage: string | null = null
     const run = await exec.run(
       `set -e; cd ${remote}; tar -xzf bsp.tgz; ${sudo}bash deploy/bspd-install.sh --id '${setup.id}' --port ${port} --bind 127.0.0.1 --token '${made}' ${setup.board ? `--board '${setup.board}'` : ''}; cd /; rm -rf ${remote}`,
-      { timeoutMs: 1_800_000, onLine: line => { if (line.trim()) progress(line) } })
+      {
+        timeoutMs: 1_800_000, onLine: line => {
+          if (!line.trim()) return
+          const step = /^--> (\[\d+\/\d+\] .+)$/.exec(line.trim())
+          if (step) progress(stage = step[1]!)
+          else progress(stage && !/^BSPD-READY /.test(line) ? `${stage} · ${line.trim()}` : line)
+        },
+      })
     const ready = /BSPD-READY (\S+) (\d+) (\S+)/.exec(run.stdout)
     if (run.code !== 0 || !ready) {
       const failed = `装 bspd 失败：${(run.stderr || run.stdout).trim().split('\n').slice(-4).join(' / ')}`
