@@ -4,9 +4,11 @@ variables:
   GIT_SUBMODULE_STRATEGY: recursive
 
 test:
-  # A release is tested once, on its version tag (or when run by hand); day-to-day work is tested locally.
+  # This GitLab is internal: the suite runs on every push and merge request (no per-minute cost), unlike the public
+  # GitHub mirror, whose workflow runs on version tags only.
   rules:
-    - if: $CI_COMMIT_TAG =~ /^v/
+    - if: $CI_PIPELINE_SOURCE == "push"
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - when: manual
       allow_failure: true
   image: node:24
