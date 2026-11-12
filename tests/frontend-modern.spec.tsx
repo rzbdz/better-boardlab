@@ -2,7 +2,8 @@
 /**
  * The Modern frontend against the mock boardd: the board cards and their states, the board page with the lock and its
  * purpose, log search with download and wget, discovery with rebuild held back by locks, settings with the frontend
- * switch, the pinned banner for a board waiting for a person, and flashing a package from a link or an uploaded file.
+ * switch, the pinned banner for a board waiting for a person, flashing a package from a link or an uploaded file, and
+ * help pages with their AI hints.
  */
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
@@ -206,6 +207,25 @@ describe('Modern frontend', () => {
     go('#/settings/bsp-hosts')
     await waitFor(() => expect(document.querySelector('.settings-nav button.on')?.textContent).toBe('bsp 板卡主机'), wait)
     go('#/')
+  })
+
+  it('renders help pages as plain elements, and builds the AI hint from the page, boardd\'s address and the setup', async () => {
+    const { render } = await import('@testing-library/react')
+    const { Markdown } = await import('../frontends/modern/markdown.tsx')
+    const { hintPrompt } = await import('../src/ui/help.ts')
+    const { container, unmount } = render(<Markdown text={'# 标题\n\n<b>不是标签</b> 和 [好](https://example.com) [坏](javascript:alert(1))\n\n- 一\n- 二'} />)
+    expect(container.querySelector('h2')?.textContent).toBe('标题')
+    expect(container.querySelector('b')).toBeNull()
+    expect([...container.querySelectorAll('a')].map(a => a.getAttribute('href'))).toEqual(['https://example.com'])
+    expect(container.querySelectorAll('li')).toHaveLength(2)
+    unmount()
+    const prompt = await hintPrompt({ title: '站点', help: 'site', hint: { commands: ['boardlab site show'], context: () => 'servers: [build-a]' } })
+    expect(prompt).toContain('「站点」')
+    expect(prompt).toContain(`boardlab remote set ${location.origin}/`)
+    expect(prompt).toContain('- `boardlab site show`')
+    expect(prompt).toContain('# 帮助：site')
+    expect(prompt).toContain('servers: [build-a]')
+    expect(prompt).toContain('一次只问我一个问题')
   })
 
   it('switches the frontend boardd serves from settings', async () => {

@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { plain, type Badge, type Element, type Field, type Inline, type ModuleUi, type Operation, type PageState, type Rich, type Values, type View, type ViewContext } from '../../src/ui/contract.ts'
 import { stamp } from '../../src/ui/format.ts'
 import { TerminalPage } from '../../src/ui/terminal.tsx'
+import { HelpButtons } from './help.tsx'
 import { Confirm, Icon, refreshNow, useUI } from './kit.tsx'
 
 let registered: ModuleUi[] = []
@@ -69,7 +70,8 @@ const initial = (fields: Field[]): Values => Object.fromEntries(fields.map(f => 
 
 function FieldInput({ field, values, set }: { field: Field, values: Values, set: (id: string, value: Values[string]) => void }) {
   const value = values[field.id]
-  const wrap = (control: ReactNode, wide = false) => <label className={`field${wide ? ' wide' : ''}`}>{field.label}{control}{'help' in field && field.help && <span className="sub small" style={{ fontWeight: 400 }}>{rich(field.help)}</span>}</label>
+  const label = field.doc ? <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>{field.label}<HelpButtons view={{ title: field.label, help: field.doc }} ai={false} /></span> : field.label
+  const wrap = (control: ReactNode, wide = false) => <label className={`field${wide ? ' wide' : ''}`}>{label}{control}{'help' in field && field.help && <span className="sub small" style={{ fontWeight: 400 }}>{rich(field.help)}</span>}</label>
   switch (field.kind) {
     case 'switch': return <div className="toggle wide"><span>{field.label}</span><button type="button" className={`sw${value ? ' on' : ''}`} aria-label={field.label} onClick={() => set(field.id, !value)} /></div>
     case 'choice': return wrap(<select className="select" value={String(value ?? '')} onChange={e => set(field.id, e.target.value)}>{field.options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</select>)
@@ -163,7 +165,7 @@ function One({ element, ctx, onDone }: { element: Element, ctx: Ctx, onDone?: ()
     case 'details': return <Details element={element} ctx={ctx} />
     case 'group': return element.layout === 'columns'
       ? <div className="mv-cols"><Elements body={element.body} ctx={ctx} onDone={onDone} /></div>
-      : <div className="mv-group">{element.title && <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>{element.title}{badge(element.status)}</div>}<Elements body={element.body} ctx={ctx} onDone={onDone} /></div>
+      : <div className="mv-group">{element.title && <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>{element.title}{badge(element.status)}{element.help && <HelpButtons view={{ title: element.title, help: element.help }} ai={false} />}</div>}<Elements body={element.body} ctx={ctx} onDone={onDone} /></div>
     case 'custom': return element.type === 'terminal.page' ? <TerminalWithToasts api={String((element.data as { api?: string }).api ?? 'api/terminals')} /> : <Elements body={element.fallback} ctx={ctx} onDone={onDone} />
   }
 }
@@ -190,7 +192,7 @@ export function ViewPanel({ view }: { view: View }) {
   const ctx: Ctx = { selections, setSelection: (id, values) => setSelections(current => ({ ...current, [id]: values })) }
   return (
     <section className="panel">
-      {view.title && <h2>{view.title}{badge(view.status)}</h2>}
+      {view.title && <h2>{view.title}{badge(view.status)}<HelpButtons view={view} /></h2>}
       <div className="mv" style={{ marginTop: view.title ? 10 : 0 }}><Elements body={view.body} ctx={ctx} /></div>
     </section>
   )
