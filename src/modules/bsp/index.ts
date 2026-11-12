@@ -13,6 +13,7 @@ import type { Module } from 'boardlab-core/core/module.ts'
 import { bspLab, FDL_STRATEGIES, type BspBackend, type BspBoardChange } from './driver.ts'
 import { hostsFor } from '../hosts/ssh.ts'
 import { installHost, uninstallHost } from './provision.ts'
+import { panelEndpoints } from './panel.ts'
 import { Site } from './site.ts'
 import { siteEndpoints } from './site-api.ts'
 import { bspSdk, CATALOG_ACTIONS, RAW_REFUSED, SDK_ACTIONS, type SdkGroup, type SdkRunner, type SdkStream } from './sdk.ts'
@@ -177,7 +178,7 @@ export function bsp(options: { bin?: string, stateDir?: string, sdk?: SdkRunner,
             end()
           })
         },
-      }, ...(site ? siteEndpoints(lab, site, hosts) : [])])
+      }, ...(site ? siteEndpoints(lab, site, hosts) : []), ...panelEndpoints(lab, { sshKey })])
       return api
     },
   }
