@@ -231,6 +231,15 @@ describe('Modern frontend', () => {
     await waitFor(() => expect(calls.some(c => c.path === 'api/yields' && (c.body as { action: string }).action === 'yield')).toBe(true), wait)
   })
 
+  it('draws a settings section\'s own data once it arrives (the site, the certificate)', async () => {
+    go('#/settings')
+    await waitFor(() => {
+      const site = [...document.querySelectorAll('.settings-flow .panel')].find(p => p.textContent?.includes('SDK 与站点'))
+      expect(site?.textContent).toContain('abc1234')
+    }, wait)
+    go('#/')
+  })
+
   it('opens a settings section by its address', async () => {
     go('#/settings/bsp-hosts')
     await waitFor(() => expect(document.querySelector('.settings-nav button.on')?.textContent).toBe('bsp 板卡主机'), wait)
