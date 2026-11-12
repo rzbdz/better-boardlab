@@ -170,3 +170,6 @@ else
   ln -sfn "releases/$VERSION-$REV" "$PREFIX/current.new" && mv -Tf "$PREFIX/current.new" "$PREFIX/current"
   say "boardlab $VERSION CLI is in $BIN (add it to PATH); point it at a boardd: boardlab remote set ssh://user@boardd-host"
 fi
+# The boardlab skill for the AI agents this user has set up (Claude Code, Codex, OpenCode, ...): `boardlab install -g`
+# writes it where each reads skills, so every update brings the skill of the release it installs. No agent: nothing.
+"$BIN/boardlab" install -g 2>/dev/null | sed 's/^/==> /' || true

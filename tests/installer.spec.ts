@@ -115,6 +115,7 @@ describe('install.sh', () => {
     const prefix = join(dir, 'home/.local/share/boardlab')
     const first = await run(['--from', await releaseDir('0.9.0')])
     expect(first.out).toContain('boardlab 0.9.0 CLI is in')
+    expect(first.out).toContain('cli 0.9.0 install -g')                     // the skill, for the AI tools this user has set up
     expect(readFileSync(join(prefix, 'release-source'), 'utf8').trim()).toBe(join(dir, 'src-0.9.0'))
     expect(readFileSync(join(prefix, 'install.sh'), 'utf8')).toBe(readFileSync(installer, 'utf8'))
     expect(existsSync(join(prefix, 'release-token'))).toBe(false)
