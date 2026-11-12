@@ -11,13 +11,13 @@
     "purpose": "fsbl",
     "file": "spacemit/k3/FSBL.bin",
     "sha256": "d66c953e1ad2baff929f59bb01f460371414282f569d51256c193b5264f6931f",
-    "note": "只改内核时内存启动用；2026-11-01 在 k3_com260-slot1 上起过"
+    "note": "只改内核时内存启动用"
   },
   {
     "soc": "k3",
     "purpose": "u-boot-opensbi",
     "file": "spacemit/k3/u-boot-opensbi.itb",
     "sha256": "f9986ccf2acf9165bbec0de3984392e814f76b02ec960f5f43d02e1e6bd03fb6",
-    "note": "只改内核时内存启动用；2026-11-01 在 k3_com260-slot1 上起过"
+    "note": "只改内核时内存启动用"
   }
 ]
