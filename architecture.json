@@ -182,7 +182,8 @@
       "hosts": [],
       "system": [],
       "feedback": [],
-      "spacemit-dc-ca": []
+      "spacemit-dc-ca": [],
+      "human": []
     }
   },
   "maxLines": 800
