@@ -101,7 +101,9 @@ describe('bsp lab driver', () => {
     await lab.relay.enterDownload(config, on('k3-a', 'T1'))
     expect(await lab.download.stage(config, on('k3-a', 'T1'), { path: '/tmp/FSBL.bin', sha256: 'x' }, 120_000)).toBe('stage OKAY')
     expect(await lab.download.present(config, on('k3-a', 'T1'))).toBe(true)
-    expect(await lab.download.boot!(config, on('k3-a', 'T1'), [{ path: '/tmp/FSBL.bin', sha256: 'a' }, { path: '/tmp/Image.itb', sha256: 'b' }], { firstMs: 8000, laterMs: 3000, waitMs: 20000 })).toBe('[0.0s] file 1/2\n[9.1s] done')
+    expect(await lab.download.boot!(config, on('k3-a', 'T1'), [{ path: '/tmp/FSBL.bin', sha256: 'a' },
+      { path: '/products/Image.itb', sha256: '', source: 'backend' },
+      { path: 'https://images.test/kernel.itb', sha256: '', source: 'backend' }], { firstMs: 8000, laterMs: 3000, waitMs: 20000 })).toBe('[0.0s] file 1/2\n[9.1s] done')
     await lab.builds!.boot(config, on('k3-a', 'T1'), { sdk: 'sdk-a', method: 'download', variant: null }, () => {})
     await lab.lease!.give(config, 'k3-a', 'T1')
     await lab.inventory!.remove!(config, 'k3-a')
@@ -115,7 +117,8 @@ describe('bsp lab driver', () => {
       'dut reset k3-a --lease T1 --timeout 1800',
       'dut stage k3-a /tmp/FSBL.bin --lease T1 --timeout 120',
       'dut present k3-a',
-      'dut boot k3-a --files /tmp/FSBL.bin /tmp/Image.itb --no-reset --first-wait 8 --later-wait 3 --port-timeout 20 --lease T1 --timeout 1800',
+      // A checked file on boardd is still a local path for bsp to upload; only explicit backend refs bypass that.
+      'dut boot k3-a --files /tmp/FSBL.bin host:/products/Image.itb https://images.test/kernel.itb --no-reset --first-wait 8 --later-wait 3 --port-timeout 20 --lease T1 --timeout 1800',
       'dut boot k3-a --sdk sdk-a --method download --lease T1 --timeout 3600',
       'dut release k3-a --lease T1',
       'dut remove k3-a',
