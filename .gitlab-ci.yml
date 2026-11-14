@@ -24,3 +24,29 @@ test:
     - pnpm check
     - pnpm run build
     - pnpm test
+
+# A stable tag makes the release that installed machines update from. RC tags never match this job.
+# Run it on a shell runner on the deployment machine, tagged `boardlab-release`, so publishing uses that
+# machine's existing ssh access and boardlab can check the live board locks. No board operation is part of CI.
+release:
+  image: node:24
+  tags: [boardlab-release]
+  rules:
+    - if: $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/
+  before_script:
+    - corepack enable
+    - pnpm config set store-dir .pnpm-store
+    - pnpm install --frozen-lockfile
+    - test "${CI_COMMIT_TAG#v}" = "$(node -p 'require("./package.json").version')"
+  script:
+    # Never replace a different release already built and published from this exact source revision.
+    - boardlab status --json
+    - test "$(boardlab status --json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>process.stdout.write(JSON.parse(s).version?.revision??""))')" = "$CI_COMMIT_SHORT_SHA"
+    - test "$(boardlab list --json | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const a=JSON.parse(s);process.stdout.write(String(a.boards.filter(b=>b.lease||b.busy||b.waiters.length).length))})')" = 0
+    - node scripts/release.mjs --source "$BOARDLAB_RELEASE_SOURCE"
+    - node scripts/publish.mjs git "$CI_REPOSITORY_URL" --branch release
+    - boardlab update
+    - boardlab version
+  cache:
+    key: pnpm
+    paths: [.pnpm-store]
