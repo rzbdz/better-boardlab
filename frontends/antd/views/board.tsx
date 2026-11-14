@@ -84,7 +84,7 @@ function Workspace({ state, board, dark }: { state: PageState, board: Board, dar
         <div style={{ padding: '10px 14px 0', display: 'grid', gap: 8 }}>
           {board.lab?.slotGone && <Alert type="error" showIcon message="这块板的槽位串口不见了" description={`串口线拔掉或换了口。最近重新布线过的话，到「发现」里重建主机 ${board.slotRef?.split('/')[1] ?? ''}。`} />}
           {board.lab?.attention && <Alert type="warning" showIcon message="需要你操作" description={board.lab.attention}
-            action={board.lab.canConfirm ? <Button size="small" type="primary" onClick={() => void api.confirm(board.name).then(() => message.success('已告诉实验室'))}>我已完成</Button> : undefined} />}
+            action={board.lab.canConfirm ? <Button size="small" type="primary" onClick={() => void api.confirm(board.name, board.lab?.attentionRequest ?? null).then(r => message.success(r.message || '已告诉实验室'))}>我已完成</Button> : undefined} />}
           {board.lab?.progress && <Alert type="info" showIcon message={board.lab.progress} />}
         </div>
       )}
