@@ -8,9 +8,10 @@ import { execFile, spawn } from 'node:child_process'
 import { Duplex } from 'node:stream'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { CHANNEL_ACTIONS, type LabConfig, type LabDevice, type LabFinding, type Backend, type LabHolder, type LabNews } from 'boardlab-core/core/backend.ts'
+import { CHANNEL_ACTIONS, type LabConfig, type LabDevice, type LabFinding, type Backend, type LabHolder, type LabNews, type Notice } from 'boardlab-core/core/backend.ts'
 import type { ConsoleSession } from 'boardlab-core/core/console.ts'
 import { muxSession } from '../serial-mux/client.ts'
+import { askedIn } from 'boardlab-core/core/relay.ts'
 
 /** Holders boardd gives its bsp leases: `boardlab:<holder of the lock>`. */
 export const HOLDER_PREFIX = 'boardlab:'
@@ -168,14 +169,14 @@ export function bspLab(options: BspOptions = {}): BspBackend {
    * entering download mode) waits. The command's own output only reports it in passing, so it is polled here and the
    * page is told as it comes and goes.
    */
-  const watchingHuman = (config: LabConfig, device: string, notice?: (message: string | null) => void, signal?: AbortSignal) => {
+  const watchingHuman = (config: LabConfig, device: string, notice?: Notice, signal?: AbortSignal) => {
     if (!notice) return () => {}
-    let stopped = false, last: string | null = null
+    let stopped = false, last: string | null = null, lastRequest: string | null = null
     const tick = async () => {
       while (!stopped && !signal?.aborted) {
-        const status = await bsp<{ needs_human?: { message?: string } | null }>(config, ['dut', 'status', device], 15_000).catch(() => null)
-        const message = status?.needs_human?.message ?? null
-        if (message !== last) { last = message; notice(message) }
+        const status = await bsp<{ needs_human?: { id?: string, message?: string } | null }>(config, ['dut', 'status', device], 15_000).catch(() => null)
+        const message = status?.needs_human?.message ?? null, request = status?.needs_human?.id ?? null
+        if (message !== last || request !== lastRequest) { last = message; lastRequest = request; notice(message, request) }
         await new Promise(resolve => setTimeout(resolve, 1000))
       }
     }
@@ -184,15 +185,19 @@ export function bspLab(options: BspOptions = {}): BspBackend {
   }
 
   /** The command's output and the polled status say the same thing: the page is told only when it changes. */
-  const once = (notice?: (message: string | null) => void) => {
-    let told: string | null = null
-    return (message: string | null) => { if (message !== told) { told = message; notice?.(message) } }
+  const once = (notice?: Notice) => {
+    let told: string | null = null, toldRequest: string | null = null
+    return (message: string | null, request?: string | null) => {
+      // A new ask with the same words is a new request: the page must get its id, or a click answers the old one.
+      if (message === told && (request ?? null) === toldRequest) return
+      told = message; toldRequest = request ?? null; notice?.(message, request ?? null)
+    }
   }
 
-  /** Progress lines of a reset: what a person is asked to do, and when it is done. */
-  const attention = (notice?: (message: string | null) => void) => notice && ((line: string) => {
-    const asked = line.match(/ACTION NEEDED: (.*)$/)
-    if (asked) notice(asked[1]!)
+  /** Progress lines of a reset: what a person is asked to do (with bsp's request id), and when it is done. */
+  const attention = (notice?: Notice) => notice && ((line: string) => {
+    const asked = askedIn(line)
+    if (asked) notice(asked.message, asked.request)
     else if (/: (confirmed by a person|detected )/.test(line)) notice(null)
   })
 
@@ -292,8 +297,16 @@ export function bspLab(options: BspOptions = {}): BspBackend {
         const watching = watchingHuman(config, device, tell, signal)
         try { await bsp(config, ['dut', 'reset', device, ...lease(token), '--timeout', '1800'], RESET_TIMEOUT_MS, attention(tell), undefined, signal) } finally { watching() }
       },
-      confirm: async (config, { device }, note) => {
-        const result = await bsp<{ confirmed: string, waited_s: number }>(config, ['dut', 'confirm', device, ...(note ? [note] : [])])
+      confirm: async (config, { device }, note, request) => {
+        // The request id makes it idempotent: answered already (the board showed it on its own), bsp says so.
+        const result = await bsp<{ confirmed: string, waited_s: number, request?: string, repeat?: boolean, how?: string }>(
+          config, ['dut', 'confirm', device, ...(note ? [note] : []), ...(request ? ['--request', request] : [])])
+        if (result.repeat) {
+          const how = result.how === 'detected' ? '板子自己到位了，已经自动确认'
+            : result.how === 'expired' ? '那次等人已经超时结束'
+            : result.how === 'superseded' ? '后来实验室又问了一次，这次已经作废' : '之前已经确认过了'
+          return `${how}（请求 ${result.request ?? request}，不用再点）`
+        }
         return `已确认「${result.confirmed}」（等了 ${result.waited_s} 秒）`
       },
     },
