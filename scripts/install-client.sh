@@ -35,11 +35,12 @@ on() { if [[ $TARGET == local ]]; then bash -c "$1"; else "${SSH[@]}" "$TARGET" 
 feed() { if [[ $TARGET == local ]]; then bash -c "$1"; else "${SSH[@]}" "$TARGET" "$1"; fi; }
 
 REV=$(git rev-parse --short HEAD)
+VERSION=$(node -p "require('./package.json').version")
 [[ -z $(git status --porcelain --untracked-files=no -- src skills) ]] || [[ -n $ALLOW_DIRTY ]] || { echo "uncommitted changes in src/ or skills/; commit or pass --allow-dirty" >&2; exit 1; }
 [[ -f dist/cli.js ]] || { echo "build first: pnpm install && pnpm run build" >&2; exit 1; }
 
-echo "==> boardlab CLI $REV -> $TARGET"
-tar -czf - dist/*.js skills/boardlab | feed "set -e; D=~/.local/share/boardlab; rm -rf \$D/dist \$D/skills; mkdir -p \$D; tar -xzf - -C \$D; echo $REV > \$D/REVISION"
+echo "==> boardlab CLI $VERSION ($REV) -> $TARGET"
+tar -czf - dist/*.js skills/boardlab | feed "set -e; D=~/.local/share/boardlab; rm -rf \$D/dist \$D/skills; mkdir -p \$D; tar -xzf - -C \$D; echo $REV > \$D/REVISION; echo $VERSION > \$D/VERSION"
 
 # Node >= 24 (node:sqlite is not needed by the client, but the bundle targets Node 24).
 if ! on 'command -v node >/dev/null && [ "$(node -p "process.versions.node.split(\".\")[0]")" -ge 24 ]'; then
