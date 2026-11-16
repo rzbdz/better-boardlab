@@ -142,7 +142,7 @@ describe('installing the CLI on a compile machine', () => {
     expect(done.lines).toEqual(expect.arrayContaining([
       '用密码连上了 dev@build1.example.test，放 boardd 的密钥上去', '在那台机器上装命令行…', '==> installing boardlab 0.3.0 (abc1234) in ' + machine.file('.local/share/boardlab'),
       '那台机器上没有 ssh 密钥：生成了 ~/.ssh/id_ed25519（没有密码）', '这台机器上没有用户 boardlab：建一个只能开隧道的',
-      '给 boardlab 授权了那台机器的密钥（只能转发到 boardd 的端口）', '设成连这台 boardd：boardlab remote set ssh://boardlab@boardd.example.test',
+      '给 boardlab 授权了那台机器的密钥（转发到 boardd 的端口，或 scp/sftp 到上传路径）', '设成连这台 boardd：boardlab remote set ssh://boardlab@boardd.example.test',
       '检查：boardlab status', '板子     2 块',
     ]))
     // The machine's own key, for forwarding to boardd's port only, given to the tunnel user boardd made.
