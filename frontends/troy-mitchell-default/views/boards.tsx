@@ -155,7 +155,7 @@ export function BoardsTab(props: { state: PageState, busy: boolean, onPrompt: (p
         </div>
       </div>
       <div className="view" key={view}>
-        {view.startsWith('ports:') && <LabPorts lab={view.slice(6)} onRun={props.onRun} />}
+        {view.startsWith('ports:') && <LabPorts lab={view.slice(6)} canDiscover={!!labs.find(item => item.id === view.slice(6))?.canDiscover} onRun={props.onRun} />}
         {view !== 'empty' && !view.startsWith('ports:') && (shown.length
           ? <div className="grid">{shown.map(board => <BoardCard key={board.name} board={board} state={state} busy={props.busy} onPrompt={props.onPrompt} onRun={props.onRun} onConsole={board => props.onConsole(board.name)} />)}</div>
           : view === 'boards'

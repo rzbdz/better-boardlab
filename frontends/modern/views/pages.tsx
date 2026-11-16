@@ -75,15 +75,13 @@ function HostPanel({ lab, host, state, boards, running, open }: { lab: LabSettin
     .sort((a, b) => a.slot.localeCompare(b.slot, 'en', { numeric: true }))
   const rebuild = () => ui.layer(close => <RebuildDialog host={host} boards={boards} close={close} onGo={() => fire(`重建 ${host}`, api.rebuildLab(lab.id, host))} />)
   const rediscover = () => ui.layer(close => <RediscoverDialog host={host} boards={boards} close={close} onGo={() => fire(`重新发现 ${host}`, api.rebuildLab(lab.id, host, true))} />)
-  const human = () => ui.layer(close => <Confirm title={`人工配对 · ${host}`} ok="开始" close={close} onOk={() => fire('人工配对', api.discoverLab(lab.id, { human: true, host }))}>
-    没有复位线的板子用这个：开始后按页面上的提示，<b>一次只让一块还没登记的板子进下载模式</b>，实验室把串口和下载口配成一对。不会复位别的板子，有人在用板子时也能用。</Confirm>)
-  const bindManual = () => ui.layer(close => <ManualBindDialog lab={lab} host={host} close={close} />)
+  const discoverBoard = () => ui.layer(close => <DiscoverBoardDialog lab={lab} host={host} close={close}
+    onAuto={prefer => fire('发现这块板', api.discoverLab(lab.id, { host, prefer }))} />)
   return (
     <section className="panel">
       <h2><Icon name="server" /><span className="ttl">{host}</span><span className="sub small">{boards.filter(b => !b.lab?.empty).length} 块板子{lockedHere.length ? ` · ${lockedHere.length} 块有锁` : ''}</span>
         <span className="acts">
-          {lab.canBind && <button className="pill sm" disabled={running} title="板子已经在下载模式时，直接按下载口登记，不用等配对" onClick={bindManual}><Icon name="plug" />登记手工板</button>}
-          <button className="pill sm" disabled={running} onClick={human}><Icon name="hand" />人工配对</button>
+          {(lab.canDiscover || lab.canBind) && <button className="pill sm dark" disabled={running} title="找一块还没登记的板子，选择人工或自动让它进入下载模式" onClick={discoverBoard}><Icon name="search" />发现这块板</button>}
           {lab.canRediscover && <button className="pill sm" disabled={running} title="保留在用的板子，只重做变动的" onClick={rediscover}><Icon name="radar" />重新发现</button>}
           {lab.canRebuild && <button className="pill sm danger-o" disabled={running || lockedHere.length > 0} title={lockedHere.length ? `${lockedHere.map(b => upper(b.name)).join('、')} 有锁` : '整台主机从头来过'} onClick={rebuild}><Icon name="rebuild" />重建</button>}
         </span></h2>
@@ -96,6 +94,36 @@ function HostPanel({ lab, host, state, boards, running, open }: { lab: LabSettin
       })}{!slots.length && <span className="sub small">这台主机上还没有槽位。</span>}</div>
     </section>
   )
+}
+
+/** Whether the lab or a person brings the board into download mode, before it is registered. */
+function DiscoverBoardDialog({ lab, host, close, onAuto }: { lab: LabSettings, host: string, close: () => void, onAuto: (prefer: string) => void }) {
+  const ui = useUI()
+  const auto = () => ui.layer(next => <AutoDiscoverDialog host={host} close={next} onGo={onAuto} />)
+  const manual = () => ui.layer(next => <ManualBindDialog lab={lab} host={host} close={next} />)
+  return <>
+    <h2>发现这块板 · {host}</h2>
+    <div className="lead">板子得先进入下载模式，实验室才能认出它的串口和下载口。选由谁来让它进下载模式：</div>
+    <div className="opts">
+      <button className="opt" onClick={auto} disabled={!lab.canDiscover}><Icon name="zap" /><span><b>自动刷机</b><span>实验室控制复位/下载线，自己让板子进下载模式并登记。接在空闲复位线上的板子会被复位。</span></span></button>
+      <button className="opt" onClick={manual} disabled={!lab.canBind}><Icon name="hand" /><span><b>人工刷机</b><span>板子没有复位线或按钮：你按住 BOOT 再按 RESET，让它进下载模式，再按新出现的下载口登记。</span></span></button>
+    </div>
+    <div className="foot"><button className="pill" onClick={close}>取消</button></div>
+  </>
+}
+
+/** Automatic discovery on one host, with GPIO numbers the person knows this batch is wired to tried first. */
+function AutoDiscoverDialog({ host, close, onGo }: { host: string, close: () => void, onGo: (prefer: string) => void }) {
+  const [typed, setTyped] = useState('')
+  return <>
+    <h2>自动刷机 · {host}</h2>
+    <div className="lead">实验室逐个拉这台主机上还没用过的复位线，看哪个串口有反应、哪个下载口出现，把板子配成一对并登记。<b>接在这些线上的板子会被复位。</b>已经在用的板子不受影响。</div>
+    <label className="field wide" style={{ marginTop: 12 }}><span>先试这些 GPIO（可选）</span>
+      <input className="input" placeholder="例如 12,13、GPIO12、gpio_13、P15" value={typed} onChange={event => setTyped(event.target.value)} />
+      <span className="sub small">{typed ? '会先试这些，再按主机原来的顺序试别的；认不出编号会提示。' : '知道这批板子接在哪些排针上时填上，先试这些；不填就按主机原来的顺序。'}</span>
+    </label>
+    <div className="foot"><button className="pill" onClick={close}>返回</button><button className="pill danger" onClick={() => { close(); onGo(typed) }}>开始自动发现</button></div>
+  </>
 }
 
 function ManualBindDialog({ lab, host, close }: { lab: LabSettings, host: string, close: () => void }) {
@@ -135,7 +163,7 @@ function ManualBindDialog({ lab, host, close }: { lab: LabSettings, host: string
     finally { setBusy(false) }
   }
   return <>
-    <h2>登记手工板 · {host}</h2>
+    <h2>人工刷机 · {host}</h2>
     <div className="lead">没有复位线或按钮控制的板子用这个：板子已经在下载模式时，直接按它现在出现的下载口登记。
       <b>请保证此时只有一块还没登记的板子处于下载模式（BROM）</b>：只有一个未绑定的下载口时会自动选中；有多个就自己选，别把串口和下载口配错。</div>
     {error && <p className="warn" style={{ marginTop: 10 }}>{error}</p>}

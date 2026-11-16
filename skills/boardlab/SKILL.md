@@ -168,6 +168,7 @@ boardlab registry hosts                             # 每台主机拿到的目�
 
 ## 新接上的板子
 
+- 网页上每台主机有「发现这块板」：选「自动刷机」让实验室自己复位找板，或选「人工刷机」由人按住 BOOT 再按 RESET、按新出现的下载口登记。CLI 里对应下面的 `lab discover` 和 `bind`。
 - `boardlab slots bsp` 列出 bsp 主机上还没有板子用的串口和下载口。没有按钮/复位线、已经由人按住 BOOT 进了下载模式的板子，用 `boardlab bind bsp` 一键登记：只有一个未绑定下载口时自动选它，串口也用该主机唯一空闲的那个；有多个会列出来，这时让用户确认（或先只留一块板子在下载模式），再用 `--usb`、`--console` 指定。默认名 `tmp-<主机>-<串口>`，用完 `boardlab remove`。
 - `boardlab lab discover bsp [--human --host <主机>] [--prefer '12,13']` 让实验室自己找新板子，会复位板子，只在用户要求时运行；找到的是改动建议，`boardlab proposals apply <id> [--name <板名>]` 才登记。用户知道这批板子接在哪些排针上时用 `--prefer` 先试那些 GPIO：`12,13`、`12，13`、`12、13`、`GPIO12`、`gpio_13`、`P15` 都能认。
 - `boardlab lab discover bsp --human --host <主机>` 是两步：先让板子正常启动（RESET，别按 BOOT），再让它进下载模式（按住 BOOT/下载键，按 RESET，松开），串口和同一时刻出现的下载口配成一对。提示会以页面通知的形式出现（`ACTION NEEDED…`）。

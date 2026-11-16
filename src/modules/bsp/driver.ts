@@ -452,7 +452,7 @@ export function bspLab(options: BspOptions = {}): BspBackend {
         const slots = discovery.slots ?? []
         const hosts = [...new Set(slots.map(slot => slot.split('/')[0]!))]
         if (hosts.length > 1) throw new Error(`一次只能发现一台主机上的槽位（这里有 ${hosts.join('、')}）`)
-        const host = hosts[0] ?? (discovery.human ? discovery.host ?? undefined : undefined)
+        const host = hosts[0] ?? discovery.host ?? undefined
         const args = ['probe', '--register', ...(discovery.human ? ['--human'] : []), ...(slots.length ? ['--slots', slots.map(slot => slot.split('/')[1]).join(',')] : []),
           ...(discovery.prefer?.length ? ['--prefer', discovery.prefer.join(',')] : [])]
         return probed(config, args, progress, registered, host, signal)

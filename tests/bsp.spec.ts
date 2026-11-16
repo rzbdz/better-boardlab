@@ -137,6 +137,9 @@ describe('bsp lab driver', () => {
     expect(probe.calls[0]!.args.slice(2)).toEqual(['probe', '--register'])
     await bspLab({ run: probe.run }).discovery!.discover(config, { human: true, host: 'h1' }, () => {})
     expect(probe.calls[1]!.args.slice(2)).toEqual(['-r', 'h1', 'probe', '--register', '--human'])
+    // Automatic discovery can also be limited to one host.
+    await bspLab({ run: probe.run }).discovery!.discover(config, { host: 'h1' }, () => {})
+    expect(probe.calls[2]!.args.slice(2)).toEqual(['-r', 'h1', 'probe', '--register'])
     const ports = fakeBsp(args => args[0] === 'probe' ? ok({ h1: { consoles: [{ id: 'ttyUSB3', kind: 'tty', device: '/dev/ttyUSB3' }, { id: 'k9', kind: 'serial-mux', alias: 'k9', device: '/dev/ttyUSB9' }], usb: [{ usb: 'usb:2-1.2', product: 'DFU' }, { usb: 'usb:2-1.7', product: 'USB download gadget' }] } }) : ok(DUTS))
     expect(await bspLab({ run: ports.run }).ports!.list(config)).toEqual([{ host: 'h1',
       consoles: [{ id: '/dev/ttyUSB3', label: '/dev/ttyUSB3' }, { id: 'k9', label: 'serial-mux k9（/dev/ttyUSB9）' }],
@@ -145,7 +148,7 @@ describe('bsp lab driver', () => {
     await bspLab({ run: ports.run }).ports!.bind(config, 'h1', { console: '/dev/ttyUSB3', usb: 'usb:2-1.7' }, 'tmp-h1-ttyUSB3')
     expect(ports.calls.at(-1)!.args.slice(2)).toEqual(['dut', 'bind', 'tmp-h1-ttyUSB3', '--console', '/dev/ttyUSB3', '--usb', 'usb:2-1.7', '--host', 'h1'])
     await bspLab({ run: probe.run }).discovery!.register(config, found.found[0]!, 'slot-3')
-    expect(probe.calls[2]!.args.slice(2)).toEqual(['dut', 'add', 'h1', '--spec', JSON.stringify({ ...spec, id: 'slot-3' })])
+    expect(probe.calls[3]!.args.slice(2)).toEqual(['dut', 'add', 'h1', '--spec', JSON.stringify({ ...spec, id: 'slot-3' })])
   })
 
   it('reads registration choices without discovery, shares host reads and refreshes them for a save', async () => {

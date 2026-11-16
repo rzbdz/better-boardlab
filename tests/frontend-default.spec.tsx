@@ -40,9 +40,10 @@ describe('TroyMitchellDefault frontend', () => {
     await tab('板子')
     await tab('实验室 bsp')
     await tab('bsp 空闲端口')
-    fireEvent.click(await screen.findByRole('button', { name: '一键登记手工板' }, wait))
+    fireEvent.click(await screen.findByRole('button', { name: '发现这块板' }, wait))
     const dialog = await screen.findByRole('dialog', {}, wait)
-    expect(dialog.textContent).toContain('请保证此时只有一块还没登记的板子处于下载模式')
+    fireEvent.click(screen.getByRole('button', { name: /人工刷机/ }))
+    await waitFor(() => expect(dialog.textContent).toContain('请保证此时只有一块还没登记的板子处于下载模式'), wait)
     const [usb, port] = [...dialog.querySelectorAll('select')] as HTMLSelectElement[]
     // Three unbound ports: none is guessed; the person picks the port and, on host-b, the console.
     expect(usb!.value).toBe('')
@@ -51,5 +52,17 @@ describe('TroyMitchellDefault frontend', () => {
     fireEvent.change(port!, { target: { value: 'ttyUSB8' } })
     fireEvent.click(screen.getByRole('button', { name: '登记' }))
     await waitFor(() => expect(calls.filter(c => c.path === 'api/labs/bind').at(-1)?.body).toEqual({ id: 'bsp', host: 'host-b', console: 'ttyUSB8', usb: '1-1.3' }), wait)
+  })
+
+  it('starts automatic discovery for a host from the free ports tab', async () => {
+    await tab('板子')
+    await tab('实验室 bsp')
+    await tab('bsp 空闲端口')
+    fireEvent.click(await screen.findByRole('button', { name: '发现这块板' }, wait))
+    const dialog = await screen.findByRole('dialog', {}, wait)
+    fireEvent.click(screen.getByRole('button', { name: /自动刷机/ }))
+    fireEvent.change(screen.getByPlaceholderText(/例如 12,13/), { target: { value: '12,13' } })
+    fireEvent.click(screen.getByRole('button', { name: '开始自动发现' }))
+    await waitFor(() => expect(calls.filter(c => c.path === 'api/labs/discover').at(-1)?.body).toEqual({ id: 'bsp', host: 'host-a', confirmed: true, prefer: '12,13' }), wait)
   })
 })
