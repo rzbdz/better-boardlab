@@ -186,6 +186,33 @@ describe('Modern frontend', () => {
     expect((await button('人工配对', hostB)).disabled).toBe(false)
   })
 
+  it('registers a manual board from its only download port, and makes a person pick when several are unbound', async () => {
+    go('#/discover')
+    await waitFor(() => expect(document.querySelectorAll('.panel').length).toBeGreaterThan(1), wait)
+    const panel = (host: string) => [...document.querySelectorAll('.panel')].find(p => p.querySelector('h2')?.textContent?.startsWith(host)) as HTMLElement
+    const dialog = () => document.querySelector('[role=dialog]') as HTMLElement
+
+    fireEvent.click(await button('登记手工板', panel('host-a')))
+    await waitFor(() => expect(dialog()).toBeTruthy(), wait)
+    expect(dialog().textContent).toContain('请保证此时只有一块还没登记的板子处于下载模式')
+    const [usbA, consoleA] = [...dialog().querySelectorAll('select')] as HTMLSelectElement[]
+    await waitFor(() => expect(usbA!.value).toBe('1-1.2'), wait)
+    expect(consoleA!.value).toBe('ttyUSB7')
+    fireEvent.click(await button('登记', dialog()))
+    await waitFor(() => expect(calls.filter(c => c.path === 'api/labs/bind').at(-1)?.body).toEqual({ id: 'bsp', host: 'host-a', console: 'ttyUSB7', usb: '1-1.2' }), wait)
+
+    fireEvent.click(await button('登记手工板', panel('host-b')))
+    await waitFor(() => expect(dialog()).toBeTruthy(), wait)
+    const [usbB, consoleB] = [...dialog().querySelectorAll('select')] as HTMLSelectElement[]
+    await waitFor(() => expect(usbB!.options.length).toBe(3), wait)
+    expect(usbB!.value).toBe('')
+    fireEvent.change(usbB!, { target: { value: '1-1.4' } })
+    await waitFor(() => expect(consoleB!.value).toBe(''), wait)
+    fireEvent.change(consoleB!, { target: { value: 'ttyUSB9' } })
+    fireEvent.click(await button('登记', dialog()))
+    await waitFor(() => expect(calls.filter(c => c.path === 'api/labs/bind').at(-1)?.body).toEqual({ id: 'bsp', host: 'host-b', console: 'ttyUSB9', usb: '1-1.4' }), wait)
+  })
+
   it('rediscovers a host while its boards are held, keeping them', async () => {
     go('#/discover')
     await waitFor(() => expect(document.querySelectorAll('.panel').length).toBeGreaterThan(1), wait)

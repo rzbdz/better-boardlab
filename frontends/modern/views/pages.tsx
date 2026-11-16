@@ -1,10 +1,10 @@
 /** Discover, history and settings. */
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { api, frontends, identity, type FrontendList, type History, type PageState } from '../../../src/ui/api.ts'
 import { ACTIONS } from '../../../src/ui/format.ts'
 import { ask, onPrefs, permission, prefs, support, TOPICS, type Topic } from '../../../src/ui/notify.ts'
-import type { Board, LabSettings, Proposal } from 'boardlab-core/shared/types.ts'
-import { age, Confirm, fmtAt, Icon, model, slotOf, upper, useUI, Who } from '../kit.tsx'
+import type { Board, LabPorts as LabPortsData, LabSettings, Proposal } from 'boardlab-core/shared/types.ts'
+import { age, Confirm, fmtAt, Icon, model, refreshNow, slotOf, upper, useUI, Who } from '../kit.tsx'
 import { ViewPanel, viewsFor } from '../render.tsx'
 import type { View } from '../../../src/ui/contract.ts'
 
@@ -77,10 +77,12 @@ function HostPanel({ lab, host, state, boards, running, open }: { lab: LabSettin
   const rediscover = () => ui.layer(close => <RediscoverDialog host={host} boards={boards} close={close} onGo={() => fire(`重新发现 ${host}`, api.rebuildLab(lab.id, host, true))} />)
   const human = () => ui.layer(close => <Confirm title={`人工配对 · ${host}`} ok="开始" close={close} onOk={() => fire('人工配对', api.discoverLab(lab.id, { human: true, host }))}>
     没有复位线的板子用这个：开始后按页面上的提示，<b>一次只让一块还没登记的板子进下载模式</b>，实验室把串口和下载口配成一对。不会复位别的板子，有人在用板子时也能用。</Confirm>)
+  const bindManual = () => ui.layer(close => <ManualBindDialog lab={lab} host={host} close={close} />)
   return (
     <section className="panel">
       <h2><Icon name="server" /><span className="ttl">{host}</span><span className="sub small">{boards.filter(b => !b.lab?.empty).length} 块板子{lockedHere.length ? ` · ${lockedHere.length} 块有锁` : ''}</span>
         <span className="acts">
+          {lab.canBind && <button className="pill sm" disabled={running} title="板子已经在下载模式时，直接按下载口登记，不用等配对" onClick={bindManual}><Icon name="plug" />登记手工板</button>}
           <button className="pill sm" disabled={running} onClick={human}><Icon name="hand" />人工配对</button>
           {lab.canRediscover && <button className="pill sm" disabled={running} title="保留在用的板子，只重做变动的" onClick={rediscover}><Icon name="radar" />重新发现</button>}
           {lab.canRebuild && <button className="pill sm danger-o" disabled={running || lockedHere.length > 0} title={lockedHere.length ? `${lockedHere.map(b => upper(b.name)).join('、')} 有锁` : '整台主机从头来过'} onClick={rebuild}><Icon name="rebuild" />重建</button>}
@@ -94,6 +96,75 @@ function HostPanel({ lab, host, state, boards, running, open }: { lab: LabSettin
       })}{!slots.length && <span className="sub small">这台主机上还没有槽位。</span>}</div>
     </section>
   )
+}
+
+function ManualBindDialog({ lab, host, close }: { lab: LabSettings, host: string, close: () => void }) {
+  const ui = useUI()
+  const [ports, setPorts] = useState<LabPortsData | null>(null)
+  const [usb, setUsb] = useState('')
+  const [consoleId, setConsoleId] = useState('')
+  const [name, setName] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const load = useCallback(async (fresh: boolean) => {
+    setError(null)
+    setLoading(true)
+    try {
+      const next = await api.labPorts(lab.id, fresh)
+      setPorts(next)
+      const entry = next.hosts.find(item => item.host === host)
+      const usbs = entry?.usb ?? [], consoles = entry?.consoles ?? []
+      // The unique port (and unique console) is the board a person is holding; several are their decision.
+      setUsb(pick => usbs.some(item => item.id === pick) ? pick : usbs.length === 1 ? usbs[0]!.id : '')
+      setConsoleId(pick => consoles.some(item => item.id === pick) ? pick : consoles.length === 1 ? consoles[0]!.id : '')
+      if (next.error) setError(`实验室没报全空闲端口：${next.error}`)
+    } catch (failure) { setError((failure as Error).message) }
+    finally { setLoading(false) }
+  }, [lab.id, host])
+  useEffect(() => { void load(true) }, [load])
+  const entry = ports?.hosts.find(item => item.host === host)
+  const submit = async () => {
+    setBusy(true)
+    try {
+      const out = await api.bindLab(lab.id, { host, console: consoleId, usb, name: name.trim() || undefined })
+      ui.toast('登记了手工板', `${out.board}：${out.host} 的串口 ${out.console}、下载口 ${out.usb}`)
+      await refreshNow()
+      close()
+    } catch (failure) { ui.fail('登记手工板失败', failure) }
+    finally { setBusy(false) }
+  }
+  return <>
+    <h2>登记手工板 · {host}</h2>
+    <div className="lead">没有复位线或按钮控制的板子用这个：板子已经在下载模式时，直接按它现在出现的下载口登记。
+      <b>请保证此时只有一块还没登记的板子处于下载模式（BROM）</b>：只有一个未绑定的下载口时会自动选中；有多个就自己选，别把串口和下载口配错。</div>
+    {error && <p className="warn" style={{ marginTop: 10 }}>{error}</p>}
+    {loading && <p className="sub" style={{ marginTop: 12 }}>正在读取这台主机的空闲端口…</p>}
+    {!ports ? null : <>
+      <label className="field wide" style={{ marginTop: 12 }}><span>下载口</span>
+        <select className="select" value={usb} onChange={event => setUsb(event.target.value)} disabled={loading}>
+          <option value="">{entry?.usb.length ? `选一个（${entry.usb.length} 个未绑定）` : '没有未绑定的下载口'}</option>
+          {(entry?.usb ?? []).map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+        </select>
+      </label>
+      <label className="field wide"><span>串口</span>
+        <select className="select" value={consoleId} onChange={event => setConsoleId(event.target.value)} disabled={loading}>
+          <option value="">{entry?.consoles.length ? `选一个（${entry.consoles.length} 个空闲）` : '没有空闲串口'}</option>
+          {(entry?.consoles ?? []).map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+        </select>
+      </label>
+      <label className="field wide"><span>板名（可选）</span>
+        <input className="input" value={name} onChange={event => setName(event.target.value)} placeholder="留空用 tmp-<主机>-<串口>" />
+      </label>
+      {!entry && !loading && <p className="sub small">实验室还没有报告 {host} 的空闲端口；确认这台主机在实验室里后点「刷新」。</p>}
+      {entry && !entry.usb.length && <p className="sub small">没有看到未绑定的下载口：让板子进下载模式（按住 BOOT 再按 RESET）后点「刷新」；已经登记的下载口不算。</p>}
+    </>}
+    <div className="foot">
+      <button className="pill" onClick={() => void load(true)} disabled={busy || loading}>刷新</button>
+      <button className="pill" onClick={close}>取消</button>
+      <button className="pill dark" disabled={busy || loading || !usb || !consoleId} onClick={() => void submit()}>{busy ? '登记中…' : '登记'}</button>
+    </div>
+  </>
 }
 
 function RediscoverDialog({ host, boards, close, onGo }: { host: string, boards: Board[], close: () => void, onGo: () => void }) {

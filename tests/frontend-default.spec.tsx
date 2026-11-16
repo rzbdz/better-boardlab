@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 /** TroyMitchellDefault against the mock boardd: its board cards and tabs, with the modules' views in its style. */
-import { fireEvent, screen } from '@testing-library/react'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { beforeAll, describe, expect, it } from 'vitest'
+import { calls } from './frontend-setup.ts'
 
 const wait = { timeout: 4000 }
 
@@ -33,5 +34,22 @@ describe('TroyMitchellDefault frontend', () => {
     await tab('扫描')
     expect(await screen.findByText('扫描本机槽位', {}, wait)).toBeTruthy()
     expect(await screen.findByText('最近一次扫描', {}, wait)).toBeTruthy()
+  })
+
+  it('registers a manual board from the free ports tab', async () => {
+    await tab('板子')
+    await tab('实验室 bsp')
+    await tab('bsp 空闲端口')
+    fireEvent.click(await screen.findByRole('button', { name: '一键登记手工板' }, wait))
+    const dialog = await screen.findByRole('dialog', {}, wait)
+    expect(dialog.textContent).toContain('请保证此时只有一块还没登记的板子处于下载模式')
+    const [usb, port] = [...dialog.querySelectorAll('select')] as HTMLSelectElement[]
+    // Three unbound ports: none is guessed; the person picks the port and, on host-b, the console.
+    expect(usb!.value).toBe('')
+    fireEvent.change(usb!, { target: { value: 'host-b\u00001-1.3' } })
+    await waitFor(() => expect(port!.value).toBe(''), wait)
+    fireEvent.change(port!, { target: { value: 'ttyUSB8' } })
+    fireEvent.click(screen.getByRole('button', { name: '登记' }))
+    await waitFor(() => expect(calls.filter(c => c.path === 'api/labs/bind').at(-1)?.body).toEqual({ id: 'bsp', host: 'host-b', console: 'ttyUSB8', usb: '1-1.3' }), wait)
   })
 })

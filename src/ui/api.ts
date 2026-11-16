@@ -142,6 +142,6 @@ export const api = {
   discoverLab: (id: string, options: { human?: boolean, host?: string, slots?: string[], prefer?: number[] | string } = {}) => call<{ message: string }>('POST', 'api/labs/discover', { id, confirmed: true, ...options }),
   cancelDiscovery: (id: string) => call<{ message: string }>('POST', 'api/labs/discover/cancel', { id }),
   labPorts: (id: string, fresh = false) => call<LabPorts>('GET', `api/labs/slots?id=${encodeURIComponent(id)}${fresh ? '&fresh=1' : ''}`),
-  bindLab: (id: string, input: { host: string, console: string, usb: string, name?: string }) => call<{ board: string }>('POST', 'api/labs/bind', { id, ...input }),
+  bindLab: (id: string, input: { host?: string, console?: string, usb?: string, name?: string }) => call<{ board: string, host: string, console: string, usb: string }>('POST', 'api/labs/bind', { id, ...input }),
   removeBoard: (name: string) => call('POST', 'api/boards/remove', { name }),
 }

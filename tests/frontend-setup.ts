@@ -47,6 +47,16 @@ globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestIni
   if (path === '/api/bsp/site') return reply(site)
   if (path.startsWith('/api/docs/')) return reply({ name: path.slice('/api/docs/'.length), title: '帮助', text: `# 帮助：${path.slice('/api/docs/'.length)}\n\n说明文字，[看这里](https://example.com/a) 和 [别点](javascript:alert(1))。\n\n\`\`\`yaml\nid: x\n\`\`\`` })
   if (path.startsWith('/api/files/')) return reply({ sha256: path.slice('/api/files/'.length), present: false })
+  if (path === '/api/labs/slots') return reply({
+    hosts: [
+      { host: 'host-a', consoles: [{ id: 'ttyUSB7', label: 'serial-mux a7' }], usb: [{ id: '1-1.2', label: '1-1.2 BROM' }] },
+      { host: 'host-b', consoles: [{ id: 'ttyUSB8', label: 'serial-mux b8' }, { id: 'ttyUSB9', label: 'serial-mux b9' }], usb: [{ id: '1-1.3', label: '1-1.3 BROM' }, { id: '1-1.4', label: '1-1.4 BROM' }] },
+    ],
+    at: state.now, refreshing: false, error: null,
+  })
+  if (path === '/api/labs/bind' && method === 'POST') return reply({
+    board: `bsp-${body.name ?? `tmp-${body.host}-${body.console}`}`, host: body.host, console: body.console, usb: body.usb,
+  })
   if (path === '/api/flash/package' && method === 'POST') return reply({ output: 'job flash-1 succeeded' })
   if (path === '/api/logs') return reply({ lines: ['[2026-11-10 08:59:58] U-Boot SPL 2022.10', '[2026-11-10 09:00:00] ERROR: mmc0 timeout'], matched: 2, truncated: false, source: 'backend' })
   if (path === '/api/lock' && method === 'POST') {

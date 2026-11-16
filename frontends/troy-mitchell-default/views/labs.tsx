@@ -2,7 +2,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { LabPorts as LabPortsView, LabSettings } from 'boardlab-core/shared/types.ts'
 import { api, type PageState } from '../../../src/ui/api.ts'
-import { Pill, Section, time, who, type Prompt, type Run } from '../kit.tsx'
+import { Pill, Dialog, Section, time, who, type Prompt, type Run } from '../kit.tsx'
 
 /**
  * A lab's free ports: serial consoles and download ports no board uses yet, as a new cable shows up. Binding a console
@@ -12,6 +12,7 @@ export function LabPorts({ lab, onRun }: { lab: string, onRun: Run }) {
   const [ports, setPorts] = useState<LabPortsView | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [pick, setPick] = useState<Record<string, { console: string, usb: string, name: string }>>({})
+  const [quick, setQuick] = useState(false)
   // What boardd heard last shows at once; it asks the lab again in the background and says so when the answer is in.
   const load = useCallback((fresh = false) => api.labPorts(lab, fresh).then(next => { setPorts(next); setError(null) }, failure => setError((failure as Error).message)), [lab])
   useEffect(() => {
@@ -28,6 +29,7 @@ export function LabPorts({ lab, onRun }: { lab: string, onRun: Run }) {
       <div className="actions">
         <span className="muted">{ports.at ? `更新于 ${time(ports.at)}` : '还没有问过实验室'}{ports.refreshing ? ' · 正在刷新…' : ''}</span>
         {ports.error && <span className="warn">上次没问到：{ports.error}</span>}
+        <button disabled={ports.refreshing} onClick={() => { setQuick(true); void load(true) }}>一键登记手工板</button>
         <button className="push" disabled={ports.refreshing} onClick={() => void load(true)}>刷新</button>
       </div>
       {!hosts.length && !ports.refreshing && <p className="muted">实验室没有报告主机。</p>}
@@ -47,7 +49,51 @@ export function LabPorts({ lab, onRun }: { lab: string, onRun: Run }) {
           </Section>
         )
       })}
+      {quick && <ManualBoardDialog lab={lab} ports={ports} onClose={() => setQuick(false)} onRun={onRun} />}
     </div>
+  )
+}
+
+/**
+ * The one-click way to register a board that has no reset control: it is already in download mode, so the download
+ * port that just appeared is the board. The only unbound port is chosen for the person; several are theirs to pick.
+ */
+function ManualBoardDialog({ lab, ports, onClose, onRun }: { lab: string, ports: LabPortsView, onClose: () => void, onRun: Run }) {
+  const options = ports.hosts.flatMap(host => host.usb.map(item => ({ host: host.host, id: item.id, label: `${host.host} · ${item.label}`, consoles: host.consoles })))
+  const key = (item: typeof options[number]) => `${item.host}\u0000${item.id}`
+  const [picked, setPicked] = useState(options.length === 1 ? key(options[0]!) : '')
+  const [consolePick, setConsolePick] = useState('')
+  const [name, setName] = useState('')
+  const choice = options.some(item => key(item) === picked) ? picked : options.length === 1 ? key(options[0]!) : ''
+  const selected = options.find(item => key(item) === choice)
+  const consoles = selected?.consoles ?? []
+  // The only console on that host is as unambiguous as the only download port; several are the person's choice.
+  const consoleId = consoles.some(item => item.id === consolePick) ? consolePick : consoles.length === 1 ? consoles[0]!.id : ''
+  const submit = () => {
+    if (!selected || !consoleId) return
+    onClose()
+    void onRun('已登记', () => api.bindLab(lab, { host: selected.host, console: consoleId, usb: selected.id, name: name.trim() || undefined }))
+  }
+  return (
+    <Dialog title="一键登记手工板" onClose={onClose} actions={<>
+      <button onClick={onClose}>取消</button>
+      <button className="primary" disabled={!selected || !consoleId} onClick={submit}>登记</button>
+    </>}>
+      <p className="muted">没有复位线或按钮控制的板子用这个：板子已经在下载模式时，直接按它现在出现的下载口登记。<b>请保证此时只有一块还没登记的板子处于下载模式（BROM）</b>：只有一个未绑定的下载口时会自动选中；有多个就自己选，别把串口和下载口配错。</p>
+      <div className="form-grid">
+        <label className="span">下载口<select value={choice} onChange={event => { setPicked(event.target.value); setConsolePick('') }}>
+          {options.length ? <option value="">选一个（{options.length} 个未绑定）</option> : <option value="">没有未绑定的下载口</option>}
+          {options.map(item => <option key={key(item)} value={key(item)}>{item.label}</option>)}
+        </select></label>
+        <label className="span">串口<select value={consoleId} onChange={event => setConsolePick(event.target.value)} disabled={!selected}>
+          {!consoles.length && <option value="">没有空闲串口</option>}
+          {consoles.length > 1 && <option value="">选一个（{consoles.length} 个空闲）</option>}
+          {consoles.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
+        </select></label>
+        <label className="span">板名<input value={name} onChange={event => setName(event.target.value)} placeholder="留空用 tmp-<主机>-<串口>" /></label>
+      </div>
+      {!options.length && <p className="muted">没有看到未绑定的下载口：让板子进下载模式（按住 BOOT 再按 RESET）后关掉这里点「刷新」；已经登记的下载口不算。</p>}
+    </Dialog>
   )
 }
 
