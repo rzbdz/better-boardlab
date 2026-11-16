@@ -147,7 +147,7 @@ describe('installing the CLI on a compile machine', () => {
     ]))
     // The machine's own key, for forwarding to boardd's port only, given to the tunnel user boardd made.
     const key = readFileSync(machine.file('.ssh/id_ed25519.pub'), 'utf8').trim().split(' ').slice(0, 2).join(' ')
-    expect(boardd.keys().trim()).toBe(`restrict,port-forwarding,permitopen="127.0.0.1:38127",command="/bin/false" ${key} boardlab-cli:build1`)
+    expect(boardd.keys().trim()).toBe(`restrict,port-forwarding,permitopen="127.0.0.1:38127",command="/usr/lib/openssh/sftp-server" ${key} boardlab-cli:build1`)
     expect(boardd.made).toEqual(['boardlab'])
     expect(boardd.owned).toEqual([`boardlab ${join(dir, 'hub/boardlab/.ssh')}`])
     expect(JSON.parse(readFileSync(machine.file('.config/boardlab/remote.json'), 'utf8'))).toEqual({ url: 'ssh://boardlab@boardd.example.test' })
