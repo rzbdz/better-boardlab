@@ -8,7 +8,8 @@ import { execFile, spawn } from 'node:child_process'
 import { Duplex } from 'node:stream'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
-import { CHANNEL_ACTIONS, type LabConfig, type LabDevice, type LabFinding, type Backend, type LabHolder, type LabNews, type Notice } from 'boardlab-core/core/backend.ts'
+import { CHANNEL_ACTIONS, type LabConfig, type LabDevice, type LabFinding, type Backend, type LabHolder, type LabNews, type LabSlots, type Notice } from 'boardlab-core/core/backend.ts'
+import type { DiscoveryContext, DiscoveryMethod, DiscoveryValues } from 'boardlab-core/shared/types.ts'
 import type { ConsoleSession } from 'boardlab-core/core/console.ts'
 import { muxSession } from '../serial-mux/client.ts'
 import { askedIn } from 'boardlab-core/core/relay.ts'
@@ -51,7 +52,7 @@ interface BspPin { target: string, label?: string, aliases?: string[], state?: s
 /** A bsp DUT as `bsp --json dut list` reports it (the fields boardd uses). */
 interface BspDut {
   id: string, host: string, slot?: string | null, board?: string | null, soc?: string | null, usb?: string | null, console?: string | null,
-  stage?: string, console_up?: boolean, slot_online?: boolean | null, sdks?: string[], lease?: { holder: string, purpose?: string, expires_in_s?: number } | null,
+  stage?: string, console_up?: boolean, slot_online?: boolean | null, sdks?: string[], sdks_explicit?: boolean, lease?: { holder: string, purpose?: string, expires_in_s?: number } | null,
   needs_human?: { action: string, message: string, waiting_s: number } | null,
   control?: { backend?: string, reset?: { pin?: string }, fdl?: { strategy?: string, pin?: string } },
   media_boot?: { method: string | null, available: boolean, why?: string } | null,
@@ -60,7 +61,6 @@ interface BspDut {
 /** How a board's bsp record may be changed from boardlab (`bsp dut set`); fields left out stay as they are. */
 export interface BspBoardChange {
   board?: string, soc?: string, description?: string, usb?: string,
-  resetActor?: 'human', fdlActor?: 'human',
   resetPin?: string, pulseMs?: number, fdl?: 'strapped' | 'button' | 'unset', fdlPin?: string, sdks?: string[],
 }
 export const FDL_STRATEGIES = ['strapped', 'button', 'unset'] as const
@@ -73,6 +73,7 @@ export interface BspBackend extends Backend {
   boardConfig(config: LabConfig, device: string, fresh?: boolean): Promise<{
     control: { backend?: string, reset?: { pin?: string }, fdl?: { strategy?: string, pin?: string } }
     usb: string | null, gpios: Array<{ value: string, label: string }>, ports: Array<{ value: string, label: string }>
+    soc: string | null, sdks: string[], socs: Array<{ value: string, label: string }>, sdkOptions: Array<{ value: string, label: string }>
   }>
 }
 
@@ -271,6 +272,31 @@ export function bspLab(options: BspOptions = {}): BspBackend {
     for (const key of choicesCache.keys()) if (key === prefix) choicesCache.delete(key)
   }
 
+  /**
+   * Each host's free consoles and unbound download ports: what a person binds a board of, and what a probe plans on.
+   * Only offered through `ports`; a discovery method's choices are built from it too.
+   */
+  const freePorts = async (config: LabConfig): Promise<LabSlots[]> => {
+    // A dry-run probe touches nothing: it lists each host's free consoles and the download-mode USB devices on it.
+    const [plans, duts] = await Promise.all([
+      bsp<Record<string, { consoles?: Array<{ id: string, kind: string, alias?: string, device?: string }>, usb?: Array<{ usb: string, product?: string }> }>>(config, ['probe', '--dry-run'], 120_000),
+      bsp<BspDut[]>(config, ['dut', 'list']),
+    ])
+    const used = new Set((Array.isArray(duts) ? duts : []).map(dut => dut.usb))
+    return Object.entries(plans).map(([host, plan]) => ({
+      host,
+      consoles: (plan.consoles ?? []).map(con => ({ id: con.alias ?? con.device ?? con.id, label: con.alias ? `serial-mux ${con.alias}${con.device ? `（${con.device}）` : ''}` : (con.device ?? con.id) })),
+      usb: (plan.usb ?? []).filter(device => !used.has(device.usb)).map(device => ({ id: device.usb, label: `${device.usb}${device.product ? ` ${device.product}` : ''}` })),
+    }))
+  }
+  /** The SDK catalog's instances: a board's SDKs, and the SoCs they are built for. */
+  const sdkCatalog = async (config: LabConfig): Promise<Array<{ id: string, soc: string | null }>> => {
+    const listed = await bsp<Array<{ id: string, soc: string | null }>>(config, ['sdk', 'list'], 60_000).catch(() => [] as Array<{ id: string, soc: string | null }>)
+    return Array.isArray(listed) ? listed : []
+  }
+  /** A context's slot as bsp's `--slots` takes it (`/s2` → `s2`). */
+  const slotId = (slot?: string | null) => slot?.split('/').at(-1) ?? null
+
   return {
     kind: 'bsp 板卡主机',
     about: 'boardd 经 bsp 操作这台主机上的板子：复位线、下载口、串口、刷机和启动都由主机上的 bspd 做，锁和排队以这台 boardd 为准（拿锁时它同时持有 bspd 的租约）。',
@@ -446,16 +472,87 @@ export function bspLab(options: BspOptions = {}): BspBackend {
     },
 
     discovery: {
-      async discover(config, discovery, progress, registered, signal) {
-        // bsp probe pulses free reset lines on the free slots of every selected host (or, with a person resetting the
-        // boards, works on one host), watches consoles and USB, and registers each board the moment it is found.
-        const slots = discovery.slots ?? []
-        const hosts = [...new Set(slots.map(slot => slot.split('/')[0]!))]
-        if (hosts.length > 1) throw new Error(`一次只能发现一台主机上的槽位（这里有 ${hosts.join('、')}）`)
-        const host = hosts[0] ?? discovery.host ?? undefined
-        const args = ['probe', '--register', ...(discovery.human ? ['--human'] : []), ...(slots.length ? ['--slots', slots.map(slot => slot.split('/')[1]).join(',')] : []),
-          ...(discovery.prefer?.length ? ['--prefer', discovery.prefer.join(',')] : [])]
-        return probed(config, args, progress, registered, host, signal)
+      // What bsp can do here, in bsp's own terms: probe the host's free reset lines itself, or take a board a person
+      // already put in download mode. boardd only shows these; it knows neither the titles nor the fields.
+      async methods(config, context) {
+        const host = context.host ?? (context.slot ? context.slot.split('/')[0]! : null)
+        const methods: DiscoveryMethod[] = []
+        methods.push({
+          id: 'probe',
+          title: '自动刷机',
+          about: context.slot
+            ? '复位这个槽位的复位线，看哪个串口有反应、哪个下载口出现，把板子配成一对并登记。只动这一个槽位。'
+            : host
+              ? '实验室逐个拉这台主机上还没用过的复位线，看哪个串口有反应、哪个下载口出现，把板子配成一对并登记。接在这些线上的板子会被复位。已经在用的板子不受影响。'
+              : '实验室逐个拉每台主机上还没用过的复位线，看哪个串口有反应、哪个下载口出现，把板子配成一对并登记。接在这些线上的板子会被复位。已经在用的板子不受影响。',
+          fields: [
+            { id: 'prefer', label: '先试这些复位线', kind: 'text' as const, required: false, placeholder: '例如 12,13、GPIO12、P15',
+              note: '知道这批板子接在哪些排针上时填上，先试这些；不填就按主机原来的顺序。' },
+          ],
+        })
+        if (host) {
+          const [free, sdkList] = await Promise.all([freePorts(config).then(list => list.find(item => item.host === host)), sdkCatalog(config)])
+          const usbs = free?.usb ?? [], consoles = free?.consoles ?? []
+          const socs = [...new Set(sdkList.map(item => item.soc).filter((soc): soc is string => !!soc))]
+          const wanted = slotId(context.slot)
+          const consoleForSlot = wanted ? consoles.find(item => item.id === wanted || item.label.endsWith(`/${wanted}`)) : undefined
+          methods.push({
+            id: 'bind',
+            title: '人工刷机',
+            about: '板子没有复位线或按钮：你按住 BOOT 再按 RESET，让它进下载模式，再按新出现的下载口和它的串口登记，选上它的 SoC（SDK 按 SoC 给出来）。请保证此时只有一块还没登记的板子处于下载模式。',
+            fields: [
+              { id: 'usb', label: '下载口', kind: 'choice', required: true, initial: usbs.length === 1 ? usbs[0]!.id : null,
+                options: usbs.map(item => ({ value: item.id, label: item.label })), note: usbs.length ? null : '没有看到未绑定的下载口：让板子进下载模式后刷新；已经登记的下载口不算。' },
+              { id: 'console', label: '串口', kind: 'choice', required: true, initial: consoleForSlot?.id ?? (consoles.length === 1 ? consoles[0]!.id : null),
+                options: consoles.map(item => ({ value: item.id, label: item.label })), note: consoles.length ? null : '没有空闲串口：接上串口适配器后刷新。' },
+              ...(socs.length
+                ? [{ id: 'soc', label: 'SoC', kind: 'choice' as const, required: true, initial: socs.length === 1 ? socs[0]! : null,
+                  options: socs.map(soc => ({ value: soc, label: soc.toUpperCase() })), note: '登记后这块板子的 SDK 从它和 bsp 的 SDK 目录来。' }]
+                : [{ id: 'soc', label: 'SoC', kind: 'text' as const, required: false, placeholder: '例如 k1、k3', note: 'bsp 的 SDK 目录里还没有 SoC；登记后可以再补。' }]),
+              ...(sdkList.length
+                ? [{ id: 'sdk', label: 'SDK（可选）', kind: 'choice' as const, required: false, initial: null,
+                  options: sdkList.map(item => ({ value: item.id, label: `${item.id}${item.soc ? `（${item.soc.toUpperCase()}）` : ''}` })), note: '留空：用这个 SoC 的全部 SDK。' }]
+                : []),
+              { id: 'board', label: '型号（可选）', kind: 'text', required: false, placeholder: '例如 k3_com260',
+                note: '自动发现会从板子上读型号；人工方式读不到，知道就填上，登记后也能改。' },
+              { id: 'name', label: '板名（可选）', kind: 'text', required: false, placeholder: '留空用 tmp-<主机>-<串口>' },
+            ],
+          })
+        }
+        return methods
+      },
+      async run(config, method, values, context, progress, registered, signal) {
+        const host = context.host ?? (context.slot ? context.slot.split('/')[0]! : null)
+        if (method === 'probe') {
+          // bsp probe pulses free reset lines on the selected host (or every selected slot of it), watches consoles
+          // and USB, and registers each board the moment it is found.
+          const slots = slotId(context.slot)
+          const prefer = (values.prefer ?? '').split(/[\s,]+/).filter(Boolean)
+          const args = ['probe', '--register', ...(slots ? ['--slots', slots] : []), ...(prefer.length ? ['--prefer', prefer.join(',')] : [])]
+          return probed(config, args, progress, registered, host ?? undefined, signal)
+        }
+        if (method === 'bind') {
+          // The board is in download mode already: bsp makes a DUT of the console and the port it appeared on. Its SoC
+          // (and optionally one SDK) is what gives it a boot recipe; without it the board has no SDK at all.
+          if (!host) throw new Error('人工刷机要知道板子在哪台主机上：选一台主机')
+          const usb = values.usb?.trim() ?? '', consoleId = values.console?.trim() ?? ''
+          if (!usb) throw new Error('人工刷机要选下载口')
+          if (!consoleId) throw new Error('人工刷机要选串口')
+          const soc = values.soc?.trim() ?? '', sdk = values.sdk?.trim() ?? '', model = values.board?.trim() ?? ''
+          // The catalog is the authority for both: a SoC it does not know, or an SDK built for another SoC, would give
+          // the board no working recipe. It is only a check when the catalog answered at all.
+          const catalog = (soc || sdk) ? await sdkCatalog(config) : []
+          const knownSocs = new Set(catalog.map(item => item.soc).filter((item): item is string => !!item))
+          if (soc && knownSocs.size && !knownSocs.has(soc)) throw new Error(`bsp 的 SDK 目录里没有 SoC ${soc}`)
+          const sdkSoc = catalog.find(item => item.id === sdk)?.soc
+          if (sdk && sdkSoc && soc && sdkSoc !== soc) throw new Error(`SDK ${sdk} 是给 ${sdkSoc} 的，不是 ${soc}`)
+          const name = values.name?.trim() || `tmp-${host}-${consoleId.replace(/[^A-Za-z0-9_.-]+/g, '-')}`
+          await bsp(config, ['dut', 'bind', name, '--console', consoleId, '--usb', usb, '--host', host,
+            ...(soc ? ['--soc', soc] : []), ...(model ? ['--board', model] : []), ...(sdk ? ['--sdks', sdk] : [])], 180_000)
+          registered?.(name)
+          return { message: `登记了 ${name}（${host}：串口 ${consoleId}，下载口 ${usb}${soc ? `，SoC ${soc}` : ''}${sdk ? `，SDK ${sdk}` : ''}；由人复位）`, found: [] }
+        }
+        throw new Error(`bsp 后端没有发现方法 ${method}`)
       },
       // bsp starts the host over itself: it forgets the boards it probed there and their slots, makes a slot of each
       // console plugged in now, and probes them all, registering each board as found. With --keep-used it keeps the
@@ -471,24 +568,7 @@ export function bspLab(options: BspOptions = {}): BspBackend {
       },
     },
 
-    ports: {
-      async list(config) {
-        // A dry-run probe touches nothing: it lists each host's free consoles and the download-mode USB devices on it.
-        const [plans, duts] = await Promise.all([
-          bsp<Record<string, { consoles?: Array<{ id: string, kind: string, alias?: string, device?: string }>, usb?: Array<{ usb: string, product?: string }> }>>(config, ['probe', '--dry-run'], 120_000),
-          bsp<BspDut[]>(config, ['dut', 'list']),
-        ])
-        const used = new Set(duts.map(dut => dut.usb))
-        return Object.entries(plans).map(([host, plan]) => ({
-          host,
-          consoles: (plan.consoles ?? []).map(con => ({ id: con.alias ?? con.device ?? con.id, label: con.alias ? `serial-mux ${con.alias}${con.device ? `（${con.device}）` : ''}` : (con.device ?? con.id) })),
-          usb: (plan.usb ?? []).filter(device => !used.has(device.usb)).map(device => ({ id: device.usb, label: `${device.usb}${device.product ? ` ${device.product}` : ''}` })),
-        }))
-      },
-      async bind(config, host, ports, name) {
-        await bsp(config, ['dut', 'bind', name, '--console', ports.console, '--usb', ports.usb, '--host', host], 180_000)
-      },
-    },
+    ports: { list: freePorts },
 
     async cancel(config, { device, lease: token }) {
       const done = await bsp<{ cancelled?: string[] }>(config, ['dut', 'cancel', device, ...lease(token)], 60_000)
@@ -575,18 +655,33 @@ export function bspLab(options: BspOptions = {}): BspBackend {
       give: async (config, device, token) => { if (!isSlot(device) && token !== SLOT_LEASE) await bsp(config, ['dut', 'release', device, ...lease(token)]) },
     },
     async boardConfig(config, device, fresh = false) {
-      const [record, choices] = await Promise.all([
-        fresh ? bsp<BspDut>(config, ['dut', 'status', device], 15_000) : recordOfBoard(config, device),
+      // `dut status` carries the effective SDKs and whether the board's own list is explicit (an empty list means every
+      // SDK of its SoC); `dut list` does not, so the editor reads the board once.
+      const [record, choices, sdkList] = await Promise.all([
+        bsp<BspDut>(config, ['dut', 'status', device], 15_000),
         hostChoices(config, await hostOfBoard(config, device), fresh),
+        sdkCatalog(config),
       ])
-      return { control: record.control ?? {}, usb: record.usb ?? null, ...choices }
+      // The SoCs the catalog has SDKs for; the board's own stays a choice even when nothing is built for it.
+      const socs = [...new Set(sdkList.map(item => item.soc).filter((soc): soc is string => !!soc))]
+      if (record.soc && !socs.includes(record.soc)) socs.unshift(record.soc)
+      // An SDK registered here but gone from the catalog stays choosable, so an untouched save does not drop it.
+      const sdkOptions = sdkList.map(item => ({ value: item.id, label: `${item.id}${item.soc ? `（${item.soc.toUpperCase()}）` : ''}` }))
+      for (const id of record.sdks_explicit ? (record.sdks ?? []) : []) if (!sdkOptions.some(item => item.value === id)) sdkOptions.unshift({ value: id, label: `${id}（当前登记，不在目录中）` })
+      return {
+        control: record.control ?? {}, usb: record.usb ?? null, ...choices,
+        soc: record.soc ?? null, sdks: record.sdks_explicit ? (record.sdks ?? []) : [],
+        socs: socs.map(soc => ({ value: soc, label: soc.toUpperCase() })),
+        sdkOptions,
+      }
     },
 
     async change(config, device, token, change) {
       const flags: Array<[string, string | number | undefined]> = [['--board', change.board], ['--soc', change.soc], ['--description', change.description], ['--usb', change.usb],
-        ['--reset-pin', change.resetPin], ['--pulse-ms', change.pulseMs], ['--fdl', change.fdl], ['--fdl-pin', change.fdlPin], ['--sdks', change.sdks?.join(',')],
-        ['--reset-actor', change.resetActor], ['--fdl-actor', change.fdlActor]]
+        ['--reset-pin', change.resetPin], ['--pulse-ms', change.pulseMs], ['--fdl', change.fdl], ['--fdl-pin', change.fdlPin]]
       const given = flags.filter(([, value]) => value !== undefined && value !== '').flatMap(([flag, value]) => [flag, String(value)])
+      // An empty SDK list is a value of its own (`dut set --sdks ''`): use every SDK of the SoC.
+      if (change.sdks !== undefined) given.push('--sdks', change.sdks.join(','))
       if (!given.length) throw new Error('没有要改的')
       const done = await bsp<{ changed: string[] }>(config, ['dut', 'set', device, ...lease(token), ...given], 120_000)
       return done.changed ?? []

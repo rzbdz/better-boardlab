@@ -37,7 +37,6 @@ function Proposals({ proposals }: { proposals: Proposal[] }) {
 function LabPanel({ lab, state, open }: { lab: LabSettings, state: PageState, open: (board: string) => void }) {
   const ui = useUI()
   const boards = state.boards.filter(b => b.lab?.id === lab.id), running = !!lab.discovery?.running
-  const anyHeld = boards.filter(held)
   const fire = (label: string, promise: Promise<{ message?: string }>) => void promise.then(out => ui.toast(`${label}：开始了`, out?.message), e => ui.fail(`${label}失败`, e))
   const discoverAll = () => ui.layer(close => <DiscoverLabDialog lab={lab} close={close} />)
   const cancel = () => void api.cancelDiscovery(lab.id).then(out => ui.toast('取消发现', out.message), e => ui.fail('取消发现失败', e))
@@ -45,9 +44,9 @@ function LabPanel({ lab, state, open }: { lab: LabSettings, state: PageState, op
     <section className="panel">
       <header className="lab-head">
         <div className="title"><Icon name="radar" /><h2>实验室 {lab.id}</h2><span className="sub small">{lab.kind}{lab.syncedAt ? ` · ${age(lab.syncedAt)}前同步` : ''}</span></div>
-        <div className="acts"><button className="pill sm danger-o" disabled={running || anyHeld.length > 0} title={anyHeld.length ? `${anyHeld.map(b => upper(b.name)).join('、')} 有锁` : undefined} onClick={discoverAll}><Icon name="search" />发现板子</button></div>
+        <div className="acts">{lab.canDiscover && <button className="pill sm danger-o" disabled={running} onClick={discoverAll}><Icon name="search" />发现板子</button>}</div>
       </header>
-      <p className="lead">{anyHeld.length ? `有 ${anyHeld.length} 块板子有锁，整个实验室的发现要等它们释放；单个空槽位和人工配对随时可以。` : '找到的板子马上登记；没能自动登记的列在「待确认」。'}</p>
+      <p className="lead">找到的板子马上登记；没能自动登记的列在「待确认」。正在使用的板子不受影响。</p>
       {lab.discovery && <div className={`flag${running ? ' run' : ''}`} style={{ margin: 0 }}>{running ? <span className="spin" /> : <Icon name="clock" />}<div><b>{running ? '正在发现' : '上次发现'}</b><span>{lab.discovery.line} · {age(lab.discovery.at)}前</span></div>
         {running && <button className="pill sm" onClick={cancel}><Icon name="x" />取消发现</button>}</div>}
     </section>
@@ -74,12 +73,11 @@ function HostPanel({ lab, host, state, boards, running, open }: { lab: LabSettin
           {lab.canRebuild && <button className="pill sm danger-o" disabled={running || lockedHere.length > 0} title={lockedHere.length ? `${lockedHere.map(b => upper(b.name)).join('、')} 有锁` : '整台主机从头来过'} onClick={rebuild}><Icon name="rebuild" />重建</button>}
         </div>
       </header>
-      <p className="lead">{lab.canRediscover ? '重新布线后：「重新发现」保留在用的板子，只去掉串口不见的、找空闲串口上的板子；「重建」整台主机从头来过。' : '重新布线后重建，按现在的接线重新对出串口、复位线和下载口。'}{lockedHere.length ? <> <Icon name="lock" /> {lockedHere.map(b => upper(b.name)).join('、')} 有锁{lab.canRebuild ? '，重建要等它们释放' : ''}。</> : null}</p>
+      <p className="lead">{lab.canRediscover ? '重新布线后：「重新发现」保留在用的板子，只重做变动的；「重建」整台主机从头来过。' : '重新布线后重建，按现在的接线重新发现这台主机上的板子。'}{lockedHere.length ? <> <Icon name="lock" /> {lockedHere.map(b => upper(b.name)).join('、')} 有锁{lab.canRebuild ? '，重建要等它们释放' : ''}。</> : null}</p>
       <div className="slot-list">{slots.map(({ slot, b, p }) => {
         if (p) return <div key={p.id} className="slot-row prop"><span className="sid">{slot}</span><span className="sname">新板子 · 待确认</span><span className="sstatus">{String(p.change.product ?? '')}</span><span className="sact" /></div>
         const m = model(b!, state.you)
-        if (m.lock === 'empty') return <div key={b!.name} className="slot-row empty"><span className="sid">{slot}</span><span className="sname">空槽位</span><span className="sstatus">还没有登记板子</span><span className="sact">
-          <button className="pill sm" onClick={() => ui.layer(close => <DiscoverBoardDialog lab={lab} host={host} slot={`${host}/${slot}`} close={close} />)}><Icon name="search" />发现这块板</button></span></div>
+        if (m.lock === 'empty') return <div key={b!.name} className="slot-row empty"><span className="sid">{slot}</span><span className="sname">空槽位</span><span className="sstatus">还没有登记板子</span><span className="sact">{lab.canDiscover && <button className="pill sm" onClick={() => ui.layer(close => <DiscoverBoardDialog lab={lab} host={host} slot={`${host}/${slot}`} close={close} />)}><Icon name="search" />发现这块板</button>}</span></div>
         return <button key={b!.name} className={`slot-row ${m.key}`} onClick={() => open(b!.name)}><span className="sid">{slot}</span><span className="sname" title={upper(b!.name)}>{upper(b!.name)}</span><span className="sstatus"><span className={`dot ${m.tone}`} /> {m.word}</span><span className="sact"><Icon name="chev" /></span></button>
       })}{!slots.length && <span className="sub small">这台主机上还没有槽位。</span>}</div>
     </section>
@@ -94,7 +92,7 @@ function RediscoverDialog({ host, boards, close, onGo }: { host: string, boards:
       <ul className="blist">
         <li>保留在用的板子：{inUse.length ? inUse.map(b => upper(b.name)).join('、') : '（没有）'}</li>
         <li>忘掉串口不见的板子：{gone.length ? gone.map(b => upper(b.name)).join('、') : '（没有）'}</li>
-        <li>给新接上的串口建槽位，在空闲串口上找板子（会复位没人用的复位线）</li>
+        <li>给新接上的串口建槽位，在空闲串口上找板子（可能复位没人用的板子）</li>
       </ul></div>
     <div className="foot"><button className="pill" onClick={close}>取消</button><button className="pill dark" onClick={() => { close(); onGo() }}>重新发现</button></div>
   </>
@@ -103,7 +101,7 @@ function RediscoverDialog({ host, boards, close, onGo }: { host: string, boards:
 function RebuildDialog({ host, boards, close, onGo }: { host: string, boards: Board[], close: () => void, onGo: () => void }) {
   return <>
     <h2>重建 {host}</h2>
-    <div className="lead">boardd 会<b>忘掉</b>这台主机上的板子和槽位，然后复位每条复位线，按现在的接线重新对出串口和下载口：
+    <div className="lead">boardd 会<b>忘掉</b>这台主机上的板子和槽位，按现在的接线重新发现，可能复位没人用的板子：
       <ul className="blist">{boards.map(b => <li key={b.name}>{b.lab?.empty ? `空槽位 ${slotOf(b).slot}` : `${upper(b.name)} · ${slotOf(b).slot}`}</li>)}</ul>认出来的板子沿用原名。</div>
     <div className="foot"><button className="pill" onClick={close}>取消</button><button className="pill danger" onClick={() => { close(); onGo() }}>重建</button></div>
   </>
@@ -114,7 +112,7 @@ export function DiscoverPage({ state, open }: { state: PageState, open: (board: 
   const scans = viewsFor(state, 'scan'), results = viewsFor(state, 'scan-result')
   return (
     <div className="page">
-      <section className="hero"><h1>发现</h1><p>新接的板子、重新布线、没有复位线的板子。</p></section>
+      <section className="hero"><h1>发现</h1><p>新接的板子、重新布线，以及实验室上报的每种发现方式。</p></section>
       <Proposals proposals={state.proposals} />
       {labs.map(lab => <LabPanel key={lab.id} lab={lab} state={state} open={open} />)}
       {(scans.length > 0 || results.length > 0) && <div className="panels" style={{ marginTop: 12 }}>{[...scans, ...results].map(view => <ViewPanel key={view.id} view={view} />)}</div>}

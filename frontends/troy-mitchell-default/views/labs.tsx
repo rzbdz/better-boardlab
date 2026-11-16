@@ -1,17 +1,16 @@
 /** Labs on the page: their settings, their free ports, and finding new boards in them. */
 import { useCallback, useEffect, useState } from 'react'
-import type { LabPorts as LabPortsView, LabSettings } from 'boardlab-core/shared/types.ts'
+import type { DiscoveryMethod, DiscoveryValues, LabPorts as LabPortsView, LabSettings } from 'boardlab-core/shared/types.ts'
 import { api, type PageState } from '../../../src/ui/api.ts'
 import { Pill, Dialog, Section, time, who, type Prompt, type Run } from '../kit.tsx'
 
 /**
- * A lab's free ports: serial consoles and download ports no board uses yet, as a new cable shows up. Binding a console
- * and a download port makes a board reset by a person, for temporary debugging without naming anything first.
+ * A lab's free ports: serial consoles and download ports no board uses yet, as a new cable shows up. Registering a
+ * board is the lab's own discovery method, offered on its empty slot's card; this view only shows what is free.
  */
-export function LabPorts({ lab, onRun }: { lab: string, onRun: Run }) {
+export function LabPorts({ lab }: { lab: string }) {
   const [ports, setPorts] = useState<LabPortsView | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [pick, setPick] = useState<Record<string, { console: string, usb: string, name: string }>>({})
   // What boardd heard last shows at once; it asks the lab again in the background and says so when the answer is in.
   const load = useCallback((fresh = false) => api.labPorts(lab, fresh).then(next => { setPorts(next); setError(null) }, failure => setError((failure as Error).message)), [lab])
   useEffect(() => {
@@ -21,111 +20,114 @@ export function LabPorts({ lab, onRun }: { lab: string, onRun: Run }) {
     return () => window.removeEventListener('boardlab:lab-ports', changed)
   }, [load, lab])
   if (!ports) return error ? <div className="blank"><p className="warn">{error}</p><button onClick={() => void load()}>重试</button></div> : <p className="muted">正在读取空闲端口…</p>
-  const hosts = ports.hosts
   return (
     <div className="stack">
-      <p className="muted">还没有板子用的串口和下载口（新接上的线会出现在这里）。到空槽位的板子卡片上点「发现这块板」，选择人工或自动让它进入下载模式；登记后就能拿锁、看串口、内存启动。</p>
+      <p className="muted">还没有板子用的串口和下载口（新接上的线会出现在这里）。到空槽位的板子卡片上点「发现这块板」，按实验室上报的方式登记。</p>
       <div className="actions">
         <span className="muted">{ports.at ? `更新于 ${time(ports.at)}` : '还没有问过实验室'}{ports.refreshing ? ' · 正在刷新…' : ''}</span>
         {ports.error && <span className="warn">上次没问到：{ports.error}</span>}
         <button className="push" disabled={ports.refreshing} onClick={() => void load(true)}>刷新</button>
       </div>
-      {!hosts.length && !ports.refreshing && <p className="muted">实验室没有报告主机。</p>}
-      {hosts.map(host => {
-        const choice = pick[host.host] ?? { console: host.consoles[0]?.id ?? '', usb: host.usb[0]?.id ?? '', name: '' }
-        const set = (change: Partial<typeof choice>) => setPick({ ...pick, [host.host]: { ...choice, ...change } })
-        return (
-          <Section key={host.host} title={host.host} extra={<span className="muted">{host.consoles.length} 个串口 · {host.usb.length} 个下载口</span>}>
-            {!host.consoles.length && !host.usb.length ? <p className="muted">没有空闲端口。</p> : (
-              <form className="form-grid" onSubmit={event => { event.preventDefault(); void onRun('已登记', () => api.bindLab(lab, { host: host.host, console: choice.console, usb: choice.usb, name: choice.name.trim() || undefined }).then(() => load())) }}>
-                <label>串口<select value={choice.console} onChange={event => set({ console: event.target.value })}>{host.consoles.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
-                <label>下载口<select value={choice.usb} onChange={event => set({ usb: event.target.value })}>{host.usb.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
-                <label className="span">板名<input value={choice.name} onChange={event => set({ name: event.target.value })} placeholder="留空用 tmp-<主机>-<串口>" /></label>
-                <div className="actions span"><button className="primary" disabled={!choice.console || !choice.usb}>登记为由人复位的板子</button></div>
-              </form>
-            )}
-          </Section>
-        )
-      })}
+      {!ports.hosts.length && !ports.refreshing && <p className="muted">实验室没有报告主机。</p>}
+      {ports.hosts.map(host => (
+        <Section key={host.host} title={host.host} extra={<span className="muted">{host.consoles.length} 个串口 · {host.usb.length} 个下载口</span>}>
+          {!host.consoles.length && !host.usb.length ? <p className="muted">没有空闲端口。</p> : <ul className="muted">
+            {host.consoles.map(item => <li key={`c-${item.id}`}>串口 {item.label}</li>)}
+            {host.usb.map(item => <li key={`u-${item.id}`}>下载口 {item.label}</li>)}
+          </ul>}
+        </Section>
+      ))}
     </div>
   )
 }
 
 /**
- * Find one board: whether the lab brings it into download mode (automatic) or a person does (manual, for a board with
- * no reset wiring). Manual boards are registered from the download port that just appeared.
+ * Find one board: the ways this lab can do it are its backend's own (its methods, titles, explanations and fields),
+ * rendered here as they come.
  */
-export function DiscoverBoardDialog({ lab, host, slot, canDiscover = true, onClose, onRun }: { lab: string, host?: string, slot?: string, canDiscover?: boolean, onClose: () => void, onRun: Run }) {
-  const [mode, setMode] = useState<'auto' | 'manual' | null>(null)
-  const [ports, setPorts] = useState<LabPortsView | null>(null)
-  const [loadError, setLoadError] = useState<string | null>(null)
-  useEffect(() => { void api.labPorts(lab, true).then(setPorts, error => setLoadError((error as Error).message)) }, [lab])
-  const shown = host ? (ports?.hosts ?? []).filter(item => item.host === host) : ports?.hosts ?? []
-  const hostNames = (ports?.hosts ?? []).map(item => item.host)
-  const [autoHost, setAutoHost] = useState(host ?? '')
-  const [prefer, setPrefer] = useState('')
-  const options = shown.flatMap(item => item.usb.map(port => ({ host: item.host, id: port.id, label: `${item.host} · ${port.label}`, consoles: item.consoles })))
-  const key = (item: typeof options[number]) => `${item.host}\u0000${item.id}`
-  const [picked, setPicked] = useState('')
-  const [consolePick, setConsolePick] = useState('')
-  const [name, setName] = useState('')
-  const choice = options.some(item => key(item) === picked) ? picked : options.length === 1 ? key(options[0]!) : ''
-  const selected = options.find(item => key(item) === choice)
-  const consoles = selected?.consoles ?? []
-  // The only console on that host is as unambiguous as the only download port; several are the person's choice.
-  const consoleId = consoles.some(item => item.id === consolePick) ? consolePick : consoles.length === 1 ? consoles[0]!.id : ''
-  const autoTarget = slot ? slot : autoHost || hostNames[0] || host || ''
-  const autoStart = () => {
-    if (!autoTarget) return
-    onClose()
-    void onRun('开始自动发现', () => api.discoverLab(lab, { ...(slot ? { slots: [slot] } : { host: autoHost || hostNames[0] }), prefer: prefer.trim() || undefined }))
+export function DiscoverBoardDialog({ lab, host, slot, onClose, onRun }: { lab: string, host?: string, slot?: string, onClose: () => void, onRun: Run }) {
+  const [methods, setMethods] = useState<DiscoveryMethod[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [chosen, setChosen] = useState<DiscoveryMethod | null>(null)
+  useEffect(() => {
+    let live = true
+    setMethods(null); setError(null)
+    api.discoverMethods(lab, { host: host ?? null, slot: slot ?? null }).then(list => { if (live) setMethods(list) }, failure => { if (live) setError((failure as Error).message) })
+    return () => { live = false }
+  }, [lab, host, slot])
+  if (chosen) return <MethodForm lab={lab} method={chosen} host={host} slot={slot} onRun={onRun} onBack={() => setChosen(null)} onClose={onClose} />
+  return (
+    <Dialog title={`发现这块板${host ? ` · ${host}${slot ? ` / ${slot.split('/').at(-1)}` : ''}` : ''}`} onClose={onClose} actions={<button onClick={onClose}>取消</button>}>
+      <p className="muted">选一种实验室上报的方式：</p>
+      {error && <p className="warn">{error}</p>}
+      {!methods && !error && <p className="muted">正在问实验室有哪些发现方式…</p>}
+      {methods && !methods.length && <p className="muted">实验室现在没有可用的发现方式。</p>}
+      {!!methods?.length && <div className="stack">
+        {methods.map(method => <button key={method.id} onClick={() => setChosen(method)}><b>{method.title}</b><span className="muted">{method.about}</span></button>)}
+      </div>}
+    </Dialog>
+  )
+}
+
+/** Initial values: the backend's own choice, or (for a required field) the only option there is. */
+function startValues(method: DiscoveryMethod, prior: DiscoveryValues = {}): DiscoveryValues {
+  const values: DiscoveryValues = {}
+  for (const field of method.fields ?? []) {
+    const kept = prior[field.id] ?? ''
+    const options = field.options ?? []
+    const allowed = kept && (field.kind !== 'choice' || options.some(option => option.value === kept))
+    values[field.id] = allowed ? kept : field.initial ?? ''
   }
-  const manualSubmit = () => {
-    if (!selected || !consoleId) return
+  return values
+}
+
+/** One method's form: the fields the backend named, then the run. */
+function MethodForm({ lab, method, host, slot, onRun, onBack, onClose }: { lab: string, method: DiscoveryMethod, host?: string, slot?: string, onRun: Run, onBack: () => void, onClose: () => void }) {
+  const [fresh, setFresh] = useState(method)
+  const [values, setValues] = useState<DiscoveryValues>(() => startValues(method))
+  const [loading, setLoading] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const fields = fresh.fields ?? []
+  const ready = fields.every(field => !field.required || values[field.id]?.trim())
+  // Free ports change while a person plugs a board in: ask for the choices again without leaving the form.
+  const refresh = async () => {
+    setLoading(true)
+    try {
+      const list = await api.discoverMethods(lab, { host: host ?? null, slot: slot ?? null })
+      const again = list.find(item => item.id === method.id)
+      if (!again) { throw new Error('实验室不再提供这个方式') }
+      setFresh(again)
+      setValues(prior => startValues(again, prior))
+    } catch (failure) { onRun('刷新失败', () => Promise.reject(failure)) }
+    finally { setLoading(false) }
+  }
+  const start = () => {
+    if (!ready) return
+    setBusy(true)
     onClose()
-    void onRun('已登记', () => api.bindLab(lab, { host: selected.host, console: consoleId, usb: selected.id, name: name.trim() || undefined }))
+    // What is left empty is not sent: the backend treats an absent optional field the same, and the run stays clear.
+    const sent = Object.fromEntries(Object.entries(values).filter(([, value]) => value.trim()))
+    void onRun('开始发现', () => api.discoverLab(lab, { method: method.id, values: sent, ...(host ? { host } : {}), ...(slot ? { slot } : {}) }))
   }
   return (
-    <Dialog title={`发现这块板${host ? ` · ${host}${slot ? ` / ${slot.split('/').at(-1)}` : ''}` : ''}`} onClose={onClose} actions={mode === 'auto' ? <>
-      <button onClick={() => setMode(null)}>返回</button><button onClick={onClose}>取消</button>
-      <button className="primary" disabled={!canDiscover || !autoTarget} onClick={autoStart}>开始自动发现</button>
-    </> : mode === 'manual' ? <>
-      <button onClick={() => setMode(null)}>返回</button><button onClick={onClose}>取消</button>
-      <button className="primary" disabled={!selected || !consoleId} onClick={manualSubmit}>登记</button>
-    </> : <button onClick={onClose}>取消</button>}>
-      {mode === null && <>
-        <p className="muted">板子得先进入下载模式，实验室才能认出它的串口和下载口。选由谁来让它进下载模式：</p>
-        <div className="stack">
-          <button onClick={() => setMode('auto')} disabled={!canDiscover}><b>自动刷机</b><span className="muted">实验室控制复位/下载线，自己让板子进下载模式并登记。接在空闲复位线上的板子会被复位。</span></button>
-          <button onClick={() => setMode('manual')}><b>人工刷机</b><span className="muted">板子没有复位线或按钮：你按住 BOOT 再按 RESET，让它进下载模式，再按新出现的下载口登记。</span></button>
-        </div>
-      </>}
-      {mode === 'auto' && <>
-        <p className="muted">实验室逐个拉这台主机上还没用过的复位线，看哪个串口有反应、哪个下载口出现，把板子配成一对并登记。<b>接在这些线上的板子会被复位。</b>已经在用的板子不受影响。</p>
-        <div className="form-grid">
-          <label className="span">主机<select value={autoHost} onChange={event => setAutoHost(event.target.value)}>
-            {!hostNames.length && <option value="">实验室没有报告主机</option>}
-            {hostNames.map(host => <option key={host} value={host}>{host}</option>)}
-          </select></label>
-          <label className="span">先试这些 GPIO（可选）<input value={prefer} onChange={event => setPrefer(event.target.value)} placeholder="例如 12,13、GPIO12、gpio_13、P15" /></label>
-        </div>
-      </>}
-      {mode === 'manual' && <>
-        <p className="muted">没有复位线或按钮控制的板子用这个：板子已经在下载模式时，直接按它现在出现的下载口登记。<b>请保证此时只有一块还没登记的板子处于下载模式（BROM）</b>：只有一个未绑定的下载口时会自动选中；有多个就自己选，别把串口和下载口配错。</p>
-        <div className="form-grid">
-          <label className="span">下载口<select value={choice} onChange={event => { setPicked(event.target.value); setConsolePick('') }}>
-            {options.length ? <option value="">选一个（{options.length} 个未绑定）</option> : <option value="">没有未绑定的下载口</option>}
-            {options.map(item => <option key={key(item)} value={key(item)}>{item.label}</option>)}
-          </select></label>
-          <label className="span">串口<select value={consoleId} onChange={event => setConsolePick(event.target.value)} disabled={!selected}>
-            {!consoles.length && <option value="">没有空闲串口</option>}
-            {consoles.length > 1 && <option value="">选一个（{consoles.length} 个空闲）</option>}
-            {consoles.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
-          </select></label>
-          <label className="span">板名<input value={name} onChange={event => setName(event.target.value)} placeholder="留空用 tmp-<主机>-<串口>" /></label>
-        </div>
-        {!options.length && <p className="muted">没有看到未绑定的下载口：让板子进下载模式（按住 BOOT 再按 RESET）后关掉这里点「刷新」；已经登记的下载口不算。</p>}
-      </>}
+    <Dialog title={`${method.title}${host ? ` · ${host}` : ''}${slot ? ` / ${slot.split('/').at(-1)}` : ''}`} onClose={onClose} actions={<>
+      <button onClick={() => void refresh()} disabled={busy || loading}>刷新</button>
+      <button onClick={onBack} disabled={busy}>返回</button>
+      <button className="primary" disabled={busy || loading || !ready} onClick={start}>{busy ? '开始中…' : '开始'}</button>
+    </>}>
+      <p className="muted">{method.about}</p>
+      <div className="form-grid">
+        {fields.map(field => <label key={field.id} className="span">
+          {field.label}{field.required ? '' : '（可选）'}
+          {field.kind === 'choice'
+            ? <select value={values[field.id] ?? ''} onChange={event => setValues(prior => ({ ...prior, [field.id]: event.target.value }))} disabled={busy || loading}>
+                <option value="">{field.options?.length ? '选一个' : '没有可选项'}</option>
+                {(field.options ?? []).map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+              </select>
+            : <input value={values[field.id] ?? ''} placeholder={field.placeholder ?? ''} onChange={event => setValues(prior => ({ ...prior, [field.id]: event.target.value }))} disabled={busy || loading} />}
+          {field.note && <span className="muted">{field.note}</span>}
+        </label>)}
+      </div>
     </Dialog>
   )
 }
@@ -139,50 +141,52 @@ export function LabScan({ lab, state, onPrompt, onRun }: { lab: LabSettings, sta
   // The lab's hosts can arrive after the page first draws; until one is picked, the first is the choice.
   const host = picked ?? lab.hosts[0] ?? ''
   const held = state.boards.filter(board => board.lab?.id === lab.id && (board.lease || board.lab.heldBy))
-  // Finding boards can take many minutes; it runs on in boardd and reports its progress here.
-  const discover = (options: { human?: boolean, host?: string }) => { void api.discoverLab(lab.id, options).catch(() => {}); return Promise.resolve() }
+  // The ways this lab finds boards are its backend's own: asked for the chosen host, rendered as they come.
+  const [methods, setMethods] = useState<DiscoveryMethod[] | null>(null)
+  const [methodError, setMethodError] = useState<string | null>(null)
+  const [chosen, setChosen] = useState<DiscoveryMethod | null>(null)
+  useEffect(() => {
+    let live = true
+    setMethods(null); setMethodError(null); setChosen(null)
+    api.discoverMethods(lab.id, { host: host.trim() || null }).then(list => { if (live) setMethods(list) }, failure => { if (live) setMethodError((failure as Error).message) })
+    return () => { live = false }
+  }, [lab.id, host])
   const rebuild = (target: string) => { void api.rebuildLab(lab.id, target).catch(() => {}); return Promise.resolve() }
   // What a rebuild of the chosen host forgets: the boards registered there (empty slots are just consoles).
-  const onHost = state.boards.filter(board => board.lab?.id === lab.id && board.slotRef?.startsWith(`${host}/`))
+  const onHost = state.boards.filter(board => board.lab?.id === lab.id && board.slotRef?.split('/')[1] === host)
   const heldOnHost = onHost.filter(board => board.lease || board.lab?.heldBy)
   const running = !!lab.discovery?.running
   return (
     <Section title={`实验室 ${lab.id} · 发现板子`} extra={running ? <Pill tone="mine">进行中</Pill> : null}>
-      <p className="muted">{lab.kind}。找到的板子先列成下面的改动建议，确认（可以改名）后才登记到实验室里。</p>
-      {held.length > 0 && <p className="warn">{held.map(board => `${board.name} 正被 ${who(board.lease?.holder ?? board.lab!.heldBy!)} 使用`).join('；')}。发现板子会复位板子，有板子被用着时不会开始。</p>}
+      <p className="muted">{lab.kind}。找到的板子马上登记；没能登记的列在「待确认」，确认（可以改名）后才登记。</p>
+      {held.length > 0 && <p className="muted">{held.map(board => `${board.name} 正被 ${who(board.lease?.holder ?? board.lab!.heldBy!)} 使用`).join('；')}。正在使用的板子不受影响。</p>}
       <div className="scan-modes">
-        <div className="scan-mode">
-          <b>接了复位线的板子</b>
-          <p className="muted">逐个拉还没用过的复位线，看哪个串口有反应、哪个下载口出现，会复位接在这些线上的板子。</p>
+        {methodError && <div className="scan-mode"><p className="warn">没问到实验室的发现方式：{methodError}</p></div>}
+        {!methods && !methodError && <div className="scan-mode"><p className="muted">正在问实验室有哪些发现方式…</p></div>}
+        {methods && !methods.length && <div className="scan-mode"><p className="muted">实验室现在没有可用的发现方式。</p></div>}
+        {(methods ?? []).map(method => <div className="scan-mode" key={method.id}>
+          <b>{method.title}</b>
+          <p className="muted">{method.about}</p>
           <div className="actions">
-            <button className="primary" disabled={running || held.length > 0} onClick={() => onPrompt({ kind: 'confirm', title: `在实验室 ${lab.id} 发现板子`, body: '逐个拉还没用过的复位线、看串口和 USB，会复位接在这些线上的板子。', action: '开始发现', danger: true, run: () => discover({}) })}>开始发现</button>
+            {lab.hosts.length > 1 && <select value={host} onChange={event => setHost(event.target.value)} aria-label={`${method.title}的主机`}>{lab.hosts.map(item => <option key={item} value={item}>{item}</option>)}</select>}
+            <button className="primary" disabled={running} onClick={() => setChosen(method)}>选择</button>
           </div>
-        </div>
+        </div>)}
         {lab.canRebuild && <div className="scan-mode">
           <b>重新布线以后：重建一台主机</b>
-          <p className="muted">把串口、USB 线重新插过、换了口以后用：忘掉这台主机上发现过的板子和槽位，按现在插着的串口重新建槽位，再逐个找板子（以前用过的复位线先试，找到的板子沿用原来的名字），找到一块登记一块。主机上任何板子被用着时不会开始。</p>
+          <p className="muted">把串口、USB 线重新插过、换了口以后用：忘掉这台主机上发现过的板子和槽位，按现在插着的串口重新建槽位，再逐个找板子，找到一块登记一块。主机上任何板子被用着时不会开始。</p>
           <div className="actions">
             {lab.hosts.length
               ? <select value={host} onChange={event => setHost(event.target.value)} aria-label="重建的主机">{lab.hosts.map(item => <option key={item} value={item}>{item}</option>)}</select>
               : <input className="host-input" value={host} onChange={event => setHost(event.target.value)} placeholder="主机名" aria-label="重建的主机" />}
             <button className="danger" disabled={running || heldOnHost.length > 0 || !host.trim()} title={heldOnHost.length ? `${heldOnHost.map(board => board.name).join('、')} 正被使用` : undefined}
               onClick={() => onPrompt({ kind: 'confirm', title: `重建 ${host.trim()}`, action: '重建', danger: true,
-                body: `会忘掉 ${host.trim()} 上的 ${onHost.filter(board => !board.lab?.empty).map(board => board.name).join('、') || '（没有登记的板子）'} 和它的所有槽位，按现在的接线重新发现板子，会复位接在复位线上的所有板子。站点配置里写死的板子不受影响。`,
+                body: `会忘掉 ${host.trim()} 上的 ${onHost.filter(board => !board.lab?.empty).map(board => board.name).join('、') || '（没有登记的板子）'} 和它的所有槽位，按现在的接线重新发现板子，可能复位没人用的板子。`,
                 run: () => rebuild(host.trim()) })}>重建</button>
           </div>
         </div>}
-        <div className="scan-mode">
-          <b>没接复位线的板子（人工复位）</b>
-          <p className="muted">选板子所在的主机，开始后按提示一次让一块还没登记的板子进下载模式，实验室把串口和下载口配成一对。</p>
-          <div className="actions">
-            {/* A list input filters its suggestions by what is typed, so a filled-in host hid every other one. */}
-            {lab.hosts.length
-              ? <select value={host} onChange={event => setHost(event.target.value)} aria-label="人工发现的主机">{lab.hosts.map(item => <option key={item} value={item}>{item}</option>)}</select>
-              : <input className="host-input" value={host} onChange={event => setHost(event.target.value)} placeholder="主机名" aria-label="人工发现的主机" />}
-            <button disabled={running || held.length > 0 || !host.trim()} onClick={() => onPrompt({ kind: 'confirm', title: `在 ${host.trim()} 上人工发现板子`, body: '给没接复位线的板子用：开始后按这里显示的提示，一次只让一块还没登记的板子进下载模式（按 RESET，下载模式不是默认的板子同时按住 BOOT），实验室把有反应的串口和新出现的下载口配成一对。一轮里什么都没发生就结束。', action: '开始', run: () => discover({ human: true, host: host.trim() }) })}>开始人工发现</button>
-          </div>
-        </div>
       </div>
+      {chosen && <MethodForm lab={lab.id} method={chosen} host={host.trim() || undefined} onRun={onRun} onBack={() => setChosen(null)} onClose={() => setChosen(null)} />}
       {lab.discovery && <p className={lab.discovery.running ? 'warn' : 'muted'} data-testid={`lab-${lab.id}-discovery`}>{lab.discovery.running ? '进行中：' : '上次：'}{lab.discovery.line} · {time(lab.discovery.at)}
         {lab.discovery.running && <button className="link danger" onClick={() => void onRun('取消发现', () => api.cancelDiscovery(lab.id))}>取消发现</button>}</p>}
     </Section>

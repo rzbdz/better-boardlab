@@ -70,7 +70,7 @@ function BoardCard(props: { board: Board, state: PageState, busy: boolean, onPro
         {board.lab.canConfirm && <button className="primary" onClick={() => props.onRun('已告诉实验室', () => api.confirm(board.name, board.lab!.attentionRequest ?? null))}>我已完成</button>}
       </div>}
       {board.lab?.progress && <p className="progress-line" aria-live="polite">启动中：{board.lab.progress}</p>}
-      {gone && <p className="warn small">这块板的槽位串口不见了（串口线拔掉或换了口）。最近重新布线过的话，到「扫描」里重建主机 {board.slotRef?.split('/')[0]}。</p>}
+      {gone && <p className="warn small">这块板的槽位串口不见了（串口线拔掉或换了口）。最近重新布线过的话，到「扫描」里重建主机 {board.slotRef?.split('/').length === 3 ? board.slotRef.split('/')[1] : board.slotRef?.split('/')[0]}。</p>}
       {board.lab?.mediaBoot && board.lab.mediaBoot.method !== 'reset' && <p className="muted small" title={board.lab.mediaBoot.why ?? undefined}>
         {board.lab.mediaBoot.available ? `下载模式是短接的：复位时经 ${board.lab.mediaBoot.method} 从板载介质启动` : '下载模式是短接的：复位后停在下载模式，只能从内存启动'}
       </p>}
@@ -106,11 +106,11 @@ function BoardCard(props: { board: Board, state: PageState, busy: boolean, onPro
           ? <button disabled={props.busy} onClick={() => props.onRun('已退出排队', () => api.unqueue(board.name))}>退出排队 · 第 {place + 1} 位</button>
           : <button className="primary" disabled={props.busy} onClick={() => props.onPrompt({ kind: 'queue', board })}>排队</button>)}
         <button disabled={!online} title={online ? undefined : '没有在线的串口'} onClick={() => props.onConsole(board)}>控制台</button>
-        {vacant && labSlot && labSettings && (labSettings.canDiscover || labSettings.canBind) && <button disabled={props.busy || !!labSettings.discovery?.running} onClick={() => setDiscovering(true)}>发现这块板</button>}
+        {vacant && labSlot && labSettings && (labSettings.canDiscover) && <button disabled={props.busy || !!labSettings.discovery?.running} onClick={() => setDiscovering(true)}>发现这块板</button>}
         {board.lease && !mine && <button className="link danger push" disabled={props.busy} onClick={() => props.onPrompt({ kind: 'steal', board })}>抢锁</button>}
         {!board.lease && board.lab && !vacant && state.labs.find(lab => lab.id === board.lab!.id)?.canRemove && <button className="link danger push" disabled={props.busy} onClick={() => props.onPrompt({ kind: 'confirm', title: `从实验室移除 ${board.name}`, body: `实验室 ${board.lab!.id} 会忘掉 ${board.lab!.device}，要再用得重新发现或登记。`, action: '移除', danger: true, run: () => api.removeBoard(board.name) })}>移除</button>}
       </footer>
-      {discovering && labSettings && labSlot && <DiscoverBoardDialog lab={labSettings.id} host={labSlot.split('/')[0]} slot={labSlot} canDiscover={labSettings.canDiscover} onClose={() => setDiscovering(false)} onRun={props.onRun} />}
+      {discovering && labSettings && labSlot && <DiscoverBoardDialog lab={labSettings.id} host={labSlot.split('/')[0]} slot={labSlot} onClose={() => setDiscovering(false)} onRun={props.onRun} />}
     </article>
   )
 }
@@ -144,7 +144,7 @@ export function BoardsTab(props: { state: PageState, busy: boolean, onPrompt: (p
           ...(local ? [{ key: 'boards', label: <>本机槽位<span className="num">{boards.length}</span></> }] : []),
           ...labs.flatMap(lab => [
             { key: `lab:${lab.id}`, label: <>实验室 {lab.id}<span className="num">{state.boards.filter(board => board.lab?.id === lab.id).length}</span></> },
-            ...(lab.canBind && lab.enabled ? [{ key: `ports:${lab.id}`, label: <>{lab.id} 空闲端口</> }] : []),
+            ...(lab.canListPorts && lab.enabled ? [{ key: `ports:${lab.id}`, label: <>{lab.id} 空闲端口</> }] : []),
           ]),
           ...(local ? [{ key: 'empty', label: <>空槽位<span className="num">{empty.length}</span></> }] : []),
         ]} />
@@ -157,7 +157,7 @@ export function BoardsTab(props: { state: PageState, busy: boolean, onPrompt: (p
         </div>
       </div>
       <div className="view" key={view}>
-        {view.startsWith('ports:') && <LabPorts lab={view.slice(6)} onRun={props.onRun} />}
+        {view.startsWith('ports:') && <LabPorts lab={view.slice(6)} />}
         {view !== 'empty' && !view.startsWith('ports:') && (shown.length
           ? <div className="grid">{shown.map(board => <BoardCard key={board.name} board={board} state={state} busy={props.busy} onPrompt={props.onPrompt} onRun={props.onRun} onConsole={board => props.onConsole(board.name)} />)}</div>
           : view === 'boards'

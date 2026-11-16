@@ -130,23 +130,50 @@ describe('bsp lab driver', () => {
     ])
     const spec = { id: 'k3-board', board: 'deb1', soc: 'k3', console: { alias: 'ttyUSB3' }, fastboot: { usb: 'usb:2-1.3' }, control: { backend: 'human' } }
     const probe = fakeBsp(args => args.includes('add') ? ok({}) : ok({ results: { h1: { proposals: [{ spec, warnings: ['no download-mode signature seen'] }] } }, added: [] }))
-    const found = await bspLab({ run: probe.run }).discovery!.discover(config, {}, () => {})
+    const finder = bspLab({ run: probe.run }).discovery!
+    const found = await finder.run(config, 'probe', {}, {}, () => {})
     expect(found.message).toBe('h1 上发现 1 块新板子，到「扫描」确认后登记')
     expect(found.found).toEqual([{ host: 'h1', name: 'k3-board', warnings: ['no download-mode signature seen'], detail: spec,
       summary: 'h1 上的新板子：deb1（k3），串口 ttyUSB3，下载口 usb:2-1.3，由人复位' }])
+    // No host given: every host the backend can reach is probed.
     expect(probe.calls[0]!.args.slice(2)).toEqual(['probe', '--register'])
-    await bspLab({ run: probe.run }).discovery!.discover(config, { human: true, host: 'h1' }, () => {})
-    expect(probe.calls[1]!.args.slice(2)).toEqual(['-r', 'h1', 'probe', '--register', '--human'])
-    // Automatic discovery can also be limited to one host.
-    await bspLab({ run: probe.run }).discovery!.discover(config, { host: 'h1' }, () => {})
-    expect(probe.calls[2]!.args.slice(2)).toEqual(['-r', 'h1', 'probe', '--register'])
+    // Automatic discovery can also be limited to one host, or told which reset lines to try first.
+    await finder.run(config, 'probe', {}, { host: 'h1' }, () => {})
+    expect(probe.calls[1]!.args.slice(2)).toEqual(['-r', 'h1', 'probe', '--register'])
+    await finder.run(config, 'probe', { prefer: '12,13' }, { host: 'h1' }, () => {})
+    expect(probe.calls[2]!.args.slice(2)).toEqual(['-r', 'h1', 'probe', '--register', '--prefer', '12,13'])
+    // What the backend reports it can do, and with which fields: no host yet means only the automatic one; with a
+    // host, a person's board can be registered too, with its SoC and SDK.
+    const plan = fakeBsp(args => {
+      if (args[0] === 'sdk') return ok([{ id: 'sdk-a', soc: 'k3' }, { id: 'sdk-b', soc: 'k1' }])
+      if (args[0] === 'dut' && args[1] === 'list') return ok([])
+      if (args[0] === 'probe') return ok({ h1: { consoles: [{ id: 's4', kind: 'serial-mux', alias: 's4' }], usb: [{ usb: 'usb:2-1.2', product: 'DFU' }] } })
+      return ok({})
+    })
+    const methodsLab = bspLab({ run: plan.run }).discovery!
+    const methods = await methodsLab.methods(config, {})
+    expect(methods.map(method => [method.id, method.title])).toEqual([['probe', '自动刷机']])
+    expect(methods[0]!.fields!.map(field => field.id)).toEqual(['prefer'])
+    const withHost = await methodsLab.methods(config, { host: 'h1' })
+    expect(withHost.map(method => method.id)).toEqual(['probe', 'bind'])
+    const bind = withHost[1]!
+    expect(bind.fields!.map(field => field.id)).toEqual(['usb', 'console', 'soc', 'sdk', 'board', 'name'])
+    expect(bind.fields!.find(field => field.id === 'usb')).toMatchObject({ kind: 'choice', initial: 'usb:2-1.2' })
+    expect(bind.fields!.find(field => field.id === 'soc')).toMatchObject({ kind: 'choice', options: [{ value: 'k3', label: 'K3' }, { value: 'k1', label: 'K1' }] })
+    expect(bind.fields!.find(field => field.id === 'sdk')).toMatchObject({ kind: 'choice', options: [{ value: 'sdk-a' }, { value: 'sdk-b' }] })
+    expect((await methodsLab.methods(config, { slot: 'h1/s4' })).find(method => method.id === 'bind')!.fields!.find(field => field.id === 'console'))
+      .toMatchObject({ initial: 's4' })
+    const registered: string[] = []
+    expect((await methodsLab.run(config, 'bind', { usb: 'usb:2-1.2', console: 's4', soc: 'k3', sdk: 'sdk-a', board: 'deb1', name: 'b1' },
+      { host: 'h1' }, () => {}, device => registered.push(device))).message).toContain('SoC k3，SDK sdk-a')
+    expect(plan.calls.at(-1)!.args.slice(2)).toEqual(['dut', 'bind', 'b1', '--console', 's4', '--usb', 'usb:2-1.2',
+      '--host', 'h1', '--soc', 'k3', '--board', 'deb1', '--sdks', 'sdk-a'])
+    expect(registered).toEqual(['b1'])
     const ports = fakeBsp(args => args[0] === 'probe' ? ok({ h1: { consoles: [{ id: 'ttyUSB3', kind: 'tty', device: '/dev/ttyUSB3' }, { id: 'k9', kind: 'serial-mux', alias: 'k9', device: '/dev/ttyUSB9' }], usb: [{ usb: 'usb:2-1.2', product: 'DFU' }, { usb: 'usb:2-1.7', product: 'USB download gadget' }] } }) : ok(DUTS))
     expect(await bspLab({ run: ports.run }).ports!.list(config)).toEqual([{ host: 'h1',
       consoles: [{ id: '/dev/ttyUSB3', label: '/dev/ttyUSB3' }, { id: 'k9', label: 'serial-mux k9（/dev/ttyUSB9）' }],
       usb: [{ id: 'usb:2-1.7', label: 'usb:2-1.7 USB download gadget' }] }])
     expect(ports.calls[0]!.args.slice(2)).toEqual(['probe', '--dry-run'])
-    await bspLab({ run: ports.run }).ports!.bind(config, 'h1', { console: '/dev/ttyUSB3', usb: 'usb:2-1.7' }, 'tmp-h1-ttyUSB3')
-    expect(ports.calls.at(-1)!.args.slice(2)).toEqual(['dut', 'bind', 'tmp-h1-ttyUSB3', '--console', '/dev/ttyUSB3', '--usb', 'usb:2-1.7', '--host', 'h1'])
     await bspLab({ run: probe.run }).discovery!.register(config, found.found[0]!, 'slot-3')
     expect(probe.calls[3]!.args.slice(2)).toEqual(['dut', 'add', 'h1', '--spec', JSON.stringify({ ...spec, id: 'slot-3' })])
   })
@@ -154,12 +181,13 @@ describe('bsp lab driver', () => {
   it('reads registration choices without discovery, shares host reads and refreshes them for a save', async () => {
     const board = 'test-board'
     const host = 'test-host'
-    const duts = [{ id: board, host, control: { backend: 'human', reset: {}, fdl: { strategy: 'strapped' } }, usb: 'usb:1-2' }]
+    const duts = [{ id: board, host, soc: 'k3', sdks: ['sdk-a'], sdks_explicit: true, control: { backend: 'human', reset: {}, fdl: { strategy: 'strapped' } }, usb: 'usb:1-2' }]
     let listCalls = 0, gpioCalls = 0, portCalls = 0
     const bsp = fakeBsp(args => {
       const command = args.slice(0, 2).join(' ')
       if (command === 'dut list') { listCalls++; return ok(duts) }
       if (command === 'dut status') return ok(duts[0])
+      if (command === 'sdk list') return ok([{ id: 'sdk-a', soc: 'k3' }, { id: 'sdk-b', soc: 'k1' }])
       if (command === 'gpio list') { gpioCalls++; return ok([{ target: 'P1', label: 'reset', actions: ['pulse'] }]) }
       if (command === 'dut ports') { portCalls++; return ok([{ usb: 'usb:1-2', vid: '1234', pid: 'abcd' }]) }
       if (args[0] === 'probe') throw new Error('a registration read must not run a discovery plan')
@@ -168,13 +196,18 @@ describe('bsp lab driver', () => {
     const lab = bspLab({ run: bsp.run })
     const [first, sameHostBoard] = await Promise.all([lab.boardConfig(config, board), lab.boardConfig(config, board)])
     expect(first).toEqual(sameHostBoard)
-    expect(first).toMatchObject({ gpios: [{ value: 'P1' }], ports: [{ value: 'usb:1-2', label: 'usb:1-2（1234:abcd）' }] })
+    expect(first).toMatchObject({ gpios: [{ value: 'P1' }], ports: [{ value: 'usb:1-2', label: 'usb:1-2（1234:abcd）' }],
+      soc: 'k3', sdks: ['sdk-a'], socs: [{ value: 'k3', label: 'K3' }, { value: 'k1', label: 'K1' }], sdkOptions: [{ value: 'sdk-a' }, { value: 'sdk-b' }] })
     expect({ listCalls, gpioCalls, portCalls }).toEqual({ listCalls: 1, gpioCalls: 1, portCalls: 1 })
     await lab.boardConfig(config, board)
     expect({ listCalls, gpioCalls, portCalls }).toEqual({ listCalls: 1, gpioCalls: 1, portCalls: 1 })
     await lab.boardConfig(config, board, true)
     expect({ listCalls, gpioCalls, portCalls }).toEqual({ listCalls: 1, gpioCalls: 2, portCalls: 2 })
-    expect(bsp.calls.filter(call => call.args.includes('status'))).toHaveLength(1)
+    // Each editor read asks the board itself (`dut status`: effective SDKs, whether its list is explicit).
+    expect(bsp.calls.filter(call => call.args.includes('status'))).toHaveLength(4)
+    // An empty explicit list means every SDK of the SoC: it is sent as an empty value, not dropped.
+    await lab.change(config, board, 'T1', { sdks: [] })
+    expect(bsp.calls.at(-1)!.args.slice(2)).toEqual(['dut', 'set', board, '--lease', 'T1', '--sdks', ''])
   })
 
   it('flashes a package from a link or an uploaded file as a bsp job, passing on its progress', async () => {
@@ -199,11 +232,12 @@ describe('bsp lab driver', () => {
     const seen: string[] = []
     const bsp = fakeBsp(() => ok({ results: { h1: { proposals: [{ spec: { id: 'k3-s4' }, warnings: [], registered: { dut: 'k3-s4' } }], registered: [{ dut: 'k3-s4', slot: 's4' }], reasons: ['no reset line made console(s) s5 speak'] } } }))
     const run: BspRunner = async (args, options) => { options.onStderr?.('[h1]  [   4.7s] registered k3-s4 in slot s4'); return bsp.run(args, options) }
-    const found = await bspLab({ run }).discovery!.discover(config, { slots: ['h1/s4', 'h1/s5'] }, () => {}, device => seen.push(device))
-    expect(bsp.calls[0]!.args.slice(2)).toEqual(['-r', 'h1', 'probe', '--register', '--slots', 's4,s5'])
+    const found = await bspLab({ run }).discovery!.run(config, 'probe', {}, { slot: 'h1/s4' }, () => {}, device => seen.push(device))
+    expect(bsp.calls[0]!.args.slice(2)).toEqual(['-r', 'h1', 'probe', '--register', '--slots', 's4'])
     expect(seen).toEqual(['k3-s4'])
     expect(found).toEqual({ found: [], message: '登记了 1 块：h1/k3-s4；h1：no reset line made console(s) s5 speak' })
-    await expect(bspLab({ run }).discovery!.discover(config, { slots: ['h1/s4', 'h2/s1'] }, () => {})).rejects.toThrow(/一次只能发现一台主机/)
+    // A method that is not the backend's is refused, not silently run.
+    await expect(bspLab({ run }).discovery!.run(config, 'nope', {}, {}, () => {})).rejects.toThrow(/没有发现方法 nope/)
     // A rebuild starts one host over: bsp forgets its boards and slots and registers each board it finds again.
     const rebuilt = await bspLab({ run }).discovery!.rebuild!(config, 'h1', () => {}, device => seen.push(device))
     expect(bsp.calls.at(-1)!.args.slice(2)).toEqual(['-r', 'h1', 'probe', '--rebuild', '--yes'])

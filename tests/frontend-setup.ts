@@ -33,6 +33,13 @@ const site = {
 
 function reply(body: unknown) { return new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } }) }
 
+// A lab's free ports and the methods its backend reports: the page renders both as they come.
+const labHosts = [
+  { host: 'host-a', consoles: [{ id: 'ttyUSB7', label: 'serial-mux a7' }], usb: [{ id: '1-1.2', label: '1-1.2 BROM' }] },
+  { host: 'host-b', consoles: [{ id: 'ttyUSB8', label: 'serial-mux b8' }, { id: 'ttyUSB9', label: 'serial-mux b9' }], usb: [{ id: '1-1.3', label: '1-1.3 BROM' }, { id: '1-1.4', label: '1-1.4 BROM' }] },
+]
+const sole = (items: Array<{ id: string }>) => items.length === 1 ? items[0]!.id : null
+
 globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
   const url = new URL(String(input), 'http://localhost/')
   const method = init?.method ?? 'GET'
@@ -47,16 +54,28 @@ globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestIni
   if (path === '/api/bsp/site') return reply(site)
   if (path.startsWith('/api/docs/')) return reply({ name: path.slice('/api/docs/'.length), title: '帮助', text: `# 帮助：${path.slice('/api/docs/'.length)}\n\n说明文字，[看这里](https://example.com/a) 和 [别点](javascript:alert(1))。\n\n\`\`\`yaml\nid: x\n\`\`\`` })
   if (path.startsWith('/api/files/')) return reply({ sha256: path.slice('/api/files/'.length), present: false })
-  if (path === '/api/labs/slots') return reply({
-    hosts: [
-      { host: 'host-a', consoles: [{ id: 'ttyUSB7', label: 'serial-mux a7' }], usb: [{ id: '1-1.2', label: '1-1.2 BROM' }] },
-      { host: 'host-b', consoles: [{ id: 'ttyUSB8', label: 'serial-mux b8' }, { id: 'ttyUSB9', label: 'serial-mux b9' }], usb: [{ id: '1-1.3', label: '1-1.3 BROM' }, { id: '1-1.4', label: '1-1.4 BROM' }] },
-    ],
-    at: state.now, refreshing: false, error: null,
-  })
-  if (path === '/api/labs/bind' && method === 'POST') return reply({
-    board: `bsp-${body.name ?? `tmp-${body.host}-${body.console}`}`, host: body.host, console: body.console, usb: body.usb,
-  })
+  if (path === '/api/labs/slots') return reply({ hosts: labHosts, at: state.now, refreshing: false, error: null })
+  if (path === '/api/labs/discover/methods') {
+    const host = url.searchParams.get('host') ?? '', slot = url.searchParams.get('slot') ?? ''
+    const entry = labHosts.find(item => item.host === host)
+    const probe = { id: 'probe', title: '自动刷机',
+      about: slot ? '复位这个槽位的复位线，看串口反应与出现的下载口。只动这一个槽位。' : '实验室逐个拉还没用过的复位线，看串口和下载口。接在这些线上的板子会被复位。',
+      fields: host ? [{ id: 'prefer', label: '先试这些复位线', kind: 'text', required: false, placeholder: '例如 12,13' }]
+        : [{ id: 'host', label: '主机', kind: 'choice', required: true, initial: host ?? labHosts[0]!.host, options: labHosts.map(item => ({ value: item.host, label: item.host })) },
+          { id: 'prefer', label: '先试这些复位线', kind: 'text', required: false, placeholder: '例如 12,13' }] }
+    const bind = entry && { id: 'bind', title: '人工刷机', about: '板子没有复位线：你按住 BOOT 再按 RESET 让它进下载模式。请保证此时只有一块还没登记的板子处于下载模式。',
+      fields: [
+        { id: 'usb', label: '下载口', kind: 'choice', required: true, initial: sole(entry.usb), options: entry.usb.map(item => ({ value: item.id, label: item.label })) },
+        { id: 'console', label: '串口', kind: 'choice', required: true, initial: sole(entry.consoles), options: entry.consoles.map(item => ({ value: item.id, label: item.label })) },
+        { id: 'soc', label: 'SoC', kind: 'choice', required: true, initial: 'k3', options: [{ value: 'k3', label: 'K3' }] },
+        { id: 'sdk', label: 'SDK（可选）', kind: 'choice', required: false, options: [{ value: 'vendor-a', label: 'vendor-a（K1）' }] },
+        { id: 'board', label: '型号（可选）', kind: 'text', required: false },
+        { id: 'name', label: '板名（可选）', kind: 'text', required: false },
+      ] }
+    // A method neither frontend has seen: its own title, explanation and one text field.
+    const lookup = { id: 'lookup', title: '按编号找', about: '输入板子背面的编号，实验室按编号登记。', fields: [{ id: 'code', label: '编号', kind: 'text', required: true, placeholder: '例如 A-12' }] }
+    return reply([probe, ...(bind ? [bind] : []), lookup])
+  }
   if (path === '/api/flash/package' && method === 'POST') return reply({ output: 'job flash-1 succeeded' })
   if (path === '/api/logs') return reply({ lines: ['[2026-11-10 08:59:58] U-Boot SPL 2022.10', '[2026-11-10 09:00:00] ERROR: mmc0 timeout'], matched: 2, truncated: false, source: 'backend' })
   if (path === '/api/lock' && method === 'POST') {
