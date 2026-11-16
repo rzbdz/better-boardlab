@@ -183,7 +183,6 @@ describe('Modern frontend', () => {
     expect(screen.getByText(/槽位 2 上的新板子/)).toBeTruthy()
     const hostB = [...document.querySelectorAll('.panel')].find(p => p.querySelector('h2')?.textContent?.startsWith('host-b')) as HTMLElement
     expect((await button('重建', hostB)).disabled).toBe(true)
-    expect((await button('发现这块板', hostB)).disabled).toBe(false)
   })
 
   it('registers a manual board from its only download port, and makes a person pick when several are unbound', async () => {
@@ -192,7 +191,7 @@ describe('Modern frontend', () => {
     const panel = (host: string) => [...document.querySelectorAll('.panel')].find(p => p.querySelector('h2')?.textContent?.startsWith(host)) as HTMLElement
     const dialog = () => document.querySelector('[role=dialog]') as HTMLElement
 
-    fireEvent.click(await button('发现这块板', panel('host-a')))
+    fireEvent.click(await button(/发现这块板/, panel('host-a')))
     await waitFor(() => expect(dialog()).toBeTruthy(), wait)
     expect(dialog().textContent).toContain('自动刷机')
     expect(dialog().textContent).toContain('人工刷机')
@@ -204,7 +203,7 @@ describe('Modern frontend', () => {
     fireEvent.click(await button('登记', dialog()))
     await waitFor(() => expect(calls.filter(c => c.path === 'api/labs/bind').at(-1)?.body).toEqual({ id: 'bsp', host: 'host-a', console: 'ttyUSB7', usb: '1-1.2' }), wait)
 
-    fireEvent.click(await button('发现这块板', panel('host-b')))
+    fireEvent.click(await button(/发现这块板/, panel('host-b')))
     await waitFor(() => expect(dialog()).toBeTruthy(), wait)
     fireEvent.click(await button(/人工刷机/, dialog()))
     await waitFor(() => expect(dialog().querySelectorAll('select').length).toBe(2), wait)
@@ -218,17 +217,28 @@ describe('Modern frontend', () => {
     await waitFor(() => expect(calls.filter(c => c.path === 'api/labs/bind').at(-1)?.body).toEqual({ id: 'bsp', host: 'host-b', console: 'ttyUSB9', usb: '1-1.4' }), wait)
   })
 
-  it('starts automatic discovery for one host after choosing 自动刷机', async () => {
-    go('#/discover')
-    await waitFor(() => expect(document.querySelectorAll('.panel').length).toBeGreaterThan(1), wait)
-    const panel = [...document.querySelectorAll('.panel')].find(p => p.querySelector('h2')?.textContent?.startsWith('host-a')) as HTMLElement
-    fireEvent.click(await button('发现这块板', panel))
+  it('offers the same automatic or manual choice from an empty board page', async () => {
+    go('#/board/bsp-host-b-s6')
+    await waitFor(() => expect(document.querySelector('.detail')).toBeTruthy(), wait)
+    fireEvent.click(await button('发现这块板', document.querySelector('.detail') as HTMLElement))
+    const dialog = await screen.findByRole('dialog', {}, wait)
+    expect(dialog.textContent).toContain('自动刷机')
+    expect(dialog.textContent).toContain('人工刷机')
+    expect(dialog.textContent).toContain('只动这一个槽位')
+    fireEvent.click(await button('取消', dialog))
+    go('#/')
+  })
+
+  it('starts automatic discovery for one slot after choosing 自动刷机 on its board page', async () => {
+    go('#/board/bsp-host-b-s6')
+    await waitFor(() => expect(document.querySelector('.detail')).toBeTruthy(), wait)
+    fireEvent.click(await button('发现这块板', document.querySelector('.detail') as HTMLElement))
     const dialog = await screen.findByRole('dialog', {}, wait)
     fireEvent.click(await button(/自动刷机/, dialog))
-    await waitFor(() => expect(dialog.textContent).toContain('接在这些线上的板子会被复位'), wait)
+    await waitFor(() => expect(dialog.textContent).toContain('只动这一个槽位'), wait)
     fireEvent.change(within(dialog).getByPlaceholderText(/例如 12,13/), { target: { value: '12,13' } })
     fireEvent.click(await button('开始自动发现', dialog))
-    await waitFor(() => expect(calls.find(c => c.path === 'api/labs/discover')?.body).toEqual({ id: 'bsp', host: 'host-a', confirmed: true, prefer: '12,13' }), wait)
+    await waitFor(() => expect(calls.find(c => c.path === 'api/labs/discover')?.body).toEqual({ id: 'bsp', slots: ['host-b/s6'], confirmed: true, prefer: '12,13' }), wait)
   })
 
   it('rediscovers a host while its boards are held, keeping them', async () => {

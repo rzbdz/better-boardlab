@@ -8,11 +8,10 @@ import { Pill, Dialog, Section, time, who, type Prompt, type Run } from '../kit.
  * A lab's free ports: serial consoles and download ports no board uses yet, as a new cable shows up. Binding a console
  * and a download port makes a board reset by a person, for temporary debugging without naming anything first.
  */
-export function LabPorts({ lab, canDiscover = true, onRun }: { lab: string, canDiscover?: boolean, onRun: Run }) {
+export function LabPorts({ lab, onRun }: { lab: string, onRun: Run }) {
   const [ports, setPorts] = useState<LabPortsView | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [pick, setPick] = useState<Record<string, { console: string, usb: string, name: string }>>({})
-  const [quick, setQuick] = useState(false)
   // What boardd heard last shows at once; it asks the lab again in the background and says so when the answer is in.
   const load = useCallback((fresh = false) => api.labPorts(lab, fresh).then(next => { setPorts(next); setError(null) }, failure => setError((failure as Error).message)), [lab])
   useEffect(() => {
@@ -25,11 +24,10 @@ export function LabPorts({ lab, canDiscover = true, onRun }: { lab: string, canD
   const hosts = ports.hosts
   return (
     <div className="stack">
-      <p className="muted">还没有板子用的串口和下载口（新接上的线会出现在这里）。点「发现这块板」选择人工或自动让它进入下载模式；登记后就能拿锁、看串口、内存启动。要让实验室自己认出接线，用「扫描」。</p>
+      <p className="muted">还没有板子用的串口和下载口（新接上的线会出现在这里）。到空槽位的板子卡片上点「发现这块板」，选择人工或自动让它进入下载模式；登记后就能拿锁、看串口、内存启动。</p>
       <div className="actions">
         <span className="muted">{ports.at ? `更新于 ${time(ports.at)}` : '还没有问过实验室'}{ports.refreshing ? ' · 正在刷新…' : ''}</span>
         {ports.error && <span className="warn">上次没问到：{ports.error}</span>}
-        <button disabled={ports.refreshing} onClick={() => { setQuick(true); void load(true) }}>发现这块板</button>
         <button className="push" disabled={ports.refreshing} onClick={() => void load(true)}>刷新</button>
       </div>
       {!hosts.length && !ports.refreshing && <p className="muted">实验室没有报告主机。</p>}
@@ -49,7 +47,6 @@ export function LabPorts({ lab, canDiscover = true, onRun }: { lab: string, canD
           </Section>
         )
       })}
-      {quick && <DiscoverBoardDialog lab={lab} ports={ports} canDiscover={canDiscover} onClose={() => setQuick(false)} onRun={onRun} />}
     </div>
   )
 }
@@ -58,14 +55,18 @@ export function LabPorts({ lab, canDiscover = true, onRun }: { lab: string, canD
  * Find one board: whether the lab brings it into download mode (automatic) or a person does (manual, for a board with
  * no reset wiring). Manual boards are registered from the download port that just appeared.
  */
-function DiscoverBoardDialog({ lab, ports, canDiscover, onClose, onRun }: { lab: string, ports: LabPortsView, canDiscover: boolean, onClose: () => void, onRun: Run }) {
+export function DiscoverBoardDialog({ lab, host, slot, canDiscover = true, onClose, onRun }: { lab: string, host?: string, slot?: string, canDiscover?: boolean, onClose: () => void, onRun: Run }) {
   const [mode, setMode] = useState<'auto' | 'manual' | null>(null)
-  const hostNames = ports.hosts.map(host => host.host)
-  const [autoHost, setAutoHost] = useState(hostNames[0] ?? '')
+  const [ports, setPorts] = useState<LabPortsView | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  useEffect(() => { void api.labPorts(lab, true).then(setPorts, error => setLoadError((error as Error).message)) }, [lab])
+  const shown = host ? (ports?.hosts ?? []).filter(item => item.host === host) : ports?.hosts ?? []
+  const hostNames = (ports?.hosts ?? []).map(item => item.host)
+  const [autoHost, setAutoHost] = useState(host ?? '')
   const [prefer, setPrefer] = useState('')
-  const options = ports.hosts.flatMap(host => host.usb.map(item => ({ host: host.host, id: item.id, label: `${host.host} · ${item.label}`, consoles: host.consoles })))
+  const options = shown.flatMap(item => item.usb.map(port => ({ host: item.host, id: port.id, label: `${item.host} · ${port.label}`, consoles: item.consoles })))
   const key = (item: typeof options[number]) => `${item.host}\u0000${item.id}`
-  const [picked, setPicked] = useState(options.length === 1 ? key(options[0]!) : '')
+  const [picked, setPicked] = useState('')
   const [consolePick, setConsolePick] = useState('')
   const [name, setName] = useState('')
   const choice = options.some(item => key(item) === picked) ? picked : options.length === 1 ? key(options[0]!) : ''
@@ -73,10 +74,11 @@ function DiscoverBoardDialog({ lab, ports, canDiscover, onClose, onRun }: { lab:
   const consoles = selected?.consoles ?? []
   // The only console on that host is as unambiguous as the only download port; several are the person's choice.
   const consoleId = consoles.some(item => item.id === consolePick) ? consolePick : consoles.length === 1 ? consoles[0]!.id : ''
+  const autoTarget = slot ? slot : autoHost || hostNames[0] || host || ''
   const autoStart = () => {
-    if (!autoHost) return
+    if (!autoTarget) return
     onClose()
-    void onRun('开始自动发现', () => api.discoverLab(lab, { host: autoHost, prefer: prefer.trim() || undefined }))
+    void onRun('开始自动发现', () => api.discoverLab(lab, { ...(slot ? { slots: [slot] } : { host: autoHost || hostNames[0] }), prefer: prefer.trim() || undefined }))
   }
   const manualSubmit = () => {
     if (!selected || !consoleId) return
@@ -84,9 +86,9 @@ function DiscoverBoardDialog({ lab, ports, canDiscover, onClose, onRun }: { lab:
     void onRun('已登记', () => api.bindLab(lab, { host: selected.host, console: consoleId, usb: selected.id, name: name.trim() || undefined }))
   }
   return (
-    <Dialog title="发现这块板" onClose={onClose} actions={mode === 'auto' ? <>
+    <Dialog title={`发现这块板${host ? ` · ${host}${slot ? ` / ${slot.split('/').at(-1)}` : ''}` : ''}`} onClose={onClose} actions={mode === 'auto' ? <>
       <button onClick={() => setMode(null)}>返回</button><button onClick={onClose}>取消</button>
-      <button className="primary" disabled={!autoHost} onClick={autoStart}>开始自动发现</button>
+      <button className="primary" disabled={!canDiscover || !autoTarget} onClick={autoStart}>开始自动发现</button>
     </> : mode === 'manual' ? <>
       <button onClick={() => setMode(null)}>返回</button><button onClick={onClose}>取消</button>
       <button className="primary" disabled={!selected || !consoleId} onClick={manualSubmit}>登记</button>
@@ -132,7 +134,7 @@ function DiscoverBoardDialog({ lab, ports, canDiscover, onClose, onRun }: { lab:
  * A lab that finds boards itself . What it finds joins the proposals below; nothing is registered
  * until a person applies it.
  */
-export function LabScan({ lab, state, onPrompt }: { lab: LabSettings, state: PageState, onPrompt: (prompt: Prompt) => void }) {
+export function LabScan({ lab, state, onPrompt, onRun }: { lab: LabSettings, state: PageState, onPrompt: (prompt: Prompt) => void, onRun: Run }) {
   const [picked, setHost] = useState<string | null>(null)
   // The lab's hosts can arrive after the page first draws; until one is picked, the first is the choice.
   const host = picked ?? lab.hosts[0] ?? ''
@@ -181,7 +183,8 @@ export function LabScan({ lab, state, onPrompt }: { lab: LabSettings, state: Pag
           </div>
         </div>
       </div>
-      {lab.discovery && <p className={lab.discovery.running ? 'warn' : 'muted'} data-testid={`lab-${lab.id}-discovery`}>{lab.discovery.running ? '进行中：' : '上次：'}{lab.discovery.line} · {time(lab.discovery.at)}</p>}
+      {lab.discovery && <p className={lab.discovery.running ? 'warn' : 'muted'} data-testid={`lab-${lab.id}-discovery`}>{lab.discovery.running ? '进行中：' : '上次：'}{lab.discovery.line} · {time(lab.discovery.at)}
+        {lab.discovery.running && <button className="link danger" onClick={() => void onRun('取消发现', () => api.cancelDiscovery(lab.id))}>取消发现</button>}</p>}
     </Section>
   )
 }

@@ -1,10 +1,11 @@
 /** Discover, history and settings. */
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { api, frontends, identity, type FrontendList, type History, type PageState } from '../../../src/ui/api.ts'
 import { ACTIONS } from '../../../src/ui/format.ts'
 import { ask, onPrefs, permission, prefs, support, TOPICS, type Topic } from '../../../src/ui/notify.ts'
-import type { Board, LabPorts as LabPortsData, LabSettings, Proposal } from 'boardlab-core/shared/types.ts'
-import { age, Confirm, fmtAt, Icon, model, refreshNow, slotOf, upper, useUI, Who } from '../kit.tsx'
+import type { Board, LabSettings, Proposal } from 'boardlab-core/shared/types.ts'
+import { age, Confirm, fmtAt, Icon, model, slotOf, upper, useUI, Who } from '../kit.tsx'
+import { DiscoverBoardDialog, DiscoverLabDialog } from '../discover.tsx'
 import { ViewPanel, viewsFor } from '../render.tsx'
 import type { View } from '../../../src/ui/contract.ts'
 
@@ -38,31 +39,19 @@ function LabPanel({ lab, state, open }: { lab: LabSettings, state: PageState, op
   const boards = state.boards.filter(b => b.lab?.id === lab.id), running = !!lab.discovery?.running
   const anyHeld = boards.filter(held)
   const fire = (label: string, promise: Promise<{ message?: string }>) => void promise.then(out => ui.toast(`${label}：开始了`, out?.message), e => ui.fail(`${label}失败`, e))
-  const discoverAll = () => ui.layer(close => <DiscoverDialog lab={lab} close={close} onGo={prefer => fire('发现', api.discoverLab(lab.id, { prefer }))} />)
+  const discoverAll = () => ui.layer(close => <DiscoverLabDialog lab={lab} close={close} />)
   const cancel = () => void api.cancelDiscovery(lab.id).then(out => ui.toast('取消发现', out.message), e => ui.fail('取消发现失败', e))
   return <>
     <section className="panel">
-      <h2><Icon name="radar" /><span className="ttl">实验室 {lab.id}</span><span className="sub small">{lab.kind}{lab.syncedAt ? ` · ${age(lab.syncedAt)}前同步` : ''}</span>
-        <span className="acts"><button className="pill sm danger-o" disabled={running || anyHeld.length > 0} title={anyHeld.length ? `${anyHeld.map(b => upper(b.name)).join('、')} 有锁` : undefined} onClick={discoverAll}><Icon name="radar" />发现新板子</button></span></h2>
+      <header className="lab-head">
+        <div className="title"><Icon name="radar" /><h2>实验室 {lab.id}</h2><span className="sub small">{lab.kind}{lab.syncedAt ? ` · ${age(lab.syncedAt)}前同步` : ''}</span></div>
+        <div className="acts"><button className="pill sm danger-o" disabled={running || anyHeld.length > 0} title={anyHeld.length ? `${anyHeld.map(b => upper(b.name)).join('、')} 有锁` : undefined} onClick={discoverAll}><Icon name="search" />发现板子</button></div>
+      </header>
       <p className="lead">{anyHeld.length ? `有 ${anyHeld.length} 块板子有锁，整个实验室的发现要等它们释放；单个空槽位和人工配对随时可以。` : '找到的板子马上登记；没能自动登记的列在「待确认」。'}</p>
       {lab.discovery && <div className={`flag${running ? ' run' : ''}`} style={{ margin: 0 }}>{running ? <span className="spin" /> : <Icon name="clock" />}<div><b>{running ? '正在发现' : '上次发现'}</b><span>{lab.discovery.line} · {age(lab.discovery.at)}前</span></div>
         {running && <button className="pill sm" onClick={cancel}><Icon name="x" />取消发现</button>}</div>}
     </section>
     <div className="panels">{lab.hosts.map(host => <HostPanel key={host} lab={lab} host={host} state={state} boards={boards.filter(b => slotOf(b).host === host)} running={running} open={open} />)}</div>
-  </>
-}
-
-/** Discovery over the whole lab, with the GPIO numbers the person knows this batch is wired to, tried first. */
-function DiscoverDialog({ lab, close, onGo }: { lab: LabSettings, close: () => void, onGo: (prefer: string) => void }) {
-  const [typed, setTyped] = useState('')
-  return <>
-    <h2>在实验室 {lab.id} 发现新板子</h2>
-    <div className="lead">在所有主机上找新接的板子：逐个拉还没用过的复位线，看哪个串口有反应、哪个下载口出现。<b>接在这些线上的板子会被复位。</b></div>
-    <label className="field wide" style={{ marginTop: 12 }}><span>先试这些 GPIO（可选）</span>
-      <input className="input" placeholder="例如 12,13、GPIO12、gpio_13、P15" value={typed} onChange={e => setTyped(e.target.value)} />
-      <span className="sub small">{typed ? '会先试这些，再按主机原来的顺序试别的；认不出编号会提示。' : '知道这批板子接在哪些排针上时填上，先试这些；不填就按主机原来的顺序。'}</span>
-    </label>
-    <div className="foot"><button className="pill" onClick={close}>取消</button><button className="pill danger" onClick={() => { close(); onGo(typed) }}>开始发现</button></div>
   </>
 }
 
@@ -75,124 +64,26 @@ function HostPanel({ lab, host, state, boards, running, open }: { lab: LabSettin
     .sort((a, b) => a.slot.localeCompare(b.slot, 'en', { numeric: true }))
   const rebuild = () => ui.layer(close => <RebuildDialog host={host} boards={boards} close={close} onGo={() => fire(`重建 ${host}`, api.rebuildLab(lab.id, host))} />)
   const rediscover = () => ui.layer(close => <RediscoverDialog host={host} boards={boards} close={close} onGo={() => fire(`重新发现 ${host}`, api.rebuildLab(lab.id, host, true))} />)
-  const discoverBoard = () => ui.layer(close => <DiscoverBoardDialog lab={lab} host={host} close={close}
-    onAuto={prefer => fire('发现这块板', api.discoverLab(lab.id, { host, prefer }))} />)
   return (
     <section className="panel">
-      <h2><Icon name="server" /><span className="ttl">{host}</span><span className="sub small">{boards.filter(b => !b.lab?.empty).length} 块板子{lockedHere.length ? ` · ${lockedHere.length} 块有锁` : ''}</span>
-        <span className="acts">
-          {(lab.canDiscover || lab.canBind) && <button className="pill sm dark" disabled={running} title="找一块还没登记的板子，选择人工或自动让它进入下载模式" onClick={discoverBoard}><Icon name="search" />发现这块板</button>}
+      <header className="lab-head">
+        <div className="title"><Icon name="server" /><h2>{host}</h2><span className="sub small">{boards.filter(b => !b.lab?.empty).length} 块板子{lockedHere.length ? ` · ${lockedHere.length} 块有锁` : ''}</span></div>
+        <div className="acts">
+          {running && <button className="pill sm danger-o" onClick={() => void api.cancelDiscovery(lab.id).then(out => ui.toast('取消发现', out.message), error => ui.fail('取消发现失败', error))}><Icon name="x" />取消发现</button>}
           {lab.canRediscover && <button className="pill sm" disabled={running} title="保留在用的板子，只重做变动的" onClick={rediscover}><Icon name="radar" />重新发现</button>}
           {lab.canRebuild && <button className="pill sm danger-o" disabled={running || lockedHere.length > 0} title={lockedHere.length ? `${lockedHere.map(b => upper(b.name)).join('、')} 有锁` : '整台主机从头来过'} onClick={rebuild}><Icon name="rebuild" />重建</button>}
-        </span></h2>
+        </div>
+      </header>
       <p className="lead">{lab.canRediscover ? '重新布线后：「重新发现」保留在用的板子，只去掉串口不见的、找空闲串口上的板子；「重建」整台主机从头来过。' : '重新布线后重建，按现在的接线重新对出串口、复位线和下载口。'}{lockedHere.length ? <> <Icon name="lock" /> {lockedHere.map(b => upper(b.name)).join('、')} 有锁{lab.canRebuild ? '，重建要等它们释放' : ''}。</> : null}</p>
-      <div className="slots">{slots.map(({ slot, b, p }) => {
-        if (p) return <div key={p.id} className="slot prop"><b>{slot}</b><span className="n">新板子 · 待确认</span><span className="sub">{String(p.change.product ?? '')}</span></div>
+      <div className="slot-list">{slots.map(({ slot, b, p }) => {
+        if (p) return <div key={p.id} className="slot-row prop"><span className="sid">{slot}</span><span className="sname">新板子 · 待确认</span><span className="sstatus">{String(p.change.product ?? '')}</span><span className="sact" /></div>
         const m = model(b!, state.you)
-        if (m.lock === 'empty') return <button key={b!.name} className="slot empty" onClick={() => ui.layer(close => <Confirm title={`发现 ${host} / ${slot}`} ok="开始" close={close} onOk={() => fire('发现', api.discoverLab(lab.id, { slots: [`${host}/${slot}`] }))}>复位这个槽位的复位线，看串口认出插上的板子。只动这一个槽位。</Confirm>)}><b>{slot}</b><span className="sub">空 · 点这里发现</span></button>
-        return <button key={b!.name} className={`slot ${m.key}`} onClick={() => open(b!.name)}><b>{slot}</b><span className="n" title={upper(b!.name)}>{upper(b!.name)}</span><span><span className={`dot ${m.tone}`} /> {m.word}</span></button>
+        if (m.lock === 'empty') return <div key={b!.name} className="slot-row empty"><span className="sid">{slot}</span><span className="sname">空槽位</span><span className="sstatus">还没有登记板子</span><span className="sact">
+          <button className="pill sm" onClick={() => ui.layer(close => <DiscoverBoardDialog lab={lab} host={host} slot={`${host}/${slot}`} close={close} />)}><Icon name="search" />发现这块板</button></span></div>
+        return <button key={b!.name} className={`slot-row ${m.key}`} onClick={() => open(b!.name)}><span className="sid">{slot}</span><span className="sname" title={upper(b!.name)}>{upper(b!.name)}</span><span className="sstatus"><span className={`dot ${m.tone}`} /> {m.word}</span><span className="sact"><Icon name="chev" /></span></button>
       })}{!slots.length && <span className="sub small">这台主机上还没有槽位。</span>}</div>
     </section>
   )
-}
-
-/** Whether the lab or a person brings the board into download mode, before it is registered. */
-function DiscoverBoardDialog({ lab, host, close, onAuto }: { lab: LabSettings, host: string, close: () => void, onAuto: (prefer: string) => void }) {
-  const ui = useUI()
-  const auto = () => ui.layer(next => <AutoDiscoverDialog host={host} close={next} onGo={onAuto} />)
-  const manual = () => ui.layer(next => <ManualBindDialog lab={lab} host={host} close={next} />)
-  return <>
-    <h2>发现这块板 · {host}</h2>
-    <div className="lead">板子得先进入下载模式，实验室才能认出它的串口和下载口。选由谁来让它进下载模式：</div>
-    <div className="opts">
-      <button className="opt" onClick={auto} disabled={!lab.canDiscover}><Icon name="zap" /><span><b>自动刷机</b><span>实验室控制复位/下载线，自己让板子进下载模式并登记。接在空闲复位线上的板子会被复位。</span></span></button>
-      <button className="opt" onClick={manual} disabled={!lab.canBind}><Icon name="hand" /><span><b>人工刷机</b><span>板子没有复位线或按钮：你按住 BOOT 再按 RESET，让它进下载模式，再按新出现的下载口登记。</span></span></button>
-    </div>
-    <div className="foot"><button className="pill" onClick={close}>取消</button></div>
-  </>
-}
-
-/** Automatic discovery on one host, with GPIO numbers the person knows this batch is wired to tried first. */
-function AutoDiscoverDialog({ host, close, onGo }: { host: string, close: () => void, onGo: (prefer: string) => void }) {
-  const [typed, setTyped] = useState('')
-  return <>
-    <h2>自动刷机 · {host}</h2>
-    <div className="lead">实验室逐个拉这台主机上还没用过的复位线，看哪个串口有反应、哪个下载口出现，把板子配成一对并登记。<b>接在这些线上的板子会被复位。</b>已经在用的板子不受影响。</div>
-    <label className="field wide" style={{ marginTop: 12 }}><span>先试这些 GPIO（可选）</span>
-      <input className="input" placeholder="例如 12,13、GPIO12、gpio_13、P15" value={typed} onChange={event => setTyped(event.target.value)} />
-      <span className="sub small">{typed ? '会先试这些，再按主机原来的顺序试别的；认不出编号会提示。' : '知道这批板子接在哪些排针上时填上，先试这些；不填就按主机原来的顺序。'}</span>
-    </label>
-    <div className="foot"><button className="pill" onClick={close}>返回</button><button className="pill danger" onClick={() => { close(); onGo(typed) }}>开始自动发现</button></div>
-  </>
-}
-
-function ManualBindDialog({ lab, host, close }: { lab: LabSettings, host: string, close: () => void }) {
-  const ui = useUI()
-  const [ports, setPorts] = useState<LabPortsData | null>(null)
-  const [usb, setUsb] = useState('')
-  const [consoleId, setConsoleId] = useState('')
-  const [name, setName] = useState('')
-  const [error, setError] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [loading, setLoading] = useState(true)
-  const load = useCallback(async (fresh: boolean) => {
-    setError(null)
-    setLoading(true)
-    try {
-      const next = await api.labPorts(lab.id, fresh)
-      setPorts(next)
-      const entry = next.hosts.find(item => item.host === host)
-      const usbs = entry?.usb ?? [], consoles = entry?.consoles ?? []
-      // The unique port (and unique console) is the board a person is holding; several are their decision.
-      setUsb(pick => usbs.some(item => item.id === pick) ? pick : usbs.length === 1 ? usbs[0]!.id : '')
-      setConsoleId(pick => consoles.some(item => item.id === pick) ? pick : consoles.length === 1 ? consoles[0]!.id : '')
-      if (next.error) setError(`实验室没报全空闲端口：${next.error}`)
-    } catch (failure) { setError((failure as Error).message) }
-    finally { setLoading(false) }
-  }, [lab.id, host])
-  useEffect(() => { void load(true) }, [load])
-  const entry = ports?.hosts.find(item => item.host === host)
-  const submit = async () => {
-    setBusy(true)
-    try {
-      const out = await api.bindLab(lab.id, { host, console: consoleId, usb, name: name.trim() || undefined })
-      ui.toast('登记了手工板', `${out.board}：${out.host} 的串口 ${out.console}、下载口 ${out.usb}`)
-      await refreshNow()
-      close()
-    } catch (failure) { ui.fail('登记手工板失败', failure) }
-    finally { setBusy(false) }
-  }
-  return <>
-    <h2>人工刷机 · {host}</h2>
-    <div className="lead">没有复位线或按钮控制的板子用这个：板子已经在下载模式时，直接按它现在出现的下载口登记。
-      <b>请保证此时只有一块还没登记的板子处于下载模式（BROM）</b>：只有一个未绑定的下载口时会自动选中；有多个就自己选，别把串口和下载口配错。</div>
-    {error && <p className="warn" style={{ marginTop: 10 }}>{error}</p>}
-    {loading && <p className="sub" style={{ marginTop: 12 }}>正在读取这台主机的空闲端口…</p>}
-    {!ports ? null : <>
-      <label className="field wide" style={{ marginTop: 12 }}><span>下载口</span>
-        <select className="select" value={usb} onChange={event => setUsb(event.target.value)} disabled={loading}>
-          <option value="">{entry?.usb.length ? `选一个（${entry.usb.length} 个未绑定）` : '没有未绑定的下载口'}</option>
-          {(entry?.usb ?? []).map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
-        </select>
-      </label>
-      <label className="field wide"><span>串口</span>
-        <select className="select" value={consoleId} onChange={event => setConsoleId(event.target.value)} disabled={loading}>
-          <option value="">{entry?.consoles.length ? `选一个（${entry.consoles.length} 个空闲）` : '没有空闲串口'}</option>
-          {(entry?.consoles ?? []).map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
-        </select>
-      </label>
-      <label className="field wide"><span>板名（可选）</span>
-        <input className="input" value={name} onChange={event => setName(event.target.value)} placeholder="留空用 tmp-<主机>-<串口>" />
-      </label>
-      {!entry && !loading && <p className="sub small">实验室还没有报告 {host} 的空闲端口；确认这台主机在实验室里后点「刷新」。</p>}
-      {entry && !entry.usb.length && <p className="sub small">没有看到未绑定的下载口：让板子进下载模式（按住 BOOT 再按 RESET）后点「刷新」；已经登记的下载口不算。</p>}
-    </>}
-    <div className="foot">
-      <button className="pill" onClick={() => void load(true)} disabled={busy || loading}>刷新</button>
-      <button className="pill" onClick={close}>取消</button>
-      <button className="pill dark" disabled={busy || loading || !usb || !consoleId} onClick={() => void submit()}>{busy ? '登记中…' : '登记'}</button>
-    </div>
-  </>
 }
 
 function RediscoverDialog({ host, boards, close, onGo }: { host: string, boards: Board[], close: () => void, onGo: () => void }) {

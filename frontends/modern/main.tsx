@@ -69,7 +69,7 @@ function Shell() {
         if (version.current && version.current !== v.revision) location.reload()
         version.current = v.revision
       }).catch(() => {})
-      setBoards(next.boards); setActionState(next.boards, next.you, next.labs.filter(l => l.canRediscover).map(l => l.id))
+      setBoards(next.boards); setActionState(next.boards, next.you, next.labs.filter(l => l.canRediscover).map(l => l.id), next.labs)
       if (last.current) {
         const told = changes(last.current.boards, next.boards, next.you, prefs.get().watched)
         if (told.length) setNotes(list => [...told.map(n => ({ ...n, at: new Date().toISOString(), read: false })), ...list].slice(0, 100))
