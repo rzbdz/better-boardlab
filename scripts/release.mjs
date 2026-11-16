@@ -43,7 +43,9 @@ if (!existsSync(join(root, 'dist/cli.js')) || !existsSync(join(root, 'dist/ui/fr
 // The built CLI must start: a bundling problem only shows when it runs.
 try { execFileSync(process.execPath, [join(root, 'dist/cli.js'), 'help'], { stdio: 'pipe', env: { ...process.env, NODE_NO_WARNINGS: '1' } }) }
 catch (error) { throw new Error(`the built CLI does not start: ${String(error.stderr ?? error.message).trim().split('\n').slice(0, 6).join('\n')}`) }
-if (git('status', '--porcelain', '--untracked-files=no', '--', 'src', 'core', 'frontends', 'scripts', 'externals')) throw new Error('uncommitted changes: a release is made from a commit')
+// Everything the tarball carries, not only source: a dirty manifest or skill would otherwise ship beside HEAD's version.
+if (git('status', '--porcelain', '--untracked-files=all', '--', 'src', 'core', 'frontends', 'scripts', 'externals', 'package.json',
+  'skills', 'docs/help', 'firmware', 'host-tools', 'ca', 'README.md', 'LICENSE')) throw new Error('uncommitted changes: a release is made from a commit')
 
 const stage = join(out, `boardlab-${version}`)
 rmSync(stage, { recursive: true, force: true })

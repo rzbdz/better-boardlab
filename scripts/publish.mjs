@@ -48,11 +48,13 @@ if (how === 'git') {
     git(work, 'init', '-q'); git(work, 'checkout', '-q', '--orphan', branch)
     for (const file of files) copyFileSync(file, join(work, file.split('/').at(-1)))
     writeFileSync(join(work, 'CHANGELOG.md'), notes)
+    // Never write a credentialed URL (CI's job token) into the published README; the push above still uses it.
+    const shown = where.replace(/(^|\/\/)[^/@\s]+@/, '$1')
     writeFileSync(join(work, 'README.md'), `# boardlab ${release.version}
 
 The release boardlab installs and updates from. On the machine that will run boardlab, as root:
 
-    git clone -q --depth 1 -b ${branch} ${where} /tmp/boardlab-release && sh /tmp/boardlab-release/install.sh; rm -rf /tmp/boardlab-release
+    git clone -q --depth 1 -b ${branch} ${shown} /tmp/boardlab-release && sh /tmp/boardlab-release/install.sh; rm -rf /tmp/boardlab-release
 
 \`release.json\` names the tarball and its sha256. [CHANGELOG.md](CHANGELOG.md) says what changed since the previous
 release; the signed \`v${release.version}\` source tag identifies the revision it was built from. Each release replaces this branch's one commit.
@@ -80,7 +82,7 @@ release; the signed \`v${release.version}\` source tag identifies the revision i
     console.log(`could not build the changelog from the previous GitHub release (${String(error.stderr ?? error.message).trim().split('\n')[0]}); using the one release.mjs wrote`)
   }
   execFileSync('gh', ['release', 'create', tag, ...files, '--repo', where, '--title', `boardlab ${release.version}`,
-    '--notes-file', notesFile, '--target', option('target', 'main')], { stdio: 'inherit' })
+    '--notes-file', notesFile, '--verify-tag', '--target', option('target', 'main')], { stdio: 'inherit' })
   console.log(`published ${tag} on ${where}`)
   // Storage is not free: retain the newest release assets, but never delete source version tags.
   const keep = Math.max(1, Number(option('keep', '3')) || 3)
