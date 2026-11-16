@@ -19,6 +19,7 @@ test:
     - corepack enable
     - pnpm config set store-dir .pnpm-store
     - pnpm install --frozen-lockfile
+    - gpg --batch --import .github/keys/release-signing-key.asc
   script:
     - pnpm run typecheck
     - pnpm check
@@ -38,6 +39,7 @@ release:
     - corepack enable
     - pnpm config set store-dir .pnpm-store
     - pnpm install --frozen-lockfile
+    - gpg --batch --import .github/keys/release-signing-key.asc
     - test "${CI_COMMIT_TAG#v}" = "$(node -p 'require("./package.json").version')"
   script:
     # Never replace a different release already built and published from this exact source revision.
