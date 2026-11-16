@@ -17,6 +17,10 @@ boardlab is the development board lab: the boardd service, the `boardlab` CLI (a
 
 boardlab is standalone. It must not depend on any agent framework, chat host or backend that uses it; those reach boards only through the `boardlab` CLI, the skill, or the client library.
 
+## Design Philosophy
+
+`docs/philosophy.md` is the constitution: core owns the shared shapes, the distribution owns the wiring, and each backend reports its own capabilities, content and run. Core and the generic frontends must never learn a backend's names, modes, commands or text; a second backend must be addable without touching them. Read it before changing a contract or a frontend, and use its table to decide where new work belongs. Checkers exist to enforce parts of it, not to replace judgement: never add an exception to make a violation pass.
+
 ## Public Code and Internal Materials
 
 - `internal/` holds local, private materials such as plans, development notes, acceptance reports, screenshots and raw serial logs.
@@ -47,6 +51,18 @@ This repository (internal GitLab `main`) is the line we deploy and maintain. The
   the verified result is the day's stable release. Only stable releases reach other people's machines.
 - An RC carries the same version and revision checks: `boardlab version`, `boardlab status` and `GET /api/version`
   must agree on it.
+- Before every release, RC or stable: the architecture scan (`pnpm check`) passes, and a full-chain architecture review
+  runs per concept (discovery, registration/ports, boot/flash/SDK, locks/leases/slots, modules and the UI contract,
+  release identity, consoles) from backend contract through API, CLI, both frontends and tests against
+  `docs/philosophy.md`. Record what it found; fix what this version can, and put what it cannot into the release notes as
+  a known boundary with an owner, never a silent exception.
+
+## Design Self-Review
+
+End every development session with the checklist in `docs/philosophy.md` ("每次开发结束的自检"): what the concept is,
+which layer owns it, whether any backend name or mode leaked into core or a generic frontend, what a second backend
+would have to change, and whether the answer to the last question is still "nothing in core or the frontends". Write the
+answers into the commit message or the review record.
 
 ## Branches and Merging
 

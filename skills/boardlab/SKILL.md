@@ -47,7 +47,7 @@ boardlab unlock com260                       # 锁没有时间限制，用完一
 - `lab.heldBy` 不为空表示有人直接在 bsp 里租着这块板，拿锁会失败；要等就 `boardlab queue`。
 - 后端能单独控制继电器的板子（bsp 主机；`boardlab relay <board>` 会说这块板能不能），持锁时可以直接控制它的线：`boardlab relay <board>` 列出继电器和按钮，`boardlab relay <board> power pulse --ms 3000` 断电三秒再上电，`boardlab relay <board> boot press` 按住 BOOT（用完 `release`）。复位和进下载模式仍然用 `reset`、`fastboot`；只在用户要求、或这两条做不到时才直接动线，并说明动了哪根。
 - 实验室的板子都在槽位里（`boardlab list` 里的「槽位 host1/s3」）。所有命令都可以用槽位名代替板名：`boardlab lock host1/s3 --for …`、`boardlab console host1/s3`。在同一个槽位上换着板子反复测试时，用槽位名，不用管板子叫什么。
-- 「空槽位」是还没登记板子的串口：可以拿锁、`boardlab console` 看，用户要求时 `boardlab lab discover bsp --slot <主机>/s4 --yes` 在上面找板子（会复位没登记的线），找到就登记。
+- 「空槽位」是还没登记板子的串口：可以拿锁、`boardlab console` 看，用户要求时 `boardlab lab methods bsp --slot <主机>/s4` 看这个槽位的发现方式，再 `boardlab lab discover bsp --method <方式> --slot <主机>/s4 --yes` 在上面找板子（会复位没登记的线），找到就登记。
 - 用户说槽位里换了板子：拿锁后 `boardlab refresh <槽位>`（`--name <新名字>` 或 `--rename` 按读到的型号改名），不要 remove 再重新发现；锁跟着槽位走。
 - 板子识别不出来（`soc` 为空、没有下载口、`lab.sdks` 为空，`boardlab show <board> --json` 能看到）：拿锁后用 `boardlab set <board> --soc <soc> --usb usb:<x-y> --fdl button` 补齐登记（也可以改 `--model`、`--sdks`、`--reset-pin`、`--fdl-pin`）。boardd 用你锁上的那份 bsp 租约去改，直接 `boardlab bsp dut set` 是拿不到租约的，不要绕。
 - 拿锁时板子正被人用：你会等最多 60 秒，页面会问那个人「让出 / 继续用」。被拒时说明没有拿到，别抢；等他放锁或改用另一块板子。
@@ -168,10 +168,10 @@ boardlab registry hosts                             # 每台主机拿到的目�
 
 ## 新接上的板子
 
-- 网页上每台主机有「发现这块板」：选「自动刷机」让实验室自己复位找板，或选「人工刷机」由人按住 BOOT 再按 RESET、按新出现的下载口登记。CLI 里对应下面的 `lab discover` 和 `bind`。
-- `boardlab slots bsp` 列出 bsp 主机上还没有板子用的串口和下载口。没有按钮/复位线、已经由人按住 BOOT 进了下载模式的板子，用 `boardlab bind bsp` 一键登记：只有一个未绑定下载口时自动选它，串口也用该主机唯一空闲的那个；有多个会列出来，这时让用户确认（或先只留一块板子在下载模式），再用 `--usb`、`--console` 指定。默认名 `tmp-<主机>-<串口>`，用完 `boardlab remove`。
-- `boardlab lab discover bsp [--human --host <主机>] [--prefer '12,13']` 让实验室自己找新板子，会复位板子，只在用户要求时运行；找到的是改动建议，`boardlab proposals apply <id> [--name <板名>]` 才登记。用户知道这批板子接在哪些排针上时用 `--prefer` 先试那些 GPIO：`12,13`、`12，13`、`12、13`、`GPIO12`、`gpio_13`、`P15` 都能认。
-- `boardlab lab discover bsp --human --host <主机>` 是两步：先让板子正常启动（RESET，别按 BOOT），再让它进下载模式（按住 BOOT/下载键，按 RESET，松开），串口和同一时刻出现的下载口配成一对。提示会以页面通知的形式出现（`ACTION NEEDED…`）。
+- 网页上每台主机/空槽位有「发现这块板」：选一种实验室**上报的方式**（bsp 现在上报「自动刷机」和「人工刷机」，别的后端可能上报别的），再按它给的字段填。CLI 用 `boardlab lab methods <实验室> [--host <主机>] [--slot <主机>/s4]` 看有哪些方式、字段和可选项，用 `boardlab lab discover <实验室> --method <方式> [--set 字段=值 …] [--host] [--slot] [--yes]` 运行。
+- `boardlab slots bsp` 列出 bsp 主机上还没有板子用的串口和下载口。没有按钮/复位线、已经由人按住 BOOT 进了下载模式的板子，用 `boardlab lab discover bsp --method bind --host <主机> --set usb=<下载口> --set console=<串口> --set soc=<SoC> [--set sdk=<SDK>] [--set board=<型号>] [--set name=<板名>] --yes` 登记；先 `boardlab lab methods bsp --host <主机>` 看当前字段和可选项。多个下载口/串口时不会替你猜，按 `labPorts`（`boardlab slots`）或 `lab methods` 的选项指定。
+- 登记后板子的 SDK 由它的 SoC 和 bsp 的 SDK 目录决定；要改 SoC/SDK 用 `boardlab set <板子> --soc <SoC> [--sdks a,b]`，或网页板子页的「改登记」。`boardlab set --model <型号>` 记型号。
+- 自动发现（bsp 的「自动刷机」）会让实验室逐个拉没人用的复位线，会复位板子，只在用户要求时运行；找到的是改动建议，`boardlab proposals apply <id> [--name <板名>]` 才登记。知道这批板子接在哪些排针上时给它 `--set prefer=12,13` 先试那些 GPIO（`12,13`、`GPIO12`、`gpio_13`、`P15` 等写法由后端认）。
 - 发现卡住或用户不想要了：`boardlab lab cancel <实验室>`，不要等（会停在当前这一步，已经登记的留着）。
 
 ## 全部接口
@@ -187,7 +187,7 @@ boardd 把它存在数据库里，维护 boardlab 的人下次会看到并修复
 
 ## 规则
 
-- `boardlab lab discover <实验室>` 会让实验室复位没人用的板子去找新板，只在用户要求时运行。
+- `boardlab lab discover <实验室> --method <方式>` 会让实验室复位没人用的板子去找新板，只在用户要求时运行；先 `lab methods` 看后端上报了哪些方式。
 - 扫描（`boardlab scan --yes`）会逐个切换槽位上的板子，并重启所有串口守护进程。只要有任何一块板被拿着锁，boardd 就拒绝扫描；不要为了扫描去放别人的锁。
 - 烧录、擦除、修改板上的持久配置（`saveenv`、写 EEPROM 等）可以在持锁时做，结论里写明做了什么、用的什么镜像。
 - 抢别人的锁只有人能做，你只能请用户处理。
