@@ -47,11 +47,21 @@ globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestIni
   calls.push({ method, path: url.pathname.replace(/^\//, '') + url.search, body })
   const path = url.pathname
   if (path === '/api/state') return reply(state)
-  if (path === '/api/boot/breaks') return reply({ load: ['uboot'], download: [] })
+  // Only an SDK that has a recipe can stop early: another backend answers with nothing to stop at.
+  if (path === '/api/boot/breaks') return reply(url.searchParams.get('sdk') === 'k1x-2.0' ? { load: ['uboot'], download: [] } : { load: [], download: [] })
   if (path === '/api/history') return reply(history)
   if (path === '/api/board') return reply({ board: state.boards.find(b => b.name === url.searchParams.get('name')), actions: [], leases: [] })
   if (path === '/api/frontends') return reply({ default: 'modern', current: 'modern', frontends: [{ name: 'modern', title: 'Modern' }, { name: 'troy-mitchell-default', title: 'TroyMitchellDefault' }] })
   if (path === '/api/bsp/site') return reply(site)
+  // A board's debug path, as its backend reports it; starting the session says where it is.
+  if (path === '/api/debug' && method === 'POST') {
+    const action = body?.action ?? 'path'
+    if (action === 'path') return reply({ debug: body.board === 'bsp-k1-musecard'
+      ? { provider: 'my-swd', title: 'SWD over GPIO', about: '两颗 GPIO 位操作出来的链路。', kinds: ['halt', 'run', 'step', 'regs', 'trace'], running: false, endpoint: null }
+      : null })
+    if (action === 'start') return reply({ debug: { provider: 'my-swd', title: 'SWD over GPIO', kinds: ['halt', 'run', 'step', 'regs', 'trace'], running: true, endpoint: '127.0.0.1:3334' } })
+    return reply({ debug: { message: `${action} 已完成`, data: [{ label: 'pc', value: '0x08000421' }] } })
+  }
   if (path.startsWith('/api/docs/')) return reply({ name: path.slice('/api/docs/'.length), title: '帮助', text: `# 帮助：${path.slice('/api/docs/'.length)}\n\n说明文字，[看这里](https://example.com/a) 和 [别点](javascript:alert(1))。\n\n\`\`\`yaml\nid: x\n\`\`\`` })
   if (path.startsWith('/api/files/')) return reply({ sha256: path.slice('/api/files/'.length), present: false })
   if (path === '/api/labs/slots') return reply({ hosts: labHosts, at: state.now, refreshing: false, error: null })

@@ -545,7 +545,7 @@ export function debugView(board: Board): Element[] {
   const kinds = path.kinds.filter(kind => kind in KINDS)
   return [
     {
-      kind: 'group', title: `调试（${path.title ?? path.provider}）`,
+      kind: 'group', title: `调试（${path.title ?? path.provider}）`, help: 'debug',
       status: path.running ? { tone: 'ok', text: '会话在跑' } : { tone: 'neutral', text: '未启动' },
       body: [
         ...(path.about ? [text(path.about, 'neutral')] : []),

@@ -443,4 +443,14 @@ describe('Modern frontend', () => {
     fireEvent.click(await screen.findByText('TroyMitchellDefault', {}, wait))
     await waitFor(() => expect(calls.some(c => c.method === 'POST' && c.path === 'api/frontends?name=troy-mitchell-default')).toBe(true), wait)
   })
+
+  it('asks a debug-capable board\'s host for its debug path when the board page opens', async () => {
+    go('#/board/bsp-k1-musecard')
+    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BSP-K1-MUSECARD'), wait)
+    // The path is asked for when the board page opens; it arrives and the block shows what the backend reported.
+    await waitFor(() => expect(calls.some(c => c.path === 'api/debug' && (c.body as { board?: string, action?: string }).board === 'bsp-k1-musecard'
+      && (c.body as { action?: string }).action === 'path')).toBe(true), wait)
+    go('#/')
+  })
+
 })
