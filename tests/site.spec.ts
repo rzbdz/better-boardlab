@@ -397,7 +397,7 @@ if [[ $1 == cat ]]; then [[ $2 == ${layout === 'old' ? 'bsp-hostd' : 'boardctrld
   return { site: s, log: () => existsSync(log) ? readFileSync(log, 'utf8') : '' }
 }
 
-type BspdMode = 'reload' | 'refuse' | 'busy' | 'job' | 'old' | 'old-leased' | 'old-broken'
+type BspdMode = 'reload' | 'refuse' | 'busy' | 'job' | 'leased' | 'old' | 'old-leased' | 'old-broken'
 
 /**
  * bspd on a local port: its tool list (`site_reload` only when new enough; `job_list` but for `old`), `site_reload`
@@ -418,7 +418,7 @@ async function fakeBspd(mode: BspdMode, site?: string) {
       if (now === 'refuse' && !state.refused++) return reply(404, { ok: false, error: { code: 'not_found', message: "no build server 'nowhere'" } })
       return reply(200, { ok: true, result: { site: '/etc/bsp/site', sdks: ['bsp-a', 'bsp-b'], socs: ['soc-a'] } })
     }
-    if (request.url === '/api/v1/tools/dut_list') return reply(200, { ok: true, result: [{ id: 'dut1', lease: now === 'old-leased' ? { holder: 'user:carol' } : null, busy: now === 'busy' ? 'boot load' : null }] })
+    if (request.url === '/api/v1/tools/dut_list') return reply(200, { ok: true, result: [{ id: 'dut1', lease: now === 'leased' || now === 'old-leased' ? { holder: 'user:carol' } : null, busy: now === 'busy' ? 'boot load' : null }] })
     if (request.url === '/api/v1/tools/job_list' && now !== 'old') return reply(200, { ok: true, result: [{ id: 'flash-1', title: 'flash dut2', status: now === 'job' ? 'running' : 'succeeded' }] })
     reply(404, { ok: false, error: { code: 'not_found', message: `unknown command '${request.url}'` } })
   })
@@ -614,6 +614,13 @@ describe('syncing the site to board hosts', () => {
         expect(busy.calls.map(call => call.path)).not.toContain('/api/v1/tools/site_reload')
       } finally { await busy.close() }
     }
+    // New plugin code, on a bspd that reloads data in place: applying it restarts bspd, which a board in use forbids.
+    const leased = await fakeBspd('leased')
+    try {
+      await expect(syncHost(hosts, `bspd+ssh://root@lab-1:${leased.port}`, bundle, () => {})).rejects.toThrow(/插件代码变了.*dut1：user:carol.*没换站点/)
+      unchanged()
+      expect(host.log()).not.toContain('systemctl')
+    } finally { await leased.close() }
     expect(execFileSync('ls', [join(host.site, '..')], { encoding: 'utf8' }).trim().split('\n')).toEqual(['boardctrld.env', 'site'])
   }, 30_000)
 

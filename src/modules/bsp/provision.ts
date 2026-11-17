@@ -147,7 +147,8 @@ const said = (envelope: Envelope) => envelope.error?.message ?? '没有回答'
 /**
  * Whether the host's bspd reads a new site in place (its tool list has `site_reload`; one too old to is restarted
  * instead). Refused while a board on it is busy or a job runs on it (a new site changes the hooks and profiles they
- * use), and, when it is to be restarted, while a board on it is leased (a restart drops what is running on it).
+ * use). Also says which boards are leased, for the caller to refuse a restart while one is (a restart drops what is
+ * running on it).
  */
 async function readyFor(exec: Executor, sudo: string, port: number): Promise<{ reloads: boolean, leased: Array<{ id?: string, holder?: string }> }> {
   const tools = await ask(exec, sudo, port, 'tools')
@@ -261,12 +262,20 @@ export async function syncHost(hosts: Hosts, url: string | null | undefined, bun
   await stageSite(exec, sudo, bundle, progress)
   let reloads: boolean
   let newPlugins: boolean
+  let leased: Array<{ id?: string, holder?: string }>
   try {
-    ({ reloads } = await readyFor(exec, sudo, where.port))
+    ({ reloads, leased } = await readyFor(exec, sudo, where.port))
     // Before the swap: the staged copy is what the host does not run yet. Restarting later is also when nobody holds
     // a board (readyFor refused otherwise), so a plugin's new code is applied when it is safe to.
     newPlugins = await pluginCodeChanged(exec, sudo)
   } catch (error) { await exec.run(`${sudo}sh -c '${SITE}; rm -rf "$I"'`); throw error }
+  // New plugin code is new Python, and modules are read when the host starts: applying it restarts bspd, which is not
+  // done under a board that is leased, however old the host is. (A reinstall restarts it as part of installing; this
+  // path does not.)
+  if (newPlugins && leased.length) {
+    await exec.run(`${sudo}sh -c '${SITE}; rm -rf "$I"'`)
+    throw new SiteSyncError(`站点的插件代码变了，要重启 bspd 才能生效，但有板子正被用着（${leased.map(dut => `${dut.id ?? '?'}：${dut.holder ?? '?'}`).join('、')}），没换站点：等没人用时再同步，或重新安装这台主机`)
+  }
   await swapSite(exec, sudo)
   return takeSite(exec, sudo, where.port, reloads, newPlugins, progress, waitSeconds)
 }
