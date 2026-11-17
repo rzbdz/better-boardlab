@@ -47,7 +47,13 @@ function readFile(path: string): string | null {
   try { return readFileSync(path, 'utf8') } catch { return null }
 }
 
-/** The `remotes.json` a reach is: bsp's own registry file, one remote per lab, each with its token. */
+/**
+ * The `remotes.json` a reach is: bsp's own remotes file, one remote per lab, each with its token.
+ *
+ * The site's own `remotes.json` may name the same machines and may point `registry` at one: a registry entry merges
+ * over every other (dropping its token, which a registry does not carry), and reading it would also reach past the
+ * labs. So this file speaks for the labs alone: no registry, and names that no site entry answers to.
+ */
 function reachRemotes(reach: SdkReach): string {
   const remotes: Record<string, unknown> = {}
   for (const host of reach.hosts) {
@@ -55,11 +61,12 @@ function reachRemotes(reach: SdkReach): string {
     // `ssh://user@host:port` is bspd on that machine's loopback port, through ssh: what the board host setup is.
     if (url.startsWith('ssh://')) {
       const target = new URL(url)
-      // bsp's remote takes the ssh target without its port; the loopback address is the tunnel's far end.
-      remotes[host.name] = { url: `http://127.0.0.1:${target.port || 8765}`, ssh: `${target.username ? `${target.username}@` : ''}${target.hostname}`, token: host.token }
+      // The address bsp tries first must be the host's own, never loopback: a boardd may run a hostd on its own
+      // 127.0.0.1:8765, and that one would answer for every lab. `ssh` stays the way in when the address does not.
+      remotes[host.name] = { url: `http://${target.hostname}:${target.port || 8765}`, ssh: `${target.username ? `${target.username}@` : ''}${target.hostname}`, token: host.token }
     } else remotes[host.name] = { url, token: host.token }
   }
-  return JSON.stringify({ remotes })
+  return JSON.stringify({ registry: null, remotes })
 }
 
 /** Whether the command names its own host (`-r`, `--remote`, `--url`), which the reach must not override. */
@@ -83,7 +90,10 @@ export function bspSdk(options: { bin?: string, stateDir: string }): SdkRunner {
       // Written only when it changes: this is the holder's own directory, and it keeps its leases beside this file.
       const registry = reach && !hasRouting(args) ? reachRemotes(reach) : null
       if (registry && readFile(config) !== registry) writeFileSync(config, registry, { mode: 0o600 })
-      const child = spawn(bin, [...(json ? ['--json'] : []), ...(group === 'raw' ? [] : [group]), ...args], {
+      // Say which hosts, rather than let bsp choose: bsp prefers a `local` hostd (127.0.0.1:8765) whenever one answers,
+      // and a boardd on a machine that also runs one would then ask itself instead of the labs.
+      const routed = registry ? ['-r', reach!.hosts.map(host => host.name).join(',')] : []
+      const child = spawn(bin, [...(json ? ['--json'] : []), ...(group === 'raw' ? [] : [group]), ...routed, ...args], {
         // BSP_CONFIG names the holder's own configuration directory: bsp keeps lease tokens next to it. Leases taken
         // through the raw passthrough are `bsp:<holder>`, which boardd sees as someone using the board in bsp (its own
         // leases are boardlab:<holder>).
