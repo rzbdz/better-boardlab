@@ -17,6 +17,8 @@ import { shipHostTools } from './host-tools.ts'
 
 /** `ca`: a certificate the host must trust (the network's own CA), installed before anything is downloaded there. */
 export interface HostSetup { id: string, access: Access, port?: number, board?: string, ca?: string | null }
+/** A host config the site carries (`<site>/hosts/<id>.yaml`): its plugin sections are merged into the host's own file. */
+export interface SiteHostConfig { id: string, file: string }
 export interface Installed { target: string, port: number, token: string, version: string, url: string }
 
 const tar = (cwd: string, out: string) => new Promise<void>((resolve, reject) =>
@@ -269,7 +271,7 @@ export async function syncHost(hosts: Hosts, url: string | null | undefined, bun
  * `site`: makes the site bundle in the directory given, or says there is none to ship; shipped before bspd starts.
  * `hostTools`: the host tools this distribution carries (host-tools.ts), beside the bsp tree; none when it is absent.
  */
-export async function installHost(hosts: Hosts, bspTree: string, setup: HostSetup, token: string | null, progress: (line: string) => void, site?: (dir: string) => Promise<string | null>, hostTools = join(bspTree, '../../host-tools')): Promise<Installed> {
+export async function installHost(hosts: Hosts, bspTree: string, setup: HostSetup, token: string | null, progress: (line: string) => void, site?: (dir: string) => Promise<string | null>, hostTools = join(bspTree, '../../host-tools'), siteHosts?: SiteHostConfig | null): Promise<Installed> {
   if (!existsSync(join(bspTree, 'deploy/bspd-install.sh'))) throw new Error(`这个 boardlab 没带 bsp（${bspTree}/deploy/bspd-install.sh 不在）`)
   progress(`连 ${setup.access.address}…`)
   const exec = await hosts.reach(setup.access, progress)
@@ -295,6 +297,15 @@ export async function installHost(hosts: Hosts, bspTree: string, setup: HostSetu
     }
     const siteBundle = site ? await site(dir) : null
     if (siteBundle) await shipSite(exec, sudo, siteBundle, progress)
+    // The site's copy of this host's config carries its plugin sections (an EC's pins and ports): beside the tree, for
+    // the installer to merge into the host's own file.
+    let siteHostsArg = ''
+    if (siteHosts && existsSync(siteHosts.file)) {
+      await exec.run(`mkdir -p ${remote}/site-hosts`)
+      await exec.put(siteHosts.file, `${remote}/site-hosts/${siteHosts.id}.yaml`)
+      siteHostsArg = `--site-hosts ${remote}/site-hosts`
+      progress('带上站点里这台主机的插件配置')
+    }
     const made = token ?? randomBytes(24).toString('hex')
     const port = setup.port ?? 8765
     progress('在那台机器上装 bspd（第一次要建 Python 环境，几分钟）…')
@@ -302,7 +313,7 @@ export async function installHost(hosts: Hosts, bspTree: string, setup: HostSetu
     // and a bar), and the lines under it carry the stage too, so the lab's busy line stays at the latest stage.
     let stage: string | null = null
     const run = await exec.run(
-      `set -e; cd ${remote}; tar -xzf bsp.tgz; ${sudo}bash deploy/bspd-install.sh --id '${setup.id}' --port ${port} --bind 0.0.0.0 --token '${made}' ${setup.board ? `--board '${setup.board}'` : ''} ${ca}; cd /; rm -rf ${remote}`,
+      `set -e; cd ${remote}; tar -xzf bsp.tgz; ${sudo}bash deploy/bspd-install.sh --id '${setup.id}' --port ${port} --bind 0.0.0.0 --token '${made}' ${setup.board ? `--board '${setup.board}'` : ''} ${ca} ${siteHostsArg}; cd /; rm -rf ${remote}`,
       {
         timeoutMs: 1_800_000, onLine: line => {
           if (!line.trim()) return
