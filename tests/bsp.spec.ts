@@ -502,3 +502,36 @@ describe('bsp console errors', () => {
     session.close()
   })
 })
+
+describe('bsp debug stream', () => {
+  const target = { board: 'ec-1', device: 'ec-1', lease: null, die: 'die0', usbPath: null, port: null, gate: null }
+  const open = (lab: ReturnType<typeof bspLab>) => lab.debug!.stream!(config, target)
+
+  it('opens when the trace says something, and carries what follows', async () => {
+    const side = new PassThrough()
+    const lab = bspLab({ run: fakeBsp(() => ok({})).run, spawn: () => ({ stream: side, stderr: () => '' }) })
+    const opening = open(lab)
+    side.write(Buffer.from('pc 0x1000\n'))
+    const session = await opening
+    const out: string[] = []
+    session.onOutput(data => out.push(data.toString()))
+    side.write(Buffer.from('next\n'))
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(out).toEqual(['pc 0x1000\n', 'next\n'])
+    session.close()
+  })
+
+  it('fails with the reason the pipe gave when it cannot open a session', async () => {
+    // What the CLI does when it cannot open the session: it says why and exits. A caller must not get a session
+    // that will never carry a trace, nor the reason arriving as if the board had said it.
+    const lab = bspLab({
+      run: fakeBsp(() => ok({})).run,
+      spawn: () => {
+        const side = new PassThrough()
+        setTimeout(() => side.end(JSON.stringify({ ok: false, error: { message: 'its debug session is not running' } })), 5)
+        return { stream: side, stderr: () => '' }
+      },
+    })
+    await expect(open(lab)).rejects.toThrow(/打不开 ec-1 的串口：its debug session is not running/)
+  })
+})

@@ -680,7 +680,7 @@ export function bspLab(options: BspOptions = {}): BspBackend {
     // The board's debug path, whatever its host provides: ask what it offers, run its actions, stream its trace.
     debug: bspDebug({
       run: <T>(config: LabConfig, args: string[]) => bsp<T>(config, args, 120_000),
-      spawnStream: (config, args) => start([...global(config), ...args], env(config)).stream,
+      spawnStream: (config, args) => start([...global(config), ...args], env(config)),
     }),
 
     lease: {

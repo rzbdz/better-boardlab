@@ -8,6 +8,7 @@
 import type { Duplex } from 'node:stream'
 import type { LabConfig, BoardTarget } from 'boardlab-core/core/backend.ts'
 import type { ConsoleSession } from 'boardlab-core/core/console.ts'
+import { openRaw } from './console.ts'
 import type { DebugPath, DebugResult } from 'boardlab-core/core/debug.ts'
 
 /** One board's debug provider as `bsp debug status/list` reports it. */
@@ -19,7 +20,8 @@ interface BspDebug {
 /** What the bsp driver already knows: how to run a command on the host, and how to spawn a stream from it. */
 export interface BspDebugSeams {
   run<T>(config: LabConfig, args: string[]): Promise<T>
-  spawnStream(config: LabConfig, args: string[]): Duplex
+  /** A pipe to a process on the host: its stdout/stdin, and what it said on stderr. */
+  spawnStream(config: LabConfig, args: string[]): { stream: Duplex, stderr: () => string }
 }
 
 function pathOf(record: BspDebug): DebugPath {
@@ -76,22 +78,10 @@ export function bspDebug(seams: BspDebugSeams): DebugCapabilityImpl {
      */
     async stream(config, target): Promise<ConsoleSession> {
       const child = seams.spawnStream(config, ['debug', 'pipe', target.device])
-      const outputs = new Set<(data: Buffer) => void>()
-      const closes: Array<(reason: string) => void> = []
-      let closed = false
-      const end = (reason: string) => { if (closed) return; closed = true; closes.forEach(fn => fn(reason)) }
-      child.on('data', (chunk: Buffer) => outputs.forEach(fn => fn(chunk)))
-      child.on('error', error => end(error.message))
-      child.on('close', () => end('closed'))
-      child.on('end', () => end('closed'))
-      return {
-        hello: { alias: target.board, device: null, baud: 0, transport: 'debug' },
-        history: [],
-        send: data => { child.write(Buffer.from(data)) },
-        onOutput: listener => { outputs.add(listener); return () => outputs.delete(listener) },
-        onClose: listener => { closes.push(listener) },
-        close: () => { child.end(); child.destroy() },
-      }
+      // Same rule as a raw console: bytes are a live stream, the CLI's error envelope is a session that never
+      // opened (said now, with its reason, instead of arriving as if the board had printed it), a pipe that
+      // closes without a word is that failure without the reason, and silence is a session with nothing to say yet.
+      return openRaw(child, target.board, 'debug')
     },
   }
 }
