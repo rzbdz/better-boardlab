@@ -270,12 +270,12 @@ function reachOf(lab: Lab, args: string[]): SdkReach | null {
   const named = url
     ? labs.filter(instance => { try { return lab.backends.config(instance.id).url.endsWith(url) } catch { return false } })
     : host && host.trim().toLowerCase() !== 'all'
-      ? labs.filter(instance => instance.id === host || (labs.filter(other => other.id.toLowerCase().startsWith(host.toLowerCase())).length === 1 && instance.id.toLowerCase().startsWith(host.toLowerCase())))
+      ? labs.filter(instance => `lab-${instance.id}` === host || instance.id === host || (labs.filter(other => other.id.toLowerCase().startsWith(host.toLowerCase())).length === 1 && instance.id.toLowerCase().startsWith(host.toLowerCase())))
       : labs
   const hosts = named.flatMap(instance => {
-    // The lab's own id, so `-r <lab>` means what a person reads on the page. (The site's `remotes.json` may use the same
-    // id: the reach writes its own file and bsp merges the user file after the site's, so this entry is the one used.)
-    try { const config = lab.backends.config(instance.id); return [{ name: instance.id, url: config.url, token: config.password }] }
+    // Names must not collide with bsp's own: it matches them case-blind and an exact hit wins, so `USBTest-Master`
+    // lost to the site's `usbtest-master` (which carries no token). `lab-<id>` is what a person types for `-r`.
+    try { const config = lab.backends.config(instance.id); return [{ name: `lab-${instance.id}`, url: config.url, token: config.password }] }
     catch { return [] }
   })
   return hosts.length ? { hosts } : null
