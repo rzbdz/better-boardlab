@@ -471,3 +471,34 @@ describe('bsp debug', () => {
     expect(bsp.calls.at(-1)!.args.slice(2)).toEqual(['debug', 'stop', 'k3-a', '--lease', 'tok'])
   })
 })
+
+describe('bsp console errors', () => {
+  it('reports a raw console whose pipe failed instead of showing a silent console', async () => {
+    const duts = [{ ...DUTS[0]!, id: 'ec-1', console_provider: 'rtt' }]
+    const lab = bspLab({
+      run: fakeBsp(args => ok(args[0] === 'dut' && args[1] === 'list' ? duts : {})).run,
+      spawn: () => {
+        const side = new PassThrough()
+        setTimeout(() => side.end(JSON.stringify({ ok: false, error: { message: 'the console of ec-1 is not running on h1', hint: 'start its debug session' } })), 5)
+        return { stream: side, stderr: () => '' }
+      },
+    })
+    await expect(lab.serial.open(config, on('ec-1'))).rejects.toThrow('打不开 ec-1 的串口：the console of ec-1 is not running on h1（start its debug session）')
+  })
+
+  it('a raw console with nothing to say yet opens anyway', async () => {
+    const duts = [{ ...DUTS[0]!, id: 'ec-1', console_provider: 'rtt' }]
+    const side = new PassThrough()
+    const lab = bspLab({
+      run: fakeBsp(args => ok(args[0] === 'dut' && args[1] === 'list' ? duts : {})).run,
+      spawn: () => ({ stream: side, stderr: () => '' }),
+    })
+    const session = await lab.serial.open(config, on('ec-1'))
+    const out: string[] = []
+    session.onOutput(data => out.push(data.toString()))
+    side.write(Buffer.from('boot\n'))
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(out).toEqual(['boot\n'])
+    session.close()
+  })
+})

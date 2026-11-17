@@ -14,7 +14,7 @@ import type { ConsoleSession } from 'boardlab-core/core/console.ts'
 import { muxSession } from '../serial-mux/client.ts'
 import { askedIn } from 'boardlab-core/core/relay.ts'
 import { bspDebug } from './debug.ts'
-import { rawSession } from './console.ts'
+import { openRaw } from './console.ts'
 
 /** Holders boardd gives its bsp leases: `boardlab:<holder of the lock>`. */
 export const HOLDER_PREFIX = 'boardlab:'
@@ -461,7 +461,7 @@ export function bspLab(options: BspOptions = {}): BspBackend {
         const record = await recordOfBoard(config, device).catch(() => null)
         const child = start([...global(config), 'dut', 'pipe', device], env(config))
         if (record?.console_provider && record.console_provider !== 'serial-mux') {
-          return rawSession(child.stream, { alias: device, transport: record.console_provider })
+          return openRaw(child, device, record.console_provider)
         }
         // A pipe that could not start prints bsp's error envelope instead of protocol frames.
         let first = ''
