@@ -43,12 +43,16 @@ function failure(text: string): Error | null {
  * There is no handshake to fail on, so the pipe's first moments decide: output that is not JSON is the console
  * speaking and opens at once; the CLI's error envelope is a failure; a pipe that closes without a word is a
  * failure too; and a pipe that stays silent for `settleMs` is a console with nothing to say yet.
+ *
+ * A caller that must know whether the stream opened (`patient`) waits for the pipe instead: the pipe closes on
+ * failure and only a stream that opened stays open, so silence is never taken for success — a session that is
+ * being asked for on a slow host would otherwise open with its failure still on its way.
  */
 export function openRaw(child: { stream: Duplex, stderr: () => string }, alias: string, transport: string,
-                         settleMs = 1500): Promise<ConsoleSession> {
+                         settleMs = 1500, patient = false): Promise<ConsoleSession> {
   const early: Buffer[] = []
   return new Promise((resolve, reject) => {
-    let settled = false, envelope: NodeJS.Timeout | null = null
+    let settled = false, envelope: NodeJS.Timeout | null = null, idle: NodeJS.Timeout | undefined
     const done = (error?: Error) => {
       if (settled) return
       settled = true
@@ -74,7 +78,7 @@ export function openRaw(child: { stream: Duplex, stderr: () => string }, alias: 
     }
     child.stream.on('data', onData)
     // Silent this long: a console with nothing to say yet (what comes later reaches the session's listeners).
-    const idle = setTimeout(() => done(), settleMs)
+    idle = patient ? undefined : setTimeout(() => done(), settleMs)
     child.stream.once('error', error => done(new Error(error.message)))
     child.stream.once('close', () => { if (!settled) inspect(true) })
     child.stream.once('end', () => { if (!settled) inspect(true) })

@@ -81,7 +81,7 @@ export function bspDebug(seams: BspDebugSeams): DebugCapabilityImpl {
       // Same rule as a raw console: bytes are a live stream, the CLI's error envelope is a session that never
       // opened (said now, with its reason, instead of arriving as if the board had printed it), a pipe that
       // closes without a word is that failure without the reason, and silence is a session with nothing to say yet.
-      return openRaw(child, target.board, 'debug')
+      return openRaw(child, target.board, 'debug', undefined, true)
     },
   }
 }

@@ -521,6 +521,20 @@ describe('bsp debug stream', () => {
     session.close()
   })
 
+  it('waits for the pipe rather than taking silence for a stream', async () => {
+    // A session asked for on a slow host: nothing arrives for a while, and then it fails. Opening on a 1.5 s
+    // silence would hand the caller a stream and only afterwards the reason it never opened.
+    const side = new PassThrough()
+    const lab = bspLab({
+      run: fakeBsp(() => ok({})).run,
+      spawn: () => {
+        setTimeout(() => side.end(JSON.stringify({ ok: false, error: { message: 'its debug session is not running' } })), 1800)
+        return { stream: side, stderr: () => '' }
+      },
+    })
+    await expect(open(lab)).rejects.toThrow(/打不开 ec-1 的串口：its debug session is not running/)
+  })
+
   it('fails with the reason the pipe gave when it cannot open a session', async () => {
     // What the CLI does when it cannot open the session: it says why and exits. A caller must not get a session
     // that will never carry a trace, nor the reason arriving as if the board had said it.
