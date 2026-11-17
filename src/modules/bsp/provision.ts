@@ -295,6 +295,11 @@ export async function installHost(hosts: Hosts, bspTree: string, setup: HostSetu
 export async function uninstallHost(hosts: Hosts, access: Access, purge: boolean, progress: (line: string) => void): Promise<void> {
   const exec = await hosts.reach(access, progress)
   const sudo = await root(exec)
-  const run = await exec.run(`set -e; d=$(mktemp -d); cd $d; if [ -x /opt/bspd/current/app/deploy/bspd-install.sh ]; then ${sudo}bash /opt/bspd/current/app/deploy/bspd-install.sh --uninstall ${purge ? '--purge' : ''}; else echo BSPD-REMOVED; fi`, { timeoutMs: 120_000 })
-  if (!/BSPD-REMOVED/.test(run.stdout)) throw new Error(`卸载 bspd 失败：${(run.stderr || run.stdout).trim().split('\n').slice(-3).join(' / ')}`)
+  // The installer where it is installed now, else where it was before the names changed (an older host's tree has
+  // the same file under /opt/bspd): either one uninstalls cleanly.
+  const run = await exec.run(`set -e; d=$(mktemp -d); cd $d; ` +
+    `if [ -x /opt/boardctrl/current/app/deploy/bspd-install.sh ]; then ${sudo}bash /opt/boardctrl/current/app/deploy/bspd-install.sh --uninstall ${purge ? '--purge' : ''}; ` +
+    `elif [ -x /opt/bspd/current/app/deploy/bspd-install.sh ]; then ${sudo}bash /opt/bspd/current/app/deploy/bspd-install.sh --uninstall ${purge ? '--purge' : ''}; ` +
+    `else echo BOARDCTRLD-REMOVED; fi`, { timeoutMs: 120_000 })
+  if (!/(?:BOARDCTRLD|BSPD)-REMOVED/.test(run.stdout)) throw new Error(`卸载 boardctrld 失败：${(run.stderr || run.stdout).trim().split('\n').slice(-3).join(' / ')}`)
 }
