@@ -532,7 +532,7 @@ describe('bsp debug stream', () => {
         return { stream: side, stderr: () => '' }
       },
     })
-    await expect(open(lab)).rejects.toThrow(/打不开 ec-1 的调试输出：its debug session is not running/)
+    await expect(open(lab)).rejects.toThrow(/打不开 ec-1 的串口：its debug session is not running/)
   })
 
   it('fails with the reason the pipe gave when it cannot open a session', async () => {
@@ -546,6 +546,6 @@ describe('bsp debug stream', () => {
         return { stream: side, stderr: () => '' }
       },
     })
-    await expect(open(lab)).rejects.toThrow(/打不开 ec-1 的调试输出：its debug session is not running/)
+    await expect(open(lab)).rejects.toThrow(/打不开 ec-1 的串口：its debug session is not running/)
   })
 })
