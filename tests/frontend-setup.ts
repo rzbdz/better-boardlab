@@ -6,9 +6,12 @@
 import { vi } from 'vitest'
 import { mockState } from './mock-boardd.ts'
 
+/** A board whose debug session the fake host has started (and not stopped). */
+const debugRunning = new Map<string, boolean>()
+
 export const calls: Array<{ method: string, path: string, body: unknown }> = []
 export let state = mockState()
-export function resetMock() { state = mockState(); calls.length = 0; document.cookie = 'boardlab-frontend=; max-age=0' }
+export function resetMock() { state = mockState(); calls.length = 0; debugRunning.clear(); document.cookie = 'boardlab-frontend=; max-age=0' }
 
 const history = {
   actions: [{ id: 1, at: state.now, actor: 'user:bob', board: 'bsp-k3-cm1', kind: 'reset', detail: null, ok: false, message: 'no sign of download mode' }],
@@ -53,13 +56,16 @@ globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestIni
   if (path === '/api/board') return reply({ board: state.boards.find(b => b.name === url.searchParams.get('name')), actions: [], leases: [] })
   if (path === '/api/frontends') return reply({ default: 'modern', current: 'modern', frontends: [{ name: 'modern', title: 'Modern' }, { name: 'troy-mitchell-default', title: 'TroyMitchellDefault' }] })
   if (path === '/api/bsp/site') return reply(site)
-  // A board's debug path, as its backend reports it; starting the session says where it is.
+  // A board's debug path, as its backend reports it; starting the session makes it live until it is stopped, so a
+  // page that re-reads the path after either sees what the host would say.
   if (path === '/api/debug' && method === 'POST') {
     const action = body?.action ?? 'path'
+    const live = debugRunning.get(body?.board as string) ?? false
+    const swd = { provider: 'my-swd', title: 'SWD over GPIO', about: '两颗 GPIO 位操作出来的链路。', kinds: ['halt', 'run', 'step', 'regs', 'trace'] }
     if (action === 'path') return reply({ debug: body.board === 'bsp-k1-musecard'
-      ? { provider: 'my-swd', title: 'SWD over GPIO', about: '两颗 GPIO 位操作出来的链路。', kinds: ['halt', 'run', 'step', 'regs', 'trace'], running: false, endpoint: null }
-      : null })
-    if (action === 'start') return reply({ debug: { provider: 'my-swd', title: 'SWD over GPIO', kinds: ['halt', 'run', 'step', 'regs', 'trace'], running: true, endpoint: '127.0.0.1:3334' } })
+      ? { ...swd, running: live, endpoint: live ? '127.0.0.1:3334' : null } : null })
+    if (action === 'start') { debugRunning.set(body.board as string, true); return reply({ debug: { ...swd, running: true, endpoint: '127.0.0.1:3334' } }) }
+    if (action === 'stop') { debugRunning.set(body.board as string, false); return reply({ debug: { message: '调试会话已停止' } }) }
     return reply({ debug: { message: `${action} 已完成`, data: [{ label: 'pc', value: '0x08000421' }] } })
   }
   if (path.startsWith('/api/docs/')) return reply({ name: path.slice('/api/docs/'.length), title: '帮助', text: `# 帮助：${path.slice('/api/docs/'.length)}\n\n说明文字，[看这里](https://example.com/a) 和 [别点](javascript:alert(1))。\n\n\`\`\`yaml\nid: x\n\`\`\`` })

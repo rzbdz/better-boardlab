@@ -7,7 +7,7 @@
  */
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
-import { calls, state } from './frontend-setup.ts'
+import { calls, FakeEventSource, state } from './frontend-setup.ts'
 
 vi.mock('../src/ui/console.tsx', () => ({ SerialConsole: () => null, reconnectConsole: () => {}, clearConsole: vi.fn(), STATUS_TEXT: { connecting: '连接中', live: '实时', closed: '已断开，重连中', retry: '重连中' } }))
 
@@ -19,6 +19,12 @@ const button = async (label: string | RegExp, scope: HTMLElement = document.body
   return within(scope).getAllByRole('button').find(visible)! as HTMLButtonElement
 }
 const go = (hash: string) => { location.hash = hash; window.dispatchEvent(new HashChangeEvent('hashchange')) }
+/** The page's own event stream, not a board's trace: the fake browser keeps every source it was handed. */
+const stateStreams = () => FakeEventSource.instances.filter(source => /(^|\/)api\/events(\?|$)/.test(source.url))
+const stateStream = async () => {
+  await waitFor(() => expect(stateStreams().length).toBeGreaterThan(0), wait)
+  return stateStreams().at(-1)!
+}
 const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } })
 
 beforeAll(async () => {
@@ -444,36 +450,57 @@ describe('Modern frontend', () => {
     await waitFor(() => expect(calls.some(c => c.method === 'POST' && c.path === 'api/frontends?name=troy-mitchell-default')).toBe(true), wait)
   })
 
-  it('asks a debug-capable board\'s host for its debug path when the board page opens', async () => {
+  it('asks a debug-capable board\'s host for its debug path and shows what it offers', async () => {
     go('#/board/bsp-k1-musecard')
     await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BSP-K1-MUSECARD'), wait)
-    // The path is asked for when the board page opens; it arrives and the block shows what the backend reported.
+    // The path is asked for when the board page opens, and what arrived is on the page: the provider's own name,
+    // what it offers, and a way to start the session — not only a request made.
     await waitFor(() => expect(calls.some(c => c.path === 'api/debug' && (c.body as { board?: string, action?: string }).board === 'bsp-k1-musecard'
       && (c.body as { action?: string }).action === 'path')).toBe(true), wait)
+    await waitFor(() => expect(document.body.textContent).toContain('调试（SWD over GPIO）'), wait)
+    expect(document.body.textContent).toContain('两颗 GPIO 位操作出来的链路。')
+    expect(document.body.textContent).toContain('未启动')
+    await button(/启动调试会话/)
+    go('#/')
+  })
+
+  it('asks the host to start the session, then offers the provider\'s own actions and its trace', async () => {
+    go('#/board/bsp-k1-musecard')
+    await waitFor(() => expect(document.body.textContent).toContain('调试（SWD over GPIO）'), wait)
+    fireEvent.click(await button(/启动调试会话/))
+    await waitFor(() => expect(calls.some(c => c.path === 'api/debug' && (c.body as { action?: string }).action === 'start')).toBe(true), wait)
+    // The boardd mock answers a start by making the path live (`running: true`): the block now stops it, runs the
+    // actions the backend declared, and shows the trace channel — a live `EventSource` for this board.
+    await waitFor(() => expect(document.body.textContent).toContain('停止调试会话'), wait)
+    expect(document.body.textContent).toContain('暂停')
+    const { FakeEventSource } = await import('./frontend-setup.ts')
+    expect(FakeEventSource.instances.some(source => source.url.includes('api/debug/stream'))).toBe(true)
+    // Stopping the session ends the trace: the page asks for a stop and the path comes back not running.
+    fireEvent.click(await button(/停止调试会话/))
+    await waitFor(() => expect(calls.some(c => c.path === 'api/debug' && (c.body as { action?: string }).action === 'stop')).toBe(true), wait)
+    await waitFor(() => expect(document.body.textContent).toContain('启动调试会话'), wait)
     go('#/')
   })
 
   it('reconnects its event stream and reads the state again without the page being reloaded', async () => {
     // A page under a proxy (or left open while boardd is replaced) loses its stream: a browser gives up for good, and
     // the page would stay stale until someone reloaded it. This one opens another and reads the state again.
-    const { FakeEventSource } = await import('./frontend-setup.ts')
-    await waitFor(() => expect(FakeEventSource.instances.length).toBeGreaterThan(0), wait)
-    const source = FakeEventSource.instances.at(-1)!
+    // The page's own stream is the one on `api/events`: a board's trace is a stream too, and it is not this one.
+    const source = await stateStream()
     source.opened()
     const reads = () => calls.filter(c => c.method === 'GET' && c.path === 'api/state').length
     const before = reads()
+    const streams = stateStreams().length
     source.drop()
     // The retry opens a new source; its opening says the page is back and re-reads the state, without a reload.
-    await waitFor(() => expect(FakeEventSource.instances.length).toBeGreaterThan(FakeEventSource.instances.indexOf(source) + 1), { timeout: 5000 })
-    FakeEventSource.instances.at(-1)!.opened()
+    await waitFor(() => expect(stateStreams().length).toBeGreaterThan(streams), { timeout: 5000 })
+    stateStreams().at(-1)!.opened()
     await waitFor(() => expect(reads()).toBeGreaterThan(before), wait)
     await waitFor(() => expect(document.querySelector('.conn')).toBeNull(), wait)
   })
 
   it('hears a module event it was given the name of, and comes back when a listener throws', async () => {
-    const { FakeEventSource } = await import('./frontend-setup.ts')
-    await waitFor(() => expect(FakeEventSource.instances.length).toBeGreaterThan(0), wait)
-    const source = FakeEventSource.instances.at(-1)!
+    const source = await stateStream()
     source.opened()
     // The page asks for core's names itself (see CORE_EVENTS); a module's `scan` is the local module's to name, and
     // its follow-up listens for its own. A frame on a name nobody listens for is dropped by the browser, as it would be.
