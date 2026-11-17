@@ -324,9 +324,11 @@ describe('the bsp site', () => {
 
 /**
  * A board host: ssh and scp run commands here with /tmp and /etc mapped into `remote`; sudo runs the command; systemctl
- * logs what it is asked. Its site has a hosts/ file of its own, an SDK the new site no longer has, and an image.
+ * logs what it is asked and says which unit it has (the new one; `old`: `bsp-hostd` instead). Its site has a hosts/
+ * file of its own, an SDK the new site no longer has, and an image; `old` keeps it where hosts installed before the
+ * names changed do, under /etc/bsp.
  */
-function fakeHost() {
+function fakeHost(layout: 'new' | 'old' = 'new') {
   const remote = join(dir, 'host'), bin = join(dir, 'bin'), log = join(dir, 'host.log')
   mkdirSync(bin, { recursive: true })
   const map = (variable: string) => `${variable}=\${${variable}//\\/tmp\\//${remote}/tmp/}; ${variable}=\${${variable}//\\/etc\\//${remote}/etc/}`
@@ -342,13 +344,18 @@ args=(); while [[ $# -gt 0 ]]; do case $1 in -i|-o|-P|-J) shift 2;; -*) shift;; 
 dest=\${args[1]#*:}; ${map('dest')}; mkdir -p "$(dirname "$dest")"; cp "\${args[0]}" "$dest"
 `)
   writeFileSync(join(bin, 'sudo'), '#!/bin/bash\n[[ $1 == -n ]] && shift\nexec "$@"\n')
-  writeFileSync(join(bin, 'systemctl'), `#!/bin/bash\necho "systemctl $*" >> ${log}\n`)
+  writeFileSync(join(bin, 'systemctl'), `#!/bin/bash
+echo "systemctl $*" >> ${log}
+if [[ $1 == cat ]]; then [[ $2 == ${layout === 'old' ? 'bsp-hostd' : 'boardctrld'} ]]; fi
+`)
   for (const name of ['ssh', 'scp', 'sudo', 'systemctl']) chmodSync(join(bin, name), 0o755)
-  const s = join(remote, 'etc/bsp/site')
+  const s = join(remote, layout === 'old' ? 'etc/bsp/site' : 'etc/boardctrl/site')
   mkdirSync(join(s, 'hosts'), { recursive: true }); writeFileSync(join(s, 'hosts/lab1.yaml'), 'host: {id: lab1}\n')
   mkdirSync(join(s, 'sdk/instances'), { recursive: true }); writeFileSync(join(s, 'sdk/instances/gone.yaml'), 'id: gone\n')
   mkdirSync(join(s, '.blobs/0123'), { recursive: true }); writeFileSync(join(s, '.blobs/0123/kept.bin'), 'image')
-  writeFileSync(join(remote, 'etc/bsp/hostd.env'), 'BSP_TOKEN=host-token\n')
+  const env = layout === 'old' ? 'etc/bsp/hostd.env' : 'etc/boardctrl/boardctrld.env'
+  mkdirSync(join(remote, dirname(env)), { recursive: true })
+  writeFileSync(join(remote, env), layout === 'old' ? 'BSP_TOKEN=host-token\n' : 'BOARDCTRL_TOKEN=host-token\nBSP_TOKEN=host-token\n')
   process.env.PATH = `${bin}:${process.env.PATH}`
   return { site: s, log: () => existsSync(log) ? readFileSync(log, 'utf8') : '' }
 }
@@ -481,6 +488,20 @@ describe('syncing the site to board hosts', () => {
     } finally { await bspd.close() }
   }, 30_000)
 
+  it('syncs a host installed before the names changed where it still keeps its site, and restarts its own unit', async () => {
+    const host = fakeHost('old'), bspd = await fakeBspd('old')
+    try {
+      const site = await shippedSite(join(dir, 'site'))
+      const bundle = join(dir, 'site.tgz')
+      await site.bundle(bundle)
+      expect(await syncHost(new Hosts(join(dir, 'state')), `bspd+ssh://root@lab-1:${bspd.port}`, bundle, () => {})).toBe('重启了 bspd，它读了新站点')
+      expect(existsSync(join(host.site, 'sdk/instances/bsp-a.yaml'))).toBe(true)
+      expect(existsSync(join(host.site, 'hosts/lab1.yaml'))).toBe(true)
+      expect(existsSync(join(dir, 'host/etc/boardctrl'))).toBe(false)        // nothing made in the new place
+      expect(host.log().match(/^systemctl restart bsp-hostd/gm)).toHaveLength(1)
+    } finally { await bspd.close() }
+  }, 30_000)
+
   it('puts back the site the host had when bspd refuses the new one, and changes nothing while a board is busy', async () => {
     const host = fakeHost()
     const site = await shippedSite(join(dir, 'site'))
@@ -510,7 +531,7 @@ describe('syncing the site to board hosts', () => {
         expect(busy.calls.map(call => call.path)).not.toContain('/api/v1/tools/site_reload')
       } finally { await busy.close() }
     }
-    expect(execFileSync('ls', [join(host.site, '..')], { encoding: 'utf8' }).trim().split('\n')).toEqual(['hostd.env', 'site'])
+    expect(execFileSync('ls', [join(host.site, '..')], { encoding: 'utf8' }).trim().split('\n')).toEqual(['boardctrld.env', 'site'])
   }, 30_000)
 
   it('restarts a bspd too old to reload only when no board on it is leased, and puts the old site back when it does not come up', async () => {
@@ -530,13 +551,13 @@ describe('syncing the site to board hosts', () => {
       await expect(syncHost(hosts, `bspd+ssh://root@lab-1:${broken.port}`, bundle, () => {}, 1)).rejects.toThrow(/1 秒内没起来；主机上放回了原来的站点，bspd 又起来了$/)
       expect(existsSync(join(host.site, 'sdk/instances/gone.yaml'))).toBe(true)
       expect(existsSync(`${host.site}.previous`)).toBe(false)
-      expect(host.log().match(/^systemctl restart bsp-hostd/gm)).toHaveLength(2)
+      expect(host.log().match(/^systemctl restart boardctrld/gm)).toHaveLength(2)
     } finally { await broken.close() }
     const old = await fakeBspd('old')
     try {
       expect(await syncHost(hosts, `bspd+ssh://root@lab-1:${old.port}`, bundle, () => {})).toBe('重启了 bspd，它读了新站点')
       expect(old.calls.map(call => call.path)).toEqual(['/api/v1/tools', '/api/v1/tools/dut_list', '/api/v1/health'])
-      expect(host.log().match(/^systemctl restart bsp-hostd/gm)).toHaveLength(3)
+      expect(host.log().match(/^systemctl restart boardctrld/gm)).toHaveLength(3)
       expect(existsSync(join(host.site, 'sdk/instances/bsp-a.yaml'))).toBe(true)
       expect(existsSync(`${host.site}.previous`)).toBe(false)
     } finally { await old.close() }

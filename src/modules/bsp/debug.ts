@@ -71,7 +71,7 @@ export function bspDebug(seams: BspDebugSeams): DebugCapabilityImpl {
     },
     /**
      * The session's trace bytes, as a console-like session. It is opened on boardd's side, which is where the
-     * stream lives (`/api/bsp/debug/stream`, proxied from the host), so a console provider that is a debug
+     * stream lives (the host's session stream), so a console provider that is a debug
      * channel reads exactly what a browser sees.
      */
     async stream(config, target): Promise<ConsoleSession> {

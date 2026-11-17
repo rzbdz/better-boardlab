@@ -34,8 +34,15 @@ function install(lab: LabSettings | null): Element[] {
       submit: job('install', lab ? '重新安装' : '添加并安装', async (input, sink, signal) => {
         const id = lab?.id ?? String(input.id).trim()
         if (!lab) { sink.line(`添加实验室 ${id}…`); await call('POST', 'api/labs/add', { id, kind: 'bsp' }) }
-        const done = await stream('api/bsp/install', { id, address: input.address, user: input.user, password: input.password, jump: input.jump, board: input.board }, sink, signal)
-        return done.message
+        try {
+          const done = await stream('api/bsp/install', { id, address: input.address, user: input.user, password: input.password, jump: input.jump, board: input.board }, sink, signal)
+          return done.message
+        } catch (error) {
+          // A lab added for this attempt and then not installed is not a lab: without this, the next try would be
+          // refused ("已经有实验室") and the form could never retry.
+          if (!lab) await call('POST', 'api/labs/remove', { id }).catch(() => {})
+          throw error
+        }
       }, { intent: 'primary' }),
     },
   ]
@@ -485,7 +492,7 @@ export function readDebug(board: string, refresh = false): Promise<DebugPath | n
   if (!refresh && paths.has(board)) return Promise.resolve(paths.get(board) ?? null)
   const pending = asking.get(board)
   if (pending) return pending
-  const ask = call<{ debug: DebugPath | null }>('POST', 'api/bsp/debug', { board, action: 'path' })
+  const ask = call<{ debug: DebugPath | null }>('POST', 'api/debug', { board, action: 'path' })
     .then(got => { const path = got?.debug ?? null; paths.set(board, path); return path })
     .catch(() => { paths.set(board, null); return null })
     .finally(() => { if (asking.get(board) === ask) asking.delete(board) })
@@ -500,7 +507,7 @@ const KINDS: Record<string, { label: string, intent?: 'default' | 'danger' }> = 
 
 function runAction(board: string, kind: string) {
   return action(`debug-${kind}`, KINDS[kind]?.label ?? kind, async () => {
-    const got = await call<{ debug: { message?: string, data?: Array<{ label: string, value: string }> } }>('POST', 'api/bsp/debug', { board, action: 'action', what: kind })
+    const got = await call<{ debug: { message?: string, data?: Array<{ label: string, value: string }> } }>('POST', 'api/debug', { board, action: kind })
     paths.delete(board)
     const data = got.debug?.data ?? []
     return { message: got.debug?.message ?? `${kind} 已完成`, data }
@@ -515,7 +522,7 @@ function trace(board: string): Element {
     stream: {
       id: `bsp-debug-${board}`,
       open(sink) {
-        const source = new EventSource(`api/bsp/debug/stream?board=${encodeURIComponent(board)}`)
+        const source = new EventSource(`api/debug/stream?board=${encodeURIComponent(board)}`)
         let pending = ''
         source.onmessage = event => {
           let bytes: Uint8Array
@@ -548,7 +555,7 @@ export function debugView(board: Board): Element[] {
           actions: path.running
             ? [
                 action('debug-stop', '停止调试会话', async () => {
-                  const got = await call<{ debug: { message: string } }>('POST', 'api/bsp/debug', { board: board.name, action: 'stop' })
+                  const got = await call<{ debug: { message: string } }>('POST', 'api/debug', { board: board.name, action: 'stop' })
                   paths.delete(board.name)
                   return got.debug.message
                 }),
@@ -556,7 +563,7 @@ export function debugView(board: Board): Element[] {
               ]
             : [job('debug-start', '启动调试会话', async (_input, sink) => {
                 sink.line('让主机把调试口交给这块板子…')
-                const got = await call<{ debug: DebugPath }>('POST', 'api/bsp/debug', { board: board.name, action: 'start' })
+                const got = await call<{ debug: DebugPath }>('POST', 'api/debug', { board: board.name, action: 'start' })
                 paths.delete(board.name)
                 return `调试会话起来了${got.debug?.endpoint ? `：${got.debug.endpoint}` : ''}（跟着板子的锁，板子一释放就停）`
               }, { intent: 'primary' })],

@@ -379,60 +379,6 @@ const guidance: Command = {
   },
 }
 
-const debug: Command = {
-  name: 'debug', noBoard: false,
-  usage: [
-    'debug <板>\t这块板子的调试口：提供者、能做什么、会话状态（只读）',
-    'debug start <板>\t启动调试会话（跟着板子的锁；没拿锁就先拿锁）',
-    'debug stop <板>\t停止调试会话',
-    'debug <板> halt|run|reset|step|regs\t对调试口执行一个动作',
-    'debug stream <板>\t把调试链路的输出打到标准输出（Ctrl-C 停）',
-  ],
-  async run({ client, args, json, out, target }) {
-    const [first, second] = args
-    const action = second ? first : 'status'
-    const board = second ? second : first
-    if (!board) throw new Error('用法：boardlab debug <板> [start|stop|halt|run|reset|step|regs|stream]')
-    if (action === 'stream') {
-      // The trace as it comes: SSE chunks, base64, decoded and written through.
-      const req = client.open('GET', `/api/bsp/debug/stream?board=${encodeURIComponent(target().board)}`)
-      return new Promise<void>((resolve, reject) => {
-        req.on('response', response => {
-          if (response.statusCode !== 200) { let text = ''; response.on('data', chunk => { text += chunk }); response.on('end', () => reject(new Error(text))); return }
-          let buffer = ''
-          response.setEncoding('utf8')
-          response.on('data', chunk => {
-            buffer += chunk
-            let at
-            while ((at = buffer.indexOf('\n\n')) >= 0) {
-              const block = buffer.slice(0, at); buffer = buffer.slice(at + 2)
-              const data = block.match(/^data: (.*)$/m)?.[1]
-              if (!data) continue
-              const bytes = Buffer.from(data, 'base64')
-              process.stdout.write(bytes)
-            }
-          })
-          response.on('end', () => resolve())
-        })
-        req.on('error', reject)
-        req.end()
-        process.once('SIGINT', () => { req.destroy(); resolve() })
-      })
-    }
-    const got = await client.call<{ debug: unknown }>('POST', '/api/bsp/debug',
-      action === 'status' ? { board, action: 'path' } : action === 'start' || action === 'stop' ? { board, action } : { board, action: 'action', what: action })
-    out(got.debug, () => {
-      const path = got.debug as { provider?: string, title?: string, about?: string, kinds?: string[], running?: boolean, endpoint?: string | null, state?: unknown, message?: string, data?: Array<{ label: string, value: string }> }
-      if (json) return
-      if (path?.message) { console.log(path.message); for (const item of path.data ?? []) console.log(`  ${item.label}: ${item.value}`); return }
-      if (!path) { console.log(`${board} 没有调试口`); return }
-      console.log(`${board}：${path.title ?? path.provider}（${(path.kinds ?? []).join(', ') || '什么都不提供'}）`)
-      if (path.about) console.log(`  ${path.about}`)
-      console.log(`  会话：${path.running ? `在跑${path.endpoint ? `（${path.endpoint}）` : ''}` : '未启动'}`)
-    })
-  },
-}
-
 const bsp: Command = {
   name: 'bsp', noBoard: true, usage: ['bsp <bsp 命令> …\t任何 bsp 命令，在 boardd 那边执行（本机不用装 bsp），例如 boardlab bsp hosts'],
   async run({ client, argv, json }) {
@@ -444,4 +390,4 @@ const bsp: Command = {
   },
 }
 
-export const commands: CommandGroup = { id: 'sdk', summary: 'SDK 构建、站点、SDK 目录、任意 bsp 命令', title: 'bsp：SDK 和构建', commands: [guidance, debug, set, sdk, site, registry, bsp] }
+export const commands: CommandGroup = { id: 'sdk', summary: 'SDK 构建、站点、SDK 目录、任意 bsp 命令', title: 'bsp：SDK 和构建', commands: [guidance, set, sdk, site, registry, bsp] }

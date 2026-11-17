@@ -6,7 +6,7 @@
  */
 import { createReadStream, existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { basename, join } from 'node:path'
-import { EventStream, RawReply } from 'boardlab-core/core/api.ts'
+import { EventStream } from 'boardlab-core/core/api.ts'
 import { BoardError } from 'boardlab-core/core/errors.ts'
 import { sha256File } from 'boardlab-core/core/files.ts'
 import type { Module } from 'boardlab-core/core/module.ts'
@@ -132,6 +132,12 @@ export function bsp(options: { bin?: string, stateDir?: string, sdk?: SdkRunner,
           const id = String(body.id ?? '')
           const settings = lab.backends.labSettings().find(item => item.id === id)
           if (!settings) throw new BoardError('not-found', `没有实验室 ${id}`)
+          // What could make removing the lab fail is checked first: uninstalling the host and then refusing to
+          // forget the lab would leave a lab whose machine no longer answers.
+          const lab_ = lab.backends.get(id)
+          if (!lab_.kind) throw new BoardError('invalid', `实验室 ${id} 是在 boardd 的配置里写的，不能在这里删`)
+          const board = lab.boards.list().find(item => item.lab?.id === id && lab.locks.held(item.name))
+          if (board) throw new BoardError('locked', `${board.name} 正被 ${lab.locks.held(board.name)!.holder} 使用，放锁以后才能卸掉实验室`)
           const url = settings.url?.replace(/^bspd\+/, '') ?? ''
           await lab.kernel.doing([`lab:${id}`], 'remove', '删除中', caller.holder, async line => {
             if (url.startsWith('ssh://')) {
@@ -198,64 +204,6 @@ export function bsp(options: { bin?: string, stateDir?: string, sdk?: SdkRunner,
           const route = lab.backends.route(name)
           if (!('boardConfig' in route.backend)) throw new BoardError('invalid', `${name} 不是 bsp 板子`)
           return (route.backend as BspBackend).boardConfig(route.config, route.target.device)
-        },
-      }, {
-        method: 'POST', path: '/api/bsp/debug', about: '一块板子的调试：action=list|status|start|stop|halt|run|reset|step|regs；会话跟着板子的锁走，板子释放就停',
-        handle: async ({ body, caller }) => {
-          const name = lab.boards.resolve(String(body.board ?? ''))
-          const route = lab.backends.route(name)
-          const debug = route.backend.debug
-          if (!debug) throw new BoardError('invalid', `${name} 所在的后端不提供调试`)
-          const action = String(body.action ?? 'status')
-          const what = String(body.what ?? '')
-          // Anything that starts, stops or drives the session changes the board: it needs the lock.
-          const run = () => {
-            if (action === 'path') return debug.path(route.config, route.target)
-            if (action === 'start') return debug.start(route.config, route.target)
-            if (action === 'stop') return debug.stop(route.config, route.target).then(message => ({ message }))
-            if (!what) throw new BoardError('invalid', `${action} 要指定 what（halt、run、reset、step、regs 之一）`)
-            return debug.action(route.config, route.target, what)
-          }
-          // Anything but reading the path changes the board: the lock (or its holder's token) is required.
-          const held = action === 'path' ? null : lab.locks.authorize(name, { holder: caller.holder, token: typeof body.token === 'string' ? body.token : null })
-          const result = action === 'path' ? await run()
-            : await lab.kernel.doing([name], 'debug', `调试：${action === 'action' ? what : action}`, caller.holder, async () => run(), { lease: held?.id })
-          if (action !== 'path') lab.kernel.record(caller.holder, name, 'debug', `${action}${what ? ` ${what}` : ''}`, true)
-          return { debug: result }
-        },
-      }, {
-        method: 'GET', path: '/api/bsp/debug/stream', about: '调试会话的字节（链路输出）：原样转发主机的水流，页面按到达显示',
-        handle: ({ query, signal }) => {
-          const name = lab.boards.resolve(String(query.get('board') ?? ''))
-          const route = lab.backends.route(name)
-          const stream = route.backend.debug?.stream
-          if (!stream) throw new BoardError('invalid', `${name} 所在的后端不提供调试流`)
-          return new RawReply(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-cache', Connection: 'keep-alive' }, (async function* () {
-            const session = await stream.call(route.backend.debug, route.config, route.target)
-            const queue: Buffer[] = []
-            let wake: (() => void) | null = null
-            const off = session.onOutput(data => { queue.push(Buffer.from(data)); wake?.(); wake = null })
-            session.onClose(() => { wake?.(); wake = null })
-            try {
-              while (!signal.aborted) {
-                while (queue.length) yield `data: ${queue.shift()!.toString('base64')}\n\n`
-                await new Promise<void>(resolve => { wake = resolve; setTimeout(resolve, 15_000) })
-                if (!queue.length) yield ': ping\n\n'
-              }
-            } finally { off(); session.close() }
-          })())
-        },
-      }, {
-        method: 'POST', path: '/api/bsp/debug/input', about: '往调试会话写字节（base64 的 data），要拿着板子的锁',
-        handle: async ({ body, caller }) => {
-          const name = lab.boards.resolve(String(body.board ?? ''))
-          const route = lab.backends.route(name)
-          const stream = route.backend.debug?.stream
-          if (!stream) throw new BoardError('invalid', `${name} 所在的后端不提供调试流`)
-          lab.locks.authorize(name, { holder: caller.holder, token: typeof body.token === 'string' ? body.token : null })
-          const session = await stream.call(route.backend.debug, route.config, route.target)
-          try { session.send(Buffer.from(String(body.data ?? ''), 'base64')) } finally { session.close() }
-          return { ok: true }
         },
       }, {
         method: 'GET', path: '/api/bsp/boards', about: 'bsp 认识的板卡主机型号（有 GPIO 排针图的）：装主机时选',

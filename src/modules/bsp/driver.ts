@@ -73,7 +73,7 @@ interface BspDut {
   stage?: string, console_up?: boolean, slot_online?: boolean | null, sdks?: string[], sdks_explicit?: boolean, lease?: { holder: string, purpose?: string, expires_in_s?: number } | null,
   /** Which provider serves the console: `serial-mux` speaks that protocol, another serves plain bytes. */
   console_provider?: string | null,
-  needs_human?: { action: string, message: string, waiting_s: number } | null,
+  needs_human?: { id?: string | null, action: string, message: string, waiting_s: number } | null,
   control?: { backend?: string, reset?: { pin?: string }, fdl?: { strategy?: string, pin?: string } },
   media_boot?: { method: string | null, available: boolean, why?: string } | null,
   services?: Record<string, unknown>,
@@ -366,6 +366,8 @@ export function bspLab(options: BspOptions = {}): BspBackend {
           // What can debug it, as its host reports it (a provider name plus what it offers; null: none).
           debug: debugOf(dut.services),
           attention: dut.needs_human?.message ?? null,
+          // The host's id for that ask: answering it twice with the same id is answering once, even after a restart.
+          attentionRequest: dut.needs_human?.id ?? null,
         })), ...empty]
       },
       async refresh(config, target, options, progress, signal) {
