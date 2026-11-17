@@ -100,3 +100,5 @@ pnpm test
 ```
 
 boardd runs from this checkout's `dist/`, so a build changes what the next boardd start runs. Restart the service only when no board is locked.
+
+`pnpm test` includes `tests/e2e.spec.ts`, which starts two real `boardctrld` hosts and a real boardd and drives the built CLI through them; it needs bsp's test python (`BOARDLAB_E2E_PYTHON`, default `/root/workspace/bspvenv/bin/python`) and says on stderr when it cannot run. It covers the seam where a lab's address, token and remote name are handed to bsp — the defects 0.4.43 fixed were all there, and no in-process test saw them.
