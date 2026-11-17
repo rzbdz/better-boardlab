@@ -7,7 +7,7 @@
  */
 import { call, stream } from '../../ui/api.ts'
 import { action, job, notice, open, text, type Element, type ModuleUi, type View } from '../../ui/contract.ts'
-import type { LabSettings } from 'boardlab-core/shared/types.ts'
+import type { Board, LabSettings } from 'boardlab-core/shared/types.ts'
 
 const ACCESS = [
   { kind: 'text' as const, id: 'address', label: '主机地址', placeholder: 'IP、域名、ssh 配置里的名字，或 localhost（就是这台）', required: true },
@@ -418,14 +418,18 @@ export const ui: ModuleUi = {
     if (board) {
       const bspBoard = !!board.lab && !board.lab.empty && labs.some(lab => lab.id === board.lab!.id)
       const home = bspBoard ? labs.find(lab => lab.id === board.lab!.id) : undefined
-      return bspBoard ? [{
+      if (!bspBoard) return []
+      // A board its host can debug carries the debug block: the path is asked for once, then kept.
+      if (hasDebug(board)) void readDebug(board.name)
+      return [{
         id: 'bsp-board', slot: 'board', title: 'bsp 登记',
         body: [
           { kind: 'actions', actions: [openBoardForm(board.name)] },
           // The host's own page: its GPIO header, lines and events, opened on the host itself.
           ...(home?.url ? [text([{ link: 'GPIO 面板', href: gpioLink(home.url, home.id) }])] : []),
+          ...debugView(board),
         ],
-      }] : []
+      }]
     }
     return [{
       id: 'bsp-hosts', slot: 'settings', title: 'bsp 板卡主机', help: 'board-hosts',
@@ -452,4 +456,105 @@ export const ui: ModuleUi = {
       ],
     }, siteView(labs)]
   },
+}
+
+// ---- debug: what can debug a board, and its session ----
+
+
+interface DebugPath {
+  provider: string, title?: string, about?: string, kinds: string[], running: boolean,
+  endpoint?: string | null, state?: Array<{ label: string, value: string }>,
+}
+
+const paths = new Map<string, DebugPath | null>()
+const asking = new Map<string, Promise<DebugPath | null>>()
+
+/** The board's debug path as its host reported it last, or null (no path, or not asked yet). */
+export function debugPath(board: string): DebugPath | null { return paths.get(board) ?? null }
+export function hasDebug(board: Board): boolean { return !!board.lab?.debug }
+
+export function readDebug(board: string, refresh = false): Promise<DebugPath | null> {
+  if (!refresh && paths.has(board)) return Promise.resolve(paths.get(board) ?? null)
+  const pending = asking.get(board)
+  if (pending) return pending
+  const ask = call<{ debug: DebugPath | null }>('POST', 'api/bsp/debug', { board, action: 'path' })
+    .then(got => { const path = got?.debug ?? null; paths.set(board, path); return path })
+    .catch(() => { paths.set(board, null); return null })
+    .finally(() => { if (asking.get(board) === ask) asking.delete(board) })
+  asking.set(board, ask)
+  return ask
+}
+
+const KINDS: Record<string, { label: string, intent?: 'default' | 'danger' }> = {
+  halt: { label: '暂停' }, run: { label: '继续' }, reset: { label: '复位（调试口）' }, step: { label: '单步' },
+  regs: { label: '寄存器' },
+}
+
+function runAction(board: string, kind: string) {
+  return action(`debug-${kind}`, KINDS[kind]?.label ?? kind, async () => {
+    const got = await call<{ debug: { message?: string, data?: Array<{ label: string, value: string }> } }>('POST', 'api/bsp/debug', { board, action: 'action', what: kind })
+    paths.delete(board)
+    const data = got.debug?.data ?? []
+    return { message: got.debug?.message ?? `${kind} 已完成`, data }
+  }, { intent: KINDS[kind]?.intent })
+}
+
+/** A session's trace, shown as it arrives: lines are what the channel prints, in order. */
+function trace(board: string): Element {
+  return {
+    kind: 'live',
+    height: 'large',
+    stream: {
+      id: `bsp-debug-${board}`,
+      open(sink) {
+        const source = new EventSource(`api/bsp/debug/stream?board=${encodeURIComponent(board)}`)
+        let pending = ''
+        source.onmessage = event => {
+          let bytes: Uint8Array
+          try { bytes = Uint8Array.from(atob(event.data), char => char.charCodeAt(0)) } catch { return }
+          pending += new TextDecoder().decode(bytes, { stream: true })
+          const lines = pending.split(/\r?\n/)
+          pending = lines.pop() ?? ''
+          for (const line of lines) sink.line(line)
+        }
+        return () => { if (pending) sink.line(pending); source.close() }
+      },
+    },
+  }
+}
+
+/** The board slot's debug block, once its path is known. */
+export function debugView(board: Board): Element[] {
+  const path = debugPath(board.name)
+  if (!path) return []
+  const kinds = path.kinds.filter(kind => kind in KINDS)
+  return [
+    {
+      kind: 'group', title: `调试（${path.title ?? path.provider}）`,
+      status: path.running ? { tone: 'ok', text: '会话在跑' } : { tone: 'neutral', text: '未启动' },
+      body: [
+        ...(path.about ? [text(path.about, 'neutral')] : []),
+        ...(path.state?.length ? [{ kind: 'facts' as const, items: path.state.map(item => ({ label: item.label, value: item.value })) }] : []),
+        {
+          kind: 'actions',
+          actions: path.running
+            ? [
+                action('debug-stop', '停止调试会话', async () => {
+                  const got = await call<{ debug: { message: string } }>('POST', 'api/bsp/debug', { board: board.name, action: 'stop' })
+                  paths.delete(board.name)
+                  return got.debug.message
+                }),
+                ...kinds.map(kind => runAction(board.name, kind)),
+              ]
+            : [job('debug-start', '启动调试会话', async (_input, sink) => {
+                sink.line('让主机把调试口交给这块板子…')
+                const got = await call<{ debug: DebugPath }>('POST', 'api/bsp/debug', { board: board.name, action: 'start' })
+                paths.delete(board.name)
+                return `调试会话起来了${got.debug?.endpoint ? `：${got.debug.endpoint}` : ''}（跟着板子的锁，板子一释放就停）`
+              }, { intent: 'primary' })],
+        },
+        ...(path.running && path.kinds.includes('trace') ? [trace(board.name)] : []),
+      ],
+    },
+  ]
 }

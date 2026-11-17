@@ -401,3 +401,48 @@ describe.skipIf(!MOCK)('bsp lab driver against a bsp mock host', () => {
     await lab.lease!.give(mock, 'mock-board', token)
   })
 })
+
+describe('bsp debug', () => {
+  const board = (services: Record<string, unknown> | undefined) => ({ ...DUTS[0], services })
+  const path = { dut: 'k3-a', host: 'h1', provider: 'gpio-swd', kinds: ['halt', 'run', 'regs', 'trace'], state: { endpoint: '127.0.0.1:3334', halted: false } }
+
+  it('reports a board\'s debug provider with what it offers', async () => {
+    const bsp = fakeBsp(args => args[0] === 'dut' && args[1] === 'list' ? ok([board({ debug: { provider: 'gpio-swd', kinds: path.kinds } })])
+      : args[0] === 'slot' ? ok([]) : ok(path))
+    const lab = bspLab({ run: bsp.run })
+    const devices = await lab.inventory!.devices(config)
+    expect(devices[0]!.debug).toEqual({ provider: 'gpio-swd', kinds: ['halt', 'run', 'regs', 'trace'] })
+    const got = await lab.debug!.path(config, { board: 'k3-a', device: 'k3-a', lease: null, die: 'die0', usbPath: null, port: null, gate: null })
+    expect(got).toMatchObject({ provider: 'gpio-swd', running: true, endpoint: '127.0.0.1:3334' })
+    expect(got?.state).toEqual([{ label: 'endpoint', value: '127.0.0.1:3334' }])
+    expect(bsp.calls.at(-1)!.args.slice(2)).toEqual(['debug', 'status', 'k3-a'])
+  })
+
+  it('treats a board with no debug path as having none', async () => {
+    const bsp = fakeBsp(args => args[0] === 'dut' ? ok([board(undefined)]) : args[0] === 'slot' ? ok([])
+      : ok({ dut: 'k3-a', host: 'h1', provider: 'none', kinds: [] }))
+    const lab = bspLab({ run: bsp.run })
+    expect(await lab.debug!.path(config, { board: 'k3-a', device: 'k3-a', lease: null, die: 'die0', usbPath: null, port: null, gate: null })).toBeNull()
+    const devices = await lab.inventory!.devices(config)
+    expect((devices[0] as { debug?: unknown }).debug ?? null).toBeNull()
+  })
+
+  it('starts, drives and stops a session under the board\'s lease', async () => {
+    const bsp = fakeBsp(args => {
+      const rest = args.slice(args.indexOf('debug'))
+      if (rest[1] === 'start') return ok({ ...path, endpoint: '127.0.0.1:3334' })
+      if (rest[1] === 'action') return ok({ dut: 'k3-a', action: rest[3], halted: rest[3] === 'halt', registers: 'pc=0x08000100' })
+      if (rest[1] === 'stop') return ok({ dut: 'k3-a', role: 'debug', stopped: true })
+      return ok(path)
+    })
+    const lab = bspLab({ run: bsp.run })
+    const target = { board: 'k3-a', device: 'k3-a', lease: 'tok', die: 'die0', usbPath: null, port: null, gate: null }
+    expect(await lab.debug!.start(config, target)).toMatchObject({ running: true, endpoint: '127.0.0.1:3334' })
+    expect(bsp.calls.at(-1)!.args.slice(2)).toEqual(['debug', 'start', 'k3-a', '--lease', 'tok'])
+    const halted = await lab.debug!.action(config, target, 'halt')
+    expect(halted.message).toBe('k3-a：halt 已完成')
+    expect(halted.data).toEqual([{ label: 'halted', value: 'true' }, { label: 'registers', value: 'pc=0x08000100' }])
+    expect(await lab.debug!.stop(config, target)).toContain('调试会话已停止')
+    expect(bsp.calls.at(-1)!.args.slice(2)).toEqual(['debug', 'stop', 'k3-a', '--lease', 'tok'])
+  })
+})

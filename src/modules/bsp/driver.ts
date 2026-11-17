@@ -13,6 +13,7 @@ import type { DiscoveryContext, DiscoveryMethod, DiscoveryValues } from 'boardla
 import type { ConsoleSession } from 'boardlab-core/core/console.ts'
 import { muxSession } from '../serial-mux/client.ts'
 import { askedIn } from 'boardlab-core/core/relay.ts'
+import { bspDebug } from './debug.ts'
 
 /** Holders boardd gives its bsp leases: `boardlab:<holder of the lock>`. */
 export const HOLDER_PREFIX = 'boardlab:'
@@ -49,6 +50,14 @@ const SLOT_LEASE = 'slot'
 /** A header pin as `bsp --json gpio list` reports it (the fields boardd uses). */
 interface BspPin { target: string, label?: string, aliases?: string[], state?: string, actions?: string[], channel?: { mode?: string } }
 
+/** The debug role of a DUT as its host reports it in `services` (`{debug: {provider, kinds}}`), or null. */
+function debugOf(services: Record<string, unknown> | undefined): { provider: string, kinds: string[] } | null {
+  const debug = services?.debug
+  if (!debug || typeof debug !== 'object') return null
+  const record = debug as { provider?: string, kinds?: string[] }
+  return record.provider && record.provider !== 'none' ? { provider: record.provider, kinds: record.kinds ?? [] } : null
+}
+
 /** A bsp DUT as `bsp --json dut list` reports it (the fields boardd uses). */
 interface BspDut {
   id: string, host: string, slot?: string | null, board?: string | null, soc?: string | null, usb?: string | null, console?: string | null,
@@ -56,6 +65,7 @@ interface BspDut {
   needs_human?: { action: string, message: string, waiting_s: number } | null,
   control?: { backend?: string, reset?: { pin?: string }, fdl?: { strategy?: string, pin?: string } },
   media_boot?: { method: string | null, available: boolean, why?: string } | null,
+  services?: Record<string, unknown>,
 }
 
 /** How a board's bsp record may be changed from boardlab (`bsp dut set`); fields left out stay as they are. */
@@ -341,6 +351,8 @@ export function bspLab(options: BspOptions = {}): BspBackend {
           // A board found without a download cable has `usb:UNKNOWN` until its port is known.
           downloadUsbPath: dut.usb && !/UNKNOWN/.test(dut.usb) ? dut.usb.replace(/^usb:/, '') : null, ip: null,
           heldBy: dut.lease && !dut.lease.holder.startsWith(HOLDER_PREFIX) ? dut.lease.holder : null,
+          // What can debug it, as its host reports it (a provider name plus what it offers; null: none).
+          debug: debugOf(dut.services),
           attention: dut.needs_human?.message ?? null,
         })), ...empty]
       },
@@ -644,6 +656,12 @@ export function bspLab(options: BspOptions = {}): BspBackend {
         return () => { stopped = true; child.stream.destroy() }
       },
     },
+
+    // The board's debug path, whatever its host provides: ask what it offers, run its actions, stream its trace.
+    debug: bspDebug({
+      run: <T>(config: LabConfig, args: string[]) => bsp<T>(config, args, 120_000),
+      spawnStream: (config, args) => start([...global(config), ...args], env(config)).stream,
+    }),
 
     lease: {
       async take(config, device, holder: LabHolder) {
