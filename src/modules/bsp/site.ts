@@ -14,6 +14,8 @@ import { dirname, join, relative } from 'node:path'
 import { Document, isMap, parse, parseDocument } from 'yaml'
 import { BoardError } from 'boardlab-core/core/errors.ts'
 import type { Settings } from 'boardlab-core/core/kernel.ts'
+import { fetchImages as fetchSiteImages, type ImagesSite, type ImagesState } from './images.ts'
+import { checkoutSubmodules, emptyVendors } from './submodules.ts'
 
 /** The kinds of SDK catalog documents, each a directory of `<id>.yaml` under `sdk/`. */
 export const KINDS = ['instances', 'servers', 'workspaces', 'families'] as const
@@ -35,18 +37,7 @@ export interface SiteDoc { kind: Kind, id: string, file: string, layer: string, 
 export interface SiteSkill { id: string, layer: string, file: string, title: string }
 export interface HostSync { revision: string, at: string, ok: boolean, message: string }
 /** The last `bsp images sync` on the copy: which images are there, which could not be fetched, which nobody can fetch. */
-export interface ImagesState {
-  at: string, ok: boolean, message: string
-  /** `<soc>/<image>` */
-  fetched: string[], present: string[], failed: Array<{ image: string, error: string }>
-  /** Listed with no file in any layer and no source to fetch it from, and staged by an SDK's or SoC's boot steps. */
-  missing: string[]
-  /**
-   * Listed with no file and no source, and staged by nothing but discovery (a SoC's probe images): nothing fails
-   * without them, a board found is just not told apart by model.
-   */
-  optional?: string[]
-}
+export type { ImagesState } from './images.ts'
 export interface SiteStatus {
   source: 'managed' | 'git', url: string, branch: string
   /** The copy is there (a git source not fetched yet is not). */
@@ -213,6 +204,11 @@ export class Site {
     if (!/^\/?\.blobs\/?$/m.test(now)) writeFileSync(file, `${now}${now && !now.endsWith('\n') ? '\n' : ''}.blobs/\n`)
   }
 
+  /** Check out the copy's submodules; null when it did, else what git said. */
+  private async submodules(): Promise<string | null> {
+    return checkoutSubmodules(this.dir, args => this.remote(args, this.dir))
+  }
+
   /**
    * Fetch the git source into the copy. A copy that is there becomes the source's branch in place (see `adopt`); with
    * none yet, a clone beside it is put in.
@@ -231,7 +227,12 @@ export class Site {
       this.exclude(this.dir)
       return `${this.url} 还没有分支 ${this.branch}：推送时用这里的站点建它`
     }
-    if (this.ready) return this.adopt(holder, discard)
+    if (this.ready) {
+      const message = await this.adopt(holder, discard)
+      // The branch's submodules may have moved with it.
+      const missed = await this.submodules()
+      return missed ? `${message}；子模块没取下来：${missed}` : message
+    }
     const fresh = `${this.dir}.new`
     const cloned = await this.remote(['clone', '-q', '-b', this.branch, '--', this.url, fresh], dirname(this.dir), () => rmSync(fresh, { recursive: true, force: true }))
     if (cloned.code !== 0) { rmSync(fresh, { recursive: true, force: true }); throw new BoardError('invalid', `克隆 ${this.url} 失败：${last(cloned)}`) }
@@ -243,7 +244,8 @@ export class Site {
       else rmSync(this.dir, { recursive: true, force: true })
     }
     renameSync(fresh, this.dir)
-    return `取下了 ${this.url} 的 ${this.branch}${aside ? `（原来目录里的东西留在 ${aside}）` : ''}`
+    const missed = await this.submodules()
+    return `取下了 ${this.url} 的 ${this.branch}${aside ? `（原来目录里的东西留在 ${aside}）` : ''}${missed ? `；子模块没取下来：${missed}` : ''}`
   }
 
   /**
@@ -327,7 +329,7 @@ export class Site {
       let message: string
       try { message = await this.fetchSource(holder, input.discard === true) }
       catch (error) { for (const [key, value] of Object.entries(before)) this.settings.set(key, value); throw error }
-      const images = await this.fetchImages()
+      const images = await this.images()
       return images ? `${message}；${images.message}` : message
     })
   }
@@ -337,7 +339,7 @@ export class Site {
     return this.serial(async () => {
       if (this.source !== 'git') throw new BoardError('invalid', '站点就在这里管，没有来源可拉')
       if (!this.ready || !(await this.git(['remote', 'get-url', 'origin'])).stdout.trim()) {
-        const message = await this.fetchSource(holder), images = await this.fetchImages()
+        const message = await this.fetchSource(holder), images = await this.images()
         return { message: images ? `${message}；${images.message}` : message, revision: await this.revision() }
       }
       const was = await this.revision()
@@ -349,8 +351,10 @@ export class Site {
         await this.git(['rebase', '--abort'])
         throw new BoardError('conflict', `拉下来的改动和这里的改动冲突，什么都没变：${last(moved)}`)
       }
-      const now = await this.revision(), images = await this.fetchImages()
-      const message = now === was ? '已经是最新' : `${was ?? '空'} → ${now}`
+      const now = await this.revision(), images = await this.images()
+      // A plugin's vendored code moves with its submodule: the copy needs it before it can be bundled for a host.
+      const missed = await this.submodules()
+      const message = (now === was ? '已经是最新' : `${was ?? '空'} → ${now}`) + (missed ? `；子模块没取下来：${missed}` : '')
       return { message: images ? `${message}；${images.message}` : message, revision: now }
     })
   }
@@ -690,83 +694,31 @@ export class Site {
     })
   }
 
-  /**
-   * The images something stages besides discovery, as `<soc>/<image>` (`any/<image>` for an SDK with no SoC): an SDK's
-   * boot steps (`image:` of its SoC) and a SoC profile's media boot steps, in any layer.
-   */
-  private usedImages(): Set<string> {
-    const used = new Set<string>()
-    const steps = (value: unknown): Data[] => Array.isArray(value) ? value.filter(isData) : []
-    for (const doc of this.load().docs.instances.values()) {
-      const boot = isData(doc.data.boot) ? doc.data.boot : {}
-      for (const method of Object.values(boot)) for (const step of steps(isData(method) ? method.steps : null))
-        if (typeof step.image === 'string') used.add(`${typeof doc.data.soc === 'string' ? doc.data.soc : 'any'}/${step.image}`)
-    }
-    for (const layer of this.layers()) {
-      const at = join(layer.root, 'socs')
-      if (!existsSync(at)) continue
-      for (const soc of readdirSync(at)) {
-        let profile: unknown = null
-        try { profile = parse(readFileSync(join(at, soc, 'soc.yaml'), 'utf8')) } catch { continue }
-        const media = isData(profile) && isData(profile.media_boot) ? profile.media_boot : {}
-        for (const step of steps(media.steps)) if (typeof step.image === 'string') used.add(`${soc}/${step.image}`)
-      }
-    }
-    return used
+  /** Fetch the images the site's profiles list, through the bsp CLI; what is still missing, kept for the page. */
+  private images(say: (line: string) => void = () => {}): Promise<ImagesState | null> {
+    return fetchSiteImages(this.imagesSite(), say)
   }
 
+  /** What the images code reads from this site. */
+  private imagesSite(): ImagesSite {
+    return {
+      dir: this.dir, options: this.options, settings: this.settings,
+      layers: () => this.layers(),
+      documents: () => [...this.load().docs.instances.values()].map(doc => doc.data),
+      exec: (command, args, cwd, env) => exec(command, args, cwd, env),
+      sshCommands: () => this.options.sshCommands ? this.options.sshCommands() : Promise.resolve([]),
+    }
+  }
+
+  /** How the images were the last time they were fetched. */
   lastImages(): ImagesState | null {
     try { return JSON.parse(this.settings.get('images') ?? 'null') as ImagesState | null } catch { return null }
-  }
-
-  /**
-   * Fetch the images the SoC profiles list into the copy's `.blobs/` with the bsp CLI (each way into git over ssh in
-   * turn while some fail), and say what is still not there. Never throws: what went wrong is in the result, and kept.
-   */
-  private async fetchImages(say: (line: string) => void = () => {}): Promise<ImagesState | null> {
-    const bin = this.options.bin
-    if (!bin || !this.ready) return null
-    // This copy is the CLI's site; no user file of the CLI's, so no registry layer the hosts would not have.
-    const env = { BSP_SITE: this.dir, BSP_CONFIG: join(dirname(this.dir), 'no-remotes.json') }
-    const answer = (run: Run): { ok?: boolean, result?: unknown, error?: { message?: string } } | null => { try { return JSON.parse(run.stdout) } catch { return null } }
-    const ways = this.options.sshCommands ? await this.options.sshCommands() : []
-    const fetched = new Set<string>()
-    let got: { present: string[], failed: ImagesState['failed'] } | null = null, error = ''
-    for (const ssh of ways.length ? ways : [null]) {
-      const run = await exec(bin, ['--json', 'images', 'sync'], this.dir, { ...env, ...(ssh ? { GIT_SSH_COMMAND: ssh } : {}) })
-      const out = answer(run)
-      if (!out?.ok || !isData(out.result)) { error = out?.error?.message ?? last(run); break }
-      const result = out.result as { fetched?: string[], present?: string[], failed?: ImagesState['failed'] }
-      for (const name of result.fetched ?? []) { if (!fetched.has(name)) say(`取到了镜像 ${name}`); fetched.add(name) }
-      got = { present: (result.present ?? []).filter(name => !fetched.has(name)), failed: result.failed ?? [] }
-      if (!got.failed.length) break
-    }
-    // Images nobody can fetch: missing when a boot step stages them, optional when only discovery does.
-    const missing: string[] = [], optional: string[] = []
-    if (got) {
-      const listed = answer(await exec(bin, ['--json', 'images', 'list'], this.dir, env))
-      const used = this.usedImages()
-      if (listed?.ok && Array.isArray(listed.result)) for (const row of (listed.result as Data[]).filter(row => row.state === 'missing')) {
-        const name = `${str(row.soc)}/${str(row.image)}（${str(row.file)}）`
-        if (used.has(`${str(row.soc)}/${str(row.image)}`) || used.has(`any/${str(row.image)}`)) missing.push(name)
-        else optional.push(name)
-      }
-    }
-    const failed = got?.failed ?? [], have = fetched.size + (got?.present.length ?? 0)
-    for (const item of failed) say(`镜像 ${item.image} 没取到：${item.error}`)
-    for (const name of missing) say(`镜像 ${name} 有启动步骤要用，却哪儿都没有，也没写从哪取`)
-    const message = !got ? `没取成镜像：${error}`
-      : !have && !failed.length && !missing.length ? '没有要取的镜像'
-      : [`镜像 ${have} 个在${fetched.size ? `（新取到 ${fetched.size} 个）` : ''}`, failed.length ? `${failed.length} 个没取到` : '', missing.length ? `${missing.length} 个缺` : ''].filter(Boolean).join('，')
-    const state: ImagesState = { at: new Date().toISOString(), ok: !!got && !failed.length && !missing.length, message, fetched: [...fetched], present: got?.present ?? [], failed, missing, optional }
-    this.settings.set('images', JSON.stringify(state))
-    return state
   }
 
   /** Fetch the images, then bundle what the hosts get, as one step: the revision bundled, and how the images are. */
   ship(out: string, say: (line: string) => void = () => {}): Promise<{ revision: string, images: ImagesState | null }> {
     return this.serial(async () => {
-      const images = await this.fetchImages(say)
+      const images = await this.images(say)
       if (images) say(images.message)
       await this.bundle(out)
       return { revision: (await this.revision()) ?? '?', images }
@@ -780,9 +732,14 @@ export class Site {
    * The parts the hosts get, as a gzipped tar (no .git; not what the site's .bspignore names, nor a Python plugin's
    * build litter). Only those: whatever else the site's repository holds (hosts/, docs, notes, deploy scripts) stays
    * here. A site with none of them is an empty bundle, and a host synced with it has an empty site.
+   *
+   * A plugin that vendors code (`modules/<name>/vendor/<kit>`) must have it: a submodule left empty would ship a plugin
+   * whose imports fail on the host, so that is refused here, before anything reaches a board host.
    */
   async bundle(out: string): Promise<void> {
     if (!this.ready) throw new BoardError('invalid', '站点还没有：先选来源')
+    const empty = emptyVendors(this.dir)
+    if (empty.length) throw new BoardError('invalid', `站点的插件缺它带的代码（${empty.join('、')}）：先 \`git submodule update --init --recursive\``)
     const present = SHIPPED.filter(name => existsSync(join(this.dir, name)))
     const ignore = join(this.dir, '.bspignore')
     const made = await exec('tar', ['-czf', out, '--exclude=.git', '--exclude=__pycache__', '--exclude=.pytest_cache',

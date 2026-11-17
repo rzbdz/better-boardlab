@@ -138,6 +138,35 @@ describe('the bsp site', () => {
     expect(await site.setSource('user:alice', { source: 'git', url: elsewhere, branch: 'dev' })).toMatch(/还没有分支 dev/)
   })
 
+  it('checks out the site\'s submodules — a plugin\'s vendored code — and refuses to bundle a plugin without them', async () => {
+    // The site vendors a kit as a submodule; a plain clone leaves it an empty directory.
+    const kit = join(dir, 'kit'), kitRemote = join(dir, 'kit.git')
+    mkdirSync(kit); writeFileSync(join(kit, 'module.py'), 'KIT = 1\n')
+    execFileSync('git', ['init', '-q', '--bare', '-b', 'main', kitRemote])
+    git(dir, 'init', '-q', '-b', 'main', kit); git(kit, 'add', '-A'); git(kit, 'commit', '-qm', 'kit'); git(kit, 'push', '-q', kitRemote, 'main')
+    const { remote } = remoteSite()
+    const seed = join(dir, 'vendor-seed')
+    git(dir, 'clone', '-q', remote, seed)
+    mkdirSync(join(seed, 'modules/plug'), { recursive: true })
+    writeFileSync(join(seed, 'modules/plug/module.py'), 'def setup(ctx, api):\n    pass\n')
+    git(seed, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', kitRemote, 'modules/plug/vendor/kit')
+    git(seed, 'add', '-A'); git(seed, 'commit', '-qm', 'plugin with a vendored kit'); git(seed, 'push', '-q', 'origin', 'main')
+
+    // A copy that has the plugin's submodule empty will not be bundled: a host would get a plugin that cannot import.
+    const settings = memory()
+    const site = new Site(join(dir, 'site'), settings)
+    git(dir, 'clone', '-q', remote, site.dir)
+    mkdirSync(join(site.dir, 'modules/plug/vendor/kit'), { recursive: true })
+    settings.set('source', 'git'); settings.set('url', remote); settings.set('branch', 'main')
+    await expect(site.bundle(join(dir, 'x.tgz'))).rejects.toThrow(/modules\/plug\/vendor\/kit.*submodule update/)
+    // Pulling the source checks it out: then it ships, with the vendored file.
+    await site.pull('user:alice')
+    expect(readFileSync(join(site.dir, 'modules/plug/vendor/kit/module.py'), 'utf8')).toBe('KIT = 1\n')
+    const out = join(dir, 'ok.tgz')
+    await site.bundle(out)
+    expect(execFileSync('tar', ['-tzf', out], { encoding: 'utf8' })).toContain('modules/plug/vendor/kit/module.py')
+  }, 30_000)
+
   it('keeps a site edited here when a git source is chosen that lacks it, unless told to', async () => {
     const { remote } = remoteSite()
     const fresh = new Site(join(dir, 'fresh'), memory())
