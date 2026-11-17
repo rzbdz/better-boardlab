@@ -267,16 +267,15 @@ function namedHost(args: string[]): { host: string | null, url: string | null } 
 function reachOf(lab: Lab, args: string[]): SdkReach | null {
   const { host, url } = namedHost(args)
   const labs = lab.backends.list().filter(instance => instance.kind === 'bsp' && instance.configurable)
-  // `boardlab:<id>` is how the reach names a lab back to bsp; the bare id is what a person types.
-  const bare = (name: string) => name.startsWith('boardlab:') ? name.slice('boardlab:'.length) : name
   const named = url
     ? labs.filter(instance => { try { return lab.backends.config(instance.id).url.endsWith(url) } catch { return false } })
     : host && host.trim().toLowerCase() !== 'all'
-      ? labs.filter(instance => instance.id === bare(host) || (labs.filter(other => other.id.toLowerCase().startsWith(bare(host).toLowerCase())).length === 1 && instance.id.toLowerCase().startsWith(bare(host).toLowerCase())))
+      ? labs.filter(instance => instance.id === host || (labs.filter(other => other.id.toLowerCase().startsWith(host.toLowerCase())).length === 1 && instance.id.toLowerCase().startsWith(host.toLowerCase())))
       : labs
   const hosts = named.flatMap(instance => {
-    // `boardlab:<id>`, not the id: the site's own remotes.json may use the bare id, and its entries would answer first.
-    try { const config = lab.backends.config(instance.id); return [{ name: `boardlab:${instance.id}`, url: config.url, token: config.password }] }
+    // The lab's own id, so `-r <lab>` means what a person reads on the page. (The site's `remotes.json` may use the same
+    // id: the reach writes its own file and bsp merges the user file after the site's, so this entry is the one used.)
+    try { const config = lab.backends.config(instance.id); return [{ name: instance.id, url: config.url, token: config.password }] }
     catch { return [] }
   })
   return hosts.length ? { hosts } : null
