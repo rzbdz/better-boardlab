@@ -8,6 +8,7 @@ import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { cliName } from './driver.ts'
 
 export type SdkStream = 'stdout' | 'stderr'
 /** sdk and catalog run `bsp sdk|catalog …`; raw runs any `bsp …` command. */
@@ -76,7 +77,9 @@ function hasRouting(args: string[]): boolean {
 }
 
 export function bspSdk(options: { bin?: string, stateDir: string }): SdkRunner {
-  const bin = options.bin ?? process.env.BOARDS_BSP ?? 'boardctrl'
+  // The same CLI boardd's other bsp calls use: `boardctrl` when this machine has it, else `bsp`. A bare `boardctrl`
+  // would fail to spawn on a machine that has only the older name, and the command would never run.
+  const bin = options.bin ?? process.env.BOARDS_BSP ?? cliName()
   const site = join(options.stateDir, 'bsp', 'site')
   return {
     run: (args, { holder, json, group = 'sdk', onOutput, signal, reach = null }) => new Promise(resolve => {

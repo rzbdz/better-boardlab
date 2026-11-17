@@ -1,6 +1,6 @@
 import { createServer } from 'node:net'
 import { describe, expect, it } from 'vitest'
-import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { openDatabase } from 'boardlab-core/core/db.ts'
 import { serve } from 'boardlab-core/server/http.ts'
@@ -121,7 +121,7 @@ describe('the bsp runner for a command that talks to hosts', () => {
   function fakeBoardctrl(): { bin: string, seen: Array<{ argv: string[], env: NodeJS.ProcessEnv }> } {
     const bin = join(dir, 'boardctrl')
     const log = join(dir, 'seen.json')
-    writeFileSync(bin, `#!/usr/bin/env node
+    writeFileSync(bin, `#!${process.execPath}
 const fs = require('node:fs')
 const seen = fs.existsSync(${JSON.stringify(log)}) ? JSON.parse(fs.readFileSync(${JSON.stringify(log)}, 'utf8')) : []
 seen.push({ argv: process.argv.slice(2), env: { BSP_CONFIG: process.env.BSP_CONFIG, BSP_TOKEN: process.env.BSP_TOKEN, BSP_HOLDER: process.env.BSP_HOLDER } })
@@ -131,6 +131,22 @@ process.stdout.write('ok\\n')
     chmodSync(bin, 0o755)
     return { bin, get seen() { return existsSync(log) ? JSON.parse(readFileSync(log, 'utf8')) as Array<{ argv: string[], env: NodeJS.ProcessEnv }> : [] } }
   }
+
+  it('runs the same CLI as the rest of the bsp driver, not a name this machine may not have', async () => {
+    // A machine with only the older name (`bsp`) had no `boardctrl`: the runner spawned `boardctrl`, which fails, and
+    // the command never ran. What it spawns is decided the way the driver decides it.
+    const bsp = fakeBoardctrl()
+    const path = process.env.PATH
+    const onlyOld = join(dir, 'bin')
+    mkdirSync(onlyOld, { recursive: true })
+    symlinkSync(bsp.bin, join(onlyOld, 'bsp'))
+    process.env.PATH = onlyOld
+    try {
+      const runner = bspSdk({ stateDir: join(dir, 'state2') })
+      expect(await runner.run(['hosts'], { holder: 'claude:c', json: false, group: 'raw', reach: null, onOutput: () => {} })).toBe(0)
+      expect(bsp.seen.at(-1)!.argv).toEqual(['hosts'])
+    } finally { process.env.PATH = path }
+  })
 
   it('hands a host command the lab\'s address and token, and leaves a command that names its own host alone', async () => {
     const bsp = fakeBoardctrl()

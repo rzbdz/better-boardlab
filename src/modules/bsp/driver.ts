@@ -25,12 +25,10 @@ const TIMEOUT_MS = 60_000
 const RESET_TIMEOUT_MS = 30 * 60_000
 const BOOT_TIMEOUT_MS = 30 * 60_000
 
-/** The controller CLI on this machine: `boardctrl` when it is installed, else the old `bsp` (decided once). */
-let cli: string | null = null
-function cliName(): string {
-  if (cli) return cli
+/** The controller CLI on this machine: `boardctrl` when it is installed, else the old `bsp`. */
+export function cliName(): string {
   const found = (process.env.PATH ?? '').split(':').filter(Boolean).find(dir => existsSync(join(dir, 'boardctrl')))
-  return cli = found ? 'boardctrl' : 'bsp'
+  return found ? 'boardctrl' : 'bsp'
 }
 
 export interface BspResult { code: number | null, stdout: string, stderr: string }
