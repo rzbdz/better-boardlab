@@ -26,17 +26,24 @@ function isAncestor(ref, cwd) {
 }
 
 /**
- * The release this tree last made: the revision and version its release.json names while that revision is an ancestor,
- * else the newest version tag reachable from HEAD. Null when there is none.
+ * The release this tree last made: the revision and version its release.json names while that revision is an ancestor
+ * and is not HEAD itself, else the newest version tag reachable from HEAD that is not HEAD (a release tag marks the
+ * release commit, so the one being made is already on HEAD and is not a base). Null when there is none.
  */
 export function previousRelease(cwd = root, out = join(cwd, 'release')) {
+  const head = git(cwd, 'rev-parse', 'HEAD')
+  const older = ref => {
+    if (!ref || !isAncestor(ref, cwd)) return false
+    try { return git(cwd, 'rev-parse', `${ref}^{commit}`) !== head } catch { return true }
+  }
   try {
     const previous = JSON.parse(readFileSync(join(out, 'release.json'), 'utf8'))
-    if (isAncestor(previous.revision, cwd)) return { revision: previous.revision, version: previous.version }
+    if (older(previous.revision)) return { revision: previous.revision, version: previous.version }
   } catch {}
   try {
-    const tag = git(cwd, 'tag', '--merged', 'HEAD', '--sort=-v:refname', '--list', 'v[0-9]*').split('\n').filter(Boolean)[0]
-    if (tag && isAncestor(tag, cwd)) return { revision: tag, version: tag.replace(/^v/, '') }
+    const tags = git(cwd, 'tag', '--merged', 'HEAD', '--sort=-v:refname', '--list', 'v[0-9]*').split('\n').filter(Boolean)
+    const tag = tags.find(older)
+    if (tag) return { revision: tag, version: tag.replace(/^v/, '') }
   } catch {}
   return null
 }
