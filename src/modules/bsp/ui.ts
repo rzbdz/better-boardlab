@@ -359,6 +359,8 @@ function siteView(labs: LabSettings[]): View {
   const optional = s?.images?.optional ?? []
   return {
     id: 'bsp-site', slot: 'settings', title: 'SDK 与站点', help: 'site',
+    // The guidance levels are read from this site; the help says how an agent asks for them.
+    extra: { 'bsp.guidanceHelp': 'guidance' },
     hint: {
       commands: ['boardlab site show', 'boardlab site set server <id> --file <yaml>', 'boardlab site set sdk <id> --file <yaml>', 'boardlab site remove <sdk|server|family|workspace> <id>', 'boardlab site sync', 'boardlab sdk plan <sdk> --boot load|download'],
       context: () => s ? siteContext(s) : '（站点还没读到）',

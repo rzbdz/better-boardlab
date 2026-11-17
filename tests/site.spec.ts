@@ -628,3 +628,45 @@ describe('syncing the site to board hosts', () => {
     } finally { await bspd.close() }
   }, 30_000)
 })
+
+describe('guidance by level', () => {
+  it('answers the general hints, a SoC\'s notes and an SDK\'s skill, the site over a pack', async () => {
+    const { remote } = remoteSite()
+    const other = join(dir, 'elsewhere')
+    git(dir, 'clone', '-q', remote, other)
+    mkdirSync(join(other, 'socs', 'soc-a'), { recursive: true })
+    mkdirSync(join(other, 'skills'), { recursive: true })
+    mkdirSync(join(other, 'hints'), { recursive: true })
+    writeFileSync(join(other, 'socs', 'soc-a', 'notes.md'), 'soc-a: reset holds 100 ms\n')
+    writeFileSync(join(other, 'skills', 'bsp-a.md'), '# bsp-a\nbuild with `make a`\n')
+    writeFileSync(join(other, 'hints', 'general.md'), 'general: use the lock\n')
+    git(other, 'add', '.'); git(other, 'commit', '-qm', 'notes'); git(other, 'push', '-q', 'origin', 'main')
+
+    const site = new Site(join(dir, 'state', 'bsp', 'site'), memory())
+    await site.setSource('user:alice', { source: 'git', url: remote, branch: 'main' })
+
+    const listing = site.guidance()
+    expect(listing.socs).toContain('soc-a')
+    expect(listing.skills).toContain('bsp-a')
+    expect(listing.hints).toContain('hints/general.md')
+    expect(listing.blocks.map(block => block.name)).toContain('hints/general.md')
+
+    const soc = site.guidance({ soc: 'soc-a' })
+    expect(soc.blocks.map(block => block.name)).toEqual(['soc-a/notes.md', 'soc-a/soc.yaml'])
+    expect(soc.blocks[0]!.text).toContain('reset holds 100 ms')
+    expect(soc.blocks[1]!.text).toMatch(/^profile: .*soc-a\/soc.yaml$/)
+
+    const sdk = site.guidance({ sdk: 'bsp-a' })
+    expect(sdk.blocks).toEqual([{ name: 'bsp-a', layer: 'site', text: '# bsp-a\nbuild with `make a`' }])
+
+    // Asking for a level nothing carries is an answer of nothing, not an error: the page says so.
+    expect(site.guidance({ soc: 'nope' }).blocks).toEqual([])
+    expect(site.guidance({ sdk: 'nope' }).blocks).toEqual([])
+
+    // The site's own file wins over a pack's with the same name.
+    writeFileSync(join(other, 'socs', 'soc-a', 'notes.md'), 'soc-a: site says 200 ms\n')
+    git(other, 'commit', '-qam', 'edit notes'); git(other, 'push', '-q', 'origin', 'main')
+    await site.pull('user:alice')
+    expect(site.guidance({ soc: 'soc-a' }).blocks[0]!.text).toContain('site says 200 ms')
+  })
+})

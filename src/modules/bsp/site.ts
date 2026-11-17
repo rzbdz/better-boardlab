@@ -452,6 +452,55 @@ export class Site {
     return skills
   }
 
+  /**
+   * Guidance by level, as `boardlab guidance` asks it: the general hints, one SoC's notes beside its profile, one
+   * SDK's skill. A later layer's file with the same name wins, as with every other kind of site data; only the
+   * configuration layers are read, so an agent can ask any time and gets the same answer every host has.
+   */
+  guidance(options: { soc?: string | null, sdk?: string | null } = {}): { blocks: Array<{ name: string, layer: string, text: string }>, socs: string[], skills: string[], hints: string[] } {
+    const blocks: Array<{ name: string, layer: string, text: string }> = []
+    const socs = new Set<string>(), skills = new Set<string>(), hints = new Set<string>()
+    for (const layer of this.layers()) {
+      const hintDir = join(layer.root, 'hints')
+      if (existsSync(hintDir)) for (const name of readdirSync(hintDir).filter(name => name.endsWith('.md')).sort()) hints.add(`hints/${name}`)
+      const socDir = join(layer.root, 'socs')
+      if (existsSync(socDir)) for (const soc of readdirSync(socDir).filter(name => existsSync(join(socDir, name, 'soc.yaml'))).sort()) socs.add(soc)
+      const skillDir = join(layer.root, 'skills')
+      if (existsSync(skillDir)) for (const name of readdirSync(skillDir).filter(name => name.endsWith('.md')).sort()) skills.add(name.slice(0, -3))
+    }
+    const wanted = options.soc || options.sdk
+    if (!wanted) {
+      const seen = new Map<string, { name: string, layer: string, text: string }>()
+      for (const layer of this.layers()) {
+        const hintDir = join(layer.root, 'hints')
+        if (!existsSync(hintDir)) continue
+        for (const name of readdirSync(hintDir).filter(name => name.endsWith('.md')).sort())
+          seen.set(name, { name: `hints/${name}`, layer: layer.name, text: readFileSync(join(hintDir, name), 'utf8').trim() })
+      }
+      return { blocks: [...seen.values()], socs: [...socs].sort(), skills: [...skills].sort(), hints: [...hints].sort() }
+    }
+    if (options.soc) {
+      const seen = new Map<string, { name: string, layer: string, text: string }>()
+      for (const layer of this.layers()) {
+        const at = join(layer.root, 'socs', options.soc)
+        if (!existsSync(at)) continue
+        for (const name of readdirSync(at).filter(name => name.endsWith('.md')).sort())
+          seen.set(name, { name: `${options.soc}/${name}`, layer: layer.name, text: readFileSync(join(at, name), 'utf8').trim() })
+        seen.set('soc.yaml', { name: `${options.soc}/soc.yaml`, layer: layer.name, text: `profile: ${join(at, 'soc.yaml')}` })
+      }
+      blocks.push(...seen.values())
+    }
+    if (options.sdk) {
+      let found: { name: string, layer: string, text: string } | null = null
+      for (const layer of this.layers()) {
+        const file = join(layer.root, 'skills', `${options.sdk}.md`)
+        if (existsSync(file)) found = { name: options.sdk, layer: layer.name, text: readFileSync(file, 'utf8').trim() }
+      }
+      if (found) blocks.push(found)
+    }
+    return { blocks, socs: [...socs].sort(), skills: [...skills].sort(), hints: [...hints].sort() }
+  }
+
   /** The skills there are, with where each comes from and its title. Pack skills come first, the site's over them. */
   skills(): SiteSkill[] {
     return [...this.loadSkills().values()].map(skill => ({ id: skill.id, layer: skill.layer, file: skill.rel, title: titleOf(skill.text, skill.id) }))

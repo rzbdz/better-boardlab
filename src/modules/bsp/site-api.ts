@@ -66,6 +66,16 @@ export function siteEndpoints(lab: BoardLab, site: Site, hosts: Hosts | null): E
   }
 
   return [{
+    method: 'GET', path: '/api/bsp/site/guidance', about: '分层知识：通用提示、一颗 SoC 的笔记（socs/<soc>/*.md）、一个 SDK 的 skill（skills/<id>.md）；soc/sdk 都给了就给两个，不给给通用提示；同时列出可问的层级',
+    handle: ({ query }) => {
+      const got = site.guidance({ soc: text(query.get('soc')), sdk: text(query.get('sdk')) })
+      return {
+        blocks: got.blocks,
+        text: got.blocks.map(block => `## ${block.name} (${block.layer})\n${block.text}`).join('\n\n') || '这一层还没有内容',
+        socs: got.socs, skills: got.skills, hints: got.hints,
+      }
+    },
+  }, {
     method: 'GET', path: '/api/bsp/site', about: 'bsp 站点：来源、版本、SDK、编译服务器、编译方式、源码树、SoC 资料、问题，和每台主机上的站点版本',
     handle: () => site.status(bspLabs(lab).map(item => item.id)),
   }, {

@@ -133,19 +133,28 @@ boardlab unlock bsp-board-1
 - 启动或刷机卡住了用 `boardlab cancel <board>`：任务在这一步之后停，板子回到你手里。
 - 现成的刷机包（用户给的链接或本机文件）用 `boardlab flash <board> <链接|文件> [--flasher <工具>]`：http(s) 链接由板子所在主机自己下载，本机文件先由 CLI scp 到 boardd、再到板卡主机。同样要拿锁，会改写板子的存储，先说明原因；`lab.canFlashPackage` 为 false 的板子不支持。
 
-## SDK 自己的说明（skill）
+## 分层知识：先问平台，再问 SDK，不要问用户
 
-有的 SDK 带一份自己的 `SKILL.md`，写这份源码树在这个 SDK 里怎么用（例如同一份 bsp 源码的不同启动配置：edk2、u-boot、ACPI）。在 SDK 的仓库里工作前先取来看，按它的说明做：
+这份 skill 只讲**开发板这个对象**和 boardlab 的规矩。**这块硬件的知识**（这颗 SoC 的坑、这个 SDK 的用法、
+这块机器人的接线约定）由配置层分级提供，随站点变化，所以不在客户端里写死——**用命令问，不要凭记忆猜，也不要
+为了“那颗 SoC 该怎么弄”去问用户**。问的顺序就是层级，逐级往下：
 
 ```sh
-boardlab sdk skill list                      # 有哪些 SDK 带自己的说明
-boardlab sdk skill <sdk>                     # 打印 Markdown
-boardlab sdk skill <sdk> --install           # 写到当前目录的 .claude/skills/<sdk>/SKILL.md
-boardlab sdk skill <sdk> --install --dir DIR # 写到 DIR/.claude/skills/<sdk>/SKILL.md
-boardlab sdk skill <sdk> --install -g        # 写到这台机器上每个装了的 agent 的 skill 目录
+boardlab guidance --list            # 这一层有哪些可问：通用提示、有笔记的 SoC、有 skill 的 SDK
+boardlab guidance                   # 第一层：站点和 pack 的通用提示（适合每块板子）
+boardlab guidance --soc <soc>       # 第二层：这颗 SoC 的笔记 + 它的 profile 在哪
+boardlab guidance --sdk <sdk>       # 第三层：这个 SDK 自己的 SKILL.md（构建、启动、刷机怎么做）
+boardlab guidance --dut <board>     # 一次问全：问板子所在主机它的 SoC 和 SDK，自动带上上面三层
 ```
 
-列表中没有的 SDK 说明不存在；只使用列表返回的 id，不要猜测其内容。
+- **先 `boardlab show <board> --json` 看 `lab`**：`soc` 和 `sdks` 是这块板子认得的平台与 SDK。用 `boardlab guidance --dut <board>` 一次拿到适用它的全部知识；不确定该问什么时先 `--list`。
+- **每一层只回答自己那一层**：通用提示是给一屋子板子的；SoC 笔记是这颗芯片的复位方式、串口电平、boot ROM 行为；SDK skill 是这份源码树怎么编译、怎么启动、有哪些变形。上层不重复下层，引用下层。
+- 站点里出现 `soc.yaml` 之外的 `.md`（`socs/<soc>/*.md`）就是这颗 SoC 的笔记，`skills/<id>.md` 就是那个 SDK 的 skill；`boardlab guidance --soc <soc>` / `--sdk <sdk>` 只给这些，不要自己去主机上找文件。
+- 需要更多一层（例如某块板子的接线、实验室的特殊步骤）时，看板子页的 `help` 和 `boardlab bsp feedback`：不要为此直接读主机上的站点文件。
+- **知识不在这一层时**：`--list` 里没有你要的 SoC/SDK，说明站点还没提供；那就在回答里说明缺什么，用
+  `boardlab feedback --kind design` 提交，不要反复问用户同一个问题。
+- **SKILL.md 的来源**：有的 SDK 带自己的说明，`boardlab sdk skill list` / `boardlab sdk skill <sdk>` 取来看；
+  `--install [--dir DIR]` 写到 `.claude/skills/<sdk>/SKILL.md`，`-g` 写到这台机器上每个 agent 的 skill 目录。
 
 ## 给 SDK 加启动或刷机方法
 
