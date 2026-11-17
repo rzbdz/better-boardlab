@@ -151,25 +151,39 @@ export function bsp(options: { bin?: string, stateDir?: string, sdk?: SdkRunner,
           if (!route.isBoard || !('change' in route.backend)) throw new BoardError('invalid', `${name} 不是 bsp 板子`)
           if (lab.boards.get(name).lab?.empty) throw new BoardError('invalid', `${name} 是空槽位，还没有板子可改`)
           const held = lab.locks.authorize(name, { holder: caller.holder, token: typeof body.token === 'string' ? body.token : null })
+          // The dialog submits the whole form; only what changed is validated and sent. An untouched field that is
+          // merely unavailable right now (the download port is enumerated in download mode only) must not fail a
+          // save that does not touch it.
+          const current = await (route.backend as BspBackend).boardConfig(route.config, route.target.device, true)
           const text = (key: string) => typeof body[key] === 'string' && body[key].trim() ? body[key].trim() as string : undefined
           const fdl = text('fdl')
           if (fdl && !(FDL_STRATEGIES as readonly string[]).includes(fdl)) throw new BoardError('invalid', `fdl 只能是 ${FDL_STRATEGIES.join('、')}`)
-          const choices = await (route.backend as BspBackend).boardConfig(route.config, route.target.device, true)
-          for (const [field, pin] of [['resetPin', text('resetPin')], ['fdlPin', text('fdlPin')]] as const)
-            if (pin && !choices.gpios.some(item => item.value === pin)) throw new BoardError('invalid', `${field} 不是这块板所在主机的 GPIO：${pin}`)
-          const usb = text('usb')
-          if (usb && !choices.ports.some(item => item.value === usb)) throw new BoardError('invalid', `这个下载口不在主机当前检测到的列表里：${usb}`)
-          const soc = text('soc')
-          if (soc && !choices.socs.some(item => item.value === soc)) throw new BoardError('invalid', `bsp 的 SDK 目录里没有这个 SoC：${soc}`)
+          const different = <T>(value: T | undefined, before: T | null | undefined) => value !== undefined && value !== (before ?? undefined)
+          const resetPin = text('resetPin'), fdlPin = text('fdlPin'), usb = text('usb'), soc = text('soc')
+          const resetChanged = different(resetPin, current.control?.reset?.pin)
+          const fdlPinChanged = different(fdlPin, current.control?.fdl?.pin)
+          const usbChanged = different(usb, current.usb)
+          const socChanged = different(soc, current.soc)
+          for (const [field, pin, changed] of [['resetPin', resetPin, resetChanged], ['fdlPin', fdlPin, fdlPinChanged]] as const)
+            if (changed && pin && !current.gpios.some(item => item.value === pin))
+              throw new BoardError('invalid', `${field} 不是这块板所在主机的 GPIO：${pin}`)
+          // A download port is only enumerated in download mode: the registered one stays allowed while it is away.
+          if (usbChanged && usb && !current.ports.some(item => item.value === usb) && usb !== current.usb)
+            throw new BoardError('invalid', `这个下载口不在主机当前检测到的列表里：${usb}`)
+          if (socChanged && soc && !current.socs.some(item => item.value === soc))
+            throw new BoardError('invalid', `bsp 的 SDK 目录里没有这个 SoC：${soc}`)
           // `sdks`: an array, or the comma list the CLI passes; empty means every SDK of the SoC's board.
           const sdks = Array.isArray(body.sdks) ? body.sdks.map(String).filter(Boolean)
             : typeof body.sdks === 'string' ? String(body.sdks).split(',').map((item: string) => item.trim()).filter(Boolean) : undefined
-          const unknown = (sdks ?? []).filter((id: string) => !choices.sdkOptions.some(item => item.value === id))
+          const sdksChanged = sdks !== undefined && sdks.join(',') !== (current.sdks ?? []).join(',')
+          const unknown = (sdksChanged ? sdks ?? [] : []).filter((id: string) => !current.sdkOptions.some(item => item.value === id))
           if (unknown.length) throw new BoardError('invalid', `bsp 的 SDK 目录里没有这些 SDK：${unknown.join('、')}`)
           const change: BspBoardChange = {
-            board: text('model'), soc, description: text('description'), usb: text('usb'), resetPin: text('resetPin'),
-            pulseMs: typeof body.pulseMs === 'number' && body.pulseMs > 0 ? body.pulseMs : undefined, fdl: fdl as BspBoardChange['fdl'], fdlPin: text('fdlPin'),
-            ...(sdks ? { sdks } : {}),
+            board: text('model'), soc: socChanged ? soc : undefined, description: text('description'),
+            usb: usbChanged ? usb : undefined, resetPin: resetChanged ? resetPin : undefined,
+            pulseMs: typeof body.pulseMs === 'number' && body.pulseMs > 0 ? body.pulseMs : undefined,
+            fdl: fdl as BspBoardChange['fdl'], fdlPin: fdlPinChanged ? fdlPin : undefined,
+            ...(sdksChanged ? { sdks } : {}),
           }
           const changed = await lab.kernel.doing([name], 'configure', '修改中', caller.holder, () =>
             (route.backend as BspBackend).change(route.config, route.target.device, route.target.lease, change), { lease: held.id })

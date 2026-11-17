@@ -92,12 +92,18 @@ function boardForm(board: string, current: BoardChoices): Element[] {
         { value: '', label: '不改' }, ...ports] },
     ], submitLabel: '保存',
       submit: action('save', '保存', async input => {
-        // Every save says which SDKs explicitly; none means every SDK of the SoC (bsp's own default).
-        const changed: Record<string, unknown> = { board, usb: input.usb, sdks: input.sdks as string[] }
-        if (input.soc && input.soc !== current.soc) changed.soc = input.soc
-        if (input.resetPin && input.resetPin !== current.control.reset?.pin) changed.resetPin = input.resetPin
-        if (input.fdlPin && input.fdlPin !== current.control.fdl?.pin) changed.fdlPin = input.fdlPin
-        if (input.fdl && input.fdl !== currentFdl) changed.fdl = input.fdl
+        // Only what changed is sent: an untouched field that is only observable in some state (the download port is
+        // enumerated in download mode) must not make a save fail. Every save may say which SDKs explicitly; an
+        // empty list means every SDK of the SoC (bsp's own default).
+        const changed: Record<string, unknown> = { board }
+        const sdks = input.sdks as string[] | undefined
+        if (sdks !== undefined && sdks.join('\u0000') !== (current.sdks ?? []).join('\u0000')) changed.sdks = sdks
+        if (typeof input.usb === 'string' && input.usb && input.usb !== current.usb) changed.usb = input.usb
+        if (typeof input.soc === 'string' && input.soc && input.soc !== current.soc) changed.soc = input.soc
+        if (typeof input.resetPin === 'string' && input.resetPin && input.resetPin !== current.control.reset?.pin) changed.resetPin = input.resetPin
+        if (typeof input.fdlPin === 'string' && input.fdlPin && input.fdlPin !== current.control.fdl?.pin) changed.fdlPin = input.fdlPin
+        if (typeof input.fdl === 'string' && input.fdl && input.fdl !== currentFdl) changed.fdl = input.fdl
+        if (Object.keys(changed).length === 1) return '没有改动'
         return (await call<{ message: string }>('POST', 'api/bsp/board', changed)).message
       }, { intent: 'primary', using: ['sdks'] }) },
   ]
