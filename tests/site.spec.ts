@@ -554,6 +554,23 @@ describe('syncing the site to board hosts', () => {
     } finally { await bspd.close() }
   }, 30_000)
 
+  it('asks a host taken over from bspd with the token it runs on now, not one left in the old place', async () => {
+    const host = fakeHost()
+    // The takeover left the old install's env file behind, with the token of the bspd that is gone: the current
+    // installer's file is what the daemon reads, and what a sync has to ask with.
+    mkdirSync(join(dir, 'host/etc/bsp'), { recursive: true })
+    writeFileSync(join(dir, 'host/etc/bsp/hostd.env'), 'BSP_TOKEN=token-of-the-old-install\n')
+    const bspd = await fakeBspd('reload')
+    try {
+      const site = await shippedSite(join(dir, 'site'))
+      const bundle = join(dir, 'site.tgz')
+      await site.bundle(bundle)
+      expect(await syncHost(new Hosts(join(dir, 'state')), `bspd+ssh://root@lab-1:${bspd.port}`, bundle, () => {}))
+        .toBe('bspd 重新读了站点：2 个 SDK，1 个 SoC；插件代码变了，重启了 bspd')
+      expect(bspd.calls.every(call => call.auth === 'Bearer host-token')).toBe(true)
+    } finally { await bspd.close() }
+  }, 30_000)
+
   it('syncs a host installed before the names changed where it still keeps its site, and restarts its own unit', async () => {
     const host = fakeHost('old'), bspd = await fakeBspd('old')
     try {

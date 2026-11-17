@@ -115,8 +115,9 @@ export async function shipSite(exec: Executor, sudo: string, bundle: string, pro
 const ASK = `import json, os, sys, urllib.request, urllib.error
 port, tool = sys.argv[1], sys.argv[2]
 path = {"health": "/api/v1/health", "tools": "/api/v1/tools"}.get(tool, "/api/v1/tools/" + tool)
+token = os.environ.get("BOARDCTRL_TOKEN") or os.environ.get("BSP_TOKEN", "")
 req = urllib.request.Request("http://127.0.0.1:%s%s" % (port, path), data=None if tool in ("health", "tools") else b"{}",
-                             headers={"Content-Type": "application/json", "Authorization": "Bearer " + os.environ.get("BSP_TOKEN", "")})
+                             headers={"Content-Type": "application/json", "Authorization": "Bearer " + token})
 try:
     with urllib.request.urlopen(req, timeout=120) as r:
         body = r.read().decode()
@@ -133,7 +134,10 @@ interface Envelope { ok?: boolean, result?: unknown, tools?: Array<{ name?: stri
  */
 const ENV_FILE = '/etc/boardctrl/boardctrld.env', OLD_ENV_FILE = '/etc/bsp/hostd.env'
 async function ask(exec: Executor, sudo: string, port: number, tool: string): Promise<Envelope> {
-  const source = `set -a; for f in ${ENV_FILE} ${OLD_ENV_FILE}; do if [ -f "$f" ]; then . "$f"; fi; done; set +a`
+  // The current installer's file, or — on a host not installed on since the names changed — the old place, which the
+  // old daemon still reads. Never both: a takeover can leave the old file behind with the token of the install it
+  // replaced, and that one authenticates nothing.
+  const source = `set -a; if [ -f ${ENV_FILE} ]; then . ${ENV_FILE}; elif [ -f ${OLD_ENV_FILE} ]; then . ${OLD_ENV_FILE}; fi; set +a`
   const run = await exec.run(`${sudo}sh -c '${source}; exec python3 - ${port} ${tool}'`, { stdin: ASK, timeoutMs: 150_000 })
   try { return JSON.parse(run.stdout) as Envelope }
   catch { return { ok: false, error: { code: 'unreachable', message: (run.stderr || run.stdout).trim().split('\n').at(-1) || `退出码 ${run.code}` } } }
