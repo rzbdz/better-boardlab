@@ -274,11 +274,14 @@ function reachOf(lab: Lab, args: string[]): SdkReach | null {
       : labs
   const hosts = named.flatMap(instance => {
     // Names must not collide with bsp's own: it matches them case-blind and an exact hit wins, so `USBTest-Master`
-    // lost to the site's `usbtest-master` (which carries no token). `lab-<id>` is what a person types for `-r`.
+    // lost to the site's `usbtest-master` (which carries no token). `lab-<id>` cannot collide, and `rewritten` below
+    // maps the name a person types (`-r CoM260-GPIO`) onto it.
     try { const config = lab.backends.config(instance.id); return [{ name: `lab-${instance.id}`, url: config.url, token: config.password }] }
     catch { return [] }
   })
-  return hosts.length ? { hosts } : null
+  // What the command's `-r` may say for each lab: the id a person reads on the page, and the remote's own name.
+  const names = Object.fromEntries(hosts.map(host => [host.name.replace(/^lab-/, ''), host.name]))
+  return hosts.length ? { hosts, names } : null
 }
 
 /** The host models bsp has a header map for (each pack's boards/<id>.yaml): its id, and its `name:`. */

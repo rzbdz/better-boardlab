@@ -30,6 +30,8 @@ export interface ReachedHost {
  */
 export interface SdkReach {
   hosts: ReachedHost[]
+  /** A lab's id as a person says it, and the remote name it is written as here. */
+  names: Record<string, string>
 }
 export interface SdkRunner {
   /** Run `bsp [--json] <group> <args>` for `holder` (group sdk, or catalog for the registry's SDK catalog); resolves with its exit code. */
@@ -97,8 +99,17 @@ export function bspSdk(options: { bin?: string, stateDir: string }): SdkRunner {
       if (registry && readFile(config) !== registry) writeFileSync(config, registry, { mode: 0o600 })
       // Say which hosts unless the command says so itself: bsp prefers a `local` hostd (127.0.0.1:8765) whenever one
       // answers, and a boardd on a machine that also runs one would then ask itself instead of the labs.
+      // A command that names a lab says the id a person reads (`-r CoM260-GPIO`); the remote here is `lab-<id>`. A name
+      // that is no lab is left as it is: it may be bsp's own remote.
+      const chosen = args.map((arg, at) => {
+        const prev = args[at - 1]
+        const value = arg.startsWith('--remote=') ? arg.slice('--remote='.length) : prev === '-r' || prev === '--remote' ? arg : null
+        if (value === null || !reach) return arg
+        const mapped = value.split(',').map(part => reach.names[part.trim()] ?? part.trim()).join(',')
+        return arg.startsWith('--remote=') ? `--remote=${mapped}` : mapped
+      })
       const routed = reach && !hasRouting(args) ? ['-r', reach.hosts.map(host => host.name).join(',')] : []
-      const child = spawn(bin, [...(json ? ['--json'] : []), ...(group === 'raw' ? [] : [group]), ...routed, ...args], {
+      const child = spawn(bin, [...(json ? ['--json'] : []), ...(group === 'raw' ? [] : [group]), ...routed, ...chosen], {
         // BSP_CONFIG names the holder's own configuration directory: bsp keeps lease tokens next to it. Leases taken
         // through the raw passthrough are `bsp:<holder>`, which boardd sees as someone using the board in bsp (its own
         // leases are boardlab:<holder>).

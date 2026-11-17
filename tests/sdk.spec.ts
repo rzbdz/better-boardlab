@@ -95,7 +95,7 @@ describe('SDK work through boardd', () => {
       const raw = (args: string[]) => sdkCommand(client, args, false, () => {}, 'raw')
       // Named: the lab is the host, so its address and token are the reach. `-r` stays the command's own argument.
       await raw(['-r', 'host1', 'gpio', 'list'])
-      expect(reaches.at(-1)).toMatchObject({ args: ['-r', 'host1', 'gpio', 'list'], reach: { hosts: [{ name: 'lab-host1', url: 'http://registry.test:8765', token: 'host-secret' }] } })
+      expect(reaches.at(-1)).toMatchObject({ args: ['-r', 'host1', 'gpio', 'list'], reach: { hosts: [{ name: 'lab-host1', url: 'http://registry.test:8765', token: 'host-secret' }], names: { host1: 'lab-host1' } } })
       // A command that names none (`hosts`, `dut list`) reaches every lab.
       await raw(['hosts'])
       expect(reaches.at(-1)!.reach).toMatchObject({ hosts: [{ name: 'lab-host1' }] })
@@ -151,7 +151,7 @@ process.stdout.write('ok\\n')
   it('hands a host command the lab\'s address and token, and leaves a command that names its own host alone', async () => {
     const bsp = fakeBoardctrl()
     const runner = bspSdk({ bin: bsp.bin, stateDir: join(dir, 'state') })
-    const reach: SdkReach = { hosts: [{ name: 'lab-host1', url: 'http://registry.test:8765', token: 'host-secret' }] }
+    const reach: SdkReach = { hosts: [{ name: 'lab-host1', url: 'http://registry.test:8765', token: 'host-secret' }], names: { host1: 'lab-host1' } }
     const said: string[] = []
     expect(await runner.run(['gpio', 'list'], { holder: 'claude:r', json: true, group: 'raw', reach, onOutput: (_s, text) => said.push(text) })).toBe(0)
     // The command runs unchanged; the labs are where bsp reads its remotes, each with its own token.
@@ -160,13 +160,14 @@ process.stdout.write('ok\\n')
     expect(config).toMatch(new RegExp(`^${join(dir, 'state', 'bsp-holders')}/[0-9a-f]{16}/remotes\\.json$`))
     expect(JSON.parse(readFileSync(config, 'utf8'))).toEqual({ registry: null, remotes: { 'lab-host1': { url: 'http://registry.test:8765', token: 'host-secret' } } })
     expect(said).toEqual(['ok\n'])
-    // `-r` is the command's own: the remotes are not written at all, so its choice stands and nothing is overridden.
-    const before = readFileSync(config, 'utf8')
+    // `-r` keeps the command's choice, said the way a person says it (`host1`), written as the remote's own name.
     await runner.run(['-r', 'host1', 'gpio', 'list'], { holder: 'claude:r', json: false, group: 'raw', reach, onOutput: () => {} })
-    expect(bsp.seen.at(-1)!.argv).toEqual(['-r', 'host1', 'gpio', 'list'])
-    expect(readFileSync(config, 'utf8')).toBe(before)
+    expect(bsp.seen.at(-1)!.argv).toEqual(['-r', 'lab-host1', 'gpio', 'list'])
+    // A name that is no lab is left alone: it may be bsp's own remote.
+    await runner.run(['-r', 'elsewhere', 'gpio', 'list'], { holder: 'claude:r', json: false, group: 'raw', reach, onOutput: () => {} })
+    expect(bsp.seen.at(-1)!.argv).toEqual(['-r', 'elsewhere', 'gpio', 'list'])
     // A lab on a board host: its own address first (never loopback, which may be a hostd on the boardd's machine),
-    await runner.run(['dut', 'list'], { holder: 'claude:r', json: false, group: 'raw', reach: { hosts: [{ name: 'b', url: 'bspd+ssh://root@10.0.90.75:8765', token: 't' }] }, onOutput: () => {} })
+    await runner.run(['dut', 'list'], { holder: 'claude:r', json: false, group: 'raw', reach: { hosts: [{ name: 'b', url: 'bspd+ssh://root@10.0.90.75:8765', token: 't' }], names: {} }, onOutput: () => {} })
     expect(JSON.parse(readFileSync(config, 'utf8'))).toEqual({ registry: null, remotes: { b: { url: 'http://10.0.90.75:8765', ssh: 'root@10.0.90.75', token: 't' } } })
     // The site's own remotes.json may point its `registry` at a machine and name the same hosts: a registry entry
     // merges over everything else and carries no token, so the reach speaks for the labs alone and under its own names.
