@@ -50,6 +50,14 @@ function answer(req: IncomingMessage, res: ServerResponse) {
       return found ? json(200, { id, layer: found.layer, text: skillText[id] ?? '' }) : json(404, { error: `站点里没有 SDK 的 skill：${id}` })
     }
     if (req.url === '/api/bsp/site/pull') return json(200, { message: '拉取了 2 个提交' })
+    if (req.method === 'GET' && req.url?.startsWith('/api/bsp/site/guidance')) {
+      const query = new URL(req.url, 'http://x').searchParams
+      const soc = query.get('soc'), sdk = query.get('sdk')
+      const blocks = soc ? [{ name: `${soc}/notes.md`, layer: 'site', text: `${soc}: reset holds 100 ms` }]
+        : sdk ? [{ name: sdk, layer: 'site', text: `# ${sdk}\nbuild with make` }]
+          : [{ name: 'hints/general.md', layer: 'site', text: 'general: use the lock' }]
+      return json(200, { blocks, text: blocks.map(block => `## ${block.name} (${block.layer})\n${block.text}`).join('\n\n'), socs: ['soc-a'], skills: ['sdk-a'], hints: ['hints/general.md'] })
+    }
     if (req.url === '/api/bsp/site/doc') return json(200, { file: `${body.kind}/${body.id}.yaml` })
     if (req.url === '/api/bsp/site/skill') return json(200, { file: `skills/${body.id}.md` })
     if (req.url === '/api/bsp/site/skill/remove') return json(200, { message: `删掉了 ${body.id}` })
@@ -91,6 +99,29 @@ async function runCommand(name: string, words: string[], flags: Record<string, s
   return values
 }
 const run = (words: string[], flags: Record<string, string> = {}, json = false) => runCommand('site', words, flags, json)
+
+describe('boardlab guidance', () => {
+  const runG = (words: string[], flags: Record<string, string> = {}, json = false) => runCommand('guidance', words, flags, json)
+
+  it('lists what there is to ask for', async () => {
+    await runG(['--list'], { list: 'true' })
+    const text = lines.join('\n')
+    expect(text).toContain('通用提示：hints/general.md')
+    expect(text).toContain('有笔记的 SoC：soc-a')
+    expect(text).toContain('有 skill 的 SDK：sdk-a')
+  })
+
+  it('answers a level as Markdown, and asks the SoC and SDK levels together', async () => {
+    lines.length = 0
+    await runG([], { soc: 'soc-a' })
+    expect(lines.join('')).toContain('soc-a: reset holds 100 ms')
+    expect(requests.at(-1)!.url).toContain('soc=soc-a')
+    lines.length = 0
+    await runG([], { soc: 'soc-a', sdk: 'sdk-a' })
+    const asked = new URL(requests.at(-1)!.url!, 'http://x').searchParams
+    expect([asked.get('soc'), asked.get('sdk')]).toEqual(['soc-a', 'sdk-a'])
+  })
+})
 
 describe('boardlab site', () => {
   it('shows the site by build server', async () => {
