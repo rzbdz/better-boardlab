@@ -96,15 +96,30 @@ globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestIni
   return reply({ ok: true })
 }) as typeof fetch
 
-class FakeEventSource {
+export class FakeEventSource {
   static readonly CLOSED = 2
+  static readonly instances: FakeEventSource[] = []
   readyState = 1
-  onopen: (() => void) | null = null
-  onerror: (() => void) | null = null
-  constructor(readonly url: string) {}
-  addEventListener() {}
+  onopen: ((event: Event) => void) | null = null
+  onmessage: ((event: MessageEvent) => void) | null = null
+  onerror: ((event: Event) => void) | null = null
+  private readonly listeners = new Map<string, Array<(event: MessageEvent) => void>>()
+  constructor(readonly url: string) { FakeEventSource.instances.push(this) }
+  addEventListener(name: string, listener: (event: MessageEvent) => void) {
+    const list = this.listeners.get(name) ?? []
+    list.push(listener)
+    this.listeners.set(name, list)
+  }
   removeEventListener() {}
   close() { this.readyState = 2 }
+  /** What boardd answers when it is up; `drop()` is the connection going away (a proxy's 502 while it restarts). */
+  opened() { this.onopen?.(new Event('open')) }
+  drop() { this.onerror?.(new Event('error')) }
+  emit(name: string, data: unknown) {
+    const event = { data: JSON.stringify(data) } as MessageEvent
+    this.onmessage?.(event)
+    for (const listener of this.listeners.get(name) ?? []) listener(event)
+  }
 }
 globalThis.EventSource = FakeEventSource as unknown as typeof EventSource
 

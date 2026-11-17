@@ -453,4 +453,20 @@ describe('Modern frontend', () => {
     go('#/')
   })
 
+  it('reconnects its event stream and reads the state again without the page being reloaded', async () => {
+    // A page under a proxy (or left open while boardd is replaced) loses its stream: a browser gives up for good, and
+    // the page would stay stale until someone reloaded it. This one opens another and reads the state again.
+    const { FakeEventSource } = await import('./frontend-setup.ts')
+    await waitFor(() => expect(FakeEventSource.instances.length).toBeGreaterThan(0), wait)
+    const source = FakeEventSource.instances.at(-1)!
+    source.opened()
+    const reads = () => calls.filter(c => c.method === 'GET' && c.path === 'api/state').length
+    const before = reads()
+    source.drop()
+    // The retry opens a new source; its opening says the page is back and re-reads the state, without a reload.
+    await waitFor(() => expect(FakeEventSource.instances.length).toBeGreaterThan(FakeEventSource.instances.indexOf(source) + 1), { timeout: 5000 })
+    FakeEventSource.instances.at(-1)!.opened()
+    await waitFor(() => expect(reads()).toBeGreaterThan(before), wait)
+    await waitFor(() => expect(document.querySelector('.conn')).toBeNull(), wait)
+  })
 })
