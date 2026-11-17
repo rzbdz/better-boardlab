@@ -3,7 +3,7 @@
  * one. `git clone` leaves a submodule directory empty, and a plugin is useless without the code it vendors, so the
  * site copy checks them out and a bundle refuses one that is missing.
  */
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
 type Run = (args: string[]) => Promise<{ code: number, stderr: string, stdout: string }>
@@ -29,6 +29,8 @@ export function emptyVendors(dir: string): string[] {
     if (!existsSync(vendor)) continue
     for (const kit of readdirSync(vendor).sort()) {
       const at = join(vendor, kit)
+      // A README or a note beside the submodules is a file, not a vendor directory.
+      if (!statSync(at).isDirectory()) continue
       // A submodule that was never initialised is an empty directory, and its own .git is not there.
       if (!existsSync(join(at, '.git')) && !readdirSync(at).length) out.push(`modules/${plugin}/vendor/${kit}`)
     }
