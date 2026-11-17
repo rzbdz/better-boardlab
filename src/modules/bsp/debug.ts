@@ -81,7 +81,9 @@ export function bspDebug(seams: BspDebugSeams): DebugCapabilityImpl {
       // Same rule as a raw console: bytes are a live stream, the CLI's error envelope is a session that never
       // opened (said now, with its reason, instead of arriving as if the board had printed it), a pipe that
       // closes without a word is that failure without the reason, and silence is a session with nothing to say yet.
+      // The reason, without the console's wording around it: boardd names the debug path itself, and twice is noise.
       return openRaw(child, target.board, 'debug', undefined, true)
+        .catch(error => { throw new Error((error as Error).message.replace(/^打不开 .+ 的串口：/, '')) })
     },
   }
 }
