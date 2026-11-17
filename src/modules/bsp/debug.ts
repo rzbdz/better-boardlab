@@ -78,10 +78,13 @@ export function bspDebug(seams: BspDebugSeams): DebugCapabilityImpl {
      */
     async stream(config, target): Promise<ConsoleSession> {
       const child = seams.spawnStream(config, ['debug', 'pipe', target.device])
+      // Its own wording (`debug`, not a console): the same rule, a different thing being opened.
       // Same rule as a raw console: bytes are a live stream, the CLI's error envelope is a session that never
       // opened (said now, with its reason, instead of arriving as if the board had printed it), a pipe that
       // closes without a word is that failure without the reason, and silence is a session with nothing to say yet.
-      return openRaw(child, target.board, 'debug', undefined, true)
+      return openRaw(child, target.board, 'debug', undefined, true).catch(error => {
+        throw new Error((error as Error).message.replace(/^打不开 (.+) 的串口：/, '打不开 $1 的调试输出：'))
+      })
     },
   }
 }
