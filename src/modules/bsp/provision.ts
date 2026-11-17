@@ -31,10 +31,17 @@ async function root(exec: Executor): Promise<string> {
   throw new Error(`在 ${exec.target} 上不是 root，也不能免密 sudo：bspd 要装系统服务、拉 GPIO。用 root 登录，或者给这个用户免密 sudo`)
 }
 
-/** Where a host keeps its site, and what boardd ships into it (its `hosts/` stays the host's own). */
-export const HOST_SITE = '/etc/bsp/site'
-/** Beside it: a new site unpacked before it goes in, and the parts it replaced, kept until the host has taken it. */
-const INCOMING = `${HOST_SITE}.incoming`, PREVIOUS = `${HOST_SITE}.previous`
+/**
+ * Where a host keeps its site, and what boardd ships into it (its `hosts/` stays the host's own): what its installer
+ * writes. A host installed before the names changed keeps its site under `/etc/bsp` until it is installed on again.
+ */
+export const HOST_SITE = '/etc/boardctrl/site', OLD_SITE = '/etc/bsp/site'
+/**
+ * The first line of every script that works on the site: `$S` is the host's site (the new place, unless only the old
+ * one is there), and `$I` and `$P` beside it — a new site unpacked before it goes in, and the parts the last swap
+ * replaced, kept until the host has taken it.
+ */
+const SITE = `S=${HOST_SITE}; if [ ! -d "$S" ] && [ -d ${OLD_SITE} ]; then S=${OLD_SITE}; fi; I="$S.incoming"; P="$S.previous"`
 
 /** A failed sync, and the host's site after it: the one it had (put back), or not known. */
 export class SiteSyncError extends Error {
@@ -55,10 +62,10 @@ async function stageSite(exec: Executor, sudo: string, bundle: string, progress:
   await exec.run(`mkdir -p ${remote}`)
   await exec.put(bundle, `${remote}/site.tgz`)
   const failed = await script(exec, sudo, [
-    'set -e', `mkdir -p ${HOST_SITE}`, `rm -rf ${INCOMING}`, `mkdir -p ${INCOMING}`,
-    `tar -xzf ${remote}/site.tgz -C ${INCOMING} --no-same-owner`, `rm -rf ${remote}`,
+    'set -e', SITE, `mkdir -p "$S"`, `rm -rf "$I"`, `mkdir -p "$I"`,
+    `tar -xzf ${remote}/site.tgz -C "$I" --no-same-owner`, `rm -rf ${remote}`,
   ], 600_000)
-  if (failed) { await exec.run(`${sudo}rm -rf ${INCOMING} ${remote}`); throw new SiteSyncError(`放站点到 ${exec.target} 失败：${failed}`) }
+  if (failed) { await exec.run(`${sudo}sh -c '${SITE}; rm -rf "$I" ${remote}'`); throw new SiteSyncError(`放站点到 ${exec.target} 失败：${failed}`) }
 }
 
 /**
@@ -67,13 +74,12 @@ async function stageSite(exec: Executor, sudo: string, bundle: string, progress:
  * sha256, and the host may have fetched more); `hosts/` and anything else there is left alone.
  */
 async function swapSite(exec: Executor, sudo: string): Promise<void> {
-  const s = HOST_SITE, i = INCOMING, p = PREVIOUS
   const failed = await script(exec, sudo, [
-    'set -e', `rm -rf ${p}`, `mkdir -p ${p}`,
+    'set -e', SITE, `rm -rf "$P"`, `mkdir -p "$P"`,
     // A part is listed once it is out of the way, so a swap stopped half way is put back as far as it went.
-    `for d in socs sdk hooks; do if [ -e ${s}/$d ]; then mv ${s}/$d ${p}/$d; fi; echo $d >> ${p}/.swapped; if [ -e ${i}/$d ]; then mv ${i}/$d ${s}/$d; fi; done`,
-    `if [ -d ${i}/.blobs ]; then mkdir -p ${s}/.blobs; cp -R ${i}/.blobs/. ${s}/.blobs/; fi`,
-    `rm -rf ${i}`,
+    `for d in socs sdk hooks; do if [ -e "$S/$d" ]; then mv "$S/$d" "$P/$d"; fi; echo $d >> "$P/.swapped"; if [ -e "$I/$d" ]; then mv "$I/$d" "$S/$d"; fi; done`,
+    `if [ -d "$I/.blobs" ]; then mkdir -p "$S/.blobs"; cp -R "$I/.blobs/." "$S/.blobs/"; fi`,
+    `rm -rf "$I"`,
   ], 600_000)
   if (!failed) return
   const back = await restoreSite(exec, sudo)
@@ -82,17 +88,16 @@ async function swapSite(exec: Executor, sudo: string): Promise<void> {
 
 /** Put back the parts the last swap replaced; what went wrong, or null. */
 async function restoreSite(exec: Executor, sudo: string): Promise<string | null> {
-  const s = HOST_SITE, p = PREVIOUS
   return script(exec, sudo, [
-    'set -e', `rm -rf ${INCOMING}`,
-    `if [ -f ${p}/.swapped ]; then while read -r d; do rm -rf ${s}/$d; if [ -e ${p}/$d ]; then mv ${p}/$d ${s}/$d; fi; done < ${p}/.swapped; fi`,
-    `rm -rf ${p}`,
+    'set -e', SITE, `rm -rf "$I"`,
+    `if [ -f "$P/.swapped" ]; then while read -r d; do rm -rf "$S/$d"; if [ -e "$P/$d" ]; then mv "$P/$d" "$S/$d"; fi; done < "$P/.swapped"; fi`,
+    `rm -rf "$P"`,
   ])
 }
 
 /** The host has taken the new site: the parts it replaced go. */
 async function keepSite(exec: Executor, sudo: string): Promise<void> {
-  await exec.run(`${sudo}rm -rf ${PREVIOUS}`)
+  await exec.run(`${sudo}sh -c '${SITE}; rm -rf "$P"'`)
 }
 
 /**
@@ -120,8 +125,14 @@ except Exception as e:
 sys.stdout.write(body)
 `
 interface Envelope { ok?: boolean, result?: unknown, tools?: Array<{ name?: string, tool_name?: string }>, error?: { code?: string, message?: string } }
+/**
+ * The host's env file, with its token: where its installer writes it, or the old place for a host not installed on
+ * since the names changed (that one's service reads both).
+ */
+const ENV_FILE = '/etc/boardctrl/boardctrld.env', OLD_ENV_FILE = '/etc/bsp/hostd.env'
 async function ask(exec: Executor, sudo: string, port: number, tool: string): Promise<Envelope> {
-  const run = await exec.run(`${sudo}sh -c 'set -a; if [ -f /etc/bsp/hostd.env ]; then . /etc/bsp/hostd.env; fi; set +a; exec python3 - ${port} ${tool}'`, { stdin: ASK, timeoutMs: 150_000 })
+  const source = `set -a; for f in ${ENV_FILE} ${OLD_ENV_FILE}; do if [ -f "$f" ]; then . "$f"; fi; done; set +a`
+  const run = await exec.run(`${sudo}sh -c '${source}; exec python3 - ${port} ${tool}'`, { stdin: ASK, timeoutMs: 150_000 })
   try { return JSON.parse(run.stdout) as Envelope }
   catch { return { ok: false, error: { code: 'unreachable', message: (run.stderr || run.stdout).trim().split('\n').at(-1) || `退出码 ${run.code}` } } }
 }
@@ -153,17 +164,23 @@ async function readyFor(exec: Executor, sudo: string, port: number): Promise<{ r
   return { reloads }
 }
 
+/**
+ * Which unit a host runs bspd as: the new name, or the old one for a host not installed on since the names changed.
+ * `$U` is set to it (and nothing else is done) for `systemctl` and `journalctl`.
+ */
+const UNIT = `U=boardctrld; if ! systemctl cat boardctrld 2>/dev/null && systemctl cat bsp-hostd 2>/dev/null; then U=bsp-hostd; fi`
+
 /** Restart bspd and wait for it to answer; what went wrong when it does not. */
 async function restart(exec: Executor, sudo: string, port: number, waitSeconds: number): Promise<string | null> {
-  const run = await exec.run(`${sudo}systemctl restart bsp-hostd`, { timeoutMs: 60_000 })
-  if (run.code !== 0) return `重启 bsp-hostd 失败：${(run.stderr || run.stdout).trim()}`
+  const run = await exec.run(`${sudo}sh -c '${UNIT}; systemctl restart "$U"'`, { timeoutMs: 60_000 })
+  if (run.code !== 0) return `重启 bspd 失败：${(run.stderr || run.stdout).trim()}`
   for (let attempt = 0; attempt < waitSeconds; attempt++) {
     if ((await ask(exec, sudo, port, 'health')).ok) return null
     await new Promise(resolve => setTimeout(resolve, 1000))
   }
-  const journal = await exec.run(`${sudo}journalctl -u bsp-hostd --no-pager -n 5 -o cat 2>/dev/null`, { timeoutMs: 30_000 })
+  const journal = await exec.run(`${sudo}sh -c '${UNIT}; journalctl -u "$U" --no-pager -n 5 -o cat 2>/dev/null'`, { timeoutMs: 30_000 })
   const tail = journal.code === 0 ? journal.stdout.trim().split('\n').filter(Boolean).slice(-3).join(' / ') : ''
-  return `重启了 bsp-hostd，但它 ${waitSeconds} 秒内没起来${tail ? `：${tail}` : ''}`
+  return `重启了 bspd，但它 ${waitSeconds} 秒内没起来${tail ? `：${tail}` : ''}`
 }
 
 /**
@@ -221,7 +238,7 @@ export async function syncHost(hosts: Hosts, url: string | null | undefined, bun
   await stageSite(exec, sudo, bundle, progress)
   let reloads: boolean
   try { ({ reloads } = await readyFor(exec, sudo, where.port)) }
-  catch (error) { await exec.run(`${sudo}rm -rf ${INCOMING}`); throw error }
+  catch (error) { await exec.run(`${sudo}sh -c '${SITE}; rm -rf "$I"'`); throw error }
   await swapSite(exec, sudo)
   return takeSite(exec, sudo, where.port, reloads, progress, waitSeconds)
 }
@@ -282,7 +299,7 @@ export async function installHost(hosts: Hosts, bspTree: string, setup: HostSetu
       // starts again on it.
       const back = await restoreSite(exec, sudo)
       if (back) throw new Error(`${failed}；放回原来的站点也失败了：${back}`)
-      await exec.run(`if systemctl cat bsp-hostd >/dev/null 2>&1 && ! systemctl is-active -q bsp-hostd; then ${sudo}systemctl restart bsp-hostd; fi`, { timeoutMs: 60_000 })
+      await exec.run(`sh -c '${UNIT}; if systemctl cat "$U" >/dev/null 2>&1 && ! systemctl is-active -q "$U"; then ${sudo}systemctl restart "$U"; fi'`, { timeoutMs: 60_000 })
       throw new Error(`${failed}；主机上放回了原来的站点`)
     }
     if (siteBundle) await keepSite(exec, sudo)
