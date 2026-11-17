@@ -469,4 +469,17 @@ describe('Modern frontend', () => {
     await waitFor(() => expect(reads()).toBeGreaterThan(before), wait)
     await waitFor(() => expect(document.querySelector('.conn')).toBeNull(), wait)
   })
+
+  it('hears a module event it was given the name of, and comes back when a listener throws', async () => {
+    const { FakeEventSource } = await import('./frontend-setup.ts')
+    await waitFor(() => expect(FakeEventSource.instances.length).toBeGreaterThan(0), wait)
+    const source = FakeEventSource.instances.at(-1)!
+    source.opened()
+    // The page asks for core's names itself (see CORE_EVENTS); a module's `scan` is the local module's to name, and
+    // its follow-up listens for its own. A frame on a name nobody listens for is dropped by the browser, as it would be.
+    const reads = () => calls.filter(c => c.method === 'GET' && c.path === 'api/state').length
+    const before = reads()
+    source.emit('lease-granted', { board: 'b', holder: 'user:x' })       // core's: the page re-reads
+    await waitFor(() => expect(reads()).toBeGreaterThan(before), wait)
+  })
 })

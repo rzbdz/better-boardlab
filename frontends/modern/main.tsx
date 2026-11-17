@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { api, onFetched, type PageState } from '../../src/ui/api.ts'
-import { events } from '../../src/ui/events.ts'
+import { CORE_EVENTS, events } from '../../src/ui/events.ts'
 import type { ModuleUi } from '../../src/ui/contract.ts'
 import { changes, onPrefs, prefs, show, type Note } from '../../src/ui/notify.ts'
 import { setActionState, useBoardActions } from './actions.tsx'
@@ -117,6 +117,7 @@ function Shell() {
       return () => { window.clearTimeout(timer); timer = window.setTimeout(refresh, 150) }
     })()
     const stop = events().listen({
+      names: CORE_EVENTS,
       event: (name, data) => {
         if (name === 'lab-ports') {
           const news = data as { host?: string, added?: string[] }

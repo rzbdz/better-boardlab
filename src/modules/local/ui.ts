@@ -44,9 +44,12 @@ function result(rows: ScanRow[]): Element[] {
 function follow(id: string, scope: number[], sink: { line(text: string): void, progress(fraction: number): void }, signal: AbortSignal): Promise<Scan> {
   return new Promise((resolve, reject) => {
     // The shared stream reconnects by itself; a stop of the job is noticed by the state read, not by a lost stream.
-    let seen = 0, ended = false
+    let seen = 0, ended = false, reading = false
     const check = async () => {
-      if (ended) return
+      // A `scan` event, the stream coming back and the tick can land together: one read at a time, so a step is not
+      // reported twice.
+      if (ended || reading) return
+      reading = true
       try {
         const scan = (await api.state()).scan
         if (!scan || scan.id !== id) return
@@ -55,10 +58,11 @@ function follow(id: string, scope: number[], sink: { line(text: string): void, p
         const ran = new Set(scan.steps.map(step => step.slot).filter(slot => slot !== null)).size
         sink.progress(Math.min(0.99, ran / Math.max(1, scope.length)))
         if (scan.status !== 'running') { ending(); resolve(scan) }
-      } catch (error) { ending(); reject(error) }
+      } catch (error) { ending(); reject(error) } finally { reading = false }
     }
-    // The shared stream brings the scan's steps; the tick reads them anyway while the page cannot hear it.
-    const stop = events().listen({ event: name => { if (name === 'scan' || name === 'changed') void check() }, back: () => void check() })
+    // The shared stream brings the scan's steps; the tick reads them anyway while the page cannot hear it. `scan` is
+    // this module's own event, so it is named here: the shared stream knows no module's words.
+    const stop = events().listen({ names: ['scan', 'changed'], event: name => { if (name === 'scan' || name === 'changed') void check() }, back: () => void check() })
     const tick = window.setInterval(() => void check(), 5_000)
     const ending = () => { if (ended) return; ended = true; stop(); window.clearInterval(tick) }
     signal.addEventListener('abort', () => { ending(); void scanApi.cancel(id).catch(() => {}) })

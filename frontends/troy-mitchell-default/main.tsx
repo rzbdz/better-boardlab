@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { api, identity, type PageState } from '../../src/ui/api.ts'
-import { events } from '../../src/ui/events.ts'
+import { CORE_EVENTS, events } from '../../src/ui/events.ts'
 import type { ModuleUi } from '../../src/ui/contract.ts'
 import { registerModuleUis, ViewPanel, viewsFor } from './render.tsx'
 import { Dialog, TABS, Tabs, who, type Prompt, type Run, type Tab } from './kit.tsx'
@@ -70,6 +70,7 @@ function App() {
     const soon = () => { window.clearTimeout(timer); timer = window.setTimeout(refresh, 150) }
     const parse = (data: unknown) => data as Record<string, string | undefined>
     const stop = events().listen({
+      names: CORE_EVENTS,
       event: (name, data) => {
         if (name === 'changed' || name === 'scan') return soon()
         if (name === 'lab-ports') {

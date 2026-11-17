@@ -115,9 +115,10 @@ export class FakeEventSource {
   /** What boardd answers when it is up; `drop()` is the connection going away (a proxy's 502 while it restarts). */
   opened() { this.onopen?.(new Event('open')) }
   drop() { this.onerror?.(new Event('error')) }
+  /** A frame, as a browser delivers it: a named event only to listeners for that name (`message` is such a name),
+      and nothing at all to a name nobody listens for. */
   emit(name: string, data: unknown) {
     const event = { data: JSON.stringify(data) } as MessageEvent
-    this.onmessage?.(event)
     for (const listener of this.listeners.get(name) ?? []) listener(event)
   }
 }
