@@ -742,8 +742,11 @@ export class Site {
     if (empty.length) throw new BoardError('invalid', `站点的插件缺它带的代码（${empty.join('、')}）：先 \`git submodule update --init --recursive\``)
     const present = SHIPPED.filter(name => existsSync(join(this.dir, name)))
     const ignore = join(this.dir, '.bspignore')
+    // A plugin developed in place leaves a virtualenv, a test cache and bytecode in the site: none of them is the
+    // plugin, and a virtualenv is large enough to matter on every host.
     const made = await exec('tar', ['-czf', out, '--exclude=.git', '--exclude=__pycache__', '--exclude=.pytest_cache',
-      '--exclude=*.pyc', ...(existsSync(ignore) ? ['-X', ignore] : []), ...(present.length ? present : ['-T', '/dev/null'])], this.dir)
+      '--exclude=.mypy_cache', '--exclude=.ruff_cache', '--exclude=.venv', '--exclude=*.pyc',
+      ...(existsSync(ignore) ? ['-X', ignore] : []), ...(present.length ? present : ['-T', '/dev/null'])], this.dir)
     if (made.code !== 0) throw new Error(`打包站点失败：${last(made)}`)
   }
 }

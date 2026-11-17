@@ -78,8 +78,9 @@ async function stageSite(exec: Executor, sudo: string, bundle: string, progress:
 async function swapSite(exec: Executor, sudo: string): Promise<void> {
   const failed = await script(exec, sudo, [
     'set -e', SITE, `rm -rf "$P"`, `mkdir -p "$P"`,
-    // A part is listed once it is out of the way, so a swap stopped half way is put back as far as it went.
-    `for d in socs sdk hooks duts modules; do if [ -e "$S/$d" ]; then mv "$S/$d" "$P/$d"; fi; echo $d >> "$P/.swapped"; if [ -e "$I/$d" ]; then mv "$I/$d" "$S/$d"; fi; done`,
+    // A part is listed before it is touched, so a swap stopped at any point — the connection dropped, the process
+    // killed between two commands — is put back: a part listed but not yet swapped is simply moved back in place.
+    `for d in socs sdk hooks duts modules; do echo $d >> "$P/.swapped"; if [ -e "$S/$d" ]; then mv "$S/$d" "$P/$d"; fi; if [ -e "$I/$d" ]; then mv "$I/$d" "$S/$d"; fi; done`,
     `if [ -d "$I/.blobs" ]; then mkdir -p "$S/.blobs"; cp -R "$I/.blobs/." "$S/.blobs/"; fi`,
     `rm -rf "$I"`,
   ], 600_000)
@@ -167,7 +168,7 @@ async function readyFor(exec: Executor, sudo: string, port: number): Promise<{ r
   }
   if (busy.length) throw new SiteSyncError(`主机上有板子在忙（${busy.join('、')}），没换站点：等它们做完再同步`)
   const leased = rows.filter(dut => dut.lease).map(dut => ({ id: dut.id, holder: dut.lease?.holder }))
-  if (!reloads && leased.length) throw new SiteSyncError(`这个 bspd 还不会重读站点，要重启它，但有板子正被用着（${leased.map(dut => `${dut.id ?? '?'}：${dut.holder ?? '?'}`).join('、')}），没重启 bspd，也没换站点：等没人用时再同步，或重新安装这台主机`)
+  if (!reloads && leased.length) throw new SiteSyncError(`这个 bspd 还不会重读站点，要重启它，但有板子正被用着（${leased.map(dut => `${dut.id ?? '?'}：${dut.holder ?? '?'}`).join('、')}），没重启 bspd，也没换站点：等板子没人用时再同步（重装也会重启 bspd，同样要等）`)
   return { reloads, leased }
 }
 
@@ -274,7 +275,7 @@ export async function syncHost(hosts: Hosts, url: string | null | undefined, bun
   // path does not.)
   if (newPlugins && leased.length) {
     await exec.run(`${sudo}sh -c '${SITE}; rm -rf "$I"'`)
-    throw new SiteSyncError(`站点的插件代码变了，要重启 bspd 才能生效，但有板子正被用着（${leased.map(dut => `${dut.id ?? '?'}：${dut.holder ?? '?'}`).join('、')}），没换站点：等没人用时再同步，或重新安装这台主机`)
+    throw new SiteSyncError(`站点的插件代码变了，要重启 bspd 才能生效，但有板子正被用着（${leased.map(dut => `${dut.id ?? '?'}：${dut.holder ?? '?'}`).join('、')}），没换站点：等板子没人用时再同步（重装同样要等）`)
   }
   await swapSite(exec, sudo)
   return takeSite(exec, sudo, where.port, reloads, newPlugins, progress, waitSeconds)

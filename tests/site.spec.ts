@@ -738,6 +738,35 @@ describe('syncing the site to board hosts', () => {
       expect((await call('GET', '/api/bsp/site')).hosts.lab1).toMatchObject({ revision, ok: false })
     } finally { await bspd.close() }
   }, 30_000)
+
+  it('refuses to install a host again while a board on it is in use: an install restarts its bspd', async () => {
+    const host = fakeHost(), bspd = await fakeBspd('reload')
+    try {
+      const stateDir = join(dir, 'state')
+      // The tree it would install is checked before anything else, so it has to be there to reach the board's lock.
+      mkdirSync(join(dir, 'bsp', 'deploy'), { recursive: true })
+      writeFileSync(join(dir, 'bsp', 'deploy/bspd-install.sh'), '#!/bin/sh\n')
+      const lab = new BoardLab({ db: openDatabase(join(dir, 'b.sqlite')), modules: [bsp({ stateDir, bin: fakeBsp().bin, tree: join(dir, 'bsp'), sdk: { run: async () => 0 } as never })] })
+      const call = async (method: 'GET' | 'POST', path: string, body: Record<string, unknown> = {}) => {
+        const found = lab.api.match(method, path.split('?')[0]!)
+        if (!found) throw new Error(`no ${method} ${path}`)
+        return found.endpoint.handle({ query: new URLSearchParams(), params: found.params, body, caller: { holder: 'user:alice', local: true }, signal: new AbortController().signal, upload: null }) as Promise<any>
+      }
+      await lab.backends.add('user:alice', 'lab1', 'bsp')
+      await lab.backends.configure('user:alice', 'lab1', { enabled: true, url: `bspd+ssh://root@lab-1:${bspd.port}` })
+      // The host lists its board; the person holding it holds it. (The record is boardd's own; the lock check reads it.)
+      lab.kernel.db.prepare("INSERT INTO boards(name, slot, product, soc, source, lab) VALUES('lab1-dut1', 's1', '', 'soc-a', 'lab', 'lab1')").run()
+      const board = lab.boards.list().find(item => item.lab?.id === 'lab1')
+      expect(board).toBeDefined()
+      // The lock itself, as a holder's would be: the install must not restart bspd under it.
+      lab.locks.grant(board!.name, 'user:bob', '调试')
+      const reply = await call('POST', '/api/bsp/install', { id: 'lab1', address: 'lab-1', user: 'root' }) as { start: (emit: (event: string, data: any) => void, end: () => void, signal: AbortSignal) => Promise<void> }
+      const out: Array<[string, any]> = []
+      await new Promise<void>(resolve => { void reply.start((event, data) => out.push([event, data]), resolve, new AbortController().signal) })
+      expect(out.find(([event]) => event === 'exit')?.[1]).toMatchObject({ ok: false, message: expect.stringMatching(/正被 user:bob 使用，重装会重启那台主机的 bspd/) })
+      expect(host.log()).not.toContain('bspd-install.sh')              // nothing was installed over the holder's board
+    } finally { await bspd.close() }
+  }, 30_000)
 })
 
 describe('guidance by level', () => {

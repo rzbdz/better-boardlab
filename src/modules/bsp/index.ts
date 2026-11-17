@@ -104,6 +104,11 @@ export function bsp(options: { bin?: string, stateDir?: string, sdk?: SdkRunner,
           const how = access(body)
           return new EventStream(async (emit, end) => {
             try {
+              // Installing starts this host's bspd again, which drops whatever runs on its boards: a board in use (a
+              // lease, a console, a boot) is the board's holder's, and the holder lets go of it, not an install. Told
+              // through the stream, as every other reason an install cannot start is.
+              const inUse = lab.boards.list().find(item => item.lab?.id === id && lab.locks.held(item.name))
+              if (inUse) throw new BoardError('locked', `${inUse.name} 正被 ${lab.locks.held(inUse.name)!.holder} 使用，重装会重启那台主机的 bspd；放锁以后再装`)
               // The lab shows it is being installed, with the latest line, to every page until it is done.
               const { done, tested } = await lab.kernel.doing([`lab:${id}`], 'install', '安装中', caller.holder, async line => {
                 const say = (text: string) => { emit('out', { text }); line(text) }
