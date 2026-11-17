@@ -15,6 +15,7 @@
  * settings (gpg.format, gpg.program, gpg.ssh.program).
  */
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
@@ -34,6 +35,10 @@ const release = JSON.parse(readFileSync(join(out, 'release.json'), 'utf8'))
 verifyStablePublication({ root, release })
 const files = ['install.sh', 'release.json', release.file].map(file => join(out, file))
 for (const file of files) if (!existsSync(file)) throw new Error(`${file} is missing: run scripts/release.mjs first`)
+// The tarball is what gets installed: published only if it is the file release.json names. A copy that ended early
+// or was edited after the release would otherwise be published as a release every install then refuses.
+const digest = createHash('sha256').update(readFileSync(join(out, release.file))).digest('hex')
+if (digest !== release.sha256) throw new Error(`${release.file} is not the file release.json names (sha256 ${digest}, expected ${release.sha256}): make the release again`)
 // What release.mjs wrote beside the tarball; a release made before changelog.mjs existed falls back to a line.
 const notesFile = join(out, 'CHANGELOG.md')
 const notes = existsSync(notesFile) ? readFileSync(notesFile, 'utf8') : `# boardlab ${release.version}\n\n${release.revision}\n`

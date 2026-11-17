@@ -21,8 +21,8 @@ function repository() {
   git('tag', '-a', 'v0.4.1', '-m', 'v0.4.1')
   commit('feature: the second thing')
   commit('release: 0.4.2')
-  const tag = git('tag', '-a', 'v0.4.2', '-m', 'v0.4.2')
-  return { previous, tag }
+  git('tag', '-a', 'v0.4.2', '-m', 'v0.4.2')
+  return { previous, tag: git('rev-parse', 'HEAD') }
 }
 
 describe('a release changelog', () => {
@@ -30,7 +30,7 @@ describe('a release changelog', () => {
     const { previous } = repository()
     const base = previousRelease(dir, join(dir, 'nobody-has-this'))
     // The tree's newest tag is the release being made, which is HEAD: without a release.json it must be skipped.
-    expect(base).toEqual({ revision: 'v0.4.1', version: '0.4.1' })
+    expect(base).toEqual({ revision: previous, version: '0.4.1' })
     // The marker commit a release is made with is not a change; the work is.
     expect(subjectsSince(base!.revision, 'HEAD', dir)).toEqual(['feature: the second thing'])
     expect(git('rev-parse', 'v0.4.1^{commit}')).toBe(previous)
@@ -38,11 +38,11 @@ describe('a release changelog', () => {
   })
 
   it('skips a release.json that names this very commit', () => {
-    repository()
+    const { previous } = repository()
     const out = join(dir, 'release')
     mkdirSync(out, { recursive: true })
     writeFileSync(join(out, 'release.json'), JSON.stringify({ version: '0.4.2', revision: git('rev-parse', 'HEAD') }))
-    expect(previousRelease(dir, out)).toEqual({ revision: 'v0.4.1', version: '0.4.1' })
+    expect(previousRelease(dir, out)).toEqual({ revision: previous, version: '0.4.1' })
   })
 
   it('takes the release.json the directory it is making last left, when that is an earlier commit', () => {
@@ -52,7 +52,37 @@ describe('a release changelog', () => {
     writeFileSync(join(out, 'release.json'), JSON.stringify({ version: '0.4.1', revision: previous }))
     expect(previousRelease(dir, out)).toEqual({ revision: previous, version: '0.4.1' })
     writeFileSync(join(out, 'release.json'), JSON.stringify({ version: '0.4.1', revision: 'f'.repeat(40) }))
-    expect(previousRelease(dir, out)).toEqual({ revision: 'v0.4.1', version: '0.4.1' })
+    expect(previousRelease(dir, out)).toEqual({ revision: previous, version: '0.4.1' })
+  })
+
+  it('does not count from a release.json older than the newest tag it has', () => {
+    const { previous, tag } = repository()
+    commit('feature: the third thing')
+    const out = join(dir, 'release')
+    mkdirSync(out, { recursive: true })
+    // A stale file from a run long ago: an ancestor, but older than the release tagged since.
+    writeFileSync(join(out, 'release.json'), JSON.stringify({ version: '0.0.9', revision: previous }))
+    expect(previousRelease(dir, out)).toEqual({ revision: tag, version: '0.4.2' })
+  })
+
+  it('takes a release.json later than the tag: a run that stopped before tagging', () => {
+    const { tag } = repository()
+    const later = commit('feature: the fourth thing', 'fourth')
+    commit('feature: the fifth thing', 'fifth')          // what a later fix leaves after the file was written
+    const out = join(dir, 'release')
+    mkdirSync(out, { recursive: true })
+    // `v0.4.2` names a commit on HEAD; the file names the commit after it, which is what a run that stopped before
+    // tagging leaves — the tag for the new release has not been made yet.
+    writeFileSync(join(out, 'release.json'), JSON.stringify({ version: '0.4.3', revision: later }))
+    expect(previousRelease(dir, out)).toEqual({ revision: later, version: '0.4.3' })
+    expect(git('rev-parse', 'v0.4.2^{commit}')).toBe(tag)
+  })
+
+  it('leaves out a marker subject only when it is a version, not a change that starts the same way', () => {
+    git('init', '-q', '-b', 'main')
+    const made = commit('release: 0.4.2 makes the download retry')
+    expect(subjectsSince('', 'HEAD', dir)).toContain('release: 0.4.2 makes the download retry')
+    expect(git('rev-parse', 'HEAD')).toBe(made)
   })
 
   it('has no base for a first release, so the last commit is listed', () => {

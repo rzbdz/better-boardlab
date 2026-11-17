@@ -82,11 +82,12 @@ execFileSync('tar', ['-czf', join(out, file), '-C', out, `boardlab-${version}`])
 rmSync(stage, { recursive: true, force: true })
 const sha256 = createHash('sha256').update(readFileSync(join(out, file))).digest('hex')
 // What changed since the previous release, for the release itself to publish (publish.mjs puts it in its notes and the
-// git release branch). The previous release is the one release.json in `out` names while it is an ancestor, else the
-// newest version tag; `--since` says otherwise.
+// git release branch). The previous release is the newest version tag below this commit, or a release.json in `out`
+// naming something later than it; `--since` says otherwise, and then is what the header names too.
 const previous = previousRelease(root, out)
-const since = option('since') ?? previous?.revision ?? ''
-writeFileSync(join(out, 'CHANGELOG.md'), changelog(version, revision, subjectsSince(since, 'HEAD', root), { since: previous?.version ?? option('since') }))
+const given = option('since')
+const since = given ?? previous?.revision ?? ''
+writeFileSync(join(out, 'CHANGELOG.md'), changelog(version, revision, subjectsSince(since, 'HEAD', root), { since: given ?? previous?.version }))
 writeFileSync(join(out, 'release.json'), JSON.stringify(releaseMetadata({ version, revision, file, sha256, core }), null, 2) + '\n')
 writeFileSync(join(out, 'install.sh'), installer, { mode: 0o755 })
 console.log(`release ${version} (${revision}): ${join(out, file)} sha256 ${sha256.slice(0, 16)}…`)
