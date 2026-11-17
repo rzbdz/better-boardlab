@@ -208,11 +208,16 @@ describe('the bsp site', () => {
     expect(git(site.dir, 'log', '-1', '--format=%an|%s')).toBe('user:bob|Remove skill sdk-p')
   })
 
-  it('takes a whole site repository: what it does not use is left alone, and only socs, sdk and hooks are shipped', async () => {
+  it('takes a whole site repository: what it does not use is left alone, and a plugin and its boards travel with the site', async () => {
     // A repository that also holds the hosts' own files, deploy scripts, docs and notes.
     const seed = join(dir, 'catalog'), remote = join(dir, 'catalog.git')
     cpSync(EXAMPLE, seed, { recursive: true })
-    for (const [path, text] of [['docs/index.md', '# lab\n'], ['notes/todo.txt', 'later\n'], ['deploy/run.sh', 'echo deploy\n'], ['hosts/broken.yaml', 'not: [valid\n'], ['sdk/README.md', 'the catalog\n']])
+    for (const [path, text] of [['docs/index.md', '# lab\n'], ['notes/todo.txt', 'later\n'], ['deploy/run.sh', 'echo deploy\n'], ['hosts/broken.yaml', 'not: [valid\n'], ['sdk/README.md', 'the catalog\n'],
+      // Plugin code and the boards a site declares go to the hosts; a plugin's build litter does not.
+      ['modules/plug/module.py', 'def setup(ctx, api):\n    pass\n'],
+      ['modules/plug/__pycache__/module.cpython-313.pyc', 'binary\n'], ['modules/plug/.pytest_cache/v/x', 'x\n'],
+      ['modules/plug/conftest.py', 'import sys\n'],
+      ['duts/board-9.yaml', 'id: board-9\nhost: lab-1\nservices: {debug: {provider: plug}}\n']])
       mkdirSync(dirname(join(seed, path)), { recursive: true }), writeFileSync(join(seed, path), text)
     execFileSync('git', ['init', '-q', '--bare', '-b', 'main', remote])
     git(dir, 'init', '-q', '-b', 'main', seed); git(seed, 'add', '-A'); git(seed, 'commit', '-qm', 'lab site'); git(seed, 'push', '-q', remote, 'main')
@@ -225,8 +230,11 @@ describe('the bsp site', () => {
     expect(status.commit?.subject).toBe('lab site')
     const bundle = join(dir, 'site.tgz')
     await site.bundle(bundle)
-    const tops = new Set(execFileSync('tar', ['-tzf', bundle], { encoding: 'utf8' }).trim().split('\n').map(path => path.split('/')[0]))
-    expect([...tops].sort()).toEqual(['hooks', 'sdk', 'socs'])
+    const members = execFileSync('tar', ['-tzf', bundle], { encoding: 'utf8' }).trim().split('\n')
+    const tops = new Set(members.map(path => path.split('/')[0]))
+    expect([...tops].sort()).toEqual(['duts', 'hooks', 'modules', 'sdk', 'socs'])
+    expect(members).toContain('modules/plug/module.py')
+    expect(members.some(path => path.includes('__pycache__') || path.includes('.pytest_cache') || path.endsWith('.pyc'))).toBe(false)
     // An edit here touches only its own file.
     await site.putServer('user:alice', { id: 'build-c', host: 'build-c.example.test', user: 'dev' })
     expect(git(site.dir, 'show', '--name-only', '--format=', 'HEAD')).toBe('sdk/servers/build-c.yaml')
@@ -389,7 +397,7 @@ async function fakeBspd(mode: BspdMode, site?: string) {
   return { port: (server.address() as AddressInfo).port, calls, state, close: () => new Promise(resolve => server.close(resolve)) }
 }
 
-/** A site with the example's SoC profiles and SDK catalog, a hook and an image. */
+/** A site with the example's SoC profiles and SDK catalog, a hook, an image, a declared board and a site plugin. */
 async function shippedSite(root: string) {
   const site = new Site(root, memory())
   await site.status()
@@ -398,6 +406,11 @@ async function shippedSite(root: string) {
   mkdirSync(join(root, 'hooks/boot'), { recursive: true }); writeFileSync(join(root, 'hooks/boot/say'), '#!/bin/sh\necho hi\n')
   mkdirSync(join(root, '.blobs/4567'), { recursive: true }); writeFileSync(join(root, '.blobs/4567/new.bin'), 'new image')
   mkdirSync(join(root, 'hosts'), { recursive: true }); writeFileSync(join(root, 'hosts/lab1.yaml'), 'host: {id: not-this}\n')
+  mkdirSync(join(root, 'duts'), { recursive: true }); writeFileSync(join(root, 'duts/board-9.yaml'), 'id: board-9\nhost: lab-1\nservices: {debug: {provider: plug}}\n')
+  // A site plugin: the host loads its module.py; its caches are the host's to make, not the site's to ship.
+  mkdirSync(join(root, 'modules/plug/__pycache__'), { recursive: true })
+  writeFileSync(join(root, 'modules/plug/module.py'), 'def setup(ctx, api):\n    pass\n')
+  writeFileSync(join(root, 'modules/plug/__pycache__/module.cpython-313.pyc'), 'binary')
   writeFileSync(join(root, 'socs/soc-a/notes.tmp'), 'scratch'); writeFileSync(join(root, '.bspignore'), '*.tmp\n')
   git(root, 'add', '-A'); git(root, 'commit', '-qm', 'site')
   return site
@@ -464,7 +477,7 @@ describe('the site\'s images', () => {
 })
 
 describe('syncing the site to board hosts', () => {
-  it('ships socs, sdk, hooks and images, leaves the host\'s hosts/ alone, and has bspd read it again', async () => {
+  it('ships socs, sdk, hooks, duts, plugin code and images, leaves the host\'s hosts/ alone, and has bspd read it again', async () => {
     const host = fakeHost(), bspd = await fakeBspd('reload')
     try {
       const site = await shippedSite(join(dir, 'site'))
@@ -472,7 +485,9 @@ describe('syncing the site to board hosts', () => {
       await site.bundle(bundle)
       const lines: string[] = []
       const message = await syncHost(new Hosts(join(dir, 'state')), `bspd+ssh://root@lab-1:${bspd.port}`, bundle, line => lines.push(line))
-      expect(message).toBe('bspd 重新读了站点：2 个 SDK，1 个 SoC')
+      // The host had no plugin code: modules are read at startup, so the data reload alone is not enough.
+      expect(message).toBe('bspd 重新读了站点：2 个 SDK，1 个 SoC；插件代码变了，重启了 bspd')
+      expect(lines).toContain('站点的插件代码变了：重启 bspd 让新代码生效…')
       expect(readFileSync(join(host.site, 'sdk/instances/bsp-a.yaml'), 'utf8')).toBe(readFileSync(join(EXAMPLE, 'sdk/instances/bsp-a.yaml'), 'utf8'))
       expect(existsSync(join(host.site, 'socs/soc-a/soc.yaml'))).toBe(true)
       expect(existsSync(join(host.site, 'socs/soc-a/notes.tmp'))).toBe(false)                // .bspignore
@@ -481,10 +496,32 @@ describe('syncing the site to board hosts', () => {
       expect(readFileSync(join(host.site, '.blobs/4567/new.bin'), 'utf8')).toBe('new image')
       expect(readFileSync(join(host.site, '.blobs/0123/kept.bin'), 'utf8')).toBe('image')   // images are added to
       expect(readFileSync(join(host.site, 'hosts/lab1.yaml'), 'utf8')).toBe('host: {id: lab1}\n')
+      // The site's plugin code and the boards it declares reach the host; a plugin's build litter does not.
+      expect(readFileSync(join(host.site, 'modules/plug/module.py'), 'utf8')).toContain('def setup')
+      expect(existsSync(join(host.site, 'modules/plug/__pycache__')) || existsSync(join(host.site, 'modules/plug/.pytest_cache'))).toBe(false)
+      expect(readFileSync(join(host.site, 'duts/board-9.yaml'), 'utf8')).toContain('id: board-9')
       expect(existsSync(join(host.site, '.git')) || existsSync(`${host.site}.incoming`) || existsSync(`${host.site}.previous`)).toBe(false)
-      expect(bspd.calls.map(call => call.path)).toEqual(['/api/v1/tools', '/api/v1/tools/dut_list', '/api/v1/tools/job_list', '/api/v1/tools/site_reload'])
+      expect(bspd.calls.map(call => call.path)).toEqual(['/api/v1/tools', '/api/v1/tools/dut_list', '/api/v1/tools/job_list', '/api/v1/tools/site_reload', '/api/v1/health'])
       expect(bspd.calls.every(call => call.auth === 'Bearer host-token')).toBe(true)
-      expect(host.log()).not.toContain('systemctl')
+      expect(host.log().match(/^systemctl restart boardctrld$/gm)).toHaveLength(1)
+    } finally { await bspd.close() }
+  }, 30_000)
+
+  it('reloads the data and keeps running when the plugin code did not change', async () => {
+    const host = fakeHost()
+    // The host already runs this plugin code: only the data around it moved.
+    mkdirSync(join(host.site, 'modules/plug'), { recursive: true })
+    writeFileSync(join(host.site, 'modules/plug/module.py'), 'def setup(ctx, api):\n    pass\n')
+    const bspd = await fakeBspd('reload')
+    try {
+      const site = await shippedSite(join(dir, 'site'))
+      const bundle = join(dir, 'site.tgz')
+      await site.bundle(bundle)
+      const lines: string[] = []
+      expect(await syncHost(new Hosts(join(dir, 'state')), `bspd+ssh://root@lab-1:${bspd.port}`, bundle, line => lines.push(line)))
+        .toBe('bspd 重新读了站点：2 个 SDK，1 个 SoC')
+      expect(lines).not.toContain('站点的插件代码变了：重启 bspd 让新代码生效…')
+      expect(host.log()).not.toContain('systemctl restart')
     } finally { await bspd.close() }
   }, 30_000)
 

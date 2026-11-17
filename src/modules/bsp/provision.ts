@@ -55,7 +55,7 @@ async function script(exec: Executor, sudo: string, lines: string[], timeoutMs =
   return (run.stderr || run.stdout).trim().split('\n').slice(-3).join(' / ') || `退出码 ${run.code}`
 }
 
-/** Unpack a site bundle (a gzipped tar of `socs/ sdk/ hooks/ .blobs/`) beside the host's site, not in it yet. */
+/** Unpack a site bundle (a gzipped tar of `socs/ sdk/ hooks/ duts/ modules/ .blobs/`) beside the host's site, not in it. */
 async function stageSite(exec: Executor, sudo: string, bundle: string, progress: (line: string) => void): Promise<void> {
   const remote = `/tmp/boardlab-site-${randomBytes(4).toString('hex')}`
   progress('传站点过去…')
@@ -69,15 +69,15 @@ async function stageSite(exec: Executor, sudo: string, bundle: string, progress:
 }
 
 /**
- * Put the staged site in, each part by rename: `socs/`, `sdk/` and `hooks/` are replaced by the bundle's (gone when it
- * has none), the ones replaced kept beside the site for `restoreSite`; `.blobs/` is added to (images are kept by
- * sha256, and the host may have fetched more); `hosts/` and anything else there is left alone.
+ * Put the staged site in, each part by rename: `socs/`, `sdk/`, `hooks/`, `duts/` and `modules/` are replaced by the
+ * bundle's (gone when it has none), the ones replaced kept beside the site for `restoreSite`; `.blobs/` is added to
+ * (images are kept by sha256, and the host may have fetched more); `hosts/` and anything else there is left alone.
  */
 async function swapSite(exec: Executor, sudo: string): Promise<void> {
   const failed = await script(exec, sudo, [
     'set -e', SITE, `rm -rf "$P"`, `mkdir -p "$P"`,
     // A part is listed once it is out of the way, so a swap stopped half way is put back as far as it went.
-    `for d in socs sdk hooks; do if [ -e "$S/$d" ]; then mv "$S/$d" "$P/$d"; fi; echo $d >> "$P/.swapped"; if [ -e "$I/$d" ]; then mv "$I/$d" "$S/$d"; fi; done`,
+    `for d in socs sdk hooks duts modules; do if [ -e "$S/$d" ]; then mv "$S/$d" "$P/$d"; fi; echo $d >> "$P/.swapped"; if [ -e "$I/$d" ]; then mv "$I/$d" "$S/$d"; fi; done`,
     `if [ -d "$I/.blobs" ]; then mkdir -p "$S/.blobs"; cp -R "$I/.blobs/." "$S/.blobs/"; fi`,
     `rm -rf "$I"`,
   ], 600_000)
@@ -143,7 +143,7 @@ const said = (envelope: Envelope) => envelope.error?.message ?? '没有回答'
  * instead). Refused while a board on it is busy or a job runs on it (a new site changes the hooks and profiles they
  * use), and, when it is to be restarted, while a board on it is leased (a restart drops what is running on it).
  */
-async function readyFor(exec: Executor, sudo: string, port: number): Promise<{ reloads: boolean }> {
+async function readyFor(exec: Executor, sudo: string, port: number): Promise<{ reloads: boolean, leased: Array<{ id?: string, holder?: string }> }> {
   const tools = await ask(exec, sudo, port, 'tools')
   if (!tools.ok || !Array.isArray(tools.tools)) throw new SiteSyncError(`问不到 bspd 会做什么：${said(tools)}`)
   const names = new Set(tools.tools.map(tool => tool.tool_name ?? String(tool.name ?? '').replace(/\./g, '_')))
@@ -159,9 +159,21 @@ async function readyFor(exec: Executor, sudo: string, port: number): Promise<{ r
     busy.push(...running.map(job => `任务 ${job.id ?? '?'}${job.title ? `：${job.title}` : ''}`))
   }
   if (busy.length) throw new SiteSyncError(`主机上有板子在忙（${busy.join('、')}），没换站点：等它们做完再同步`)
-  const leased = rows.filter(dut => dut.lease)
-  if (!reloads && leased.length) throw new SiteSyncError(`这个 bspd 还不会重读站点，要重启它，但有板子正被用着（${leased.map(dut => `${dut.id ?? '?'}：${dut.lease?.holder ?? '?'}`).join('、')}），没重启 bspd，也没换站点：等没人用时再同步，或重新安装这台主机`)
-  return { reloads }
+  const leased = rows.filter(dut => dut.lease).map(dut => ({ id: dut.id, holder: dut.lease?.holder }))
+  if (!reloads && leased.length) throw new SiteSyncError(`这个 bspd 还不会重读站点，要重启它，但有板子正被用着（${leased.map(dut => `${dut.id ?? '?'}：${dut.holder ?? '?'}`).join('、')}），没重启 bspd，也没换站点：等没人用时再同步，或重新安装这台主机`)
+  return { reloads, leased }
+}
+
+/**
+ * Whether the staged site carries different plugin code than the host runs (`modules/`): plugin modules are loaded
+ * when the host starts, so new code is a restart, not a site reload. A plugin's caches do not count.
+ */
+async function pluginCodeChanged(exec: Executor, sudo: string): Promise<boolean> {
+  const probe = `digest() { if [ -d "$1" ]; then (cd "$1" && find . -type f ! -path '*/__pycache__/*' ! -name '*.pyc' -print0 | sort -z | xargs -0 -r sha256sum | sha256sum); else echo none; fi; }
+[ "$(digest "$S/modules")" = "$(digest "$I/modules")" ] && echo SAME || echo CHANGED`
+  const run = await exec.run(`${sudo}sh -c '${SITE}; ${probe}'`, { timeoutMs: 300_000 })
+  if (run.code !== 0 || !/SAME|CHANGED/.test(run.stdout)) throw new SiteSyncError(`看不出站点的插件代码有没有变：${(run.stderr || run.stdout).trim().split('\n').slice(-2).join(' / ') || `退出码 ${run.code}`}`)
+  return run.stdout.includes('CHANGED')
 }
 
 /**
@@ -184,20 +196,25 @@ async function restart(exec: Executor, sudo: string, port: number, waitSeconds: 
 }
 
 /**
- * Have the host's bspd take the site just swapped in: `site.reload`, or a restart for a bspd too old to have it. When
- * it does not take it, the site it had is put back (and read again, or bspd restarted on it), and what went wrong is
- * the error: a host never keeps a site its bspd refused. Says what it did.
+ * Have the host's bspd take the site just swapped in: `site.reload` for the data, and a restart when the plugin code
+ * changed (modules are read when the host starts) — or, on a bspd too old to reload, a restart for both. When it does
+ * not take it, the site it had is put back (and read again, or bspd restarted on it), and what went wrong is the
+ * error: a host never keeps a site its bspd refused. Says what it did.
  */
-async function takeSite(exec: Executor, sudo: string, port: number, reloads: boolean, progress: (line: string) => void, waitSeconds: number): Promise<string> {
+async function takeSite(exec: Executor, sudo: string, port: number, reloads: boolean, newPlugins: boolean, progress: (line: string) => void, waitSeconds: number): Promise<string> {
   let why: string
   if (reloads) {
     const reloaded = await ask(exec, sudo, port, 'site_reload')
     if (reloaded.ok) {
-      await keepSite(exec, sudo)
       const result = (reloaded.result ?? {}) as { sdks?: string[], socs?: string[] }
-      return `bspd 重新读了站点：${result.sdks?.length ?? 0} 个 SDK，${result.socs?.length ?? 0} 个 SoC`
-    }
-    why = `bspd 没读进新站点：${said(reloaded)}`
+      const read = `bspd 重新读了站点：${result.sdks?.length ?? 0} 个 SDK，${result.socs?.length ?? 0} 个 SoC`
+      // New plugin code is new Python: the host has to start again to run it (`site.reload` is data only).
+      if (!newPlugins) { await keepSite(exec, sudo); return read }
+      progress('站点的插件代码变了：重启 bspd 让新代码生效…')
+      const failed = await restart(exec, sudo, port, waitSeconds)
+      if (!failed) { await keepSite(exec, sudo); return `${read}；插件代码变了，重启了 bspd` }
+      why = failed
+    } else why = `bspd 没读进新站点：${said(reloaded)}`
   } else {
     progress('这个 bspd 还不会重读站点，改为重启它…')
     const failed = await restart(exec, sudo, port, waitSeconds)
@@ -237,10 +254,15 @@ export async function syncHost(hosts: Hosts, url: string | null | undefined, bun
   const sudo = await root(exec)
   await stageSite(exec, sudo, bundle, progress)
   let reloads: boolean
-  try { ({ reloads } = await readyFor(exec, sudo, where.port)) }
-  catch (error) { await exec.run(`${sudo}sh -c '${SITE}; rm -rf "$I"'`); throw error }
+  let newPlugins: boolean
+  try {
+    ({ reloads } = await readyFor(exec, sudo, where.port))
+    // Before the swap: the staged copy is what the host does not run yet. Restarting later is also when nobody holds
+    // a board (readyFor refused otherwise), so a plugin's new code is applied when it is safe to.
+    newPlugins = await pluginCodeChanged(exec, sudo)
+  } catch (error) { await exec.run(`${sudo}sh -c '${SITE}; rm -rf "$I"'`); throw error }
   await swapSite(exec, sudo)
-  return takeSite(exec, sudo, where.port, reloads, progress, waitSeconds)
+  return takeSite(exec, sudo, where.port, reloads, newPlugins, progress, waitSeconds)
 }
 
 /**

@@ -1,7 +1,8 @@
 /**
  * The bsp site boardd keeps: one working copy, at `<state>/bsp/site`, of what every bsp board host reads from
- * /etc/bsp/site besides its own `hosts/` file: SoC profiles (`socs/`), the SDK catalog (`sdk/`), hooks and the images
- * the profiles stage (`.blobs/`). Its source is a git repository (cloned, pulled and pushed with boardd's key, then this
+ * /etc/boardctrl/site besides its own `hosts/` file: SoC profiles (`socs/`), the SDK catalog (`sdk/`), hooks, the
+ * images the profiles stage (`.blobs/`), DUT records (`duts/`) and site plugins (`modules/`, a `module.py` per plugin
+ * the host loads). Its source is a git repository (cloned, pulled and pushed with boardd's key, then this
  * machine's ssh setup) or boardd itself ("managed here"); the copy is a git repository either way, and every edit made
  * through boardd is a commit by whoever made it. Edits are checked the way bsp loads its SDK catalog, so a site that
  * reaches a host loads there. Images the SoC profiles list but the site keeps out of git are fetched into `.blobs/` by
@@ -17,8 +18,9 @@ import type { Settings } from 'boardlab-core/core/kernel.ts'
 /** The kinds of SDK catalog documents, each a directory of `<id>.yaml` under `sdk/`. */
 export const KINDS = ['instances', 'servers', 'workspaces', 'families'] as const
 export type Kind = typeof KINDS[number]
-/** What goes to the hosts; their `hosts/` stays theirs. */
-export const SHIPPED = ['socs', 'sdk', 'hooks', '.blobs'] as const
+/** What goes to the hosts; their `hosts/` stays theirs. `modules/` is plugin code and `duts/` the boards the site
+ * declares: a host loads both from its site, so they travel with it. */
+export const SHIPPED = ['socs', 'sdk', 'hooks', 'duts', 'modules', '.blobs'] as const
 const BOOT_METHODS = ['load', 'download'] as const
 const STEP_KINDS = new Set(['enter-fdl', 'reset', 'wait', 'stage', 'continue', 'oem', 'flash', 'getvar', 'settle', 'hook', 'check', 'boot-media'])
 const ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
@@ -775,15 +777,16 @@ export class Site {
   shippable(): boolean { return this.ready && SHIPPED.some(name => existsSync(join(this.dir, name))) && !this.problems().length }
 
   /**
-   * The parts the hosts get, as a gzipped tar (no .git; not what the site's .bspignore names). Only those: whatever else
-   * the site's repository holds (hosts/, docs, notes, deploy scripts) stays here. A site with none of them is an empty
-   * bundle, and a host synced with it has an empty site.
+   * The parts the hosts get, as a gzipped tar (no .git; not what the site's .bspignore names, nor a Python plugin's
+   * build litter). Only those: whatever else the site's repository holds (hosts/, docs, notes, deploy scripts) stays
+   * here. A site with none of them is an empty bundle, and a host synced with it has an empty site.
    */
   async bundle(out: string): Promise<void> {
     if (!this.ready) throw new BoardError('invalid', '站点还没有：先选来源')
     const present = SHIPPED.filter(name => existsSync(join(this.dir, name)))
     const ignore = join(this.dir, '.bspignore')
-    const made = await exec('tar', ['-czf', out, '--exclude=.git', ...(existsSync(ignore) ? ['-X', ignore] : []), ...(present.length ? present : ['-T', '/dev/null'])], this.dir)
+    const made = await exec('tar', ['-czf', out, '--exclude=.git', '--exclude=__pycache__', '--exclude=.pytest_cache',
+      '--exclude=*.pyc', ...(existsSync(ignore) ? ['-X', ignore] : []), ...(present.length ? present : ['-T', '/dev/null'])], this.dir)
     if (made.code !== 0) throw new Error(`打包站点失败：${last(made)}`)
   }
 }
