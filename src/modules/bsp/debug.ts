@@ -70,8 +70,9 @@ export function bspDebug(seams: BspDebugSeams): DebugCapabilityImpl {
       }
     },
     /**
-     * The session's trace bytes, as a console-like session. A debug channel has no history of its own: what it
-     * prints is what was printed since it opened.
+     * The session's trace bytes, as a console-like session. It is opened on boardd's side, which is where the
+     * stream lives (`/api/bsp/debug/stream`, proxied from the host), so a console provider that is a debug
+     * channel reads exactly what a browser sees.
      */
     async stream(config, target): Promise<ConsoleSession> {
       const child = seams.spawnStream(config, ['debug', 'pipe', target.device])
