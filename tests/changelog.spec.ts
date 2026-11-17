@@ -31,7 +31,8 @@ describe('a release changelog', () => {
     const base = previousRelease(dir, join(dir, 'nobody-has-this'))
     // The tree's newest tag is the release being made, which is HEAD: without a release.json it must be skipped.
     expect(base).toEqual({ revision: 'v0.4.1', version: '0.4.1' })
-    expect(subjectsSince(base!.revision, 'HEAD', dir)).toEqual(['feature: the second thing', 'release: 0.4.2'])
+    // The marker commit a release is made with is not a change; the work is.
+    expect(subjectsSince(base!.revision, 'HEAD', dir)).toEqual(['feature: the second thing'])
     expect(git('rev-parse', 'v0.4.1^{commit}')).toBe(previous)
     expect(git('rev-parse', 'v0.4.2^{commit}')).toBe(git('rev-parse', 'HEAD'))
   })

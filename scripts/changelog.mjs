@@ -53,7 +53,8 @@ export function subjectsSince(from, to = 'HEAD', cwd = root) {
   const args = ['log', '--no-merges', '--reverse', '--pretty=format:%s']
   if (from) args.push(`${from}..${to}`); else args.push('-1', to)
   return git(cwd, ...args).split('\n').map(line => line.trim()).filter(Boolean)
-    .filter(subject => !/^boardlab \d/.test(subject))
+    // A release's own marker commit (`release: 0.4.27`, and the older `boardlab 0.4.6`) is not a change.
+    .filter(subject => !/^(?:boardlab \d|release: \d)/.test(subject))
 }
 
 /** The markdown for one release: its version and revision, the day, the base, and the subjects. */
