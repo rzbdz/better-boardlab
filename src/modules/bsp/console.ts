@@ -62,12 +62,12 @@ export function openRaw(child: { stream: Duplex, stderr: () => string }, alias: 
       if (error) { child.stream.destroy(); reject(new Error(`打不开 ${alias} 的串口：${error.message}`)) }
       else resolve(rawSession(child.stream, { alias, transport, early }))
     }
-    const inspect = (closed: boolean) => {
+    const inspect = (closed: boolean, why?: string) => {
       const text = Buffer.concat(early).toString('utf8').trim()
       const failed = failure(text)
       if (failed) return done(failed)
       if (text) return done()                       // the console said something: it is alive
-      if (closed) done(new Error(child.stderr().trim() || 'the pipe closed before the console said anything'))
+      if (closed) done(new Error(child.stderr().trim() || why || 'the pipe closed before the console said anything'))
     }
     const onData = (chunk: Buffer) => {
       early.push(chunk)
@@ -79,7 +79,8 @@ export function openRaw(child: { stream: Duplex, stderr: () => string }, alias: 
     child.stream.on('data', onData)
     // Silent this long: a console with nothing to say yet (what comes later reaches the session's listeners).
     idle = patient ? undefined : setTimeout(() => done(), settleMs)
-    child.stream.once('error', error => done(new Error(error.message)))
+    // A broken pipe says why it broke only after what it managed to write: what it wrote is the reason to give.
+    child.stream.once('error', error => patient ? inspect(true, error.message) : done(new Error(error.message)))
     child.stream.once('close', () => { if (!settled) inspect(true) })
     child.stream.once('end', () => { if (!settled) inspect(true) })
   })

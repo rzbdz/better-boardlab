@@ -521,6 +521,20 @@ describe('bsp debug stream', () => {
     session.close()
   })
 
+  it('gives the pipe\'s own reason when the pipe then breaks', async () => {
+    // The bytes arrive and the pipe breaks before it closes: the envelope it wrote is why, not "Premature close".
+    const lab = bspLab({
+      run: fakeBsp(() => ok({})).run,
+      spawn: () => {
+        const side = new PassThrough()
+        setTimeout(() => { side.write(JSON.stringify({ ok: false, error: { message: 'its debug session is not running' } })) }, 5)
+        setTimeout(() => side.destroy(new Error('Premature close')), 30)
+        return { stream: side, stderr: () => '' }
+      },
+    })
+    await expect(open(lab)).rejects.toThrow(/its debug session is not running/)
+  })
+
   it('waits for the pipe rather than taking silence for a stream', async () => {
     // A session asked for on a slow host: nothing arrives for a while, and then it fails. Opening on a 1.5 s
     // silence would hand the caller a stream and only afterwards the reason it never opened.
@@ -542,7 +556,10 @@ describe('bsp debug stream', () => {
       run: fakeBsp(() => ok({})).run,
       spawn: () => {
         const side = new PassThrough()
-        setTimeout(() => side.end(JSON.stringify({ ok: false, error: { message: 'its debug session is not running' } })), 5)
+        setTimeout(() => {
+          side.write(JSON.stringify({ ok: false, error: { message: 'its debug session is not running' } }))
+          side.end()
+        }, 5)
         return { stream: side, stderr: () => '' }
       },
     })
