@@ -342,6 +342,31 @@ describe('bsp lab driver', () => {
     } })
     await expect(failing.serial.open(config, on('k3-a'))).rejects.toThrow('打不开 k3-a 的串口：console board1 of k3-a is not running on h1（see `bsp dut status k3-a`）')
   })
+
+  it('opens a console that is not serial-mux as the plain bytes its pipe carries', async () => {
+    let spawned: string[] = []
+    const hostSide = new PassThrough(), boarddSide = new PassThrough()
+    const written: string[] = []
+    hostSide.on('data', chunk => written.push(chunk.toString()))
+    const duts = [{ ...DUTS[0]!, id: 'ec-1', console_provider: 'rtt', console: null }]
+    const lab = bspLab({
+      run: fakeBsp(args => ok(args[0] === 'dut' && args[1] === 'list' ? duts : {})).run,
+      spawn: args => { spawned = args; return { stream: Duplex.from({ readable: boarddSide, writable: hostSide }), stderr: () => '' } },
+    })
+    const session = await lab.serial.open(config, on('ec-1'))
+    expect(spawned).toEqual(['--json', '--stateless', 'dut', 'pipe', 'ec-1'])
+    expect(session.hello).toEqual({ alias: 'ec-1', device: null, baud: 0, transport: 'rtt' })
+    const out: string[] = []
+    session.onOutput(data => out.push(data.toString()))
+    // No handshake: the first bytes from the pipe are the console's output.
+    boarddSide.write(Buffer.from('EC boot 1.2.3\n'))
+    await new Promise(resolve => setTimeout(resolve, 20))
+    session.send('help\n')
+    await new Promise(resolve => setTimeout(resolve, 20))
+    expect(out).toEqual(['EC boot 1.2.3\n'])
+    expect(written).toEqual(['help\n'])
+    session.close()
+  })
 })
 
 describe('bsp lab rename', () => {

@@ -14,6 +14,7 @@ import type { ConsoleSession } from 'boardlab-core/core/console.ts'
 import { muxSession } from '../serial-mux/client.ts'
 import { askedIn } from 'boardlab-core/core/relay.ts'
 import { bspDebug } from './debug.ts'
+import { rawSession } from './console.ts'
 
 /** Holders boardd gives its bsp leases: `boardlab:<holder of the lock>`. */
 export const HOLDER_PREFIX = 'boardlab:'
@@ -70,6 +71,8 @@ function debugOf(services: Record<string, unknown> | undefined): { provider: str
 interface BspDut {
   id: string, host: string, slot?: string | null, board?: string | null, soc?: string | null, usb?: string | null, console?: string | null,
   stage?: string, console_up?: boolean, slot_online?: boolean | null, sdks?: string[], sdks_explicit?: boolean, lease?: { holder: string, purpose?: string, expires_in_s?: number } | null,
+  /** Which provider serves the console: `serial-mux` speaks that protocol, another serves plain bytes. */
+  console_provider?: string | null,
   needs_human?: { action: string, message: string, waiting_s: number } | null,
   control?: { backend?: string, reset?: { pin?: string }, fdl?: { strategy?: string, pin?: string } },
   media_boot?: { method: string | null, available: boolean, why?: string } | null,
@@ -453,7 +456,13 @@ export function bspLab(options: BspOptions = {}): BspBackend {
           '--limit', String(query.limit ?? 20000), ...(query.first ? ['--first'] : [])], 120_000)
       },
       async open(config, { device }) {
+        // A console that is not serial-mux (a trace channel over a debug adapter) serves plain bytes: the pipe's
+        // output is the console, from the moment it is open. serial-mux consoles handshake their protocol.
+        const record = await recordOfBoard(config, device).catch(() => null)
         const child = start([...global(config), 'dut', 'pipe', device], env(config))
+        if (record?.console_provider && record.console_provider !== 'serial-mux') {
+          return rawSession(child.stream, { alias: device, transport: record.console_provider })
+        }
         // A pipe that could not start prints bsp's error envelope instead of protocol frames.
         let first = ''
         const peek = (chunk: Buffer) => { first += chunk.toString('utf8'); if (first.length > 4096) child.stream.off('data', peek) }
