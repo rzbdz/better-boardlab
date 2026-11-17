@@ -269,10 +269,12 @@ export async function installHost(hosts: Hosts, bspTree: string, setup: HostSetu
           if (!line.trim()) return
           const step = /^--> (\[\d+\/\d+\] .+)$/.exec(line.trim())
           if (step) progress(stage = step[1]!)
-          else progress(stage && !/^BSPD-READY /.test(line) ? `${stage} · ${line.trim()}` : line)
+          else progress(stage && !/^(?:BSPD|BOARDCTRLD)-READY /.test(line) ? `${stage} · ${line.trim()}` : line)
         },
       })
-    const ready = /BSPD-READY (\S+) (\d+) (\S+)/.exec(run.stdout)
+    // `BOARDCTRLD-READY` is what the installer says now; `BSPD-READY` is the same line for older boardds (and older
+    // hosts, whose installer only says that).
+    const ready = /(?:BOARDCTRLD|BSPD)-READY (\S+) (\d+) (\S+)/.exec(run.stdout)
     if (run.code !== 0 || !ready) {
       const failed = `装 bspd 失败：${(run.stderr || run.stdout).trim().split('\n').slice(-4).join(' / ')}`
       if (!siteBundle) throw new Error(failed)

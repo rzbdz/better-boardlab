@@ -25,7 +25,7 @@ export const RAW_REFUSED = new Set(['remote', 'install'])
 export const CATALOG_ACTIONS = new Set(['list', 'get', 'put', 'recipe', 'rm', 'history', 'rollback', 'import', 'status', 'refresh'])
 
 export function bspSdk(options: { bin?: string, stateDir: string }): SdkRunner {
-  const bin = options.bin ?? process.env.BOARDS_BSP ?? 'bsp'
+  const bin = options.bin ?? process.env.BOARDS_BSP ?? 'boardctrl'
   const site = join(options.stateDir, 'bsp', 'site')
   return {
     run: (args, { holder, json, group = 'sdk', onOutput, signal }) => new Promise(resolve => {

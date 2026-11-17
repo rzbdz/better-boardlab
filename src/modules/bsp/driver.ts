@@ -24,6 +24,14 @@ const TIMEOUT_MS = 60_000
 const RESET_TIMEOUT_MS = 30 * 60_000
 const BOOT_TIMEOUT_MS = 30 * 60_000
 
+/** The controller CLI on this machine: `boardctrl` when it is installed, else the old `bsp` (decided once). */
+let cli: string | null = null
+function cliName(): string {
+  if (cli) return cli
+  const found = (process.env.PATH ?? '').split(':').filter(Boolean).find(dir => existsSync(join(dir, 'boardctrl')))
+  return cli = found ? 'boardctrl' : 'bsp'
+}
+
 export interface BspResult { code: number | null, stdout: string, stderr: string }
 /** `onStderr` gets the progress lines bsp prints while it works; `signal` stops it (the lock it runs under ended). */
 export type BspRunner = (args: string[], options: { env: NodeJS.ProcessEnv, timeoutMs: number, onStderr?: (line: string) => void, signal?: AbortSignal }) => Promise<BspResult>
@@ -88,7 +96,8 @@ export interface BspBackend extends Backend {
 }
 
 export function bspLab(options: BspOptions = {}): BspBackend {
-  const bin = options.bin ?? process.env.BOARDS_BSP ?? 'bsp'
+  // The board controller CLI; `bsp` is its old name, still installed on machines set up before the rename.
+  const bin = options.bin ?? process.env.BOARDS_BSP ?? cliName()
   const run: BspRunner = options.run ?? ((args, { env, timeoutMs, onStderr, signal }) => new Promise(resolve => {
     const child = execFile(bin, args, { env, timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024, signal }, (error, stdout, stderr) => {
       resolve({ code: error ? (typeof error.code === 'number' ? error.code : null) : 0, stdout, stderr: stderr || (error && !stdout ? error.message : '') })
