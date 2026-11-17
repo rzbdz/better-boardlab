@@ -82,12 +82,19 @@ describe('SDK work through boardd', () => {
     try {
       const client = new BoardsClient(join(dir, 'raw.sock'), 'claude:raw-1')
       const raw = (args: string[]) => sdkCommand(client, args, false, () => {}, 'raw')
-      // Named: the lab is the host, so its registry and token are the reach. `-r` stays the command's own argument.
+      // Named: the lab is the host, so its address and token are the reach. `-r` stays the command's own argument.
       await raw(['-r', 'host1', 'gpio', 'list'])
-      expect(reaches.at(-1)).toMatchObject({ args: ['-r', 'host1', 'gpio', 'list'], reach: { url: 'http://registry.test:8765', token: 'host-secret' } })
-      // The only lab is the one meant when a command names none (`hosts`, `dut list`).
+      expect(reaches.at(-1)).toMatchObject({ args: ['-r', 'host1', 'gpio', 'list'], reach: { hosts: [{ name: 'host1', url: 'http://registry.test:8765', token: 'host-secret' }] } })
+      // A command that names none (`hosts`, `dut list`) reaches every lab.
       await raw(['hosts'])
-      expect(reaches.at(-1)!.reach).toMatchObject({ url: 'http://registry.test:8765', token: 'host-secret' })
+      expect(reaches.at(-1)!.reach).toMatchObject({ hosts: [{ name: 'host1' }] })
+      // Two labs, none named: both are reached, so a command can be about either.
+      await svc.backends.add('user:alice', 'host2', 'bsp')
+      await svc.backends.configure('user:alice', 'host2', { enabled: true, url: 'bspd+ssh://root@host2.dc:8765', username: '', password: 'two-secret', devices: '' })
+      await raw(['gpio', 'list'])
+      expect(reaches.at(-1)!.reach).toMatchObject({ hosts: [{ name: 'host1', url: 'http://registry.test:8765' }, { name: 'host2', url: 'bspd+ssh://root@host2.dc:8765', token: 'two-secret' }] })
+      await raw(['-r', 'host2', 'gpio', 'list'])
+      expect(reaches.at(-1)!.reach).toMatchObject({ hosts: [{ name: 'host2' }] })
       // A name that is no lab is bsp's own remote, not an error from boardd.
       await raw(['-r', 'some-other-host', 'gpio', 'list'])
       expect(reaches.at(-1)!.reach).toBeNull()
@@ -117,21 +124,23 @@ process.stdout.write('ok\\n')
   it('hands a host command the lab\'s address and token, and leaves a command that names its own host alone', async () => {
     const bsp = fakeBoardctrl()
     const runner = bspSdk({ bin: bsp.bin, stateDir: join(dir, 'state') })
-    const reach: SdkReach = { url: 'http://registry.test:8765', token: 'host-secret' }
+    const reach: SdkReach = { hosts: [{ name: 'host1', url: 'http://registry.test:8765', token: 'host-secret' }] }
     const said: string[] = []
     expect(await runner.run(['gpio', 'list'], { holder: 'claude:r', json: true, group: 'raw', reach, onOutput: (_s, text) => said.push(text) })).toBe(0)
-    // The address bsp's own selection puts first, the token where bsp reads it, and the holder it works as.
-    expect(bsp.seen.at(-1)).toMatchObject({ argv: ['--json', '--url', 'http://registry.test:8765', 'gpio', 'list'],
-      env: { BSP_TOKEN: 'host-secret', BSP_HOLDER: 'bsp:claude:r' } })
-    // The holder keeps its own configuration there (`bsp dut acquire` through the passthrough writes its leases).
-    expect(bsp.seen.at(-1)!.env.BSP_CONFIG).toMatch(new RegExp(`^${join(dir, 'state', 'bsp-holders')}/[0-9a-f]{16}/remotes\\.json$`))
+    // The command runs unchanged; the labs are where bsp reads its remotes, each with its own token.
+    expect(bsp.seen.at(-1)).toMatchObject({ argv: ['--json', 'gpio', 'list'], env: { BSP_HOLDER: 'bsp:claude:r' } })
+    const config = bsp.seen.at(-1)!.env.BSP_CONFIG!
+    expect(config).toMatch(new RegExp(`^${join(dir, 'state', 'bsp-holders')}/[0-9a-f]{16}/remotes\\.json$`))
+    expect(JSON.parse(readFileSync(config, 'utf8'))).toEqual({ remotes: { host1: { url: 'http://registry.test:8765', token: 'host-secret' } } })
     expect(said).toEqual(['ok\n'])
-    // `-r` is the command's own: the reach's address is not added, so its choice stands.
+    // `-r` is the command's own: the remotes are not written at all, so its choice stands and nothing is overridden.
+    const before = readFileSync(config, 'utf8')
     await runner.run(['-r', 'host1', 'gpio', 'list'], { holder: 'claude:r', json: false, group: 'raw', reach, onOutput: () => {} })
     expect(bsp.seen.at(-1)!.argv).toEqual(['-r', 'host1', 'gpio', 'list'])
-    // A lab on a board host is one bspd, reached directly.
-    await runner.run(['dut', 'list'], { holder: 'claude:r', json: false, group: 'raw', reach: { ...reach, url: 'bspd+http://127.0.0.1:8765' }, onOutput: () => {} })
-    expect(bsp.seen.at(-1)!.argv).toEqual(['--url', 'http://127.0.0.1:8765', 'dut', 'list'])
+    expect(readFileSync(config, 'utf8')).toBe(before)
+    // A lab on a board host is one bspd through ssh: bsp's own `remote` shape, its loopback address and its token.
+    await runner.run(['dut', 'list'], { holder: 'claude:r', json: false, group: 'raw', reach: { hosts: [{ name: 'b', url: 'bspd+ssh://root@10.0.90.75:8765', token: 't' }] }, onOutput: () => {} })
+    expect(JSON.parse(readFileSync(config, 'utf8'))).toEqual({ remotes: { b: { url: 'http://127.0.0.1:8765', ssh: 'root@10.0.90.75', token: 't' } } })
     // No reach (`sdk`, `catalog`, or no lab to tell): the command runs as before, with no token of a lab's.
     await runner.run(['list'], { holder: 'claude:r', json: false, group: 'sdk', reach: null, onOutput: () => {} })
     expect(bsp.seen.at(-1)).toMatchObject({ argv: ['sdk', 'list'], env: { BSP_HOLDER: 'boardlab:claude:r' } })

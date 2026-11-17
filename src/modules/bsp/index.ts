@@ -260,32 +260,23 @@ function namedHost(args: string[]): { host: string | null, url: string | null } 
 }
 
 /**
- * How a raw bsp command reaches board hosts: the lab it names (`-r`/`--url`, else the only one there is), with the
- * reach boardd itself uses for that lab. `null` when no lab is told apart — `hosts` and `sdk` need none, and a name
- * that is no lab is left to bsp's own remotes (`boardlab bsp remote …, bsp remote add`) rather than refused here.
+ * How a raw bsp command reaches board hosts: every lab boardlab has, as the remotes bsp reads — narrowed to those the
+ * command names (`-r`/`--url`), which then keeps its own argument. `null` when there is no lab: `sdk` and `catalog`
+ * need none, and a name that is no lab is left to bsp's own remotes rather than refused here.
  */
 function reachOf(lab: Lab, args: string[]): SdkReach | null {
   const { host, url } = namedHost(args)
   const labs = lab.backends.list().filter(instance => instance.kind === 'bsp' && instance.configurable)
-  const only = labs.length === 1 ? labs[0]! : null
-  if (url) {
-    const found = labs.find(instance => {
-      try { return lab.backends.config(instance.id).url.endsWith(url) } catch { return false }
-    })
-    return found ? reachFor(lab, found.id) : null
-  }
-  if (host) {
-    const prefixed = labs.filter(instance => instance.id.toLowerCase().startsWith(host.toLowerCase()))
-    const found = labs.find(instance => instance.id === host) ?? (prefixed.length === 1 ? prefixed[0] : undefined)
-    return found ? reachFor(lab, found.id) : null
-  }
-  return only ? reachFor(lab, only.id) : null
-}
-
-function reachFor(lab: Lab, id: string): SdkReach {
-  const config = lab.backends.config(id)
-  // A lab is one board host: its url is the reach, and a command naming another host keeps its own `-r`.
-  return { url: config.url, token: config.password }
+  const named = url
+    ? labs.filter(instance => { try { return lab.backends.config(instance.id).url.endsWith(url) } catch { return false } })
+    : host && host.trim().toLowerCase() !== 'all'
+      ? labs.filter(instance => instance.id === host || (labs.filter(other => other.id.toLowerCase().startsWith(host.toLowerCase())).length === 1 && instance.id.toLowerCase().startsWith(host.toLowerCase())))
+      : labs
+  const hosts = named.flatMap(instance => {
+    try { const config = lab.backends.config(instance.id); return [{ name: instance.id, url: config.url, token: config.password }] }
+    catch { return [] }
+  })
+  return hosts.length ? { hosts } : null
 }
 
 /** The host models bsp has a header map for (each pack's boards/<id>.yaml): its id, and its `name:`. */

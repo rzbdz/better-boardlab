@@ -12,16 +12,23 @@ import { join } from 'node:path'
 export type SdkStream = 'stdout' | 'stderr'
 /** sdk and catalog run `bsp sdk|catalog …`; raw runs any `bsp …` command. */
 export type SdkGroup = 'sdk' | 'catalog' | 'raw'
+/** One board host boardlab knows: how bsp reaches it, and the token it asks for. */
+export interface ReachedHost {
+  /** The name the command's `-r` uses: the lab's id. */
+  name: string
+  /** Reach it as `driver.ts` does: one bspd directly (`bspd+http://…`), or over ssh (`bspd+ssh://user@host:8765`). */
+  url: string
+  token: string
+}
+
 /**
- * Where a lab's board hosts are and how to reach them, for a bsp command that talks to them (`raw`). It is the same
- * reach `driver.ts` gives every other bsp call: a host registry and its token, or one bspd directly. `null` when no lab
- * was named: `sdk` and `catalog` work on build servers and the registry, and need none.
+ * Where a bsp command that talks to board hosts (`raw`) reaches them: every lab boardlab has, as one bsp "registry"
+ * file. That is `driver.ts`'s own reach per lab, put where bsp reads it, so `gpio`/`dut`/a site plugin's command answers
+ * with the token the lab has instead of refusing. `null` when there is no lab: `sdk` and `catalog` work on build
+ * servers and the registry, and need none.
  */
 export interface SdkReach {
-  /** A bsp registry (`http://…`) or one bspd reached directly (`bspd+http://…`, only on a board host). */
-  url: string
-  /** The hosts' API token, when they ask for one. */
-  token: string
+  hosts: ReachedHost[]
 }
 export interface SdkRunner {
   /** Run `bsp [--json] <group> <args>` for `holder` (group sdk, or catalog for the registry's SDK catalog); resolves with its exit code. */
@@ -40,9 +47,19 @@ function readFile(path: string): string | null {
   try { return readFileSync(path, 'utf8') } catch { return null }
 }
 
-/** The address a reach is: a bspd reached directly, or a registry (whose hosts bsp then asks for). */
-function reachAddress(reach: SdkReach): string {
-  return reach.url.startsWith('bspd+') ? reach.url.slice('bspd+'.length) : reach.url
+/** The `remotes.json` a reach is: bsp's own registry file, one remote per lab, each with its token. */
+function reachRemotes(reach: SdkReach): string {
+  const remotes: Record<string, unknown> = {}
+  for (const host of reach.hosts) {
+    const url = host.url.startsWith('bspd+') ? host.url.slice('bspd+'.length) : host.url
+    // `ssh://user@host:port` is bspd on that machine's loopback port, through ssh: what the board host setup is.
+    if (url.startsWith('ssh://')) {
+      const target = new URL(url)
+      // bsp's remote takes the ssh target without its port; the loopback address is the tunnel's far end.
+      remotes[host.name] = { url: `http://127.0.0.1:${target.port || 8765}`, ssh: `${target.username ? `${target.username}@` : ''}${target.hostname}`, token: host.token }
+    } else remotes[host.name] = { url, token: host.token }
+  }
+  return JSON.stringify({ remotes })
 }
 
 /** Whether the command names its own host (`-r`, `--remote`, `--url`), which the reach must not override. */
@@ -59,23 +76,19 @@ export function bspSdk(options: { bin?: string, stateDir: string }): SdkRunner {
       const dir = join(options.stateDir, 'bsp-holders', createHash('sha256').update(holder).digest('hex').slice(0, 16))
       mkdirSync(dir, { recursive: true, mode: 0o700 })
       const config = join(dir, 'remotes.json')
-      // A command that talks to board hosts reaches them the way boardd does: the lab's own `url` and token are what
-      // `driver.ts` gives every bsp call, so a host-side command (`gpio list`, a site plugin's) answers instead of
-      // refusing for want of a token. The token goes in the environment (`$BSP_TOKEN` is bsp's own spelling) and the
-      // address as `--url`, which bsp's selection puts first; a command that names its own host (`-r`, `--url`) keeps
-      // it. `sdk` and `catalog` work on build servers and the registry and are left as they are.
-      const routed = reach && !hasRouting(args)
-      // A registry is also what bsp reads for the hosts it lists; a lab reached directly needs no entry. Written only
-      // when it changes: this is the holder's own directory, and it keeps its leases beside this file.
-      const registry = reach && !reach.url.startsWith('bspd+') ? JSON.stringify({ registry: reach.url }) : null
+      // A command that talks to board hosts reaches them the way boardd does: the labs' addresses and tokens are what
+      // `driver.ts` gives every bsp call, written where bsp reads its remotes, so a host-side command (`gpio list`, a
+      // site plugin's) answers instead of refusing for want of a token. A command that names its own host (`-r`,
+      // `--url`) keeps it. `sdk` and `catalog` work on build servers and the registry and are left as they are.
+      // Written only when it changes: this is the holder's own directory, and it keeps its leases beside this file.
+      const registry = reach && !hasRouting(args) ? reachRemotes(reach) : null
       if (registry && readFile(config) !== registry) writeFileSync(config, registry, { mode: 0o600 })
-      const child = spawn(bin, [...(json ? ['--json'] : []), ...(group === 'raw' ? [] : [group]), ...(routed ? ['--url', reachAddress(reach!)] : []), ...args], {
+      const child = spawn(bin, [...(json ? ['--json'] : []), ...(group === 'raw' ? [] : [group]), ...args], {
         // BSP_CONFIG names the holder's own configuration directory: bsp keeps lease tokens next to it. Leases taken
         // through the raw passthrough are `bsp:<holder>`, which boardd sees as someone using the board in bsp (its own
         // leases are boardlab:<holder>).
         // BSP_SITE: the site boardd keeps and ships to its board hosts (SDKs, build servers), so SDK commands see the same.
         env: { ...process.env, ...(existsSync(site) ? { BSP_SITE: site } : {}), BSP_CONFIG: config,
-          ...(reach?.token ? { BSP_TOKEN: reach.token } : {}),
           BSP_HOLDER: `${group === 'raw' ? 'bsp' : 'boardlab'}:${holder}`, PYTHONUNBUFFERED: '1' },
         stdio: ['ignore', 'pipe', 'pipe'],
       })
