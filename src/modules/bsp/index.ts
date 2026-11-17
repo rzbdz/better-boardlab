@@ -270,7 +270,7 @@ function reachOf(lab: Lab, args: string[]): SdkReach | null {
   const named = url
     ? labs.filter(instance => { try { return lab.backends.config(instance.id).url.endsWith(url) } catch { return false } })
     : host && host.trim().toLowerCase() !== 'all'
-      ? labs.filter(instance => `lab-${instance.id}` === host || instance.id === host || (labs.filter(other => other.id.toLowerCase().startsWith(host.toLowerCase())).length === 1 && instance.id.toLowerCase().startsWith(host.toLowerCase())))
+      ? labs.filter(instance => [`lab-${instance.id}`, instance.id].includes(host) || (labs.filter(other => other.id.toLowerCase().startsWith(host.toLowerCase())).length === 1 && instance.id.toLowerCase().startsWith(host.toLowerCase())))
       : labs
   const hosts = named.flatMap(instance => {
     // Names must not collide with bsp's own: it matches them case-blind and an exact hit wins, so `USBTest-Master`

@@ -91,11 +91,13 @@ export function bspSdk(options: { bin?: string, stateDir: string }): SdkRunner {
       // site plugin's) answers instead of refusing for want of a token. A command that names its own host (`-r`,
       // `--url`) keeps it. `sdk` and `catalog` work on build servers and the registry and are left as they are.
       // Written only when it changes: this is the holder's own directory, and it keeps its leases beside this file.
-      const registry = reach && !hasRouting(args) ? reachRemotes(reach) : null
+      // The labs are written whether or not the command names one: a named one still has to resolve to the lab's own
+      // address and token, which is what this file gives it.
+      const registry = reach ? reachRemotes(reach) : null
       if (registry && readFile(config) !== registry) writeFileSync(config, registry, { mode: 0o600 })
-      // Say which hosts, rather than let bsp choose: bsp prefers a `local` hostd (127.0.0.1:8765) whenever one answers,
-      // and a boardd on a machine that also runs one would then ask itself instead of the labs.
-      const routed = registry ? ['-r', reach!.hosts.map(host => host.name).join(',')] : []
+      // Say which hosts unless the command says so itself: bsp prefers a `local` hostd (127.0.0.1:8765) whenever one
+      // answers, and a boardd on a machine that also runs one would then ask itself instead of the labs.
+      const routed = reach && !hasRouting(args) ? ['-r', reach.hosts.map(host => host.name).join(',')] : []
       const child = spawn(bin, [...(json ? ['--json'] : []), ...(group === 'raw' ? [] : [group]), ...routed, ...args], {
         // BSP_CONFIG names the holder's own configuration directory: bsp keeps lease tokens next to it. Leases taken
         // through the raw passthrough are `bsp:<holder>`, which boardd sees as someone using the board in bsp (its own
