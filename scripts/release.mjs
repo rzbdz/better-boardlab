@@ -50,13 +50,15 @@ if (git('status', '--porcelain', '--untracked-files=all', '--', 'src', 'core', '
 const stage = join(out, `boardlab-${version}`)
 rmSync(stage, { recursive: true, force: true })
 mkdirSync(stage, { recursive: true })
-const files = ['dist', 'skills', 'docs/help', 'LICENSE', 'README.md'].filter(path => existsSync(join(root, path)))
-if (existsSync(join(root, 'firmware'))) files.push('firmware')
-// The tools board hosts get beside bspd (src/modules/bsp/host-tools.ts), when this distribution carries any.
-if (existsSync(join(root, 'host-tools'))) files.push('host-tools')
-// Certificates this distribution carries (the internal one's CA module), if any.
-if (existsSync(join(root, 'ca'))) files.push('ca')
-execFileSync('sh', ['-c', `tar -cf - ${files.join(' ')} | tar -xf - -C '${stage}'`], { cwd: root })
+// The built client and pages (generated output, so not in git) beside the committed inputs, which are taken from the git
+// index rather than the worktree: an ignored or untracked file under one of those directories — a key, a token, a log —
+// is in the worktree but is not part of the release, and must never travel in it.
+const dirs = ['skills', 'docs/help', 'firmware'].filter(path => existsSync(join(root, path)))
+if (existsSync(join(root, 'host-tools'))) dirs.push('host-tools')      // tools board hosts get beside bspd
+if (existsSync(join(root, 'ca'))) dirs.push('ca')                     // certificates this distribution carries
+execFileSync('sh', ['-c', `tar -cf - dist | tar -xf - -C '${stage}'`], { cwd: root })
+const tracked = dirs.concat('LICENSE', 'README.md')
+execFileSync('sh', ['-c', `git ls-files -z -- ${tracked.join(' ')} | tar --null -cf - -T - | tar -xf - -C '${stage}'`], { cwd: root })
 // The bsp tree board hosts are set up from: the files git tracks there, with serial-mux's.
 const bsp = join(root, 'externals/bsp')
 if (existsSync(join(bsp, 'deploy/bspd-install.sh'))) {
