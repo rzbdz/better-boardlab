@@ -9,6 +9,7 @@ import { basename, join } from 'node:path'
 import { EventStream } from 'boardlab-core/core/api.ts'
 import { BoardError } from 'boardlab-core/core/errors.ts'
 import { sha256File } from 'boardlab-core/core/files.ts'
+import type { BoardLab as Lab } from 'boardlab-core/core/lab.ts'
 import type { Module } from 'boardlab-core/core/module.ts'
 import { bspLab, FDL_STRATEGIES, type BspBackend, type BspBoardChange } from './driver.ts'
 import { hostsFor } from '../hosts/ssh.ts'
@@ -16,7 +17,7 @@ import { installHost, uninstallHost } from './provision.ts'
 import { panelEndpoints } from './panel.ts'
 import { Site } from './site.ts'
 import { siteEndpoints } from './site-api.ts'
-import { bspSdk, CATALOG_ACTIONS, RAW_REFUSED, SDK_ACTIONS, type SdkGroup, type SdkRunner, type SdkStream } from './sdk.ts'
+import { bspSdk, CATALOG_ACTIONS, RAW_REFUSED, SDK_ACTIONS, type SdkGroup, type SdkReach, type SdkRunner, type SdkStream } from './sdk.ts'
 
 export interface BspApi {
   /**
@@ -79,7 +80,7 @@ export function bsp(options: { bin?: string, stateDir?: string, sdk?: SdkRunner,
             if (arg === '@download' && ['-o', '--output'].includes(args[index - 1] ?? '')) return (download = lab.files.scratch())
             return arg
           })
-          const code = await runner.run(mapped, { holder, ...run, group })
+          const code = await runner.run(mapped, { holder, ...run, group, reach: group === 'raw' ? reachOf(lab, args) : null })
           lab.kernel.record(holder, null, group === 'catalog' ? 'catalog' : group === 'raw' ? 'bsp' : 'sdk', args.filter(arg => !arg.startsWith('@')).join(' ').slice(0, 200), code === 0, code ? `退出码 ${code}` : null)
           let sha: string | null = null
           if (download) {
@@ -242,6 +243,49 @@ function boardChoice(value: unknown): string | undefined {
   if (!board || board === 'auto') return undefined
   if (!/^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/.test(board)) throw new BoardError('invalid', `主机型号不合法：${board}`)
   return board
+}
+
+/** The host a raw bsp command names: `-r`/`--remote` (one name, or none for all of them), or `--url`. */
+function namedHost(args: string[]): { host: string | null, url: string | null } {
+  let host: string | null = null, url: string | null = null
+  for (let at = 0; at < args.length; at++) {
+    const arg = args[at]!
+    if (arg === '-r' || arg === '--remote') host = args[at + 1] ?? null
+    else if (arg.startsWith('--remote=')) host = arg.slice('--remote='.length)
+    else if (arg.startsWith('-r') && arg.length > 2) host = arg.slice(2)
+    else if (arg === '--url') url = args[at + 1] ?? null
+    else if (arg.startsWith('--url=')) url = arg.slice('--url='.length)
+  }
+  return { host, url }
+}
+
+/**
+ * How a raw bsp command reaches board hosts: the lab it names (`-r`/`--url`, else the only one there is), with the
+ * reach boardd itself uses for that lab. `null` when no lab is told apart — `hosts` and `sdk` need none, and a name
+ * that is no lab is left to bsp's own remotes (`boardlab bsp remote …, bsp remote add`) rather than refused here.
+ */
+function reachOf(lab: Lab, args: string[]): SdkReach | null {
+  const { host, url } = namedHost(args)
+  const labs = lab.backends.list().filter(instance => instance.kind === 'bsp' && instance.configurable)
+  const only = labs.length === 1 ? labs[0]! : null
+  if (url) {
+    const found = labs.find(instance => {
+      try { return lab.backends.config(instance.id).url.endsWith(url) } catch { return false }
+    })
+    return found ? reachFor(lab, found.id) : null
+  }
+  if (host) {
+    const prefixed = labs.filter(instance => instance.id.toLowerCase().startsWith(host.toLowerCase()))
+    const found = labs.find(instance => instance.id === host) ?? (prefixed.length === 1 ? prefixed[0] : undefined)
+    return found ? reachFor(lab, found.id) : null
+  }
+  return only ? reachFor(lab, only.id) : null
+}
+
+function reachFor(lab: Lab, id: string): SdkReach {
+  const config = lab.backends.config(id)
+  // A lab is one board host: its url is the reach, and a command naming another host keeps its own `-r`.
+  return { url: config.url, token: config.password }
 }
 
 /** The host models bsp has a header map for (each pack's boards/<id>.yaml): its id, and its `name:`. */

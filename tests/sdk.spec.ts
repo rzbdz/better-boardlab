@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { openDatabase } from 'boardlab-core/core/db.ts'
 import { serve } from 'boardlab-core/server/http.ts'
 import { BoardsClient } from 'boardlab-core/shared/client.ts'
 import { sdkCommand } from '../src/shared/bsp-client.ts'
+import { bspSdk, type SdkReach } from '../src/modules/bsp/sdk.ts'
 import { Bench, dir, makeLab, sha, useTempDir } from './fakes.ts'
 
 useTempDir()
@@ -57,5 +58,83 @@ describe('SDK work through boardd', () => {
       expect((await client.call<{ endpoints: string[] }>('GET', '/api')).endpoints).toContain('POST /api/sdk')
       expect(svc.history().actions.filter(action => action.kind === 'sdk').map(action => action.detail)).toEqual(['get sdk-a init/main.c -o', 'put sdk-a init/main.c', 'build sdk-a kernel'])
     } finally { await running.close() }
+  })
+
+  /**
+   * A command that asks the host itself (`gpio list`, a site plugin's) needs the host's token: boardd holds it for the
+   * lab, so the passthrough gives it to bsp the way every other bsp call gets it, instead of leaving bsp to refuse.
+   */
+  it('a raw command reaches the host of the lab it names, with that lab\'s token', async () => {
+    const reaches: Array<{ args: string[], reach?: unknown, env: NodeJS.ProcessEnv }> = []
+    const sdk = {
+      async run(args: string[], options: { holder: string, json: boolean, group?: string, reach?: unknown, onOutput: (stream: 'stdout' | 'stderr', text: string) => void }) {
+        reaches.push({ args, reach: options.reach, env: {} })
+        options.onOutput('stdout', 'ok\n')
+        return 0
+      },
+    }
+    const bench = new Bench([])
+    const svc = makeLab({ ...bench.options(openDatabase(join(dir, 'raw.sqlite'))), sdk })
+    await svc.backends.add('user:alice', 'host1', 'bsp')
+    await svc.backends.configure('user:alice', 'host1', { enabled: true, url: 'http://registry.test:8765', username: '', password: 'host-secret', devices: '' })
+    const port = 41000 + Math.floor(Math.random() * 1000)
+    const running = await serve(svc, { port, socketPath: join(dir, 'raw.sock'), uiDir: null })
+    try {
+      const client = new BoardsClient(join(dir, 'raw.sock'), 'claude:raw-1')
+      const raw = (args: string[]) => sdkCommand(client, args, false, () => {}, 'raw')
+      // Named: the lab is the host, so its registry and token are the reach. `-r` stays the command's own argument.
+      await raw(['-r', 'host1', 'gpio', 'list'])
+      expect(reaches.at(-1)).toMatchObject({ args: ['-r', 'host1', 'gpio', 'list'], reach: { url: 'http://registry.test:8765', token: 'host-secret' } })
+      // The only lab is the one meant when a command names none (`hosts`, `dut list`).
+      await raw(['hosts'])
+      expect(reaches.at(-1)!.reach).toMatchObject({ url: 'http://registry.test:8765', token: 'host-secret' })
+      // A name that is no lab is bsp's own remote, not an error from boardd.
+      await raw(['-r', 'some-other-host', 'gpio', 'list'])
+      expect(reaches.at(-1)!.reach).toBeNull()
+      // `sdk` and `catalog` work on build servers and the registry: they get no reach even when a lab exists.
+      await sdkCommand(client, ['list'], false, () => {})
+      expect(reaches.at(-1)!.reach).toBeNull()
+    } finally { await running.close() }
+  })
+})
+
+describe('the bsp runner for a command that talks to hosts', () => {
+  /** A stand-in `boardctrl` that records what it was given and says ok. */
+  function fakeBoardctrl(): { bin: string, seen: Array<{ argv: string[], env: NodeJS.ProcessEnv }> } {
+    const bin = join(dir, 'boardctrl')
+    const log = join(dir, 'seen.json')
+    writeFileSync(bin, `#!/usr/bin/env node
+const fs = require('node:fs')
+const seen = fs.existsSync(${JSON.stringify(log)}) ? JSON.parse(fs.readFileSync(${JSON.stringify(log)}, 'utf8')) : []
+seen.push({ argv: process.argv.slice(2), env: { BSP_CONFIG: process.env.BSP_CONFIG, BSP_TOKEN: process.env.BSP_TOKEN, BSP_HOLDER: process.env.BSP_HOLDER } })
+fs.writeFileSync(${JSON.stringify(log)}, JSON.stringify(seen))
+process.stdout.write('ok\\n')
+`)
+    chmodSync(bin, 0o755)
+    return { bin, get seen() { return existsSync(log) ? JSON.parse(readFileSync(log, 'utf8')) as Array<{ argv: string[], env: NodeJS.ProcessEnv }> : [] } }
+  }
+
+  it('hands a host command the lab\'s address and token, and leaves a command that names its own host alone', async () => {
+    const bsp = fakeBoardctrl()
+    const runner = bspSdk({ bin: bsp.bin, stateDir: join(dir, 'state') })
+    const reach: SdkReach = { url: 'http://registry.test:8765', token: 'host-secret' }
+    const said: string[] = []
+    expect(await runner.run(['gpio', 'list'], { holder: 'claude:r', json: true, group: 'raw', reach, onOutput: (_s, text) => said.push(text) })).toBe(0)
+    // The address bsp's own selection puts first, the token where bsp reads it, and the holder it works as.
+    expect(bsp.seen.at(-1)).toMatchObject({ argv: ['--json', '--url', 'http://registry.test:8765', 'gpio', 'list'],
+      env: { BSP_TOKEN: 'host-secret', BSP_HOLDER: 'bsp:claude:r' } })
+    // The holder keeps its own configuration there (`bsp dut acquire` through the passthrough writes its leases).
+    expect(bsp.seen.at(-1)!.env.BSP_CONFIG).toMatch(new RegExp(`^${join(dir, 'state', 'bsp-holders')}/[0-9a-f]{16}/remotes\\.json$`))
+    expect(said).toEqual(['ok\n'])
+    // `-r` is the command's own: the reach's address is not added, so its choice stands.
+    await runner.run(['-r', 'host1', 'gpio', 'list'], { holder: 'claude:r', json: false, group: 'raw', reach, onOutput: () => {} })
+    expect(bsp.seen.at(-1)!.argv).toEqual(['-r', 'host1', 'gpio', 'list'])
+    // A lab on a board host is one bspd, reached directly.
+    await runner.run(['dut', 'list'], { holder: 'claude:r', json: false, group: 'raw', reach: { ...reach, url: 'bspd+http://127.0.0.1:8765' }, onOutput: () => {} })
+    expect(bsp.seen.at(-1)!.argv).toEqual(['--url', 'http://127.0.0.1:8765', 'dut', 'list'])
+    // No reach (`sdk`, `catalog`, or no lab to tell): the command runs as before, with no token of a lab's.
+    await runner.run(['list'], { holder: 'claude:r', json: false, group: 'sdk', reach: null, onOutput: () => {} })
+    expect(bsp.seen.at(-1)).toMatchObject({ argv: ['sdk', 'list'], env: { BSP_HOLDER: 'boardlab:claude:r' } })
+    expect(bsp.seen.at(-1)!.env.BSP_TOKEN).toBeUndefined()
   })
 })
