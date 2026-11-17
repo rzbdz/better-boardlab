@@ -125,7 +125,7 @@ describe('setting up a bsp board host', () => {
     expect(done).toMatchObject({ target: 'local', url: 'bspd+http://127.0.0.1:8765', token: 'a'.repeat(48) })
   })
 
-  it('puts the host tools for the host\'s architecture in /opt/bspd/tools, and none when there are none', async () => {
+  it('puts the host tools for the host\'s architecture in the install\'s tools dir, and none when there are none', async () => {
     const remote = join(dir, 'remote')
     const ssh = fakeSsh(remote)
     // The host says it is a riscv64 machine.
@@ -146,19 +146,20 @@ describe('setting up a bsp board host', () => {
       const lines: string[] = []
       await installHost(hosts, fakeBspTree(), setup, null, line => lines.push(line), undefined, tools)
       expect(lines).toContain('放主机工具：flasher')
-      const shipped = join(remote, 'opt/bspd/tools/flasher')
+      // The new install's tools dir (the fake host has no old one).
+      const shipped = join(remote, 'opt/boardctrl/tools/flasher')
       expect(readFileSync(shipped, 'utf8')).toContain('echo riscv64')
       expect(statSync(shipped).mode & 0o777).toBe(0o755)
       // A file that is not what host-tools.json says does not go.
       rmSync(join(remote, 'opt'), { recursive: true })
       writeFileSync(join(tools, 'riscv64/flasher'), 'something else')
       await expect(installHost(hosts, fakeBspTree(), setup, null, () => {}, undefined, tools)).rejects.toThrow(/riscv64\/flasher.*sha256/)
-      expect(existsSync(join(remote, 'opt/bspd/tools'))).toBe(false)
+      expect(existsSync(join(remote, 'opt/boardctrl/tools'))).toBe(false)
       // Without host-tools/ nothing is put there.
       const quiet: string[] = []
       await installHost(hosts, fakeBspTree(), setup, null, line => quiet.push(line), undefined, join(dir, 'absent'))
       expect(quiet.some(line => line.includes('主机工具'))).toBe(false)
-      expect(existsSync(join(remote, 'opt/bspd/tools'))).toBe(false)
+      expect(existsSync(join(remote, 'opt/boardctrl/tools'))).toBe(false)
     } finally { delete process.env.FAKE_SSH_INHERIT }
   })
 
