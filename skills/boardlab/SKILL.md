@@ -141,8 +141,8 @@ boardlab unlock bsp-board-1
 
 ```sh
 boardlab guidance --list            # 这一层有哪些可问：通用提示、有笔记的 SoC、有 skill 的 SDK
-boardlab guidance                   # 第一层：站点和 pack 的通用提示（适合每块板子）
-boardlab guidance --soc <soc>       # 第二层：这颗 SoC 的笔记 + 它的 profile 在哪
+boardlab guidance                   # 第一层：站点和 platform 的通用提示（适合每块板子）
+boardlab guidance --soc <soc>       # 第二层：这颗 SoC 的笔记 + 它的资料在哪
 boardlab guidance --sdk <sdk>       # 第三层：这个 SDK 自己的 SKILL.md（构建、启动、刷机怎么做）
 boardlab guidance --dut <board>     # 一次问全：问板子所在主机它的 SoC 和 SDK，自动带上上面三层
 ```
