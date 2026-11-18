@@ -26,7 +26,7 @@ const PYTHON = process.env.BOARDLAB_E2E_PYTHON ?? '/root/workspace/bspvenv/bin/p
 /** Whether this machine can run the test at all: the built CLI, bsp's sources, and a python with its server extras. */
 function usable(): string | null {
   if (!existsSync(CLI)) return `the CLI is not built (${CLI}): run pnpm run build`
-  if (!existsSync(join(BSP, 'src/bsp/server/__main__.py'))) return `bsp's sources are not here (${BSP})`
+  if (!existsSync(join(BSP, 'frontends/server/__main__.py'))) return `bsp's sources are not here (${BSP})`
   if (!existsSync(PYTHON)) return `no python for bsp's server (${PYTHON}); set BOARDLAB_E2E_PYTHON`
   const probe = spawnSync(PYTHON, ['-c', 'import fastapi, uvicorn'], { encoding: 'utf8' })
   if (probe.status !== 0) return `${PYTHON} has no fastapi/uvicorn: ${(probe.stderr || '').trim().split('\n').pop()}`
@@ -79,8 +79,8 @@ function startHost(dir: string, id: string, token: string, port: number): Promis
     '    probe: {pulse_ms: 20}',
     '',
   ].join('\n'))
-  const child = spawn(PYTHON, ['-m', 'bsp.server', '-c', join(site, 'hosts', `${id}.yaml`)], {
-    cwd: BSP, env: { ...process.env, BSP_SITE: site, PYTHONPATH: join(BSP, 'src') }, stdio: ['ignore', 'pipe', 'pipe'],
+  const child = spawn(PYTHON, ['-m', 'frontends.server', '-c', join(site, 'hosts', `${id}.yaml`)], {
+    cwd: BSP, env: { ...process.env, BSP_SITE: site, PYTHONPATH: BSP }, stdio: ['ignore', 'pipe', 'pipe'],
   })
   return new Promise((done, fail) => {
     let seen = ''

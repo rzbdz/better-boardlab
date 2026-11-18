@@ -43,7 +43,7 @@ const BOARD = 'plug-host-plug-board'
 
 function usable(): string | null {
   if (!existsSync(CLI)) return `the CLI is not built (${CLI}): run pnpm run build`
-  if (!existsSync(join(BSP, 'src/bsp/server/__main__.py'))) return `bsp's sources are not here (${BSP})`
+  if (!existsSync(join(BSP, 'frontends/server/__main__.py'))) return `bsp's sources are not here (${BSP})`
   if (!existsSync(PYTHON)) return `no python for bsp's server (${PYTHON}); set BOARDLAB_E2E_PYTHON`
   const probe = spawnSync(PYTHON, ['-c', 'import fastapi, uvicorn, yaml'], { encoding: 'utf8' })
   if (probe.status !== 0) return `${PYTHON} has no fastapi/uvicorn: ${(probe.stderr || '').trim().split('\n').pop()}`
@@ -58,8 +58,8 @@ if (why) console.warn(`e2e (plugin) skipped: ${why}`)
  * service, and answers the actions it declares. Its names are its own, and so is the state it reports.
  */
 const PLUGIN = `
-from bsp.dut.debug import DebugProvider
-from bsp.dut.console import ConsoleProvider
+from modules.dut.debug import DebugProvider
+from modules.dut.console import ConsoleProvider
 
 class FakeSd(DebugProvider):
     provider_name = "fake-sd"
@@ -255,8 +255,8 @@ describe.skipIf(why)('end to end: a site plugin\'s debug path, through boardd to
       'control:', '  backend: human', '  fdl: {strategy: strapped}',
       'sdks: []', '',
     ].join('\n'))
-    const child = spawn(PYTHON, ['-m', 'bsp.server', '-c', join(site, 'hosts', 'plug.yaml')], {
-      cwd: BSP, env: { ...process.env, BSP_SITE: site, PYTHONPATH: join(BSP, 'src'), PATH: `${bin}:${process.env.PATH}` },
+    const child = spawn(PYTHON, ['-m', 'frontends.server', '-c', join(site, 'hosts', 'plug.yaml')], {
+      cwd: BSP, env: { ...process.env, BSP_SITE: site, PYTHONPATH: BSP, PATH: `${bin}:${process.env.PATH}` },
       stdio: ['ignore', 'pipe', 'pipe'],
     })
     host.process = child
