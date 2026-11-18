@@ -5,7 +5,7 @@ import { ACTIONS } from '../../../src/ui/format.ts'
 import { ask, onPrefs, permission, prefs, support, TOPICS, type Topic } from '../../../src/ui/notify.ts'
 import type { Board, LabSettings, Proposal } from 'boardlab-core/shared/types.ts'
 import { age, Confirm, fmtAt, Icon, model, slotOf, upper, useUI, Who } from '../kit.tsx'
-import { DiscoverBoardDialog, DiscoverLabDialog } from '../discover.tsx'
+import { AddDevicePanel, DiscoverBoardDialog, DiscoverLabDialog } from '../discover.tsx'
 import { ViewPanel, viewsFor } from '../render.tsx'
 import type { View } from '../../../src/ui/contract.ts'
 
@@ -109,10 +109,13 @@ function RebuildDialog({ host, boards, close, onGo }: { host: string, boards: Bo
 
 export function DiscoverPage({ state, open }: { state: PageState, open: (board: string) => void }) {
   const labs = state.labs.filter(l => l.enabled && l.canDiscover)
+  // Every enabled lab is asked whether it can describe a board by hand; the panel shows nothing when none can.
+  const canCompose = state.labs.filter(l => l.enabled)
   const scans = viewsFor(state, 'scan'), results = viewsFor(state, 'scan-result')
   return (
     <div className="page">
-      <section className="hero"><h1>发现</h1><p>新接的板子、重新布线，以及实验室上报的每种发现方式。</p></section>
+      <section className="hero"><h1>发现</h1><p>新接的板子、重新布线，以及扫不到的板子怎么登记。</p></section>
+      <AddDevicePanel labs={canCompose} />
       <Proposals proposals={state.proposals} />
       {labs.map(lab => <LabPanel key={lab.id} lab={lab} state={state} open={open} />)}
       {(scans.length > 0 || results.length > 0) && <div className="panels" style={{ marginTop: 12 }}>{[...scans, ...results].map(view => <ViewPanel key={view.id} view={view} />)}</div>}

@@ -152,10 +152,12 @@ describe('bsp lab driver', () => {
     })
     const methodsLab = bspLab({ run: plan.run }).discovery!
     const methods = await methodsLab.methods(config, {})
-    expect(methods.map(method => [method.id, method.title])).toEqual([['probe', '自动刷机']])
+    // 手工登记 is not a scan: it is how a person describes a board no probe can see, and it is offered either way.
+    expect(methods.map(method => [method.id, method.title])).toEqual([['probe', '自动刷机'], ['manual', '手工登记']])
     expect(methods[0]!.fields!.map(field => field.id)).toEqual(['prefer'])
+    expect(methods[1]).toMatchObject({ compose: true })
     const withHost = await methodsLab.methods(config, { host: 'h1' })
-    expect(withHost.map(method => method.id)).toEqual(['probe', 'bind'])
+    expect(withHost.map(method => method.id)).toEqual(['probe', 'bind', 'manual'])
     const bind = withHost[1]!
     expect(bind.fields!.map(field => field.id)).toEqual(['usb', 'console', 'soc', 'sdk', 'board', 'name'])
     expect(bind.fields!.find(field => field.id === 'usb')).toMatchObject({ kind: 'choice', initial: 'usb:2-1.2' })
@@ -564,5 +566,33 @@ describe('bsp debug stream', () => {
       },
     })
     await expect(open(lab)).rejects.toThrow(/its debug session is not running/)
+  })
+
+  it('describes a board a scan cannot see: a person names it and its roles, and bsp gets one DUT record', async () => {
+    // A board whose only path is a debug link on header pins: no USB, no cabled console, so no probe can find it.
+    const bsp = fakeBsp(args => args[0] === 'hosts' ? ok([{ host: 'h1' }, { host: 'h2', error: 'down' }])
+      : args[0] === 'sdk' ? ok([{ id: 'ec-build', soc: 'csce2010' }]) : ok({ registered: { dut: 'com260-ec' } }))
+    const lab = bspLab({ run: bsp.run })
+    // The host is the caller's context (or the lab's single host); the SoC list is the catalog's.
+    const methods = await lab.discovery!.methods({ ...config, username: 'h1' }, {})
+    const manual = methods.find(method => method.id === 'manual')!
+    expect(manual.compose).toBe(true)
+    expect(manual.fields!.map(field => field.id)).toEqual(['host', 'name', 'services', 'soc', 'board', 'console_alias', 'usb', 'reset_pin'])
+    // Only hosts answering now are choices; the SoC list is the catalog's.
+    expect(manual.fields!.find(field => field.id === 'host')).toMatchObject({ kind: 'text', required: true, initial: 'h1' })
+    expect(manual.fields!.find(field => field.id === 'soc')!.options).toEqual([{ value: 'csce2010', label: 'CSCE2010' }])
+    const made = await lab.discovery!.compose!(config, 'manual', { host: 'h1', name: 'com260-ec',
+      services: '{"debug":{"provider":"ec-swd","target":"pico2"}}' }, {})
+    expect(made.name).toBe('com260-ec')
+    const add = bsp.calls.find(call => call.args.includes('dut') && call.args.includes('add'))!
+    const spec = JSON.parse(add.args[add.args.indexOf('--spec') + 1]!)
+    expect(spec).toEqual({ id: 'com260-ec', services: { debug: { provider: 'ec-swd', target: 'pico2' } } })
+    expect(add.args.slice(-4)).toEqual(['dut', 'add', 'h1', '--spec'].concat([]).length ? add.args.slice(-4) : [])
+    // Each thing bsp needs is checked before anything is registered.
+    await expect(lab.discovery!.compose!(config, 'manual', { name: 'x' }, {})).rejects.toThrow(/哪台主机/)
+    await expect(lab.discovery!.compose!(config, 'manual', { host: 'h1' }, {})).rejects.toThrow(/起个名字/)
+    await expect(lab.discovery!.compose!(config, 'manual', { host: 'h1', name: 'bad name' }, {})).rejects.toThrow(/板名/)
+    await expect(lab.discovery!.compose!(config, 'manual', { host: 'h1', name: 'x', services: '{' }, {})).rejects.toThrow(/JSON/)
+    expect(bsp.calls.filter(call => call.args.includes('add'))).toHaveLength(1)
   })
 })

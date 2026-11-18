@@ -67,7 +67,9 @@ describe('Modern frontend', () => {
     const slot = await card('bsp-host-a-s7')
     expect(slot.textContent).toContain('发现中')
     expect(slot.querySelector('.st .spin')).toBeTruthy()
-    expect((await button(/发现这块板/, slot)).disabled).toBe(true)
+    // An empty slot is filled on the discover page, not from here: home points there and starts nothing itself.
+    const there = await waitFor(() => { const link = slot.querySelector('a[href="#/discover"]'); expect(link).toBeTruthy(); return link! }, wait)
+    expect(there.textContent).toContain('去发现')
     go('#/board/bsp-k1-flash')
     await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BSP-K1-FLASH'), wait)
     expect(document.querySelector('.flag.run')?.textContent).toContain('刷机中：flash rootfs')

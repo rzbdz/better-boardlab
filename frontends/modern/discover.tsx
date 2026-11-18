@@ -16,6 +16,37 @@ export function DiscoverBoardDialog({ lab, host, slot, close }: { lab: LabSettin
   </>
 }
 
+/**
+ * A board a scan cannot see: each lab that can describe one offers its `compose` method, and the person fills in the
+ * backend's own fields. The first such lab is one click away; the rest are behind its name.
+ */
+export function AddDevicePanel({ labs }: { labs: LabSettings[] }) {
+  const ui = useUI()
+  const [methods, setMethods] = useState<Array<{ lab: LabSettings, method: DiscoveryMethod }> | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => {
+    setMethods(null); setError(null)
+    void Promise.all(labs.map(lab => api.discoverMethods(lab.id, {}).then(list => list.filter(item => item.compose).map(method => ({ lab, method })), () => [])))
+      .then(groups => setMethods(groups.flat()), (failure: Error) => setError(failure.message))
+  }, [labs.map(lab => lab.id).join()])
+  if (error) return <section className="panel"><h2><Icon name="plus" />新增设备</h2><p className="warn">{error}</p></section>
+  if (!methods) return <section className="panel"><h2><Icon name="plus" />新增设备</h2><p className="sub">正在问实验室怎么手工登记…</p></section>
+  if (!methods.length) return null
+  const open = (item: { lab: LabSettings, method: DiscoveryMethod }) => ui.layer(close =>
+    <MethodForm lab={item.lab} method={item.method} back={close} close={close} />)
+  return (
+    <section className="panel">
+      <h2><Icon name="plus" />新增设备</h2>
+      <p className="lead">扫不到的板子——比如全靠排针上的 GPIO 调试、没有 USB 的——在这里说清它在哪台主机上、各个角色由什么提供，登记成一块板子。</p>
+      <div className="opts">{methods.map(item => (
+        <button key={`${item.lab.id}:${item.method.id}`} className="opt" onClick={() => open(item)}>
+          <Icon name="plus" /><span><b>{item.method.title} · {item.lab.id}</b><span>{item.method.about}</span></span>
+        </button>
+      ))}</div>
+    </section>
+  )
+}
+
 /** The whole lab: choose the host (a lab reports its own), then how its board should be found. */
 export function DiscoverLabDialog({ lab, close }: { lab: LabSettings, close: () => void }) {
   const [host, setHost] = useState(lab.hosts[0] ?? '')
@@ -31,7 +62,7 @@ export function DiscoverLabDialog({ lab, close }: { lab: LabSettings, close: () 
   </>
 }
 
-/** The methods this lab's backend reports for this context, each with the backend's own title and explanation. */
+/** The ways to find a board a scan can see (a `compose` method is how a person describes one instead). */
 function MethodList({ lab, host, slot, close }: { lab: LabSettings, host?: string, slot?: string, close: () => void }) {
   const ui = useUI()
   const context: DiscoveryContext = { host: host ?? null, slot: slot ?? null }
@@ -51,13 +82,14 @@ function MethodList({ lab, host, slot, close }: { lab: LabSettings, host?: strin
     <div className="foot"><button className="pill" onClick={() => ask(true)}>重试</button><button className="pill" onClick={close}>取消</button></div>
   </>
   if (!methods) return <p className="sub" style={{ marginTop: 12 }}>正在问实验室有哪些发现方式…</p>
-  if (!methods.length) return <>
+  const scans = methods.filter(method => !method.compose)
+  if (!scans.length) return <>
     <p className="sub" style={{ marginTop: 12 }}>实验室现在没有可用的发现方式。</p>
     <div className="foot"><button className="pill" onClick={() => ask(true)}>重试</button><button className="pill" onClick={close}>取消</button></div>
   </>
   return <>
     <div className="opts">
-      {methods.map(method => <button key={method.id} className="opt" onClick={() => ui.layer(next =>
+      {scans.map(method => <button key={method.id} className="opt" onClick={() => ui.layer(next =>
         <MethodForm lab={lab} method={method} host={host} slot={slot} back={() => ui.layer(back => <MethodList lab={lab} host={host} slot={slot} close={back} />)} close={next} />)}>
         <Icon name="search" /><span><b>{method.title}</b><span>{method.about}</span></span>
       </button>)}
@@ -109,6 +141,13 @@ function MethodForm({ lab, method, host, slot, back, close }: { lab: LabSettings
     close()
     // What is left empty is not sent: the backend treats an absent optional field the same, and the run stays clear.
     const sent = Object.fromEntries(Object.entries(values).filter(([, value]) => value.trim()))
+    if (method.compose) {
+      // Describing a board that is already there: nothing on it is touched, so it registers at once with no confirmation.
+      void api.composeBoard(lab.id, { method: method.id, values: sent, ...(host ? { host } : {}), ...(slot ? { slot } : {}) })
+        .then(out => ui.toast('登记了', out.message), error => ui.fail('登记失败', error))
+        .finally(() => { window.setTimeout(() => void refreshNow().catch(() => {}), 400) })
+      return
+    }
     // Discovery can run for minutes; the page shows its progress and its cancel button as boardd reports it.
     void api.discoverLab(lab.id, { method: method.id, values: sent, ...(host ? { host } : {}), ...(slot ? { slot } : {}) })
       .then(out => ui.toast('开始发现', out.message), error => ui.fail('发现失败', error))
@@ -123,7 +162,7 @@ function MethodForm({ lab, method, host, slot, back, close }: { lab: LabSettings
     <div className="foot">
       <button className="pill" onClick={() => void refresh()} disabled={busy || loading}>刷新</button>
       <button className="pill" onClick={back} disabled={busy}>返回</button>
-      <button className="pill dark" disabled={busy || loading || !ready} onClick={start}>{busy ? '开始中…' : '开始'}</button>
+      <button className="pill dark" disabled={busy || loading || !ready} onClick={start}>{busy ? (method.compose ? '登记中…' : '开始中…') : (method.compose ? '登记' : '开始')}</button>
     </div>
   </>
 }

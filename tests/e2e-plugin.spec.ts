@@ -278,6 +278,31 @@ describe.skipIf(why)('end to end: a site plugin\'s debug path, through boardd to
     expect(cli(['unlock', BOARD]).status).toBe(0)
   })
 
+  it('registers a board a scan cannot see, by hand, and drives its debug path', async () => {
+    // The board the EC is: no USB, no cabled console, only a debug path on header pins. This is the form's request.
+    const made = await (async () => {
+      const methods = await (await fetch(`${boardd!.url}/api/labs/discover/methods?id=plug-host`, { headers: { 'x-boards-holder': HOLDER } })).json() as
+        Array<{ id: string, compose?: boolean, fields: Array<{ id: string }> }>
+      const manual = methods.find(method => method.compose)
+      expect(manual, JSON.stringify(methods)).toBeTruthy()
+      // It asks what the person knows and bsp needs: the host, a name, the roles, and optionally SoC/model/console/USB/reset.
+      expect(manual!.fields.map(field => field.id)).toEqual(['host', 'name', 'services', 'soc', 'board', 'console_alias', 'usb', 'reset_pin'])
+      const { response, text } = await request('/api/labs/compose', { id: 'plug-host', method: manual!.id,
+        values: { host: 'plug-host', name: 'by-hand', services: JSON.stringify({ debug: { provider: 'fake-sd' }, console: { provider: 'none' }, download: { provider: 'none' } }) } }, HOLDER)
+      expect(response.ok, text).toBe(true)
+      return JSON.parse(text) as { name: string, message: string }
+    })()
+    expect(made.name).toBe('by-hand')
+    // It is a board like any other now: listed, and its debug path is the plugin provider's own.
+    const listed = cli(['list'])
+    expect(listed.status, listed.stderr).toBe(0)
+    expect(listed.stdout).toContain('plug-host-by-hand')
+    const path = cli(['debug', 'plug-host-by-hand'])
+    expect(path.status, path.stderr).toBe(0)
+    expect(path.stdout).toContain('Fake serial debug')
+    expect(path.stdout).toContain('halt, run, regs')
+  })
+
   it('drives the whole chain from the CLI: the board is listed and its debug path is the plugin\'s', () => {
     const list = cli(['list'])
     expect(list.status, list.stderr).toBe(0)

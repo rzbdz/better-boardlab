@@ -53,6 +53,8 @@ interface BspSlot { id: string, host: string, ref: string, alias?: string | null
 const isSlot = (device: string) => device.includes('/')
 /** The lease boardd holds on an empty slot: bsp leases boards, and an empty slot has none yet. */
 const SLOT_LEASE = 'slot'
+/** A board name bsp's `dut add` takes: the same rule its CLI enforces. */
+const DEVICE_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/
 
 /** A header pin as `bsp --json gpio list` reports it (the fields boardd uses). */
 interface BspPin { target: string, label?: string, aliases?: string[], state?: string, actions?: string[], channel?: { mode?: string } }
@@ -549,6 +551,35 @@ export function bspLab(options: BspOptions = {}): BspBackend {
             ],
           })
         }
+        // A board a probe cannot find, because what it has is not USB or a cabled console: a person says what it is and
+        // gets a DUT record, which the next sync lists like any other board. The host is the one the caller is asking
+        // about (the lab knows its hosts), and the SoC list is the catalog's; `services` is bsp's own record, passed
+        // through unchanged.
+        const knownHost = context.host ?? context.slot?.split('/')[0] ?? (config.username ? config.username.split(',')[0]!.trim() : '')
+        const catalog = await sdkCatalog(config)
+        const socs = [...new Set(catalog.map(item => item.soc).filter((soc): soc is string => !!soc))]
+        methods.push({
+          id: 'manual',
+          title: '手工登记',
+          about: '扫不到的板子（比如全靠两根排针上的 GPIO 调试、没有 USB 的板子）：说出它在哪台主机上、各个角色由什么提供，登记成一块板子。',
+          compose: true,
+          fields: [
+            { id: 'host', label: '主机', kind: 'text' as const, required: true, initial: knownHost || null,
+              placeholder: '板子接在哪台 bsp 主机上（设置里那台的名字）' },
+            { id: 'name', label: '板名', kind: 'text' as const, required: true, placeholder: '例如 com260-ec' },
+            { id: 'services', label: '各角色的提供者（JSON）', kind: 'text' as const, required: false,
+              placeholder: '{ "debug": { "provider": "ec-swd", "target": "pico2" }, "console": { "provider": "rtt" } }',
+              note: '这块板子怎么被调试、看串口、刷写：每个角色一个 provider（relay / console / download / flash / debug）。只有调试口也要写在这里。' },
+            ...(socs.length
+              ? [{ id: 'soc', label: 'SoC（可选）', kind: 'choice' as const, required: false,
+                options: socs.map(soc => ({ value: soc, label: soc.toUpperCase() })), note: 'SDK 按 SoC 给出来。' }]
+              : [{ id: 'soc', label: 'SoC（可选）', kind: 'text' as const, required: false, placeholder: '例如 k3' }]),
+            { id: 'board', label: '型号（可选）', kind: 'text' as const, required: false, placeholder: '例如 k3_com260', note: '板上读不到型号时，知道就填。' },
+            { id: 'console_alias', label: '串口（可选）', kind: 'text' as const, required: false, placeholder: '主机上的 serial-mux 别名', note: '有串口控制台时填；全靠调试口的话留空。' },
+            { id: 'usb', label: '下载口（可选）', kind: 'text' as const, required: false, placeholder: 'usb:2-1.4', note: '有 USB 下载口时填。' },
+            { id: 'reset_pin', label: '复位线（可选）', kind: 'text' as const, required: false, placeholder: '例如 P15', note: '接到 GPIO 复位线时填；靠人按复位就留空。' },
+          ],
+        })
         return methods
       },
       async run(config, method, values, context, progress, registered, signal) {
@@ -595,6 +626,38 @@ export function bspLab(options: BspOptions = {}): BspBackend {
         const spec = { ...(finding.detail as BspSpec), id: name }
         if (!finding.host) throw new Error('不知道这块板子在哪台 bsp 主机上')
         await bsp(config, ['dut', 'add', finding.host, '--spec', JSON.stringify(spec)], 180_000)
+      },
+      /**
+       * A board no probe can see: its console, download port and debug path are not USB things, so a person says what
+       * they are. The method is `manual` below, and every field is one a DUT record has (the same ones `bsp dut set`
+       * takes), so the record bsp gets is the one a site file would carry — boardlab writes no bsp vocabulary of its
+       * own, it passes the person's answers through.
+       */
+      async compose(config, method, values, context) {
+        if (method !== 'manual') throw new Error(`bsp 后端没有手工登记方法 ${method}`)
+        const host = values.host?.trim() || context.host?.trim()
+        if (!host) throw new Error('手工登记要知道板子在哪台主机上')
+        const name = values.name?.trim() ?? ''
+        if (!name) throw new Error('手工登记要给板子起个名字')
+        if (!DEVICE_NAME.test(name)) throw new Error('板名只能用字母、数字和 . _ -')
+        const services = (values.services ?? '').trim()
+        if (services) {
+          let parsed: unknown
+          try { parsed = JSON.parse(services) } catch { throw new Error('各角色的提供者要写成 JSON（{ "debug": { "provider": "ec-swd" } }）') }
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('各角色的提供者要写成一个 JSON 对象')
+        }
+        const spec = {
+          id: name,
+          ...(values.board?.trim() ? { board: values.board.trim() } : {}),
+          ...(values.soc?.trim() ? { soc: values.soc.trim() } : {}),
+          ...(values.console_alias?.trim() ? { console: { alias: values.console_alias.trim() } } : {}),
+          ...(values.usb?.trim() ? { fastboot: { usb: values.usb.trim() } } : {}),
+          ...(values.reset_pin?.trim() ? { control: { backend: 'gpio-relay', reset: { pin: values.reset_pin.trim(), mode: 'button' } } } : {}),
+          ...(services ? { services: JSON.parse(services) } : {}),
+        }
+        await bsp(config, ['dut', 'add', host, '--spec', JSON.stringify(spec)], 180_000)
+        const what = Object.keys(spec).filter(key => !['id'].includes(key))
+        return { name, message: `登记了 ${name}（${host}${what.length ? `：${what.join('、')}` : ''}）` }
       },
     },
 
