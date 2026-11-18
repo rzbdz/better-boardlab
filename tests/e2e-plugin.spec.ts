@@ -12,7 +12,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -23,6 +23,22 @@ const CLI = join(ROOT, 'dist/cli.js')
 const PYTHON = process.env.BOARDLAB_E2E_PYTHON ?? '/root/workspace/bspvenv/bin/python'
 /** One holder throughout the test: the CLI takes the lock, and a request to boardd acts as the same holder. */
 const HOLDER = 'agent:e2e-plugin'
+
+/** The line the fake trace console serves, which the stream test looks for in the base64 frames. */
+const SERVED_LINE = 'pc 0x00001000  sp 0x20001000'
+/** The plugin host's API token (its `server.auth_token` in the site config written below). */
+const HOST_TOKEN = 'plugin-token'
+
+/** The bytes an SSE stream carried, in order: every `data:` frame is base64 of what the provider sent. */
+const decoded = (text: string) => text.split('\n').filter(line => line.startsWith('data: '))
+  .map(line => Buffer.from(line.slice(6), 'base64').toString('utf8')).join('')
+
+/** Wait for a condition that becomes true as boardd works (a stopped session is seen on its next read). */
+async function waitFor(check: () => Promise<boolean>, ms = 20_000) {
+  const until = Date.now() + ms
+  while (Date.now() < until) { if (await check()) return; await new Promise(done => setTimeout(done, 250)) }
+  throw new Error('condition did not become true in time')
+}
 const BOARD = 'plug-host-plug-board'
 
 function usable(): string | null {
@@ -43,6 +59,7 @@ if (why) console.warn(`e2e (plugin) skipped: ${why}`)
  */
 const PLUGIN = `
 from bsp.dut.debug import DebugProvider
+from bsp.dut.console import ConsoleProvider
 
 class FakeSd(DebugProvider):
     provider_name = "fake-sd"
@@ -76,9 +93,94 @@ class FakeSd(DebugProvider):
         s = self.sessions.get(self.spec.id, "debug")
         return {"halted": self.halted, **({"endpoint": s.endpoint} if s else {})}
 
+
+class FakeTrace(ConsoleProvider):
+    """The debug session's own bytes as the board's console: what a trace channel is (the EC's RTT).
+
+    A console provider that serves a socket is reachable through the host like any other, so a page's
+    trace pane travels the same path a serial console does. The socket greets a reader with the line the
+    provider's session would print, then closes: a trace that ended, not one that hangs.
+    """
+
+    provider_name = "fake-trace"
+
+    def __init__(self, spec, config=None, services=None):
+        super().__init__(spec, config)
+        self.spec = spec
+        self.services = services
+        # Its slot name: a console provider says what it is called, and the host starts the ones that have a slot
+        # (a trace channel has none, and starts nothing).
+        self.alias = "plug-board"
+        self._serving = None
+
+    def _path(self):
+        return "/tmp/e2e-plugin-trace-" + self.spec.id + ".sock"
+
+    def ensure(self):
+        import os, socket, threading
+        path = self._path()
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        server.bind(path)
+        server.listen(4)
+
+        def serve():
+            while True:
+                try:
+                    conn, _ = server.accept()
+                except OSError:
+                    return
+                with conn:
+                    conn.sendall(("pc 0x00001000  sp 0x20001000" + "\\r\\n").encode())
+
+        threading.Thread(target=serve, daemon=True).start()
+        self._serving = server
+        return "serving " + path
+
+    def stop(self):
+        if self._serving:
+            self._serving.close()
+            self._serving = None
+
+    def up(self):
+        # A trace console is usable while its session runs: the socket is the session, so the host's own record of
+        # it is what says whether a reader would find anything there.
+        if self.services is None:
+            return self._serving is not None
+        try:
+            return self.services("sessions").get(self.spec.id, "debug") is not None
+        except Exception:
+            return self._serving is not None
+
+    def socket(self):
+        return self._path()
+
+    def tail(self, lines=50, grep=None):
+        return ["pc 0x00001000  sp 0x20001000"]
+
+    def read_since(self, mark):
+        return ""
+
+    def range(self, since=None, until=None, grep=None, regex=False, limit=20000, first=False):
+        return {"lines": self.tail(limit), "matched": 1, "truncated": False}
+
+    def send(self, text, pattern=None, fail=None, timeout=60, mark=None):
+        return {"output": text, "matched": True}
+
+    def wait(self, pattern=None, fail=None, timeout=60, mark=None):
+        return ""
+
+    def run(self, command, expect, timeout):
+        return {"output": "", "matched": True}
+
 def setup(ctx, api, config):
     api.provider("debug", "fake-sd", lambda c, s, sv: FakeSd(s, config, sv),
                  title="Fake serial debug", about="a debug path a site brought, not boardlab")
+    api.provider("console", "fake-trace", lambda c, s, sv: FakeTrace(s, {"provider": "fake-trace"}, sv),
+                 title="the session's own bytes", about="a console that is the debug channel")
 `
 
 /** `systemd-run` and `systemctl` enough for the session service: a unit is up while a sentinel file is there. */
@@ -149,7 +251,7 @@ describe.skipIf(why)('end to end: a site plugin\'s debug path, through boardd to
       'id: plug-board', 'host: plug-host', 'board: board-x', 'soc: soc-b',
       'description: a board debugged by a site plugin',
       'console: {alias: plug-board}',
-      'services:', '  debug: {provider: fake-sd}',
+      'services:', '  debug: {provider: fake-sd}', '  console: {provider: fake-trace, alias: plug-board}',
       'control:', '  backend: human', '  fdl: {strategy: strapped}',
       'sdks: []', '',
     ].join('\n'))
@@ -181,8 +283,11 @@ describe.skipIf(why)('end to end: a site plugin\'s debug path, through boardd to
     const stateDir = join(dir, 'boardd')
     mkdirSync(stateDir, { recursive: true })
     writeFileSync(join(stateDir, 'boardd.json'), JSON.stringify({ modules: { bsp: {} } }, null, 2))
+    // The bsp boardd drives is this checkout's, not whatever `bsp` happens to be on the machine's PATH: a stale
+    // install elsewhere has neither the rename nor the providers this test is about.
     const boarddChild = spawn(process.execPath, ['--no-warnings', CLI, 'serve', '--port', String(boarddPort), '--state-dir', stateDir, '--no-ui'], {
       cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'],
+      env: { ...process.env, BOARDS_BSP: join(BSP, 'bin', 'bsp'), PATH: `${join(BSP, 'bin')}:${process.env.PATH}` },
     })
     const served = { url: `http://127.0.0.1:${boarddPort}`, process: boarddChild }
     boardd = served
@@ -312,5 +417,48 @@ describe.skipIf(why)('end to end: a site plugin\'s debug path, through boardd to
     expect(path.stdout).toContain('Fake serial debug')
     expect(path.stdout).toContain('halt, run, regs')
     expect(path.stdout).toContain('未启动')
+  })
+
+  it('streams the session\'s bytes through the host, and stops the session when the lock ends', async () => {
+    // The trace pane: the plugin's session speaks on a socket its console provider serves, and boardd carries
+    // those bytes to the page. Nothing above the provider knows what they say — only that it said them.
+    const token = lock()
+    await post({ board: BOARD, action: 'start' }, token)
+    // The socket the trace pane reads is the console provider's, served by the host: it must exist before the
+    // stream opens, or the pipe has nothing to carry (the host starts a non-serial console itself).
+    const st = await (await fetch(`${host!.url}/api/v1/tools/dut_status`, {
+      method: 'POST', headers: { 'content-type': 'application/json', 'x-bsp-token': HOST_TOKEN },
+      body: JSON.stringify({ dut: 'plug-board' }),
+    })).json() as { result?: { console_socket?: string, console_up?: boolean } }
+    expect(st.result?.console_up, JSON.stringify(st)).toBe(true)
+    expect(existsSync(String(st.result?.console_socket))).toBe(true)
+    const reply = await fetch(`${boardd!.url}/api/debug/stream?board=${encodeURIComponent(BOARD)}`, {
+      headers: { 'x-boards-holder': HOLDER },
+    })
+    expect(reply.ok, await reply.clone().text()).toBe(true)
+    let text = ''
+    const reader = reply.body!.getReader()
+    const decoder = new TextDecoder()
+    const deadline = Date.now() + 30_000
+    while (Date.now() < deadline) {
+      const { value, done } = await reader.read()
+      if (done) break
+      text += decoder.decode(value, { stream: true })
+      if (decoded(text).includes(SERVED_LINE)) break
+    }
+    void reader.cancel()
+    // The line the provider served, base64 in an SSE data frames, exactly as the page's trace pane reads it: what
+    // arrives is the provider's bytes, and nothing above it knows what they say.
+    expect(decoded(text)).toContain(SERVED_LINE)
+
+    // Releasing the lock ends the session: the unit the provider started is gone afterwards, not only its record.
+    // Both layers that promise this are in the path — the host reaps a session whose lease ran out, and boardd stops
+    // a session it started when the lock ends (pinned on its own in core's tests) — so this proves the chain end to
+    // end, not either one alone.
+    const units = join(dir!, 'units')
+    expect(readdirSync(units).filter(name => name.includes('plug-board'))).not.toEqual([])
+    expect(cli(['unlock', BOARD]).status).toBe(0)
+    await waitFor(async () => readdirSync(units).every(name => !name.includes('plug-board')), 30_000)
+    expect((await post({ board: BOARD, action: 'path' })).running).toBe(false)
   })
 })
