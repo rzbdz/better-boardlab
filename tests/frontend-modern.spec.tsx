@@ -288,8 +288,11 @@ describe('Modern frontend', () => {
     const empty = { ...mockState(), boards: [], labs: [] }
     const { container, unmount } = render(<FirstSteps state={empty as never} />)
     const steps = [...container.querySelectorAll('.steps li')].map(li => li.querySelector('b')?.textContent)
-    expect(steps[0]).toBe('添加板卡主机')
-    expect(steps).toContain('发现板子')
+    // A settings step is the module's own view: its title, its place (order) and its one line, so this page names no
+    // module and learns nothing of one.
+    expect(steps[0]).toBe('bsp 板卡主机')
+    // Only modules that offered a settings section appear (this state has no client machines to set up).
+    expect(steps).toEqual(['bsp 板卡主机', 'SDK 与站点', '发现板子'])
     expect(container.querySelector('li.next a')?.getAttribute('href')).toBe('#/settings/bsp-hosts')
     unmount()
   })

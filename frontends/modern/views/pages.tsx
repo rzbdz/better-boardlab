@@ -252,11 +252,10 @@ function LabSettingsPanel({ lab }: { lab: LabSettings }) {
 }
 
 export function SettingsPage({ state, theme, onTheme, onIdentity, focus = '' }: { state: PageState, theme: Theme, onTheme: (t: Theme) => void, onIdentity: () => void, focus?: string }) {
-  // One column of sections, and a list of them on the left that follows the scroll.
-  // The lab's setup in the order it is done: board hosts, then the machines that use boardlab, then the site.
-  const FIRST = ['bsp-hosts', 'cli-machines', 'bsp-site']
-  const rank = (view: View) => { const at = FIRST.indexOf(view.id); return at < 0 ? FIRST.length : at }
-  const views = viewsFor(state, 'settings').map((view, index) => ({ view, index })).sort((a, b) => rank(a.view) - rank(b.view) || a.index - b.index).map(item => item.view)
+  // One column of sections, and a list of them on the left that follows the scroll. Each module says where its
+  // sections belong (a setup starts with its hosts, say), so this page names no module and no module's parts.
+  const views = viewsFor(state, 'settings').map((view, index) => ({ view, index }))
+    .sort((a, b) => (a.view.order ?? 100) - (b.view.order ?? 100) || a.index - b.index).map(item => item.view)
   const sections: Array<{ id: string, title: string, group: string, body: JSX.Element }> = [
     { id: 'me', title: '我是谁', group: '你', body: <Identity you={state.you} onSaved={onIdentity} /> },
     { id: 'look', title: '外观', group: '你', body: <Appearance theme={theme} onTheme={onTheme} /> },
