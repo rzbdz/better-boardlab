@@ -61,9 +61,9 @@ export function DiscoverBoardDialog({ lab, host, slot, onClose, onRun }: { lab: 
       <p className="muted">选一种实验室上报的方式：</p>
       {error && <p className="warn">{error}</p>}
       {!methods && !error && <p className="muted">正在问实验室有哪些发现方式…</p>}
-      {methods && !methods.length && <p className="muted">实验室现在没有可用的发现方式。</p>}
+      {methods && !methods.some(method => !method.compose) && <p className="muted">实验室现在没有可用的发现方式。</p>}
       {!!methods?.length && <div className="stack">
-        {methods.map(method => <button key={method.id} onClick={() => setChosen(method)}><b>{method.title}</b><span className="muted">{method.about}</span></button>)}
+        {methods.filter(method => !method.compose).map(method => <button key={method.id} onClick={() => setChosen(method)}><b>{method.title}</b><span className="muted">{method.about}</span></button>)}
       </div>}
     </Dialog>
   )
@@ -107,6 +107,11 @@ function MethodForm({ lab, method, host, slot, onRun, onBack, onClose }: { lab: 
     onClose()
     // What is left empty is not sent: the backend treats an absent optional field the same, and the run stays clear.
     const sent = Object.fromEntries(Object.entries(values).filter(([, value]) => value.trim()))
+    // A method that describes a board rather than finding one registers it by what was entered; it is not a scan.
+    if (method.compose) {
+      void onRun('登记', () => api.composeBoard(lab, { method: method.id, values: sent, ...(host ? { host } : {}), ...(slot ? { slot } : {}) }))
+      return
+    }
     void onRun('开始发现', () => api.discoverLab(lab, { method: method.id, values: sent, ...(host ? { host } : {}), ...(slot ? { slot } : {}) }))
   }
   return (
@@ -163,8 +168,8 @@ export function LabScan({ lab, state, onPrompt, onRun }: { lab: LabSettings, sta
       <div className="scan-modes">
         {methodError && <div className="scan-mode"><p className="warn">没问到实验室的发现方式：{methodError}</p></div>}
         {!methods && !methodError && <div className="scan-mode"><p className="muted">正在问实验室有哪些发现方式…</p></div>}
-        {methods && !methods.length && <div className="scan-mode"><p className="muted">实验室现在没有可用的发现方式。</p></div>}
-        {(methods ?? []).map(method => <div className="scan-mode" key={method.id}>
+        {methods && !methods.some(method => !method.compose) && <div className="scan-mode"><p className="muted">实验室现在没有可用的发现方式。</p></div>}
+        {(methods ?? []).filter(method => !method.compose).map(method => <div className="scan-mode" key={method.id}>
           <b>{method.title}</b>
           <p className="muted">{method.about}</p>
           <div className="actions">
