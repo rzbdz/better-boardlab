@@ -371,7 +371,8 @@ function siteView(labs: LabSettings[]): View {
   const loose = sdks.filter(doc => doc.fields.workspace || !servers.some(server => server.id === doc.fields.server))
   const optional = s?.images?.optional ?? []
   return {
-    id: 'bsp-site', slot: 'settings', title: 'SDK 与站点', help: 'site',
+    id: 'bsp-site', slot: 'settings', title: 'SDK 与站点', help: 'site', order: 20,
+    summary: 'SDK 在哪、怎么刷，同步到每台板卡主机。',
     // The guidance levels are read from this site; the help says how an agent asks for them.
     extra: { 'bsp.guidanceHelp': 'guidance' },
     hint: {
@@ -447,7 +448,8 @@ export const ui: ModuleUi = {
       }]
     }
     return [{
-      id: 'bsp-hosts', slot: 'settings', title: 'bsp 板卡主机', help: 'board-hosts',
+      id: 'bsp-hosts', slot: 'settings', title: 'bsp 板卡主机', help: 'board-hosts', order: 10,
+      summary: '接着板子的机器（也可以就是这台）：给地址和登录方式，boardd 过去装好。',
       status: labs.length ? { tone: labs.every(lab => lab.enabled && lab.verifyOk !== false) ? 'ok' : 'warn', text: `${labs.length} 台` } : undefined,
       body: [
         text('接着板子的机器。每台装上 bspd，就是一个实验室：它的复位线、串口和下载口由 boardd 管，锁和排队在这里。'),

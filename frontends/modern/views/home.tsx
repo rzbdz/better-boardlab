@@ -13,12 +13,17 @@ import { viewsFor } from '../render.tsx'
  */
 export function FirstSteps({ state }: { state: PageState }) {
   const views = new Map(viewsFor(state, 'settings').map(view => [view.id, view]))
-  const hosts = state.labs.length > 0, boards = state.boards.some(b => !b.lab?.empty)
+  const boards = state.boards.some(b => !b.lab?.empty)
+  // The settings steps are the module views a setup needs, in the order those views put themselves in: this page
+  // learns no module's id or words.
+  const settings: Array<{ id: string, title: string, about: string, href: string, done: boolean, optional?: boolean }> =
+    [...views.values()].filter(view => view.order !== undefined).sort((a, b) => a.order! - b.order!).map(view => ({
+      id: view.id, title: view.title ?? view.id, about: view.summary ?? '', href: `#/settings/${view.id}`,
+      done: view.status?.tone === 'ok',
+    }))
   const steps: Array<{ id: string, title: string, about: string, href: string, done: boolean, optional?: boolean }> = [
-    ...(views.has('bsp-hosts') ? [{ id: 'hosts', title: '添加板卡主机', about: '接着板子的机器（也可以就是这台）：给地址和登录方式，boardd 过去装好。', href: '#/settings/bsp-hosts', done: hosts }] : []),
-    ...(views.has('bsp-site') ? [{ id: 'site', title: 'SDK 与站点', about: 'SDK 在哪、怎么刷，同步到每台板卡主机。', href: '#/settings/bsp-site', done: views.get('bsp-site')?.status?.tone === 'ok' }] : []),
-    { id: 'discover', title: '发现板子', about: '在每台主机上按复位线、看串口，认出接着的板子。', href: '#/discover', done: boards },
-    ...(views.has('cli-machines') ? [{ id: 'cli', title: '客户端配置', about: '编译服务器和笔记本装上 boardlab 命令行，连到这里。', href: '#/settings/cli-machines', done: views.get('cli-machines')?.status?.tone === 'ok', optional: true }] : []),
+    ...settings,
+    { id: 'discover', title: '发现板子', about: '在每台主机上按复位线、看串口，认出接着的板子；扫不到的在这里手工登记。', href: '#/discover', done: boards },
   ]
   const next = steps.find(step => !step.done && !step.optional)
   return (
