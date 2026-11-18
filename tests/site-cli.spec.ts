@@ -26,7 +26,7 @@ const site = {
   ],
   skills: [
     { id: 'sdk-a', layer: 'site', file: 'skills/sdk-a.md', title: 'SDK A' },
-    { id: 'packed-skill', layer: 'pack', file: 'packs/pack/skills/packed-skill.md', title: 'Packed' },
+    { id: 'packed-skill', layer: 'pack', file: 'profiles/pack/skills/packed-skill.md', title: 'Packed' },
   ],
   socs: [], problems: ['servers/old.yaml: no host'], hosts: { 'host-a': { revision: 'abc1234', at: '', ok: true, message: '' } },
   syncing: false, images: { ok: true, message: '', missing: [], optional: ['probe.bin'] },

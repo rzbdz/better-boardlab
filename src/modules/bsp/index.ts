@@ -284,12 +284,12 @@ function reachOf(lab: Lab, args: string[]): SdkReach | null {
   return hosts.length ? { hosts, names } : null
 }
 
-/** The host models bsp has a header map for (each pack's boards/<id>.yaml): its id, and its `name:`. */
+/** The host models boardctrl has a header map for (each shipped profile's boards/<id>.yaml): its id and `name:`. */
 export function hostBoards(tree: string | null): Array<{ id: string, name: string }> {
-  if (!tree || !existsSync(join(tree, 'packs'))) return []
+  if (!tree || !existsSync(join(tree, 'profiles'))) return []
   const found: Array<{ id: string, name: string }> = []
-  for (const pack of readdirSync(join(tree, 'packs'))) {
-    const dir = join(tree, 'packs', pack, 'boards')
+  for (const pack of readdirSync(join(tree, 'profiles'))) {
+    const dir = join(tree, 'profiles', pack, 'boards')
     if (!existsSync(dir)) continue
     for (const file of readdirSync(dir).filter(name => name.endsWith('.yaml')).sort()) {
       const id = file.slice(0, -'.yaml'.length)

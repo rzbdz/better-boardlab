@@ -49,7 +49,7 @@ export interface SiteStatus {
   /** Commits here the source does not have yet (git). */
   ahead: number
   docs: SiteDoc[]
-  /** The SDK skills the site and its packs carry, the site's own over a pack's same id. */
+  /** The SDK skills the site and its profiles carry, the site's own over a shipped profile's same id. */
   skills: SiteSkill[]
   socs: Array<{ soc: string, layer: string }>
   problems: string[]
@@ -145,7 +145,7 @@ export class Site {
   syncing = false
 
   /**
-   * `tree`: the bsp tree, whose packs the hosts layer under the site. `sshCommands`: the ways in for git over ssh.
+   * `tree`: the boardctrl tree, whose shipped profiles the hosts layer under the site. `sshCommands`: the ways in for git over ssh.
    * `bin`: the bsp CLI that fetches the site's images (none: images are not fetched).
    */
   constructor(readonly dir: string, private readonly settings: Settings, private readonly options: { tree?: string | null, sshCommands?: () => Promise<string[]>, bin?: string } = {}) {}
@@ -397,15 +397,20 @@ export class Site {
     return count.code === 0 ? Number(count.stdout.trim()) || 0 : 0
   }
 
-  /** The layers the hosts read, lowest first: the bsp tree's packs (those the site's bsp.yaml picks), then the site. */
+  /** Every profile the hosts read, lowest first: the ones shipped in the boardctrl tree (those the site's
+   * settings pick), then the site, which overrides them. */
   private layers(): Array<{ name: string, root: string }> {
-    const packs = this.options.tree ? join(this.options.tree, 'packs') : null
+    const shipped = this.options.tree ? join(this.options.tree, 'profiles') : null
     const out: Array<{ name: string, root: string }> = []
-    if (packs && existsSync(packs)) {
+    if (shipped && existsSync(shipped)) {
       let wanted: unknown = null
-      try { wanted = (parse(readFileSync(join(this.dir, 'bsp.yaml'), 'utf8')) as Data | null)?.packs ?? null } catch {}
-      for (const name of readdirSync(packs).sort())
-        if (statSync(join(packs, name)).isDirectory() && (!Array.isArray(wanted) || wanted.includes(name))) out.push({ name, root: join(packs, name) })
+      try {
+        const settings = (parse(readFileSync(join(this.dir, 'boardctrl.yaml'), 'utf8')) as Data | null)
+          ?? (parse(readFileSync(join(this.dir, 'bsp.yaml'), 'utf8')) as Data | null)
+        wanted = settings?.profiles ?? settings?.packs ?? null
+      } catch {}
+      for (const name of readdirSync(shipped).sort())
+        if (statSync(join(shipped, name)).isDirectory() && (!Array.isArray(wanted) || wanted.includes(name))) out.push({ name, root: join(shipped, name) })
     }
     out.push({ name: 'site', root: this.dir })
     return out
@@ -420,7 +425,7 @@ export class Site {
       for (const name of readdirSync(at).filter(name => name.endsWith('.yaml')).sort()) {
         const file = join(at, name)
         if (file === skip) continue
-        const rel = layer.name === 'site' ? relative(this.dir, file) : `packs/${layer.name}/sdk/${kind}/${name}`
+        const rel = layer.name === 'site' ? relative(this.dir, file) : `profiles/${layer.name}/sdk/${kind}/${name}`
         const text = readFileSync(file, 'utf8')
         const parsed = parseDocument(text)
         if (parsed.errors.length) { problems.push(`${rel}：YAML 写错了：${parsed.errors[0]!.message.split('\n')[0]}`); continue }
@@ -440,7 +445,7 @@ export class Site {
   }
 
   /**
-   * The skills the site and its packs carry, lowest layer first (`skills/<id>.md`): the site's own over a pack's same
+   * The skills the site and its profiles carry, lowest layer first (`skills/<id>.md`): the site's own over a profile's same
    * id, as with documents. A skill's title is its first `# ` heading, or its id.
    */
   private loadSkills(): Map<string, { id: string, layer: string, file: string, rel: string, text: string }> {
@@ -452,7 +457,7 @@ export class Site {
         const id = name.slice(0, -'.md'.length)
         if (!ID.test(id)) continue
         const file = join(at, name)
-        skills.set(id, { id, layer: layer.name, file, rel: layer.name === 'site' ? `skills/${name}` : `packs/${layer.name}/skills/${name}`, text: readFileSync(file, 'utf8') })
+        skills.set(id, { id, layer: layer.name, file, rel: layer.name === 'site' ? `skills/${name}` : `profiles/${layer.name}/skills/${name}`, text: readFileSync(file, 'utf8') })
       }
     }
     return skills

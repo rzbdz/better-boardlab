@@ -51,7 +51,7 @@ interface Host { id: string, url: string, token: string, process: ChildProcess }
  * each host is a separate instance with its own boards — the two labs a boardlab has are two of these.
  */
 function startHost(dir: string, id: string, token: string, port: number): Promise<Host> {
-  // bsp resolves boards/ and packs/ from the host config's own directory, so the config goes inside a copy of its site.
+  // boardctrl resolves boards/ and profiles/ from the host config's own directory, so the config goes inside a copy of its site.
   const site = join(dir, id, 'site')
   mkdirSync(join(site, 'hosts'), { recursive: true })
   mkdirSync(join(site, 'duts'), { recursive: true })
@@ -59,7 +59,7 @@ function startHost(dir: string, id: string, token: string, port: number): Promis
   // This host's boards, named after this host: bsp's example DUT, which the mock GPIO backend knows how to reset.
   const example = readFileSync(join(BSP, 'examples/site/duts/mock-slot.yaml'), 'utf8').replace(/^host: .*$/m, `host: ${id}`)
   writeFileSync(join(site, 'duts', 'mock-board.yaml'), example)
-  writeFileSync(join(site, 'bsp.yaml'), 'packs: []\n')
+  writeFileSync(join(site, 'bsp.yaml'), 'profiles: []\n')
   writeFileSync(join(site, 'hosts', `${id}.yaml`), [
     'host:',
     `  id: ${id}`,

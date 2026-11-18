@@ -185,8 +185,8 @@ describe('the bsp site', () => {
 
   it('never writes over another document\'s file, and lets a pack\'s document take over from the site\'s', async () => {
     const tree = join(dir, 'tree')
-    mkdirSync(join(tree, 'packs/base/sdk/servers'), { recursive: true })
-    writeFileSync(join(tree, 'packs/base/sdk/servers/build-p.yaml'), 'id: build-p\nhost: build-p.example.test\nuser: dev\n')
+    mkdirSync(join(tree, 'profiles/base/sdk/servers'), { recursive: true })
+    writeFileSync(join(tree, 'profiles/base/sdk/servers/build-p.yaml'), 'id: build-p\nhost: build-p.example.test\nuser: dev\n')
     const site = new Site(join(dir, 'site'), memory(), { tree })
     await site.putDoc('user:bob', 'families', 'make-bsp', readFileSync(join(EXAMPLE, 'sdk/families/make-bsp.yaml'), 'utf8'))
     await site.putServer('user:bob', { id: 'build-a', host: 'build-a.example.test', user: 'dev' })
@@ -202,7 +202,7 @@ describe('the bsp site', () => {
     await site.putServer('user:bob', { id: 'build-p', host: 'build-p.lab.example.test', user: 'builder' })
     await site.putSdk('user:bob', { id: 'vendor-p', family: 'make-bsp', server: 'build-p', path: '/p' })
     await expect(site.remove('user:bob', 'servers', 'build-a')).resolves.toMatch(/删掉了 build-a/)
-    expect(await site.remove('user:bob', 'servers', 'build-p')).toMatch(/删掉了 build-p.*packs\/base/)
+    expect(await site.remove('user:bob', 'servers', 'build-p')).toMatch(/删掉了 build-p.*profiles\/base/)
     const status = await site.status()
     expect(status.docs.find(doc => doc.id === 'build-p')).toMatchObject({ layer: 'base', fields: { host: 'build-p.example.test' } })
     expect(status.problems).toEqual([])
@@ -212,11 +212,11 @@ describe('the bsp site', () => {
 
   it('keeps SDK skills as Markdown, a pack\'s overridden by the site\'s, and writes them as commits', async () => {
     const tree = join(dir, 'tree')
-    mkdirSync(join(tree, 'packs/base/skills'), { recursive: true })
-    writeFileSync(join(tree, 'packs/base/skills/sdk-p.md'), '# Pack skill\nfrom the pack\n')
+    mkdirSync(join(tree, 'profiles/base/skills'), { recursive: true })
+    writeFileSync(join(tree, 'profiles/base/skills/sdk-p.md'), '# Pack skill\nfrom the pack\n')
     const site = new Site(join(dir, 'site'), memory(), { tree })
     // Listing and reading come from the pack until the site has its own.
-    expect(await site.skills()).toEqual([{ id: 'sdk-p', layer: 'base', file: 'packs/base/skills/sdk-p.md', title: 'Pack skill' }])
+    expect(await site.skills()).toEqual([{ id: 'sdk-p', layer: 'base', file: 'profiles/base/skills/sdk-p.md', title: 'Pack skill' }])
     expect(site.skill('sdk-p')).toEqual({ id: 'sdk-p', layer: 'base', text: '# Pack skill\nfrom the pack\n' })
     await site.putSkill('user:bob', 'sdk-p', '# Site skill\nwritten here\n')
     expect(await site.skills()).toEqual([{ id: 'sdk-p', layer: 'site', file: 'skills/sdk-p.md', title: 'Site skill' }])
@@ -232,7 +232,7 @@ describe('the bsp site', () => {
     await expect(site.removeSkill('user:bob', 'nope')).rejects.toThrow(/没有 skill nope/)
     expect(site.skill('sdk-p').layer).toBe('site')
     // Taken out, the pack's takes over; each change is a commit by whoever made it.
-    expect(await site.removeSkill('user:bob', 'sdk-p')).toBe('删掉了 sdk-p：用回 packs/base/skills/sdk-p.md 里的')
+    expect(await site.removeSkill('user:bob', 'sdk-p')).toBe('删掉了 sdk-p：用回 profiles/base/skills/sdk-p.md 里的')
     expect(site.skill('sdk-p')).toMatchObject({ layer: 'base' })
     expect(git(site.dir, 'log', '-1', '--format=%an|%s')).toBe('user:bob|Remove skill sdk-p')
   })
