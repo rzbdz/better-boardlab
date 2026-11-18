@@ -64,6 +64,16 @@ describe('TroyMitchellDefault frontend', () => {
       id: 'bsp', confirmed: true, method: 'bind', host: 'host-b', slot: 'host-b/s6', values: { usb: '1-1.3', console: 'ttyUSB8', soc: 'k3' } }), wait)
   })
 
+  it('names every action in the history with the shared table, never a raw id', async () => {
+    const { ACTIONS } = await import('../src/ui/format.ts')
+    await tab('历史')
+    expect(await screen.findByText(ACTIONS.reset!, {}, wait)).toBeTruthy()
+    // Every id the shared table names is this frontend's too: it re-exports the table rather than keeping a copy
+    // that drifts (its own copy had lost thirteen, the manual board registration among them).
+    const kit = await import('../frontends/troy-mitchell-default/kit.tsx')
+    expect(kit.ACTIONS).toBe(ACTIONS)
+  })
+
   it('starts automatic discovery for the card\'s slot', async () => {
     const card = await emptyCard()
     fireEvent.click(within(card).getByRole('button', { name: '发现这块板' }))
