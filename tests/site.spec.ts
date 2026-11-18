@@ -614,40 +614,45 @@ describe('syncing the site to board hosts', () => {
         expect(busy.calls.map(call => call.path)).not.toContain('/api/v1/tools/site_reload')
       } finally { await busy.close() }
     }
-    // New plugin code, on a bspd that reloads data in place: applying it restarts bspd, which a board in use forbids.
+    // New plugin code, on a bspd that reloads data in place: applying it restarts bspd. A leased board does not stop
+    // that (its lock and console outlive the restart); nothing is busy here, so the restart goes ahead.
     const leased = await fakeBspd('leased')
     try {
-      await expect(syncHost(hosts, `bspd+ssh://root@lab-1:${leased.port}`, bundle, () => {})).rejects.toThrow(/插件代码变了.*dut1：user:carol.*没换站点/)
-      unchanged()
-      expect(host.log()).not.toContain('systemctl')
+      expect(await syncHost(hosts, `bspd+ssh://root@lab-1:${leased.port}`, bundle, () => {})).toContain('插件代码变了，重启')
     } finally { await leased.close() }
     expect(execFileSync('ls', [join(host.site, '..')], { encoding: 'utf8' }).trim().split('\n')).toEqual(['boardctrld.env', 'site'])
   }, 30_000)
 
-  it('restarts a bspd too old to reload only when no board on it is leased, and puts the old site back when it does not come up', async () => {
+  it('restarts a bspd too old to reload even while a board is leased, and puts the old site back when it does not come up', async () => {
     const host = fakeHost()
     const site = await shippedSite(join(dir, 'site'))
     const bundle = join(dir, 'site.tgz')
     await site.bundle(bundle)
     const hosts = new Hosts(join(dir, 'state'))
+    // A leased board is not work the daemon is doing: its lock (state directory) and its console (its own systemd
+    // unit) outlive the restart, so an upgrade goes ahead while someone holds a board.
     const leased = await fakeBspd('old-leased')
     try {
-      await expect(syncHost(hosts, `bspd+ssh://root@lab-1:${leased.port}`, bundle, () => {})).rejects.toThrow(/dut1：user:carol.*没重启 bspd，也没换站点/)
-      expect(existsSync(join(host.site, 'sdk/instances/gone.yaml'))).toBe(true)
+      expect(await syncHost(hosts, `bspd+ssh://root@lab-1:${leased.port}`, bundle, () => {})).toBe('重启了 bspd，它读了新站点')
+      expect(existsSync(join(host.site, 'sdk/instances/bsp-a.yaml'))).toBe(true)
     } finally { await leased.close() }
     // It does not start on the new site: the old one goes back, and it is started again on that.
     const broken = await fakeBspd('old-broken', host.site)
     try {
-      await expect(syncHost(hosts, `bspd+ssh://root@lab-1:${broken.port}`, bundle, () => {}, 1)).rejects.toThrow(/1 秒内没起来；主机上放回了原来的站点，bspd 又起来了$/)
-      expect(existsSync(join(host.site, 'sdk/instances/gone.yaml'))).toBe(true)
+      await expect(syncHost(hosts, `bspd+ssh://root@lab-1:${broken.port}`, bundle, () => {}, 1)).rejects.toThrow(/1 秒内没起来；主机上放回了原来的站点，bspd 还是没起来/)
+      // What goes back is what the sync before this one left (it succeeded): the new site, not the host's first one.
+      expect(existsSync(join(host.site, 'sdk/instances/bsp-a.yaml'))).toBe(true)
+      expect(existsSync(join(host.site, 'sdk/instances/gone.yaml'))).toBe(false)
       expect(existsSync(`${host.site}.previous`)).toBe(false)
-      expect(host.log().match(/^systemctl restart boardctrld/gm)).toHaveLength(2)
+      // The leased restart above, this sync's restart, and the one on the old site: a host that does not come up is
+      // started again on what it had.
+      expect(host.log().match(/^systemctl restart boardctrld/gm)).toHaveLength(3)
     } finally { await broken.close() }
     const old = await fakeBspd('old')
     try {
       expect(await syncHost(hosts, `bspd+ssh://root@lab-1:${old.port}`, bundle, () => {})).toBe('重启了 bspd，它读了新站点')
       expect(old.calls.map(call => call.path)).toEqual(['/api/v1/tools', '/api/v1/tools/dut_list', '/api/v1/health'])
-      expect(host.log().match(/^systemctl restart boardctrld/gm)).toHaveLength(3)
+      expect(host.log().match(/^systemctl restart boardctrld/gm)).toHaveLength(4)
       expect(existsSync(join(host.site, 'sdk/instances/bsp-a.yaml'))).toBe(true)
       expect(existsSync(`${host.site}.previous`)).toBe(false)
     } finally { await old.close() }

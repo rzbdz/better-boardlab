@@ -147,18 +147,21 @@ const said = (envelope: Envelope) => envelope.error?.message ?? '没有回答'
 
 /**
  * Whether the host's bspd reads a new site in place (its tool list has `site_reload`; one too old to is restarted
- * instead). Refused while a board on it is busy or a job runs on it (a new site changes the hooks and profiles they
- * use). Also says which boards are leased, for the caller to refuse a restart while one is (a restart drops what is
- * running on it).
+ * instead). Refused while a board on it is busy or a job runs on it: a new site changes the hooks and profiles they
+ * use, and the installer cuts a job off when it restarts the daemon.
+ *
+ * A board being **leased** is not a reason to refuse: a lock and a console live outside the daemon (locks in the
+ * state directory, consoles and debug sessions as their own systemd units), so an upgrade keeps them. Only work the
+ * daemon itself is doing — a job, a board in the middle of a step — cannot be handed over.
  */
-async function readyFor(exec: Executor, sudo: string, port: number): Promise<{ reloads: boolean, leased: Array<{ id?: string, holder?: string }> }> {
+async function readyFor(exec: Executor, sudo: string, port: number): Promise<{ reloads: boolean }> {
   const tools = await ask(exec, sudo, port, 'tools')
   if (!tools.ok || !Array.isArray(tools.tools)) throw new SiteSyncError(`问不到 bspd 会做什么：${said(tools)}`)
   const names = new Set(tools.tools.map(tool => tool.tool_name ?? String(tool.name ?? '').replace(/\./g, '_')))
   const reloads = names.has('site_reload')
   const duts = await ask(exec, sudo, port, 'dut_list')
-  if (!duts.ok) throw new SiteSyncError(`问不到 bspd 有没有板子在用：${said(duts)}`)
-  const rows = Array.isArray(duts.result) ? duts.result as Array<{ id?: string, busy?: string | null, lease?: { holder?: string } | null }> : []
+  if (!duts.ok) throw new SiteSyncError(`问不到 bspd 有没有板子在忙：${said(duts)}`)
+  const rows = Array.isArray(duts.result) ? duts.result as Array<{ id?: string, busy?: string | null }> : []
   const busy = rows.filter(dut => dut.busy).map(dut => `${dut.id ?? '?'}：${dut.busy}`)
   if (names.has('job_list')) {
     const jobs = await ask(exec, sudo, port, 'job_list')
@@ -166,10 +169,10 @@ async function readyFor(exec: Executor, sudo: string, port: number): Promise<{ r
     const running = (Array.isArray(jobs.result) ? jobs.result as Array<{ id?: string, title?: string, status?: string }> : []).filter(job => job.status === 'running')
     busy.push(...running.map(job => `任务 ${job.id ?? '?'}${job.title ? `：${job.title}` : ''}`))
   }
-  if (busy.length) throw new SiteSyncError(`主机上有板子在忙（${busy.join('、')}），没换站点：等它们做完再同步`)
-  const leased = rows.filter(dut => dut.lease).map(dut => ({ id: dut.id, holder: dut.lease?.holder }))
-  if (!reloads && leased.length) throw new SiteSyncError(`这个 bspd 还不会重读站点，要重启它，但有板子正被用着（${leased.map(dut => `${dut.id ?? '?'}：${dut.holder ?? '?'}`).join('、')}），没重启 bspd，也没换站点：等板子没人用时再同步（重装也会重启 bspd，同样要等）`)
-  return { reloads, leased }
+  if (busy.length) {
+    throw new SiteSyncError(`主机上有板子在忙（${busy.join('、')}），没换站点：等它们做完再同步（重装同样要等，重启会把它正在做的事截断）`)
+  }
+  return { reloads }
 }
 
 /**
@@ -263,20 +266,12 @@ export async function syncHost(hosts: Hosts, url: string | null | undefined, bun
   await stageSite(exec, sudo, bundle, progress)
   let reloads: boolean
   let newPlugins: boolean
-  let leased: Array<{ id?: string, holder?: string }>
   try {
-    ({ reloads, leased } = await readyFor(exec, sudo, where.port))
-    // Before the swap: the staged copy is what the host does not run yet. Restarting later is also when nobody holds
-    // a board (readyFor refused otherwise), so a plugin's new code is applied when it is safe to.
+    ({ reloads } = await readyFor(exec, sudo, where.port))
+    // Before the swap: the staged copy is what the host does not run yet. A restart is safe now: readyFor refused
+    // while anything was busy, and a leased board loses nothing to one (its lock and console live outside the daemon).
     newPlugins = await pluginCodeChanged(exec, sudo)
   } catch (error) { await exec.run(`${sudo}sh -c '${SITE}; rm -rf "$I"'`); throw error }
-  // New plugin code is new Python, and modules are read when the host starts: applying it restarts bspd, which is not
-  // done under a board that is leased, however old the host is. (A reinstall restarts it as part of installing; this
-  // path does not.)
-  if (newPlugins && leased.length) {
-    await exec.run(`${sudo}sh -c '${SITE}; rm -rf "$I"'`)
-    throw new SiteSyncError(`站点的插件代码变了，要重启 bspd 才能生效，但有板子正被用着（${leased.map(dut => `${dut.id ?? '?'}：${dut.holder ?? '?'}`).join('、')}），没换站点：等板子没人用时再同步（重装同样要等）`)
-  }
   await swapSite(exec, sudo)
   return takeSite(exec, sudo, where.port, reloads, newPlugins, progress, waitSeconds)
 }
