@@ -233,7 +233,7 @@ describe.skipIf(why)('end to end: a site plugin\'s debug path, through boardd to
     mkdirSync(join(site, 'duts'), { recursive: true })
     mkdirSync(join(site, 'modules', 'fake'), { recursive: true })
     spawnSync('cp', ['-a', join(BSP, 'examples/site/boards'), join(BSP, 'examples/site/socs'), site])
-    writeFileSync(join(site, 'bsp.yaml'), 'profiles: []\n')
+    writeFileSync(join(site, 'boardctrl.yaml'), 'profiles: []\n')
     writeFileSync(join(site, 'modules', 'fake', 'module.py'), PLUGIN)
 
     const port = await freePort()

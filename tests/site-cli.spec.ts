@@ -12,7 +12,7 @@ import { commands } from '../src/modules/bsp/cli.ts'
 
 const doc = (kind: string, id: string, fields: Record<string, string>, layer = 'site') =>
   ({ kind, id, file: `${kind}/${id}.yaml`, layer, text: `id: ${id}\n`, fields })
-const skillText: Record<string, string> = { 'sdk-a': '# SDK A\nrun this\n', 'packed-skill': '# Packed\nfrom a pack\n' }
+const skillText: Record<string, string> = { 'sdk-a': '# SDK A\nrun this\n', 'packed-skill': '# Packed\nfrom a profile\n' }
 const site = {
   source: 'git', url: 'git@git.example:lab/site.git', branch: 'main', ready: true, revision: 'abc1234',
   commit: { subject: 'add sdk-a', at: '2026-11-12T08:00:00Z' }, ahead: 1,
@@ -22,11 +22,11 @@ const site = {
     doc('workspaces', 'tree-1', { server: 'build-1' }),
     doc('instances', 'sdk-b', { workspace: 'tree-1' }),
     doc('instances', 'sdk-c', { server: 'elsewhere' }),
-    doc('instances', 'packed', { server: 'build-1' }, 'pack'),
+    doc('instances', 'packed', { server: 'build-1' }, 'base'),
   ],
   skills: [
     { id: 'sdk-a', layer: 'site', file: 'skills/sdk-a.md', title: 'SDK A' },
-    { id: 'packed-skill', layer: 'pack', file: 'profiles/pack/skills/packed-skill.md', title: 'Packed' },
+    { id: 'packed-skill', layer: 'base', file: 'profiles/base/skills/packed-skill.md', title: 'Packed' },
   ],
   socs: [], problems: ['servers/old.yaml: no host'], hosts: { 'host-a': { revision: 'abc1234', at: '', ok: true, message: '' } },
   syncing: false, images: { ok: true, message: '', missing: [], optional: ['probe.bin'] },
@@ -203,7 +203,7 @@ describe('boardlab sdk skill', () => {
     expect(values).toEqual([site.skills])
     await runCommand('sdk', ['skill', 'list'])
     expect(lines.join('\n')).toMatch(/sdk-a {2}SDK A/)
-    expect(lines.join('\n')).toMatch(/packed-skill {2}（pack） {2}Packed/)
+    expect(lines.join('\n')).toMatch(/packed-skill {2}（base） {2}Packed/)
     lines.length = 0
     await runCommand('sdk', ['skill', 'sdk-a'])
     expect(lines).toEqual(['# SDK A\nrun this\n'])
