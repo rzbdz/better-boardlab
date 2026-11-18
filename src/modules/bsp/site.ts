@@ -1,11 +1,12 @@
 /**
  * The bsp site boardd keeps: one working copy, at `<state>/bsp/site`, of what every bsp board host reads from
- * /etc/boardctrl/site besides its own `hosts/` file: SoC profiles (`socs/`), the SDK catalog (`sdk/`), hooks, the
- * images the profiles stage (`.blobs/`), DUT records (`duts/`) and site plugins (`modules/`, a `module.py` per plugin
- * the host loads). Its source is a git repository (cloned, pulled and pushed with boardd's key, then this
+ * /etc/boardctrl/site besides its own `hosts/` file: SoC facts (`socs/`), the SDK catalog (`sdk/`), hooks, the
+ * images the platforms stage (`.blobs/`), DUT records (`duts/`) and site providers (`providers/`, a `provider.py` per
+ * one the host loads; `modules/` is the name sites used before providers). Its source is a git repository (cloned,
+ * pulled and pushed with boardd's key, then this
  * machine's ssh setup) or boardd itself ("managed here"); the copy is a git repository either way, and every edit made
  * through boardd is a commit by whoever made it. Edits are checked the way bsp loads its SDK catalog, so a site that
- * reaches a host loads there. Images the SoC profiles list but the site keeps out of git are fetched into `.blobs/` by
+ * reaches a host loads there. Images the SoC facts list but the site keeps out of git are fetched into `.blobs/` by
  * the bsp CLI (`bsp images sync`) after each pull and before each sync, so the hosts get them with the site.
  */
 import { execFile } from 'node:child_process'
@@ -20,9 +21,9 @@ import { checkoutSubmodules, emptyVendors } from './submodules.ts'
 /** The kinds of SDK catalog documents, each a directory of `<id>.yaml` under `sdk/`. */
 export const KINDS = ['instances', 'servers', 'workspaces', 'families'] as const
 export type Kind = typeof KINDS[number]
-/** What goes to the hosts; their `hosts/` stays theirs. `modules/` is plugin code and `duts/` the boards the site
- * declares: a host loads both from its site, so they travel with it. */
-export const SHIPPED = ['socs', 'sdk', 'hooks', 'duts', 'modules', '.blobs'] as const
+/** What goes to the hosts; their `hosts/` stays theirs. `providers/` is provider code (`modules/` its old name,
+ * still shipped) and `duts/` the boards the site declares: a host loads both from its site, so they travel with it. */
+export const SHIPPED = ['socs', 'sdk', 'hooks', 'duts', 'providers', 'modules', '.blobs'] as const
 const BOOT_METHODS = ['load', 'download'] as const
 const STEP_KINDS = new Set(['enter-fdl', 'reset', 'wait', 'stage', 'continue', 'oem', 'flash', 'getvar', 'settle', 'hook', 'check', 'boot-media'])
 const ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
@@ -33,7 +34,7 @@ interface Loaded { kind: Kind, id: string, file: string, rel: string, text: stri
 type Docs = Record<Kind, Map<string, Loaded>>
 
 export interface SiteDoc { kind: Kind, id: string, file: string, layer: string, text: string, fields: Record<string, string> }
-/** An SDK's own instructions, `skills/<id>.md` in the site or a pack. */
+/** An SDK's own instructions, `skills/<id>.md` in the site or a shipped platform. */
 export interface SiteSkill { id: string, layer: string, file: string, title: string }
 export interface HostSync { revision: string, at: string, ok: boolean, message: string }
 /** The last `bsp images sync` on the copy: which images are there, which could not be fetched, which nobody can fetch. */
@@ -49,7 +50,7 @@ export interface SiteStatus {
   /** Commits here the source does not have yet (git). */
   ahead: number
   docs: SiteDoc[]
-  /** The SDK skills the site and its profiles carry, the site's own over a shipped profile's same id. */
+  /** The SDK skills the site and its platforms carry, the site's own over a shipped platform's same id. */
   skills: SiteSkill[]
   socs: Array<{ soc: string, layer: string }>
   problems: string[]
@@ -145,7 +146,7 @@ export class Site {
   syncing = false
 
   /**
-   * `tree`: the boardctrl tree, whose shipped profiles the hosts layer under the site. `sshCommands`: the ways in for git over ssh.
+   * `tree`: the boardctrl tree, whose shipped platforms the hosts layer under the site. `sshCommands`: the ways in for git over ssh.
    * `bin`: the bsp CLI that fetches the site's images (none: images are not fetched).
    */
   constructor(readonly dir: string, private readonly settings: Settings, private readonly options: { tree?: string | null, sshCommands?: () => Promise<string[]>, bin?: string } = {}) {}
@@ -352,7 +353,7 @@ export class Site {
         throw new BoardError('conflict', `拉下来的改动和这里的改动冲突，什么都没变：${last(moved)}`)
       }
       const now = await this.revision(), images = await this.images()
-      // A plugin's vendored code moves with its submodule: the copy needs it before it can be bundled for a host.
+      // A provider's vendored code moves with its submodule: the copy needs it before it can be bundled for a host.
       const missed = await this.submodules()
       const message = (now === was ? '已经是最新' : `${was ?? '空'} → ${now}`) + (missed ? `；子模块没取下来：${missed}` : '')
       return { message: images ? `${message}；${images.message}` : message, revision: now }
@@ -397,21 +398,14 @@ export class Site {
     return count.code === 0 ? Number(count.stdout.trim()) || 0 : 0
   }
 
-  /** Every profile the hosts read, lowest first: the ones shipped in the boardctrl tree (those the site's
-   * settings pick), then the site, which overrides them. */
+  /** Every layer the hosts read, lowest first: the platforms shipped in the boardctrl tree, then the site,
+   * which overrides a file of theirs by name. */
   private layers(): Array<{ name: string, root: string }> {
-    const shipped = this.options.tree ? join(this.options.tree, 'profiles') : null
+    const shipped = this.options.tree ? join(this.options.tree, 'platforms') : null
     const out: Array<{ name: string, root: string }> = []
-    if (shipped && existsSync(shipped)) {
-      let wanted: unknown = null
-      try {
-        const settings = (parse(readFileSync(join(this.dir, 'boardctrl.yaml'), 'utf8')) as Data | null)
-          ?? (parse(readFileSync(join(this.dir, 'bsp.yaml'), 'utf8')) as Data | null)
-        wanted = settings?.profiles ?? settings?.packs ?? null
-      } catch {}
+    if (shipped && existsSync(shipped))
       for (const name of readdirSync(shipped).sort())
-        if (statSync(join(shipped, name)).isDirectory() && (!Array.isArray(wanted) || wanted.includes(name))) out.push({ name, root: join(shipped, name) })
-    }
+        if (statSync(join(shipped, name)).isDirectory()) out.push({ name, root: join(shipped, name) })
     out.push({ name: 'site', root: this.dir })
     return out
   }
@@ -425,7 +419,7 @@ export class Site {
       for (const name of readdirSync(at).filter(name => name.endsWith('.yaml')).sort()) {
         const file = join(at, name)
         if (file === skip) continue
-        const rel = layer.name === 'site' ? relative(this.dir, file) : `profiles/${layer.name}/sdk/${kind}/${name}`
+        const rel = layer.name === 'site' ? relative(this.dir, file) : `platforms/${layer.name}/sdk/${kind}/${name}`
         const text = readFileSync(file, 'utf8')
         const parsed = parseDocument(text)
         if (parsed.errors.length) { problems.push(`${rel}：YAML 写错了：${parsed.errors[0]!.message.split('\n')[0]}`); continue }
@@ -445,7 +439,7 @@ export class Site {
   }
 
   /**
-   * The skills the site and its profiles carry, lowest layer first (`skills/<id>.md`): the site's own over a profile's same
+   * The skills the site and its platforms carry, lowest layer first (`skills/<id>.md`): the site's own over a platform's same
    * id, as with documents. A skill's title is its first `# ` heading, or its id.
    */
   private loadSkills(): Map<string, { id: string, layer: string, file: string, rel: string, text: string }> {
@@ -457,7 +451,7 @@ export class Site {
         const id = name.slice(0, -'.md'.length)
         if (!ID.test(id)) continue
         const file = join(at, name)
-        skills.set(id, { id, layer: layer.name, file, rel: layer.name === 'site' ? `skills/${name}` : `profiles/${layer.name}/skills/${name}`, text: readFileSync(file, 'utf8') })
+        skills.set(id, { id, layer: layer.name, file, rel: layer.name === 'site' ? `skills/${name}` : `platforms/${layer.name}/skills/${name}`, text: readFileSync(file, 'utf8') })
       }
     }
     return skills
@@ -549,7 +543,7 @@ export class Site {
     })
   }
 
-  /** Take the site's own skill out; a pack's with that id, if any, is what there is afterwards. */
+  /** Take the site's own skill out; a platform's with that id, if any, is what there is afterwards. */
   removeSkill(holder: string, id: string): Promise<string> {
     return this.serial(async () => {
       await this.ensure(holder)
@@ -675,7 +669,7 @@ export class Site {
   }
 
   /**
-   * Take a document out; refused while others use it, unless one under it (a pack's with that id) takes its place,
+   * Take a document out; refused while others use it, unless one under it (a platform's with that id) takes its place,
    * and when the catalog would not load without it.
    */
   remove(holder: string, kind: string, id: string): Promise<string> {
@@ -699,7 +693,7 @@ export class Site {
     })
   }
 
-  /** Fetch the images the site's profiles list, through the bsp CLI; what is still missing, kept for the page. */
+  /** Fetch the images the site's platforms list, through the bsp CLI; what is still missing, kept for the page. */
   private images(say: (line: string) => void = () => {}): Promise<ImagesState | null> {
     return fetchSiteImages(this.imagesSite(), say)
   }
@@ -734,12 +728,13 @@ export class Site {
   shippable(): boolean { return this.ready && SHIPPED.some(name => existsSync(join(this.dir, name))) && !this.problems().length }
 
   /**
-   * The parts the hosts get, as a gzipped tar (no .git; not what the site's .bspignore names, nor a Python plugin's
+   * The parts the hosts get, as a gzipped tar (no .git; not what the site's .bspignore names, nor a Python provider's
    * build litter). Only those: whatever else the site's repository holds (hosts/, docs, notes, deploy scripts) stays
    * here. A site with none of them is an empty bundle, and a host synced with it has an empty site.
    *
-   * A plugin that vendors code (`modules/<name>/vendor/<kit>`) must have it: a submodule left empty would ship a plugin
-   * whose imports fail on the host, so that is refused here, before anything reaches a board host.
+   * A provider that vendors code (`providers/<name>/vendor/<kit>`, as under its old `modules/` name) must have it: a
+   * submodule left empty would ship code whose imports fail on the host, so that is refused here, before anything
+   * reaches a board host.
    */
   async bundle(out: string): Promise<void> {
     if (!this.ready) throw new BoardError('invalid', '站点还没有：先选来源')
@@ -747,8 +742,8 @@ export class Site {
     if (empty.length) throw new BoardError('invalid', `站点的插件缺它带的代码（${empty.join('、')}）：先 \`git submodule update --init --recursive\``)
     const present = SHIPPED.filter(name => existsSync(join(this.dir, name)))
     const ignore = join(this.dir, '.bspignore')
-    // A plugin developed in place leaves a virtualenv, a test cache and bytecode in the site: none of them is the
-    // plugin, and a virtualenv is large enough to matter on every host.
+    // A provider developed in place leaves a virtualenv, a test cache and bytecode in the site: none of them is
+    // the provider, and a virtualenv is large enough to matter on every host.
     const made = await exec('tar', ['-czf', out, '--exclude=.git', '--exclude=__pycache__', '--exclude=.pytest_cache',
       '--exclude=.mypy_cache', '--exclude=.ruff_cache', '--exclude=.venv', '--exclude=*.pyc',
       ...(existsSync(ignore) ? ['-X', ignore] : []), ...(present.length ? present : ['-T', '/dev/null'])], this.dir)

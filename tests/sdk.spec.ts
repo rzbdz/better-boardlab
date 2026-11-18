@@ -71,7 +71,7 @@ describe('SDK work through boardd', () => {
   })
 
   /**
-   * A command that asks the host itself (`gpio list`, a site plugin's) needs the host's token: boardd holds it for the
+   * A command that asks the host itself (`gpio list`, a site provider's) needs the host's token: boardd holds it for the
    * lab, so the passthrough gives it to bsp the way every other bsp call gets it, instead of leaving bsp to refuse.
    */
   it('a raw command reaches the host of the lab it names, with that lab\'s token', async () => {

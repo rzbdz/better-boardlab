@@ -2,7 +2,7 @@
  * The bsp module's part of the page: in settings, its board hosts. Add one (a name and how to reach the machine: an
  * address, a user, a password or nothing when boardd's key or this machine's ssh setup gets in), install bspd on it
  * with its progress shown as it goes, update it (install again) or remove it. And the site the hosts read: where it
- * comes from, its SDKs and build servers (added, edited, removed), its SoC profiles and the images they need, and
+ * comes from, its SDKs and build servers (added, edited, removed), its SoC facts and the images they need, and
  * syncing it to every host.
  */
 import { call, stream } from '../../ui/api.ts'
@@ -123,7 +123,7 @@ function openBoardForm(board: string) {
   })
 }
 
-// ---- the site: SDKs, build servers and SoC profiles every host reads, kept by boardd ----
+// ---- the site: SDKs, build servers and SoC facts every host reads, kept by boardd ----
 
 type Kind = 'instances' | 'servers' | 'workspaces' | 'families'
 interface SiteDoc { kind: Kind, id: string, file: string, layer: string, text: string, fields: Record<string, string> }
@@ -342,7 +342,7 @@ function advanced(s: SiteStatus): Element {
         { kind: 'list', empty: '没有 SoC 资料', items: s.socs.map(item => ({ key: `${item.layer}/${item.soc}`, title: item.soc, description: item.layer === 'site' ? `站点的 socs/${item.soc}` : `bsp 自带（${item.layer}）` })) },
       ] },
       { kind: 'group', title: 'SDK skill', body: [
-        text('SDK 可以带自己的 SKILL.md（站点的 skills/<id>.md，或 bsp 自带 pack 里的 skills/<id>.md）：agent 在那个 SDK 的仓库里工作时，用 boardlab sdk skill <id> 打印，或 --install 装到 .claude/skills/<id>/SKILL.md。'),
+        text('SDK 可以带自己的 SKILL.md（站点的 skills/<id>.md，或 bsp 自带平台里的 skills/<id>.md）：agent 在那个 SDK 的仓库里工作时，用 boardlab sdk skill <id> 打印，或 --install 装到 .claude/skills/<id>/SKILL.md。'),
         { kind: 'list', empty: '还没有 SDK skill', items: (s.skills ?? []).map(skill => ({ key: `${skill.layer}/${skill.id}`, title: skill.id, description: `${skill.file}${skill.title !== skill.id ? ` · ${skill.title}` : ''}`, tag: skill.layer === 'site' ? undefined : `bsp 自带（${skill.layer}）` })) },
       ] },
       { kind: 'group', title: '编辑原文', body: [

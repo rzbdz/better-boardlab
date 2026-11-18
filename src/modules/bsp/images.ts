@@ -1,5 +1,5 @@
 /**
- * A site's images: the files its SoC profiles and an SDK's boot steps stage (a boot ROM helper, a probe image), which
+ * A site's images: the files its SoC facts and an SDK's boot steps stage (a boot ROM helper, a probe image), which
  * live in the copy's `.blobs/` by sha256 out of git. The `bsp` CLI fetches them (`bsp images sync`), and a host gets
  * them with the site. Kept out of `site.ts`: this is about the files, not the catalog.
  */
@@ -41,7 +41,7 @@ export interface ImagesSite {
 
 /**
  * The images something stages besides discovery, as `<soc>/<image>` (`any/<image>` for an SDK with no SoC): an SDK's
- * boot steps (`image:` of its SoC) and a SoC profile's media boot steps, in any layer.
+ * boot steps (`image:` of its SoC) and a SoC's media boot steps, in any layer.
  */
 export function usedImages(site: ImagesSite): Set<string> {
   const used = new Set<string>()
@@ -65,7 +65,7 @@ export function usedImages(site: ImagesSite): Set<string> {
 }
 
 /**
- * Fetch the images the SoC profiles list into the copy's `.blobs/` with the bsp CLI (each way into git over ssh in
+ * Fetch the images the SoC facts list into the copy's `.blobs/` with the bsp CLI (each way into git over ssh in
  * turn while some fail), and say what is still not there. Never throws: what went wrong is in the result, and kept.
  */
 export async function fetchImages(site: ImagesSite, say: (line: string) => void = () => {}): Promise<ImagesState | null> {

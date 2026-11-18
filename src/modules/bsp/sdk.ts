@@ -24,7 +24,7 @@ export interface ReachedHost {
 
 /**
  * Where a bsp command that talks to board hosts (`raw`) reaches them: every lab boardlab has, as one bsp "registry"
- * file. That is `driver.ts`'s own reach per lab, put where bsp reads it, so `gpio`/`dut`/a site plugin's command answers
+ * file. That is `driver.ts`'s own reach per lab, put where bsp reads it, so `gpio`/`dut`/a site provider's command answers
  * with the token the lab has instead of refusing. `null` when there is no lab: `sdk` and `catalog` work on build
  * servers and the registry, and need none.
  */
@@ -90,7 +90,7 @@ export function bspSdk(options: { bin?: string, stateDir: string }): SdkRunner {
       const config = join(dir, 'remotes.json')
       // A command that talks to board hosts reaches them the way boardd does: the labs' addresses and tokens are what
       // `driver.ts` gives every bsp call, written where bsp reads its remotes, so a host-side command (`gpio list`, a
-      // site plugin's) answers instead of refusing for want of a token. A command that names its own host (`-r`,
+      // site provider's) answers instead of refusing for want of a token. A command that names its own host (`-r`,
       // `--url`) keeps it. `sdk` and `catalog` work on build servers and the registry and are left as they are.
       // Written only when it changes: this is the holder's own directory, and it keeps its leases beside this file.
       // The labs are written whether or not the command names one: a named one still has to resolve to the lab's own

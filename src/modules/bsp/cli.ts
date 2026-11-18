@@ -273,7 +273,7 @@ async function siteCommand({ client, args, argv, flag, json, out }: CommandConte
     const file = flag('file') ?? shortFile()
     if (!id || !file) throw new BoardsApiError(400, `要给 skill 的 id 和 -f <文件|->\n${SITE_USAGE}`, 'invalid')
     const text = readFileSync(file === '-' ? 0 : resolve(file), 'utf8')
-    // Writing over the site's own skill of that id is an edit; otherwise it takes over from a pack's.
+    // Writing over the site's own skill of that id is an edit; otherwise it takes over from a platform's.
     const site = await client.call<SiteStatus>('GET', '/api/bsp/site')
     const original = site.skills?.some(skill => skill.id === id && skill.layer === 'site') ? id : undefined
     const result = await client.call<{ file: string }>('POST', '/api/bsp/site/skill', { id, text, ...(original ? { original } : {}) })
@@ -284,7 +284,7 @@ async function siteCommand({ client, args, argv, flag, json, out }: CommandConte
     const file = flag('file') ?? shortFile()
     if (!id || !file) throw new BoardsApiError(400, `要给 id 和 -f <文件|->\n${SITE_USAGE}`, 'invalid')
     const text = readFileSync(file === '-' ? 0 : resolve(file), 'utf8')
-    // Writing over the site's own document of that id is an edit; anything else adds one (or takes over from a pack's).
+    // Writing over the site's own document of that id is an edit; anything else adds one (or takes over from a platform's).
     const site = await client.call<SiteStatus>('GET', '/api/bsp/site')
     const original = site.docs.some(doc => doc.kind === kind && doc.id === id && doc.layer === 'site') ? id : undefined
     const result = await client.call<{ file: string }>('POST', '/api/bsp/site/doc', { kind, id, text, ...(original ? { original } : {}) })
@@ -347,7 +347,7 @@ const guidance: Command = {
   name: 'guidance', noBoard: true,
   usage: [
     'guidance [--list]\t分层知识：通用提示、有笔记的 SoC、有 skill 的 SDK（--list 只说有哪些）',
-    'guidance --soc <soc>\t这颗 SoC 的笔记和它的 profile 在哪（socs/<soc>/*.md）',
+    'guidance --soc <soc>\t这颗 SoC 的笔记和它的资料在哪（socs/<soc>/*.md）',
     'guidance --sdk <sdk>\t这个 SDK 自己的 SKILL.md（构建、启动、刷机怎么做）',
     'guidance --dut <板>\t这个板子适用的全部知识：问它的 SoC 和 SDK，自动带上各层（先看板子的 lab.soc、lab.sdks）',
   ],

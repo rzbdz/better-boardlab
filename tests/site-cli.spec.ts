@@ -12,7 +12,7 @@ import { commands } from '../src/modules/bsp/cli.ts'
 
 const doc = (kind: string, id: string, fields: Record<string, string>, layer = 'site') =>
   ({ kind, id, file: `${kind}/${id}.yaml`, layer, text: `id: ${id}\n`, fields })
-const skillText: Record<string, string> = { 'sdk-a': '# SDK A\nrun this\n', 'packed-skill': '# Packed\nfrom a profile\n' }
+const skillText: Record<string, string> = { 'sdk-a': '# SDK A\nrun this\n', 'packed-skill': '# Packed\nfrom a platform\n' }
 const site = {
   source: 'git', url: 'git@git.example:lab/site.git', branch: 'main', ready: true, revision: 'abc1234',
   commit: { subject: 'add sdk-a', at: '2026-11-12T08:00:00Z' }, ahead: 1,
@@ -26,7 +26,7 @@ const site = {
   ],
   skills: [
     { id: 'sdk-a', layer: 'site', file: 'skills/sdk-a.md', title: 'SDK A' },
-    { id: 'packed-skill', layer: 'base', file: 'profiles/base/skills/packed-skill.md', title: 'Packed' },
+    { id: 'packed-skill', layer: 'base', file: 'platforms/base/skills/packed-skill.md', title: 'Packed' },
   ],
   socs: [], problems: ['servers/old.yaml: no host'], hosts: { 'host-a': { revision: 'abc1234', at: '', ok: true, message: '' } },
   syncing: false, images: { ok: true, message: '', missing: [], optional: ['probe.bin'] },
@@ -144,7 +144,7 @@ describe('boardlab site', () => {
     await expect(run(['show', 'sdk', 'nope'])).rejects.toThrow(/站点里没有 sdk nope/)
   })
 
-  it('edits the site\'s own document and takes over a pack\'s', async () => {
+  it('edits the site\'s own document and takes over a platform\'s', async () => {
     const file = join(dir, 'sdk.yaml')
     writeFileSync(file, 'id: sdk-a\nserver: build-1\n')
     await run(['set', 'sdk', 'sdk-a'], { file })
@@ -165,7 +165,7 @@ describe('boardlab site', () => {
     await expect(run(['remove', 'sdk', 'sdk-a'])).rejects.toThrow('sdk-a 还在用')
   })
 
-  it('shows, writes and removes an SDK skill, taking over a pack\'s', async () => {
+  it('shows, writes and removes an SDK skill, taking over a platform\'s', async () => {
     await run(['show', 'skill', 'sdk-a'])
     expect(lines).toEqual(['# SDK A\nrun this\n'])
     await expect(run(['show', 'skill'])).rejects.toThrow(/要给 skill 的 id/)

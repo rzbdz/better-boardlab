@@ -2,7 +2,7 @@
  * The `bsp` module, boardlab's wrapper of bsp: bsp board hosts become a backend (boards, leases, relay, download,
  * consoles, builds, discovery, free ports, news), and bsp's SDK work and its registry's catalog are offered to boardlab's
  * clients (`boardlab sdk`, `boardlab registry`, `boardlab bsp`), all through the bsp CLI on boardd's machine. The site
- * every host reads (SoC profiles, the SDK catalog, hooks) is kept here and synced to the hosts (site.ts, site-api.ts).
+ * every host reads (SoC facts, the SDK catalog, hooks) is kept here and synced to the hosts (site.ts, site-api.ts).
  */
 import { createReadStream, existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { basename, join } from 'node:path'
@@ -44,7 +44,7 @@ export function bsp(options: { bin?: string, stateDir?: string, sdk?: SdkRunner,
         if (!address) throw new BoardError('invalid', '要填主机地址：IP、域名或 ssh 配置里的名字')
         return { address, user: String(body.user ?? '').trim() || undefined, port: body.sshPort ? Number(body.sshPort) : undefined, password: typeof body.password === 'string' && body.password ? body.password : undefined, jump: String(body.jump ?? '').trim() || undefined }
       }
-      // The site every host gets (SoC profiles, the SDK catalog, hooks, images), kept here: see site.ts.
+      // The site every host gets (SoC facts, the SDK catalog, hooks, images), kept here: see site.ts.
       // Its images are fetched with the same bsp CLI as everything else.
       const site = options.stateDir ? new Site(join(options.stateDir, 'bsp', 'site'), lab.kernel.settings('bsp.site'), {
         tree: options.tree, sshCommands: hosts ? () => hosts.sshCommands() : undefined, bin: options.bin ?? process.env.BOARDS_BSP ?? 'bsp',
@@ -114,8 +114,8 @@ export function bsp(options: { bin?: string, stateDir?: string, sdk?: SdkRunner,
               const { done, tested } = await lab.kernel.doing([`lab:${id}`], 'install', '安装中', caller.holder, async line => {
                 const say = (text: string) => { emit('out', { text }); line(text) }
                 const shipped = siteFor(say)
-                // The site may carry this host's config with its plugins' own sections (the EC's pins, say): installed
-                // with the machine, they reach it as part of the same repository as the plugin.
+                // The site may carry this host's config with its providers' own sections (the EC's pins, say): installed
+                // with the machine, they reach it as part of the same repository as the provider.
                 const hostFile = site && existsSync(join(site.dir, 'hosts', `${id}.yaml`)) ? join(site.dir, 'hosts', `${id}.yaml`) : null
                 const done = await installHost(hosts, options.tree!, { id, access: how, board: boardChoice(body.board), ca: lab.kernel.setting('ca.cert') }, null, say, shipped.bundle, undefined, hostFile ? { id, file: hostFile } : null)
                 const revision = shipped.revision()
@@ -284,12 +284,12 @@ function reachOf(lab: Lab, args: string[]): SdkReach | null {
   return hosts.length ? { hosts, names } : null
 }
 
-/** The host models boardctrl has a header map for (each shipped profile's boards/<id>.yaml): its id and `name:`. */
+/** The host models boardctrl has a header map for (each shipped platform's boards/<id>.yaml): its id and `name:`. */
 export function hostBoards(tree: string | null): Array<{ id: string, name: string }> {
-  if (!tree || !existsSync(join(tree, 'profiles'))) return []
+  if (!tree || !existsSync(join(tree, 'platforms'))) return []
   const found: Array<{ id: string, name: string }> = []
-  for (const pack of readdirSync(join(tree, 'profiles'))) {
-    const dir = join(tree, 'profiles', pack, 'boards')
+  for (const platform of readdirSync(join(tree, 'platforms'))) {
+    const dir = join(tree, 'platforms', platform, 'boards')
     if (!existsSync(dir)) continue
     for (const file of readdirSync(dir).filter(name => name.endsWith('.yaml')).sort()) {
       const id = file.slice(0, -'.yaml'.length)

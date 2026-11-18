@@ -58,8 +58,7 @@ if (why) console.warn(`e2e (plugin) skipped: ${why}`)
  * service, and answers the actions it declares. Its names are its own, and so is the state it reports.
  */
 const PLUGIN = `
-from modules.dut.debug import DebugProvider
-from modules.dut.console import ConsoleProvider
+from core.dut.contracts import DebugProvider, ConsoleProvider
 
 class FakeSd(DebugProvider):
     provider_name = "fake-sd"
@@ -231,10 +230,10 @@ describe.skipIf(why)('end to end: a site plugin\'s debug path, through boardd to
     const site = join(dir, 'site')
     mkdirSync(join(site, 'hosts'), { recursive: true })
     mkdirSync(join(site, 'duts'), { recursive: true })
-    mkdirSync(join(site, 'modules', 'fake'), { recursive: true })
-    spawnSync('cp', ['-a', join(BSP, 'examples/site/boards'), join(BSP, 'examples/site/socs'), site])
-    writeFileSync(join(site, 'boardctrl.yaml'), 'profiles: []\n')
-    writeFileSync(join(site, 'modules', 'fake', 'module.py'), PLUGIN)
+    mkdirSync(join(site, 'providers', 'fake'), { recursive: true })
+    spawnSync('cp', ['-a', join(BSP, 'tests/fixtures/site/boards'), join(BSP, 'tests/fixtures/site/socs'), site])
+    writeFileSync(join(site, 'boardctrl.yaml'), '{}\n')
+    writeFileSync(join(site, 'providers', 'fake', 'provider.py'), PLUGIN)
 
     const port = await freePort()
     const token = 'plugin-token'
@@ -244,7 +243,7 @@ describe.skipIf(why)('end to end: a site plugin\'s debug path, through boardd to
       'server:', `  bind: 127.0.0.1`, `  port: ${port}`, `  state_dir: ${join(dir, 'var')}`, `  auth_token: ${token}`,
       'modules:', '  gpio:', '    board: example-40pin', '    backend: mock', '    pinmux: false',
       '  sdk: {}', '  dut: {}',
-      'plugins: [fake]', '',
+      '  fake: {}', '',
     ].join('\n'))
     // The board, bound to the plugin's provider — how any site's record binds its own adapter.
     writeFileSync(join(site, 'duts', 'plug-board.yaml'), [
@@ -271,11 +270,11 @@ describe.skipIf(why)('end to end: a site plugin\'s debug path, through boardd to
     }
     // A plugin that failed to load is reported, never silently missing: this is the check the EC port depends on.
     const status = await (await fetch(`${host.url}/api/v1/status`, { headers: { 'x-bsp-token': token } })).json() as {
-      result?: { plugins?: { loaded?: Record<string, unknown>, errors?: Record<string, string> }, providers?: Record<string, { names?: string[] }> }
+      result?: { modules?: Record<string, { error?: string, providers?: string[] }>, providers?: Record<string, { names?: string[] }> }
     }
-    const plugins = status.result?.plugins
-    expect(plugins?.errors ?? {}).toEqual({})
-    expect(Object.keys(plugins?.loaded ?? {})).toContain('fake')
+    const modules = status.result?.modules ?? {}
+    expect(Object.values(modules).filter(m => m.error)).toEqual([])
+    expect(Object.keys(modules)).toContain('fake')
     expect(status.result?.providers?.debug?.names ?? []).toContain('fake-sd')
 
     // boardd knows this one lab, added and set up through its API, as the page's settings do.

@@ -51,15 +51,15 @@ interface Host { id: string, url: string, token: string, process: ChildProcess }
  * each host is a separate instance with its own boards — the two labs a boardlab has are two of these.
  */
 function startHost(dir: string, id: string, token: string, port: number): Promise<Host> {
-  // boardctrl resolves boards/ and profiles/ from the host config's own directory, so the config goes inside a copy of its site.
+  // boardctrl resolves boards/ and platforms/ from the host config's own directory, so the config goes inside a copy of its site.
   const site = join(dir, id, 'site')
   mkdirSync(join(site, 'hosts'), { recursive: true })
   mkdirSync(join(site, 'duts'), { recursive: true })
-  spawnSync('cp', ['-a', join(BSP, 'examples/site/boards'), join(BSP, 'examples/site/socs'), site])
+  spawnSync('cp', ['-a', join(BSP, 'tests/fixtures/site/boards'), join(BSP, 'tests/fixtures/site/socs'), site])
   // This host's boards, named after this host: bsp's example DUT, which the mock GPIO backend knows how to reset.
-  const example = readFileSync(join(BSP, 'examples/site/duts/mock-slot.yaml'), 'utf8').replace(/^host: .*$/m, `host: ${id}`)
+  const example = readFileSync(join(BSP, 'tests/fixtures/site/duts/mock-slot.yaml'), 'utf8').replace(/^host: .*$/m, `host: ${id}`)
   writeFileSync(join(site, 'duts', 'mock-board.yaml'), example)
-  writeFileSync(join(site, 'boardctrl.yaml'), 'profiles: []\n')
+  writeFileSync(join(site, 'boardctrl.yaml'), '{}\n')
   writeFileSync(join(site, 'hosts', `${id}.yaml`), [
     'host:',
     `  id: ${id}`,
