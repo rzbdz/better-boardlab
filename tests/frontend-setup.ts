@@ -38,8 +38,8 @@ function reply(body: unknown) { return new Response(JSON.stringify(body), { head
 
 // A lab's free ports and the methods its backend reports: the page renders both as they come.
 const labHosts = [
-  { host: 'host-a', consoles: [{ id: 'ttyUSB7', label: 'serial-mux a7' }], usb: [{ id: '1-1.2', label: '1-1.2 BROM' }] },
-  { host: 'host-b', consoles: [{ id: 'ttyUSB8', label: 'serial-mux b8' }, { id: 'ttyUSB9', label: 'serial-mux b9' }], usb: [{ id: '1-1.3', label: '1-1.3 BROM' }, { id: '1-1.4', label: '1-1.4 BROM' }] },
+  { host: 'host-a', consoles: [{ id: 'ttyUSB7', label: 'serial-mux a7' }], usb: [{ id: '1-1.2', label: '1-1.2 boot' }] },
+  { host: 'host-b', consoles: [{ id: 'ttyUSB8', label: 'serial-mux b8' }, { id: 'ttyUSB9', label: 'serial-mux b9' }], usb: [{ id: '1-1.3', label: '1-1.3 boot' }, { id: '1-1.4', label: '1-1.4 boot' }] },
 ]
 const sole = (items: Array<{ id: string }>) => items.length === 1 ? items[0]!.id : null
 

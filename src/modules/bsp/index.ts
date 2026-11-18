@@ -273,9 +273,9 @@ function reachOf(lab: Lab, args: string[]): SdkReach | null {
       ? labs.filter(instance => [`lab-${instance.id}`, instance.id].includes(host) || (labs.filter(other => other.id.toLowerCase().startsWith(host.toLowerCase())).length === 1 && instance.id.toLowerCase().startsWith(host.toLowerCase())))
       : labs
   const hosts = named.flatMap(instance => {
-    // Names must not collide with bsp's own: it matches them case-blind and an exact hit wins, so `USBTest-Master`
-    // lost to the site's `usbtest-master` (which carries no token). `lab-<id>` cannot collide, and `rewritten` below
-    // maps the name a person types (`-r CoM260-GPIO`) onto it.
+    // Names must not collide with the backend's own: it matches them case-blind and an exact hit wins, so a lab
+    // whose name differs only in case from a host it reaches would lose to that host. `lab-<id>` cannot collide,
+    // and `rewritten` below maps the name a person types onto it.
     try { const config = lab.backends.config(instance.id); return [{ name: `lab-${instance.id}`, url: config.url, token: config.password }] }
     catch { return [] }
   })

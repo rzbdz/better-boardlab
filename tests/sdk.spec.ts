@@ -167,8 +167,8 @@ process.stdout.write('ok\\n')
     await runner.run(['-r', 'elsewhere', 'gpio', 'list'], { holder: 'claude:r', json: false, group: 'raw', reach, onOutput: () => {} })
     expect(bsp.seen.at(-1)!.argv).toEqual(['-r', 'elsewhere', 'gpio', 'list'])
     // A lab on a board host: its own address first (never loopback, which may be a hostd on the boardd's machine),
-    await runner.run(['dut', 'list'], { holder: 'claude:r', json: false, group: 'raw', reach: { hosts: [{ name: 'b', url: 'bspd+ssh://root@10.0.90.75:8765', token: 't' }], names: {} }, onOutput: () => {} })
-    expect(JSON.parse(readFileSync(config, 'utf8'))).toEqual({ registry: null, remotes: { b: { url: 'http://10.0.90.75:8765', ssh: 'root@10.0.90.75', token: 't' } } })
+    await runner.run(['dut', 'list'], { holder: 'claude:r', json: false, group: 'raw', reach: { hosts: [{ name: 'b', url: 'bspd+ssh://root@host-a.example:8765', token: 't' }], names: {} }, onOutput: () => {} })
+    expect(JSON.parse(readFileSync(config, 'utf8'))).toEqual({ registry: null, remotes: { b: { url: 'http://host-a.example:8765', ssh: 'root@host-a.example', token: 't' } } })
     // The site's own remotes.json may point its `registry` at a machine and name the same hosts: a registry entry
     // merges over everything else and carries no token, so the reach speaks for the labs alone and under its own names.
     expect(JSON.parse(readFileSync(config, 'utf8'))).not.toHaveProperty('registered')
