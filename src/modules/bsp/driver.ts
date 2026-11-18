@@ -566,9 +566,9 @@ export function bspLab(options: BspOptions = {}): BspBackend {
           fields: [
             { id: 'host', label: '主机', kind: 'text' as const, required: true, initial: knownHost || null,
               placeholder: '板子接在哪台 bsp 主机上（设置里那台的名字）' },
-            { id: 'name', label: '板名', kind: 'text' as const, required: true, placeholder: '例如 com260-ec' },
+            { id: 'name', label: '板名', kind: 'text' as const, required: true, placeholder: '例：my-board' },
             { id: 'services', label: '各角色的提供者（JSON）', kind: 'text' as const, required: false,
-              placeholder: '{ "debug": { "provider": "ec-swd", "target": "pico2" }, "console": { "provider": "rtt" } }',
+              placeholder: '{ "debug": { "provider": "<provider>", "target": "<target>" } }',
               note: '这块板子怎么被调试、看串口、刷写：每个角色一个 provider（relay / console / download / flash / debug）。只有调试口也要写在这里。' },
             ...(socs.length
               ? [{ id: 'soc', label: 'SoC（可选）', kind: 'choice' as const, required: false,
@@ -643,7 +643,7 @@ export function bspLab(options: BspOptions = {}): BspBackend {
         const services = (values.services ?? '').trim()
         if (services) {
           let parsed: unknown
-          try { parsed = JSON.parse(services) } catch { throw new Error('各角色的提供者要写成 JSON（{ "debug": { "provider": "ec-swd" } }）') }
+          try { parsed = JSON.parse(services) } catch { throw new Error('各角色的提供者要写成 JSON（{ "debug": { "provider": "<provider>" } }）') }
           if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('各角色的提供者要写成一个 JSON 对象')
         }
         const spec = {
