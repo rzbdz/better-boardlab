@@ -570,8 +570,9 @@ describe('bsp debug stream', () => {
 
   it('describes a board a scan cannot see: a person names it and its roles, and bsp gets one DUT record', async () => {
     // A board whose only path is a debug link on header pins: no USB, no cabled console, so no probe can find it.
+    // The provider and target are made-up: a site's own names must not appear in this tree.
     const bsp = fakeBsp(args => args[0] === 'hosts' ? ok([{ host: 'h1' }, { host: 'h2', error: 'down' }])
-      : args[0] === 'sdk' ? ok([{ id: 'ec-build', soc: 'csce2010' }]) : ok({ registered: { dut: 'com260-ec' } }))
+      : args[0] === 'sdk' ? ok([{ id: 'made-up-build', soc: 'made-up-soc' }]) : ok({ registered: { dut: 'pin-board' } }))
     const lab = bspLab({ run: bsp.run })
     // The host is the caller's context (or the lab's single host); the SoC list is the catalog's.
     const methods = await lab.discovery!.methods({ ...config, username: 'h1' }, {})
@@ -580,13 +581,13 @@ describe('bsp debug stream', () => {
     expect(manual.fields!.map(field => field.id)).toEqual(['host', 'name', 'services', 'soc', 'board', 'console_alias', 'usb', 'reset_pin'])
     // Only hosts answering now are choices; the SoC list is the catalog's.
     expect(manual.fields!.find(field => field.id === 'host')).toMatchObject({ kind: 'text', required: true, initial: 'h1' })
-    expect(manual.fields!.find(field => field.id === 'soc')!.options).toEqual([{ value: 'csce2010', label: 'CSCE2010' }])
-    const made = await lab.discovery!.compose!(config, 'manual', { host: 'h1', name: 'com260-ec',
-      services: '{"debug":{"provider":"ec-swd","target":"pico2"}}' }, {})
-    expect(made.name).toBe('com260-ec')
+    expect(manual.fields!.find(field => field.id === 'soc')!.options).toEqual([{ value: 'made-up-soc', label: 'MADE-UP-SOC' }])
+    const made = await lab.discovery!.compose!(config, 'manual', { host: 'h1', name: 'pin-board',
+      services: '{"debug":{"provider":"made-up-swd","target":"probe0"}}' }, {})
+    expect(made.name).toBe('pin-board')
     const add = bsp.calls.find(call => call.args.includes('dut') && call.args.includes('add'))!
     const spec = JSON.parse(add.args[add.args.indexOf('--spec') + 1]!)
-    expect(spec).toEqual({ id: 'com260-ec', services: { debug: { provider: 'ec-swd', target: 'pico2' } } })
+    expect(spec).toEqual({ id: 'pin-board', services: { debug: { provider: 'made-up-swd', target: 'probe0' } } })
     expect(add.args.slice(-4)).toEqual(['dut', 'add', 'h1', '--spec'].concat([]).length ? add.args.slice(-4) : [])
     // Each thing bsp needs is checked before anything is registered.
     await expect(lab.discovery!.compose!(config, 'manual', { name: 'x' }, {})).rejects.toThrow(/哪台主机/)

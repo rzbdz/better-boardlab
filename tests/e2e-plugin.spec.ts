@@ -8,7 +8,7 @@
  * Everything is the real thing: a real `boardctrld` with a plugin, the host's real session service (a fake
  * `systemd-run`/`systemctl` pair on PATH, as a session is a transient unit), the real boardd, and the built CLI. The
  * plugin is deliberately a plain fake with made-up names (`fake-sd`, `regs`, `halt`): if the chain only worked for a
- * provider called `ec-swd`, that would be a leak, and this test is what shows it.
+ * provider with one site's name, that would be a leak, and this test is what shows it.
  */
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
@@ -246,7 +246,7 @@ describe.skipIf(why)('end to end: a site plugin\'s debug path, through boardd to
       '  sdk: {}', '  dut: {}',
       'plugins: [fake]', '',
     ].join('\n'))
-    // The board, bound to the plugin's provider — the same way the EC's record binds `ec-swd`.
+    // The board, bound to the plugin's provider — how any site's record binds its own adapter.
     writeFileSync(join(site, 'duts', 'plug-board.yaml'), [
       'id: plug-board', 'host: plug-host', 'board: board-x', 'soc: soc-b',
       'description: a board debugged by a site plugin',
