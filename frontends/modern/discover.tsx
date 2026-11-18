@@ -37,7 +37,7 @@ export function AddDevicePanel({ labs }: { labs: LabSettings[] }) {
   return (
     <section className="panel">
       <h2><Icon name="plus" />新增设备</h2>
-      <p className="lead">扫不到的板子——比如全靠排针上的 GPIO 调试、没有 USB 的——在这里说清它在哪台主机上、各个角色由什么提供，登记成一块板子。</p>
+      <p className="lead">扫不到、或者没有哪种扫描看得出它的板子：在这里按实验室上报的字段登记成一块板子。每种方式说清它要什么，由后端给出。</p>
       <div className="opts">{methods.map(item => (
         <button key={`${item.lab.id}:${item.method.id}`} className="opt" onClick={() => open(item)}>
           <Icon name="plus" /><span><b>{item.method.title} · {item.lab.id}</b><span>{item.method.about}</span></span>
