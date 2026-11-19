@@ -121,6 +121,8 @@ export const api = {
   confirm: (board: string, request?: string | null) => call<{ message: string }>('POST', 'api/confirm', { board, request: request ?? undefined }),
   /** Answer an agent waiting for a board a person holds: let it have the board, or keep it. */
   answerYield: (board: string, action: 'yield' | 'deny') => call<{ message: string }>('POST', 'api/yields', { board, action }),
+  /** Stop what boardd is doing to a board or a lab (`lab:<id>`): whatever `busy.cancellable` says can be stopped. */
+  cancel: (target: string) => call<{ message: string, cancelled: true }>('POST', 'api/cancel', { target }),
   cancelBoard: (board: string) => call<{ message: string }>('POST', 'api/board/cancel', { board }),
   bootSdk: (board: string, sdk: string, method: 'load' | 'download', brk?: string) => call<{ output: string }>('POST', 'api/boot/sdk', { board, sdk, method, ...(brk ? { brk } : {}) }),
   /** Where an SDK's recipe can stop early (empty when it has none). */
