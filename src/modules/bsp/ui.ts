@@ -48,12 +48,10 @@ function install(lab: LabSettings | null): Element[] {
   ]
 }
 
-/** Where a host's GPIO page is opened: directly at its bspd (`bspd+ssh://user@host:p`), or through boardd for a host
- * on boardd's own machine, which answers only on loopback. */
-function gpioLink(url: string | null, lab: string): string {
-  const match = /^bspd\+(http|ssh):\/\/(?:[^@/]*@)?([^:/]+)(?::(\d+))?\/?$/.exec(url ?? '')
-  if (!match || match[1] === 'http') return `api/bsp/hosts/${encodeURIComponent(lab)}/panel/`
-  return `http://${match[2]}:${match[3] ?? '8765'}/`
+/** Where a host's GPIO page is opened: always through boardd, which reaches the host the way it drives it and adds the
+ * host's token. Opened at the host's own address, the page has no token and every change it makes is refused. */
+function gpioLink(_url: string | null, lab: string): string {
+  return `api/bsp/hosts/${encodeURIComponent(lab)}/panel/`
 }
 
 interface BoardChoices {
