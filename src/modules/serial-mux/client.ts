@@ -10,7 +10,8 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import type { ConsoleHello, ConsoleSession } from 'boardlab-core/core/console.ts'
 
-const MAX_MSG_SIZE = 1024 * 1024
+/** The protocol's own limit (serial-mux allows 16 MB): a console that printed a lot has a large history frame. */
+const MAX_MSG_SIZE = 16 * 1024 * 1024
 
 export interface MuxDaemon { alias: string, device: string | null, baud: number, pid: number, socket: string, usbPort: string | null }
 
@@ -23,9 +24,17 @@ export function encodeMessage(message: unknown): Buffer {
 
 /** Incremental decoder for the 4-byte big-endian framing. */
 export class FrameDecoder {
-  private buffer = Buffer.alloc(0)
+  private buffer: Buffer = Buffer.alloc(0)
+  /** Chunks of a frame still arriving, joined once it is whole (a large history comes in many pieces). */
+  private pending: Buffer[] = []
+  private pendingBytes = 0
   push(chunk: Buffer): Array<Record<string, unknown>> {
-    this.buffer = Buffer.concat([this.buffer, chunk])
+    if (this.buffer.length >= 4) {
+      const need = 4 + this.buffer.readUInt32BE(0)
+      if (this.buffer.length + this.pendingBytes + chunk.length < need) { this.pending.push(chunk); this.pendingBytes += chunk.length; return [] }
+    }
+    this.buffer = this.pending.length || this.buffer.length ? Buffer.concat([this.buffer, ...this.pending, chunk]) : chunk
+    this.pending = []; this.pendingBytes = 0
     const messages: Array<Record<string, unknown>> = []
     while (this.buffer.length >= 4) {
       const length = this.buffer.readUInt32BE(0)

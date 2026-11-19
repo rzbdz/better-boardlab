@@ -11,6 +11,22 @@ describe('serial-mux protocol', () => {
   let server: Server
   afterEach(() => new Promise<void>(resolve => server ? server.close(() => resolve()) : resolve()))
 
+  it('takes a history larger than a megabyte, in many pieces, and frames split anywhere', () => {
+    // A console that printed a lot (a firmware log) has a history frame of a megabyte or more; serial-mux allows 16.
+    const lines = Array.from({ length: 16_000 }, (_, i) => `[2026-11-19 21:08:19] InstallProtocolInterface: ${i} ${'x'.repeat(60)}`)
+    const frames = Buffer.concat([encodeMessage({ type: 'hello_ack', alias: 's3' }), encodeMessage({ type: 'history', lines }), encodeMessage({ type: 'output', data: 'b2s=' })])
+    expect(frames.length).toBeGreaterThan(1024 * 1024)
+    const decoder = new FrameDecoder(), got: Array<Record<string, unknown>> = []
+    for (let at = 0; at < frames.length; at += 65_536) got.push(...decoder.push(frames.subarray(at, at + 65_536)))
+    expect(got.map(m => m.type)).toEqual(['hello_ack', 'history', 'output'])
+    expect((got[1]!.lines as string[]).length).toBe(16_000)
+    // Split at every awkward place: inside a header, right after one, one byte at a time.
+    const one = new FrameDecoder(), small: string[] = []
+    const two = Buffer.concat([encodeMessage({ type: 'a' }), encodeMessage({ type: 'b' })])
+    for (let at = 0; at < two.length; at++) small.push(...one.push(two.subarray(at, at + 1)).map(m => String(m.type)))
+    expect(small).toEqual(['a', 'b'])
+  })
+
   it('handshakes, replays history, streams output and sends base64 input', async () => {
     const home = join(dir, 'mux')
     mkdirSync(join(home, 'sock'), { recursive: true })
