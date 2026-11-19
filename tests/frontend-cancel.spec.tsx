@@ -133,6 +133,54 @@ describe('a job that cannot be stopped is not offered as one', () => {
   })
 })
 
+describe('a board operation boardd cancelled', () => {
+  it('in TroyMitchellDefault: is told in boardd\'s words, not as an error', async () => {
+    const { outcome } = await import('../frontends/troy-mitchell-default/main.tsx')
+    const { ApiError } = await import('../src/ui/api.ts')
+    expect(await outcome('完成', async () => { throw new ApiError(409, '已取消：bsp-k3-deb1 的启动被 user:alice 取消了', 'cancelled') }))
+      .toEqual({ text: '已取消：bsp-k3-deb1 的启动被 user:alice 取消了', error: false })
+    expect(await outcome('完成', async () => { throw new ApiError(502, '没有加载成功', 'hardware') })).toEqual({ text: '没有加载成功', error: true })
+  })
+
+  it('carries boardd\'s code on the error the page gets', async () => {
+    const { call, isCancelled } = await import('../src/ui/api.ts')
+    const original = globalThis.fetch
+    globalThis.fetch = (async () => new Response(JSON.stringify({ error: '已取消：启动', code: 'cancelled' }), { status: 409, headers: { 'content-type': 'application/json' } })) as typeof fetch
+    try {
+      const error = await call('POST', 'api/boot/sdk', {}).catch(failure => failure)
+      expect(error).toMatchObject({ status: 409, code: 'cancelled', message: '已取消：启动' })
+      expect(isCancelled(error)).toBe(true)
+    } finally { globalThis.fetch = original }
+  })
+
+  it('in Modern: a neutral 已取消 toast, and the stop button says it is stopping, in boardd\'s words', async () => {
+    const { useBoardActions } = await import('../frontends/modern/actions.tsx')
+    const { UIProvider } = await import('../frontends/modern/kit.tsx')
+    const board = state.boards.find(item => item.name === 'bsp-k1-flash')!
+    const original = globalThis.fetch
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const path = String(input)
+      if (path.includes('api/boot/sdk')) return new Response(JSON.stringify({ error: '已取消：bsp-k1-flash 的启动被 user:alice 取消了', code: 'cancelled' }), { status: 409, headers: { 'content-type': 'application/json' } })
+      if (path.includes('api/cancel')) return new Response(JSON.stringify({ message: '让 bsp-k1-flash 的刷机停下：正在做的那一步结束后就停', cancelled: true }), { headers: { 'content-type': 'application/json' } })
+      return original(input)
+    }) as typeof fetch
+    function Buttons() {
+      const act = useBoardActions(board)
+      return createElement('div', null, createElement('button', { onClick: () => void act.boot('sdk-a', 'load') }, '启动它'), createElement('button', { onClick: () => void act.cancel() }, '停它'))
+    }
+    try {
+      render(createElement(UIProvider, null, createElement(Buttons)))
+      fireEvent.click(screen.getByRole('button', { name: '启动它' }))
+      await waitFor(() => expect(document.querySelector('.toast')?.textContent).toContain('内存启动已取消'), wait)
+      expect(document.querySelector('.toast.error')).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: '停它' }))
+      await waitFor(() => expect(document.body.textContent).toContain('BSP-K1-FLASH 正在停下'), wait)
+      expect(document.body.textContent).toContain('正在做的那一步结束后就停')
+      expect(document.body.textContent).not.toContain('停下了')
+    } finally { globalThis.fetch = original }
+  })
+})
+
 describe('a busy board has a stop button when what runs can be stopped', () => {
   it('in TroyMitchellDefault: shows 停止 on the card and asks boardd to cancel', async () => {
     const { BoardsTab } = await import('../frontends/troy-mitchell-default/views/boards.tsx')
