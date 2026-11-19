@@ -5,6 +5,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { acknowledgeRestore, backupDatabase, checkDatabase, listBackups, openDatabase, recoverDatabase, restoreRecord, scheduleBackups } from 'boardlab-core/core/db.ts'
 import { BoardLab } from 'boardlab-core/core/lab.ts'
+import { startBoardd } from 'boardlab-core/server/main.ts'
 import { dir, useTempDir } from './fakes.ts'
 
 useTempDir()
@@ -132,6 +133,39 @@ describe('state database', () => {
     const db = openDatabase(file, { backups, log: () => {} })
     expect(restoreRecord(db)).toMatchObject({ backup: null, aside: expect.stringMatching(/corrupt-/) })
     db.close()
+  })
+
+  it('leaves a damaged file to the worker still using it: one started beside it refuses to start and changes nothing', () => {
+    const file = join(dir, 'boards.sqlite'), backups = join(dir, 'backups')
+    const db = openDatabase(file)
+    backupDatabase(db, file, backups, { now: at(0) })
+    db.close()
+    const garbage = Buffer.alloc(16384, 0x41)
+    writeFileSync(file, garbage)
+    const said: string[] = []
+    expect(() => openDatabase(file, { backups, restore: false, log: message => said.push(message) })).toThrow(/另一个 boardd 还在用它/)
+    // Not moved aside, not restored: the file the other worker has open is still the one at this path.
+    expect(readFileSync(file)).toEqual(garbage)
+    expect(readdirSync(dir).filter(name => name.includes('corrupt'))).toEqual([])
+    // The worker that is alone with the file restores it.
+    const alone = openDatabase(file, { backups, log: () => {} })
+    expect(restoreRecord(alone)).not.toBeNull()
+    alone.close()
+  })
+
+  it('starts a worker beside a live one on a damaged database only to refuse, and lets a first start restore it', async () => {
+    const stateDir = join(dir, 'state'), file = join(stateDir, 'boards.sqlite'), backups = join(stateDir, 'backups')
+    const db = openDatabase(file)
+    backupDatabase(db, file, backups, { now: at(0) })
+    db.close()
+    writeFileSync(file, Buffer.alloc(16384, 0x41))
+    const options = { stateDir, catalog: [], modules: [], port: 0, uiDir: null, worker: true }
+    await expect(startBoardd({ ...options, sharedDatabase: true })).rejects.toThrow(/另一个 boardd 还在用它/)
+    expect(readdirSync(stateDir).filter(name => name.includes('corrupt'))).toEqual([])
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const boardd = await startBoardd(options)
+    try { expect(boardd.lab.state('user:alice').restored).toMatchObject({ backup: expect.stringContaining('boards-2026-11-19T12-00-00-000Z') }) }
+    finally { await boardd.close(); error.mockRestore() }
   })
 
   it('copies a little after start and every six hours, and a failed copy is only logged', async () => {
