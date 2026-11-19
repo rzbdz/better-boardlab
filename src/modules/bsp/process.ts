@@ -78,14 +78,16 @@ export function jobIn(line: string): { id: string, host: string | null } | null 
 
 /**
  * Run one bsp command under `signal`. A cancel (the signal's reason is a CancelledError) tells the host to stop what
- * the command started — `stop`, the command that cancels it there, and every job its progress named (`tell`) — and
- * keeps following the job until it has ended, so the board's state is known. Only a command with no job on the host
- * yet, or one that does not end within `graceMs`, is killed (`attempt`'s signal); so is one stopped for any other
- * reason (its lock ended). Progress lines go on to `onStderr`.
+ * the command started — `stop`, the command that cancels it there, and every job its progress named (`tell`, with
+ * `jobArgs`: the board's lease, which a board's job needs) — and keeps following the job until it has ended, so the
+ * board's state is known. Each ask is handed to the cancel (`CancelledError.answer`): when the host refuses every one,
+ * the cancel says so and the command is followed to its own end. Only a command with no job on the host yet, or one
+ * that does not end within `graceMs` of an accepted cancel, is killed (`attempt`'s signal); so is one stopped for any
+ * other reason (its lock ended). Progress lines go on to `onStderr`.
  */
 export async function cancellable(attempt: (onLine: ((line: string) => void) | undefined, kill: AbortSignal | undefined) => Promise<BspResult>,
-  tell: (what: string[], host: string | null) => void,
-  options: { onStderr?: (line: string) => void, signal?: AbortSignal, stop?: string[], graceMs?: number }): Promise<BspResult> {
+  tell: (what: string[], host: string | null) => Promise<unknown>,
+  options: { onStderr?: (line: string) => void, signal?: AbortSignal, stop?: string[], jobArgs?: string[], graceMs?: number }): Promise<BspResult> {
   const { onStderr, signal, stop } = options
   if (!signal) return attempt(onStderr, undefined)
   const kill = new AbortController()
@@ -93,18 +95,22 @@ export async function cancellable(attempt: (onLine: ((line: string) => void) | u
   const told = new Set<string>()
   const once = (what: string[], host: string | null) => {
     const key = `${host ?? ''}\0${what.join(' ')}`
-    if (!told.has(key)) { told.add(key); tell(what, host) }
+    if (told.has(key)) return
+    told.add(key)
+    ;(signal.reason as CancelledError).answer(tell(what, host))
   }
-  const cancelling = () => signal.aborted && signal.reason instanceof CancelledError
-  const cancelJob = (job: { id: string, host: string | null }) => once(['job', 'cancel', job.id], job.host)
+  const cancelling = () => signal.aborted && signal.reason instanceof CancelledError && !signal.reason.refused
+  const cancelJob = (job: { id: string, host: string | null }) => once(['job', 'cancel', job.id, ...(options.jobArgs ?? [])], job.host)
   let grace: ReturnType<typeof setTimeout> | undefined
   const aborted = () => {
     if (!cancelling()) return kill.abort(signal.reason)
     if (stop) once(stop, null)
     for (const job of jobs) cancelJob(job)
     // Nothing started on the host yet (an upload, a call still on its way): there is nothing to follow.
-    if (!jobs.length && !stop) kill.abort(signal.reason)
-    else { grace = setTimeout(() => kill.abort(signal.reason), options.graceMs ?? CANCEL_GRACE_MS); grace.unref?.() }
+    if (!jobs.length && !stop) return kill.abort(signal.reason)
+    grace = setTimeout(() => kill.abort(signal.reason), options.graceMs ?? CANCEL_GRACE_MS); grace.unref?.()
+    // A host that refused to stop it goes on with it: it is followed to its end, not killed halfway.
+    ;(signal.reason as CancelledError).answered().catch(() => { if (grace) clearTimeout(grace); grace = undefined })
   }
   const lines = (line: string) => {
     const job = jobIn(line)

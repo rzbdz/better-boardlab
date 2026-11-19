@@ -66,9 +66,37 @@ describe('cancelling bsp jobs', () => {
     await until(() => calls.length === 1)
     stop.abort(new CancelledError('已取消：k3-a 的启动'))
     await until(() => calls.length === 3)
-    expect(calls.slice(1)).toEqual(expect.arrayContaining([['dut', 'cancel', 'k3-a', '--lease', 'T1'], ['-r', 'h1', 'job', 'cancel', 'boot-1794977803-7']]))
+    // A board's job is the board's: the host cancels it only under the board's lease, by board or by job id.
+    expect(calls.slice(1)).toEqual(expect.arrayContaining([['dut', 'cancel', 'k3-a', '--lease', 'T1'], ['-r', 'h1', 'job', 'cancel', 'boot-1794977803-7', '--lease', 'T1']]))
     finish()
     await expect(booting).rejects.toThrow('已取消：k3-a 的启动')
+  })
+
+  it('hands the host\'s refusal to the cancel, and follows the job to its own end instead of calling it cancelled', async () => {
+    const calls: string[][] = []
+    let finish!: () => void
+    const refused = { code: 1, stdout: JSON.stringify({ ok: false, error: { code: 'forbidden', message: 'DUT k3-a is not leased; mutating operations need a lease' } }), stderr: '' }
+    const run: BspRunner = (args, { onStderr, signal }) => {
+      const command = routed(after(args))
+      calls.push(command)
+      if (command[0] === 'job' || (command[0] === 'dut' && command[1] === 'cancel')) return Promise.resolve(refused)
+      onStderr?.('k3-a @ h1: flash pkg.zip with tool-b, job flash-1794977803-12')
+      return new Promise(resolve => {
+        finish = () => resolve({ code: 0, stdout: JSON.stringify({ ok: true, result: { lines: ['done'] } }), stderr: '' })
+        signal?.addEventListener('abort', () => resolve({ code: null, stdout: '', stderr: 'killed' }), { once: true })
+      })
+    }
+    const lab = bspLab({ run, cancelGraceMs: 30 })
+    const stop = new AbortController()
+    const flashing = lab.builds!.flash!(config, on('k3-a', 'T1'), { url: 'https://images.test/pkg.zip', flasher: null }, () => {}, stop.signal)
+    await until(() => calls.length === 1)
+    const cancel = new CancelledError('已取消：k3-a 的刷机')
+    stop.abort(cancel)
+    await expect(cancel.answered()).rejects.toThrow(/not leased/)
+    // Refused, it is not killed when the grace ends: the host still writes the board.
+    await new Promise(resolve => setTimeout(resolve, 60))
+    finish()
+    expect(await flashing).toBe('done')
   })
 
   it('kills a CLI whose lock ended at once, and one with no job yet when cancelled', async () => {
