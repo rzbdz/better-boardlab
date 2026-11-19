@@ -1,0 +1,117 @@
+/** boardd's state database: written durably, copied while it runs, and restored from a copy when the file is damaged. */
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { DatabaseSync } from 'node:sqlite'
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { backupDatabase, checkDatabase, listBackups, openDatabase, recoverDatabase, scheduleBackups } from 'boardlab-core/core/db.ts'
+import { dir, useTempDir } from './fakes.ts'
+
+useTempDir()
+afterEach(() => { vi.useRealTimers() })
+
+const at = (minute: number) => () => new Date(Date.UTC(2026, 10, 19, 12, minute))
+const actions = (file: string) => {
+  const db = new DatabaseSync(file, { readOnly: true })
+  try { return db.prepare('SELECT kind FROM actions ORDER BY id').all().map(row => String(row.kind)) } finally { db.close() }
+}
+
+describe('state database', () => {
+  it('commits durably: WAL with synchronous=FULL, not the WAL default', () => {
+    const db = openDatabase(join(dir, 'boards.sqlite'))
+    expect(db.prepare('PRAGMA journal_mode').get()?.journal_mode).toBe('wal')
+    expect(Number(db.prepare('PRAGMA synchronous').get()?.synchronous)).toBe(2)
+    db.close()
+  })
+
+  it('copies the running database, with a row just written, into a whole file under the backup directory', () => {
+    const file = join(dir, 'boards.sqlite'), backups = join(dir, 'backups')
+    const db = openDatabase(file)
+    db.prepare("INSERT INTO actions(at, actor, board, kind, detail, ok) VALUES('now', 'user:a', 'b1', 'just-written', null, 1)").run()
+    const copy = backupDatabase(db, file, backups, { now: at(0) })!
+    expect(copy).toBe(join(backups, 'boards-2026-11-19T12-00-00-000Z.sqlite'))
+    expect(checkDatabase(copy, true).ok).toBe(true)
+    expect(actions(copy)).toContain('just-written')
+    // No temporary file or lock is left behind.
+    expect(readdirSync(backups)).toEqual(['boards-2026-11-19T12-00-00-000Z.sqlite'])
+    db.close()
+  })
+
+  it('keeps the newest five copies', () => {
+    const file = join(dir, 'boards.sqlite'), backups = join(dir, 'backups')
+    const db = openDatabase(file)
+    for (let minute = 0; minute < 8; minute++) backupDatabase(db, file, backups, { now: at(minute) })
+    const kept = listBackups(file, backups).map(path => path.slice(backups.length + 1))
+    expect(kept).toEqual([7, 6, 5, 4, 3].map(minute => `boards-2026-11-19T12-0${minute}-00-000Z.sqlite`))
+    db.close()
+  })
+
+  it('leaves the copying to the process holding the backup lock, and takes over a lock a dead process left', () => {
+    const file = join(dir, 'boards.sqlite'), backups = join(dir, 'backups')
+    const db = openDatabase(file)
+    backupDatabase(db, file, backups, { now: at(0) })
+    writeFileSync(join(backups, '.lock'), `${process.ppid}\n`)
+    expect(backupDatabase(db, file, backups, { now: at(1) })).toBeNull()
+    writeFileSync(join(backups, '.lock'), '999999999\n')
+    expect(backupDatabase(db, file, backups, { now: at(2) })).not.toBeNull()
+    expect(existsSync(join(backups, '.lock'))).toBe(false)
+    db.close()
+  })
+
+  it('replaces a damaged file with the newest good copy at open, and keeps the damaged file aside', () => {
+    const file = join(dir, 'boards.sqlite'), backups = join(dir, 'backups')
+    const db = openDatabase(file)
+    db.prepare("INSERT INTO actions(at, actor, board, kind, detail, ok) VALUES('then', 'user:a', 'b1', 'in-older', null, 1)").run()
+    backupDatabase(db, file, backups, { now: at(0) })
+    db.prepare("INSERT INTO actions(at, actor, board, kind, detail, ok) VALUES('then', 'user:a', 'b1', 'in-newest', null, 1)").run()
+    backupDatabase(db, file, backups, { now: at(1) })
+    db.close()
+    // The newest copy is damaged too: the one before it is used.
+    writeFileSync(join(backups, 'boards-2026-11-19T12-02-00-000Z.sqlite'), Buffer.alloc(8192, 0x5a))
+    const garbage = Buffer.alloc(16384, 0x41)
+    writeFileSync(file, garbage)
+    writeFileSync(`${file}-wal`, 'stale wal')
+
+    const said: string[] = []
+    const reopened = openDatabase(file, { backups, log: message => said.push(message) })
+    const kinds = reopened.prepare('SELECT kind FROM actions').all().map(row => String(row.kind))
+    expect(kinds).toEqual(['in-older', 'in-newest'])
+    reopened.close()
+
+    const aside = readdirSync(dir).filter(name => /^boards\.sqlite\.corrupt-[0-9TZ-]+$/.test(name))
+    expect(aside).toHaveLength(1)
+    expect(readFileSync(join(dir, aside[0]!))).toEqual(garbage)
+    expect(readFileSync(join(dir, `${aside[0]}-wal`), 'utf8')).toBe('stale wal')
+    expect(said.join('\n')).toContain('boards-2026-11-19T12-01-00-000Z.sqlite')
+    expect(said.join('\n')).toContain(aside[0])
+  })
+
+  it('starts with an empty database, loudly, when no copy is good, and never touches a healthy file', () => {
+    const file = join(dir, 'boards.sqlite'), backups = join(dir, 'backups')
+    openDatabase(file).close()
+    expect(recoverDatabase(file, backups, () => { throw new Error('a healthy file says nothing') })).toEqual({ corrupt: null, restored: null })
+    writeFileSync(file, Buffer.alloc(8192, 0x41))
+    const said: string[] = []
+    const db = openDatabase(file, { backups, log: message => said.push(message) })
+    expect(db.prepare('SELECT count(*) AS n FROM boards').get()?.n).toBe(0)
+    db.close()
+    expect(said.join('\n')).toMatch(/没有可用的备份/)
+  })
+
+  it('copies a little after start and every six hours, and a failed copy is only logged', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'Date'] })
+    vi.setSystemTime(Date.UTC(2026, 10, 19, 0, 0))
+    const file = join(dir, 'boards.sqlite'), backups = join(dir, 'backups')
+    const db = openDatabase(file)
+    const said: string[] = []
+    const stop = scheduleBackups(db, file, backups, { log: message => said.push(message) })
+    expect(listBackups(file, backups)).toHaveLength(0)
+    await vi.advanceTimersByTimeAsync(5_000)
+    expect(listBackups(file, backups)).toHaveLength(1)
+    await vi.advanceTimersByTimeAsync(6 * 3600_000)
+    expect(listBackups(file, backups)).toHaveLength(2)
+    db.close()
+    await vi.advanceTimersByTimeAsync(6 * 3600_000)
+    expect(said.join('\n')).toMatch(/没能备份数据库/)
+    stop()
+  })
+})
