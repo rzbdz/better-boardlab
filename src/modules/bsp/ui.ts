@@ -29,13 +29,15 @@ function install(lab: LabSettings | null): Element[] {
         ...(lab ? [] : [{ kind: 'text' as const, id: 'id', label: '实验室名', placeholder: '例如 com260（字母、数字、横线）', required: true, pattern: '[A-Za-z0-9][A-Za-z0-9_-]{0,31}' }]),
         ...ACCESS.map(field => field.id === 'address' ? { ...field, initial: address.replace(/:\d+$/, '') } : field.id === 'user' ? { ...field, initial: user || 'root' }
           : field.id === 'board' ? { ...field, options: modelOptions() } : field),
+        // A lab already running without a token keeps running without one when it is installed again.
+        { kind: 'switch' as const, id: 'noToken', label: '不要 token（主机接受所有请求，只在可信网络里用）', initial: lab ? !lab.hasPassword : false },
       ],
       submitLabel: lab ? '重新安装' : '添加并安装',
       submit: job('install', lab ? '重新安装' : '添加并安装', async (input, sink, signal) => {
         const id = lab?.id ?? String(input.id).trim()
         if (!lab) { sink.line(`添加实验室 ${id}…`); await call('POST', 'api/labs/add', { id, kind: 'bsp' }) }
         try {
-          const done = await stream('api/bsp/install', { id, address: input.address, user: input.user, password: input.password, jump: input.jump, board: input.board }, sink, signal)
+          const done = await stream('api/bsp/install', { id, address: input.address, user: input.user, password: input.password, jump: input.jump, board: input.board, noToken: input.noToken === true }, sink, signal)
           return done.message
         } catch (error) {
           // A lab added for this attempt and then not installed is not a lab: without this, the next try would be
