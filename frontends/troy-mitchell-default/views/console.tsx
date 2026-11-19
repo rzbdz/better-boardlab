@@ -4,7 +4,7 @@ import { FitAddon } from '@xterm/addon-fit'
 import { Terminal } from '@xterm/xterm'
 import type { Board } from 'boardlab-core/shared/types.ts'
 import type { PageState } from '../../../src/ui/api.ts'
-import { consoleErrorText, consoleStatusText, createConsoleSession, type ConsoleSession, type ConsoleStatus } from '../../../src/ui/console-session.ts'
+import { CONSOLE_WORDS, consoleErrorText, consoleStatusText, createConsoleSession, type ConsoleSession, type ConsoleStatus } from '../../../src/ui/console-session.ts'
 import { who } from '../kit.tsx'
 
 /**
@@ -108,7 +108,7 @@ export function Console({ board, state, onClose, onError }: { board: Board, stat
     return () => live.detach()
   }, [board.name, die])
   useEffect(() => { if (current.current) current.current.mine = mine }, [mine])
-  const label = consoleStatusText(status, reason, { connecting: '连接中…', live: '实时', closed: '串口已关闭', retry: '连接中断，重试中…' })
+  const label = consoleStatusText(status, reason, CONSOLE_WORDS)
   const close = () => { current.current?.dispose(); onClose() }
   return (
     <aside className="console" aria-label="串口控制台">

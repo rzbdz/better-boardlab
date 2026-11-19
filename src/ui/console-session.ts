@@ -14,7 +14,7 @@ export interface ConsoleSessionOptions {
 
 export interface ConsoleSession {
   readonly status: ConsoleStatus
-  /** Why the console is not live, as a person reads it (`串口断开：…`, `服务重启`), or null when nobody said. */
+  /** Why the console is not live, as a person reads it (`串口断开：…`, `串口打不开：…`, `服务重启`), or null when nobody said. */
   readonly reason: string | null
   /** Close a failed stream and connect again now; does nothing to a live or disposed session. */
   reconnect(): void
@@ -35,6 +35,14 @@ const MAX_RETRY_MS = 10_000
 export const SILENCE_MS = 40_000
 /** What boardd says when it stops, and what the page says when it reconnects to a boardd that restarted meanwhile. */
 export const RESTART_REASON = '服务重启'
+/**
+ * The words for a console's status, the same in every frontend and in the CLI's markers: a port that was live and went
+ * is 串口断开, one that never came up is 串口打不开, boardd stopping is 服务重启. The page reconnects, so its markers end
+ * in 重连中…; the CLI stops, so its markers are the reason alone.
+ */
+export const CONSOLE_WORDS: Record<ConsoleStatus, string> = { connecting: '连接中', live: '实时', closed: '串口断开，重连中', retry: '重连中' }
+/** Why a stream ended, as a person reads it: whether the port had come up on that stream decides which. */
+export const closedReason = (said: string, opened: boolean) => `${opened ? '串口断开' : '串口打不开'}：${said}`
 const INPUT_BATCH_MS = 8
 const text = (error: unknown) => error instanceof Error ? error.message : String(error)
 
@@ -45,6 +53,9 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
   let status: ConsoleStatus = 'connecting'
   let shown = false, tail = '', disposed = false, attempts = 0
   let reason: string | null = null
+  // What boardd said in the last marker on the screen: a console that keeps failing for the same reason says so once,
+  // even when the words around it change (串口断开 for the stream it was live on, 串口打不开 for the retries after).
+  let marked: string | null = null
   // The boardd process the last stream came from (its `hello`): another one on reconnect means boardd restarted.
   let boot: string | null = null, restarted = false
   let retry: ReturnType<typeof setTimeout> | undefined
@@ -80,10 +91,14 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
     const full = Math.min(1000 * 2 ** attempts++, MAX_RETRY_MS)
     retry = setTimeout(connect, Math.round(full / 2 + Math.random() * full / 2))
   }
-  const dropped = (next: 'closed' | 'retry', why: string | null, marker?: string) => {
+  /**
+   * The stream ended: try again a while later. With `said` (what boardd said, or '' when nothing), the screen is told
+   * why, unless its last marker said the same.
+   */
+  const dropped = (next: 'closed' | 'retry', why: string | null, said?: string) => {
     closeSource()
     if (disposed) return
-    if (marker) onOutput(marker)
+    if (said !== undefined && said !== marked) { onOutput(`\r\n\x1b[2m[${why ?? '串口断开'}，重连中…]\x1b[0m\r\n`); marked = said }
     setStatus(next, why)
     schedule()
   }
@@ -114,6 +129,7 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
     tail = lines.slice(-5).map(line => line.replace(LOG_STAMP, '')).join('\n')
     attempts = 0
     restarted = false
+    marked = null
     setStatus('live')
   }
 
@@ -128,6 +144,8 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
     // Closing an EventSource does not guarantee that an already queued callback will not run. Identity checks keep
     // events from an old connection from changing output, retry timers, or status on its replacement.
     const active = () => source === stream && !disposed
+    // Whether this stream's port came up (its history arrived): a `closed` before it means the port did not open.
+    let opened = false
     // An EventSource that hangs half-open never errors: silence is what tells.
     heard(stream)
     stream.addEventListener('ping', () => { if (active()) heard(stream) })
@@ -139,7 +157,7 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
       if (boot && boot !== value.boot) { restarted = true; setStatus('retry', RESTART_REASON) }
       boot = value.boot
     })
-    stream.addEventListener('history', event => { if (active()) { heard(stream); history(event) } })
+    stream.addEventListener('history', event => { if (active()) { heard(stream); opened = true; history(event) } })
     stream.addEventListener('output', event => {
       if (!active()) return
       heard(stream)
@@ -152,17 +170,16 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
       if (!active()) return
       const said = read(event)
       if (event.data && said === undefined) return
-      const why = event.data && typeof said === 'string' && said ? `串口断开：${said}` : null
-      // A console that never came up says so once on the screen, and stays in the status, not again at every retry.
-      const repeat = status !== 'live' && why === reason
-      dropped('closed', why, repeat ? undefined : `\r\n\x1b[2m[${why ?? '串口断开'}，重连中…]\x1b[0m\r\n`)
+      const text = event.data && typeof said === 'string' ? said : ''
+      // A console that keeps failing says so once on the screen, and stays in the status, not again at every retry.
+      dropped('closed', text ? closedReason(text, opened) : null, text)
     })
     // boardd stopping (a restart, an update): not the port.
     stream.addEventListener('restart', event => {
       if (!active()) return
       const said = read(event) as { reason?: unknown } | undefined
       const why = typeof said?.reason === 'string' && said.reason ? said.reason : RESTART_REASON
-      dropped('retry', why, `\r\n\x1b[2m[${why}，重连中…]\x1b[0m\r\n`)
+      dropped('retry', why, `\0${why}`)
     })
     stream.onerror = () => { if (active()) dropped('retry', status === 'live' ? null : reason) }
   }

@@ -1,9 +1,9 @@
 /** The shared browser console lifecycle, with every stream, timer and input request under test control. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '../src/ui/api.ts'
-import { consoleErrorText, consoleStatusText, createConsoleSession, type ConsoleStatus } from '../src/ui/console-session.ts'
+import { CONSOLE_WORDS, consoleErrorText, consoleStatusText, createConsoleSession, type ConsoleStatus } from '../src/ui/console-session.ts'
 
-const STATUS_TEXT: Record<ConsoleStatus, string> = { connecting: '连接中', live: '实时', closed: '已断开，重连中', retry: '重连中' }
+const STATUS_TEXT: Record<ConsoleStatus, string> = CONSOLE_WORDS
 
 vi.mock('../src/ui/api.ts', () => ({ api: { input: vi.fn() } }))
 
@@ -191,19 +191,43 @@ describe('console session streams', () => {
     expect([session.status, session.reason]).toEqual(['closed', '串口断开：adapter unplugged'])
     expect(consoleStatusText(session.status, session.reason, STATUS_TEXT)).toBe('串口断开：adapter unplugged，重连中')
     await vi.advanceTimersByTimeAsync(1000)
-    // Reconnecting, and the next stream erroring, still says why.
+    // Reconnecting still says why.
     expect([session.status, session.reason]).toEqual(['retry', '串口断开：adapter unplugged'])
     output.length = 0
+    // The port does not come back: the same reason, now for a port that did not open, and not again on the screen.
     streams[1]!.emit('closed', 'adapter unplugged', true)
     expect(output).toEqual([])
+    expect(session.reason).toBe('串口打不开：adapter unplugged')
     await vi.advanceTimersByTimeAsync(2000)
     streams[2]!.error()
-    expect(session.reason).toBe('串口断开：adapter unplugged')
+    expect(session.reason).toBe('串口打不开：adapter unplugged')
     await vi.advanceTimersByTimeAsync(4000)
     streams[3]!.emit('history', ['boot'])
     expect([session.status, session.reason]).toEqual(['live', null])
     expect(consoleStatusText('live', null, STATUS_TEXT)).toBe('实时')
     expect(consoleStatusText('retry', null, STATUS_TEXT)).toBe('重连中')
+    session.dispose()
+  })
+
+  it('calls a console that never came up 串口打不开, and marks the screen again only when the reason changes', async () => {
+    const session = open()
+    // boardd holds off a failing console and answers every retry with the backend's own words, the same each time.
+    for (let i = 0; i < 4; i++) {
+      streams.at(-1)!.emit('closed', 'no such device', true)
+      expect([session.status, session.reason]).toEqual(['closed', '串口打不开：no such device'])
+      await vi.advanceTimersByTimeAsync(10_000)
+    }
+    expect(output).toEqual(['\r\n\x1b[2m[串口打不开：no such device，重连中…]\x1b[0m\r\n'])
+    expect(output.join('')).not.toContain('串口断开')
+    streams.at(-1)!.emit('closed', 'permission denied', true)
+    expect(output.at(-1)).toBe('\r\n\x1b[2m[串口打不开：permission denied，重连中…]\x1b[0m\r\n')
+    expect(output).toHaveLength(2)
+    expect(consoleStatusText(session.status, session.reason, STATUS_TEXT)).toBe('串口打不开：permission denied，重连中')
+    // Once live, the next failure is news again, even for a reason said before.
+    await vi.advanceTimersByTimeAsync(10_000)
+    streams.at(-1)!.emit('history', ['boot'])
+    streams.at(-1)!.emit('closed', 'permission denied', true)
+    expect(output.at(-1)).toBe('\r\n\x1b[2m[串口断开：permission denied，重连中…]\x1b[0m\r\n')
     session.dispose()
   })
 

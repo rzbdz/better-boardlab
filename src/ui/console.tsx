@@ -8,7 +8,7 @@
 import { FitAddon } from '@xterm/addon-fit'
 import { Terminal } from '@xterm/xterm'
 import { useEffect, useRef, useState } from 'react'
-import { consoleErrorText, createConsoleSession, type ConsoleSession } from './console-session.ts'
+import { CONSOLE_WORDS, consoleErrorText, createConsoleSession, type ConsoleSession } from './console-session.ts'
 
 import type { ConsoleStatus } from './console-session.ts'
 export type { ConsoleStatus } from './console-session.ts'
@@ -184,4 +184,4 @@ export function SerialConsole({ board, die, dark, onStatus, className = 'bl-term
 }
 
 /** The word for each status; `consoleStatusText(status, reason, STATUS_TEXT)` adds why, when boardd said. */
-export const STATUS_TEXT: Record<ConsoleStatus, string> = { connecting: '连接中', live: '实时', closed: '已断开，重连中', retry: '重连中' }
+export const STATUS_TEXT: Record<ConsoleStatus, string> = CONSOLE_WORDS

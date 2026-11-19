@@ -26,6 +26,7 @@ vi.mock('@xterm/addon-fit', () => ({ FitAddon: class { proposeDimensions() { ret
 vi.mock('../src/ui/console-session.ts', () => ({
   createConsoleSession: () => ({ input: () => {}, reconnect: () => {}, dispose: () => {} }),
   consoleErrorText: (e: unknown) => String(e),
+  CONSOLE_WORDS: { connecting: '连接中', live: '实时', closed: '串口断开，重连中', retry: '重连中' },
 }))
 
 // jsdom has no PointerEvent: one built on MouseEvent carries the coordinates and the pointer id, as a browser's does.
