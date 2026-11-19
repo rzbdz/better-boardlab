@@ -128,3 +128,19 @@ describe('cancelling a bsp flash whose lock ended', () => {
     expect(lab.boards.get(board).busy).toBeNull()
   })
 })
+
+describe('removing a bsp lab', () => {
+  it('is refused while the lab is being installed, and the uninstall that removes it is not refused by its own run', async () => {
+    const lab = new BoardLab({ db: openDatabase(join(dir, 'u.sqlite')), modules: [bsp({ stateDir: join(dir, 'state'), sdk: { run: async () => 0 } as never, instances: [] })] })
+    lab.backends.add('user:alice', 'host1', 'bsp')
+    const call = (path: string, body: Record<string, unknown>) =>
+      Promise.resolve().then(() => lab.api.match('POST', path)!.endpoint.handle({ body, query: new URLSearchParams(), params: {}, caller: { holder: 'user:alice', local: true }, signal: new AbortController().signal, upload: null } as never))
+    let installed!: () => void
+    const installing = lab.kernel.doing(['lab:host1'], 'install', '安装中', 'user:bob', () => new Promise<void>(resolve => { installed = resolve }))
+    await expect(call('/api/labs/remove', { id: 'host1' })).rejects.toThrow(/正在安装/)
+    installed(); await installing
+    // Not installed over ssh: uninstalling only forgets the lab, as its own run on the lab.
+    expect(await call('/api/bsp/uninstall', { id: 'host1' })).toEqual({ ok: true })
+    expect(lab.backends.labSettings().map(item => item.id)).not.toContain('host1')
+  })
+})

@@ -155,7 +155,7 @@ export function bsp(options: { bin?: string, stateDir?: string, sdk?: SdkRunner,
               const parsed = new URL(url)
               await uninstallHost(hosts, { address: parsed.hostname, user: decodeURIComponent(parsed.username) || undefined }, body.purge === true, line)
             } else if (url.startsWith('http://127.0.0.1')) await uninstallHost(hosts, { address: 'localhost' }, body.purge === true, line)
-            await lab.backends.removeLab(caller.holder, id)
+            await lab.backends.removeLab(caller.holder, id, { within: true })
           })
           site?.recordHost(id, null)
           return { ok: true }
