@@ -36,8 +36,10 @@ function useOperation(op: Operation, ctx: Ctx, values: () => Values, onDone?: ()
   const [fraction, setFraction] = useState<number | null>(null)
   const [running, setRunning] = useState(false)
   const [opened, setOpened] = useState(false)
-  // The running job's controller: its 取消 aborts the signal the job was started with (the contract's `signal`).
+  // The running job's controller: its 取消 aborts the signal the job was started with (the contract's `signal`). Only a
+  // cancellable job offers it, and only a 取消 pressed here is told as one.
   const abort = useRef<AbortController | null>(null)
+  const cancelled = useRef<AbortController | null>(null)
   const input = () => ({ ...values(), ...Object.fromEntries((op.using ?? []).map(id => [id, ctx.selections[id] ?? ctx.defaults[id] ?? []])) })
   const go = async () => {
     if (op.kind === 'open') { setOpened(true); return }
@@ -47,11 +49,11 @@ function useOperation(op: Operation, ctx: Ctx, values: () => Values, onDone?: ()
     abort.current = controller
     await ctx.onRun(op.label, async () => {
       try { const out = await op.start(input(), { line: text => setLines(list => [...list.slice(-200), text]), progress: setFraction }, controller.signal); onDone?.(); return out.message }
-      catch (error) { if (controller.signal.aborted) return '已取消'; throw error }
+      catch (error) { if (cancelled.current === controller) return '已取消'; throw error }
       finally { if (abort.current === controller) abort.current = null; setRunning(false) }
     })
   }
-  const cancel = () => abort.current?.abort(new Error('已取消'))
+  const cancel = () => { if (!abort.current) return; cancelled.current = abort.current; abort.current.abort(new Error('已取消')) }
   const trigger = () => op.confirm
     ? ctx.onPrompt({ kind: 'confirm', title: op.confirm.title, body: plain(op.confirm.body), action: op.confirm.action, danger: op.intent === 'danger', run: go })
     : void go()
@@ -77,7 +79,7 @@ function OperationButton({ op, ctx, values = () => ({}), onDone, submit }: { op:
     <>
       <button type={submit ? 'submit' : 'button'} className={cls} disabled={!!op.blocked || run.running} title={op.blocked}
         onClick={submit ? undefined : run.trigger}>{run.running ? `${op.label}…` : op.label}</button>
-      {run.running && op.kind === 'job' && <button type="button" className="link danger" onClick={run.cancel}>取消</button>}
+      {run.running && op.kind === 'job' && op.cancellable && <button type="button" className="link danger" onClick={run.cancel}>取消</button>}
       {(run.running || run.lines.length > 0) && op.kind === 'job' && (
         <div className="span job-log">
           {run.fraction !== null && <progress value={run.fraction} max={1} />}

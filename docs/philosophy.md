@@ -145,7 +145,7 @@ fields.map(field => render(field)) // text / choice，选项来自 field.options
 7. **下载模式在 core 里还叫 `fastboot`。** `RelayCapability.fastboot`、`BoardMode 'fastboot'`、`/api/fastboot`、CLI 的“已进入 fastboot”和两个前端的标签都是 bsp 的词。下一步：形状改成“进入下载模式”，词由 `RelayCapability.describe` 给；core、CLI、两个前端和后端一起改。
 8. **core 在解析后端的进度文字。** `ACTION NEEDED`、`(request …)`、`(confirmed by a person|detected )` 都是 bsp 的写法：第二个后端换个说法，等人操作的提示就静默消失。下一步：后端通过 progress/notice 回调报告“我在等人做什么”，core 只转发。
 9. **调试的描述符到页面上不再自足。** `src/modules/bsp/ui.ts` 的 `KINDS` 之外的动作（`write`、`gdb`、插件自己的）CLI 能跑、页面看不到；只有实验室列出的板子才有调试块（`BoardInLab.debug`）；`DebugCapability.start/action` 没有 `signal`，锁结束时停不掉一个卡住的启动。下一步：页面渲染后端报的每一个 kind（`KINDS` 只提供标签），`debug` 放到 `Board` 上而不是只在实验室视图里，`start`/`action` 接 `doing` 的 signal。
-10. **页面的作业不能被取消。** 两个前端都建了 `AbortController` 却从不 abort，契约里的 `signal` 是死的。下一步：每个作业留着它，取消时 abort；否则从契约里删掉 `signal`。
+10. **有些页面作业停不下来。** 契约里的作业用 `cancellable` 声明它真能停（`signal` 一 abort，服务器那边也停，作业随即结束），两个前端只对这样的作业给「取消」；本机扫描是这样。装 bsp 主机（`/api/bsp/install`）、同步站点（`/api/bsp/site/sync`）和给机器装命令行（`/api/clients/install`）还不读请求的 `signal`：页面不给它们「取消」，离开页面也不算取消，boardd 会把它们做完。下一步：把处理器的 `signal` 传进安装和同步，让它们在步骤之间停下，再标成 `cancellable`。
 11. **完成状态靠推断。** 首页的首次设置步骤用 `status?.tone === 'ok'` 判断“这一步做完了”，模块没法表达“装好了但状态是 warn”；troy 前端不按 `order`/`summary` 排序、不渲染 `help`/`hint`，也不渲染 `board` slot。下一步：`View.done`，并让第二个前端读同一批通用元数据。
 12. **版本一致性只报一半。** `boardlab version` 不比 CLI 与 boardd 的版本是否一致；页面的重载只比 revision，同一个提交新切一个 RC 不会触发重载。下一步：两处都比 `version`+`revision`。
 13. **租约靠同步续期。** backend 的租约 TTL 是 600 秒，只在 60 秒一次的同步里续：boardd 停超过 10 分钟再回来，核心锁还在，backend 的租约已经过期，期间直接占板子的人会在下次同步被悄悄顶掉（页面上只有 `leaseError`）。下一步：租约丢了的记录在板上报出来，并按 TTL/3 续期。

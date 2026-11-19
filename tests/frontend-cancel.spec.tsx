@@ -14,16 +14,17 @@ vi.mock('../src/ui/console.tsx', () => ({ SerialConsole: () => null, reconnectCo
 const wait = { timeout: 4000 }
 afterEach(() => cleanup())
 
-/** A module view with one long job that runs until its signal aborts. */
-function waitingJob() {
-  const seen: { signal: AbortSignal | null } = { signal: null }
+/** A module view with one long job that runs until its signal aborts, and says it can be stopped (or not). */
+function waitingJob(cancellable = true) {
+  const seen: { signal: AbortSignal | null, fail?: (error: Error) => void } = { signal: null }
   const view: View = {
     id: 'long', slot: 'settings', title: '长任务',
     body: [{ kind: 'actions', actions: [job('run', '开始', (_input, sink, signal) => new Promise((_resolve, reject) => {
       seen.signal = signal
+      seen.fail = reject
       sink.line('working')
       signal.addEventListener('abort', () => reject(new Error('stopped')), { once: true })
-    }))] }],
+    }), { cancellable })] }],
   }
   return { view, seen }
 }
@@ -53,6 +54,82 @@ describe('a module job can be cancelled', () => {
     await act(async () => { fireEvent.click(await screen.findByRole('button', { name: '取消' }, wait)) })
     expect(seen.signal!.aborted).toBe(true)
     await waitFor(() => expect(said).toEqual(['已取消']), wait)
+  })
+})
+
+describe('a job that cannot be stopped is not offered as one', () => {
+  it('in Modern: no 取消, and a failure is told as a failure, not as cancelled', async () => {
+    const { ViewPanel } = await import('../frontends/modern/render.tsx')
+    const { UIProvider } = await import('../frontends/modern/kit.tsx')
+    const { view, seen } = waitingJob(false)
+    render(createElement(UIProvider, null, createElement(ViewPanel, { view })))
+    fireEvent.click(await screen.findByRole('button', { name: /开始/ }, wait))
+    await waitFor(() => expect(seen.signal).not.toBeNull(), wait)
+    expect(screen.queryByRole('button', { name: /取消/ })).toBeNull()
+    await act(async () => { seen.fail!(new Error('主机连不上')) })
+    await waitFor(() => expect(document.querySelector('.toast.error')?.textContent).toContain('主机连不上'), wait)
+    expect(document.body.textContent).not.toContain('已取消')
+  })
+
+  it('in TroyMitchellDefault: no 取消, and a failure is told as a failure', async () => {
+    const { ViewPanel } = await import('../frontends/troy-mitchell-default/render.tsx')
+    const { view, seen } = waitingJob(false)
+    const said: string[] = []
+    const onRun = async (_label: string, fn: () => Promise<unknown>) => { said.push(String(await fn().catch((error: Error) => `失败：${error.message}`))) }
+    render(createElement(ViewPanel, { view, onRun, onPrompt: () => {} }))
+    fireEvent.click(await screen.findByRole('button', { name: '开始' }, wait))
+    await waitFor(() => expect(seen.signal).not.toBeNull(), wait)
+    expect(screen.queryByRole('button', { name: '取消' })).toBeNull()
+    await act(async () => { seen.fail!(new Error('主机连不上')) })
+    await waitFor(() => expect(said).toEqual(['失败：主机连不上']), wait)
+  })
+
+  it('the scan says it can be stopped, and settles once it is', async () => {
+    const { ui } = await import('../src/modules/local/ui.ts')
+    const page = { ...state, slots: [{ slot: 1, canFastboot: true }], scan: null, boards: state.boards.map(board => ({ ...board, lease: null })) } as never
+    const scan = ui.views(page, {}).find(view => view.id === 'scan')!
+    const start = (scan.body.find(element => element.kind === 'actions') as { actions: Array<{ id: string, kind: string, cancellable?: boolean, start?: Function }> }).actions.find(op => op.id === 'scan')!
+    expect(start).toMatchObject({ kind: 'job', cancellable: true })
+    const stop = new AbortController()
+    const running = (start.start as (input: unknown, sink: unknown, signal: AbortSignal) => Promise<unknown>)({ slots: ['1'] }, { line: () => {}, progress: () => {} }, stop.signal)
+    await waitFor(() => expect(calls.some(call => call.path === 'api/scan')).toBe(true), wait)
+    stop.abort()
+    await expect(running).rejects.toThrow(/已取消/)
+    expect(calls.some(call => call.path === 'api/scan/cancel')).toBe(true)
+  })
+
+  it('a first bsp install the page left does not remove the lab boardd is still installing', async () => {
+    const { ui } = await import('../src/modules/bsp/ui.ts')
+    const views = ui.views(state as never, {})
+    const find = (elements: unknown[]): { submit: { id: string, start: Function, cancellable?: boolean } } | null => {
+      for (const element of elements as Array<Record<string, unknown>>) {
+        if (element.kind === 'form' && (element.submit as { id?: string })?.id === 'install' && (element.submitLabel === '添加并安装')) return element as never
+        for (const key of ['body', 'fallback']) if (Array.isArray(element[key])) { const found = find(element[key] as unknown[]); if (found) return found }
+      }
+      return null
+    }
+    const opener = views.flatMap(view => view.body).flatMap(element => (element as { actions?: Array<{ kind: string, body?: () => unknown[] }> }).actions ?? []).find(op => op.kind === 'open' && find(op.body!()))
+    const form = find(views.flatMap(view => view.body)) ?? (opener ? find(opener.body!()) : null)
+    expect(form).toBeTruthy()
+    // It cannot be stopped on boardd, so the page does not offer it as cancellable.
+    expect(form!.submit.cancellable).toBeFalsy()
+    const original = globalThis.fetch
+    const stop = new AbortController()
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      if (String(input).includes('api/bsp/install')) {
+        calls.push({ method: 'POST', path: 'api/bsp/install', body: null })
+        return new Promise((_resolve, reject) => init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')), { once: true }))
+      }
+      return original(input, init)
+    }) as typeof fetch
+    try {
+      calls.length = 0
+      const running = form!.submit.start({ id: 'newlab', address: 'host.test', user: 'root' }, { line: () => {}, progress: () => {} }, stop.signal) as Promise<unknown>
+      await waitFor(() => expect(calls.some(call => call.path === 'api/bsp/install')).toBe(true), wait)
+      stop.abort()
+      await running.catch(() => {})
+      expect(calls.some(call => call.path === 'api/labs/remove')).toBe(false)
+    } finally { globalThis.fetch = original }
   })
 })
 
