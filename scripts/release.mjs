@@ -85,8 +85,9 @@ rmSync(stage, { recursive: true, force: true })
 const sha256 = createHash('sha256').update(readFileSync(join(out, file))).digest('hex')
 // What changed since the previous release, for the release itself to publish (publish.mjs puts it in its notes and the
 // git release branch). The previous release is the newest version tag below this commit, or a release.json in `out`
-// naming something later than it; `--since` says otherwise, and then is what the header names too.
-const previous = previousRelease(root, out)
+// naming something later than it (for a stable release, the newest stable one of either); `--since` says otherwise,
+// and then is what the header names too.
+const previous = previousRelease(root, out, version)
 const given = option('since')
 const since = given ?? previous?.revision ?? ''
 writeFileSync(join(out, 'CHANGELOG.md'), changelog(version, revision, subjectsSince(since, 'HEAD', root), { since: given ?? previous?.version }))
