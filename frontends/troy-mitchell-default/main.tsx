@@ -6,6 +6,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { api, identity, type PageState } from '../../src/ui/api.ts'
+import { restoreWarning } from '../../src/ui/notify.ts'
 import { CORE_EVENTS, events } from '../../src/ui/events.ts'
 import type { ModuleUi } from '../../src/ui/contract.ts'
 import { registerModuleUis, ViewPanel, viewsFor } from './render.tsx'
@@ -133,6 +134,8 @@ function App() {
         </button>
       </header>
       {!connected && <p className="banner">与 boardd 的连接中断，正在重试…</p>}
+      {state && restoreWarning(state.restored) && <p className="banner" role="alert" data-testid="db-restored"><b>{restoreWarning(state.restored)!.title}</b>：{restoreWarning(state.restored)!.body}
+        {' '}<button onClick={() => void api.acknowledgeRestore().then(() => refresh()).catch(() => {})}>知道了</button></p>}
       <main className={consoleOpen ? 'with-console' : ''}>
         <div className="view" key={tab}>
           {!state ? <p className="muted">加载中…</p>

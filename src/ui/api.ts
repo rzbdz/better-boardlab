@@ -136,6 +136,8 @@ export const api = {
   // Fire and forget: the console stream already shows the output, so the request does not wait for any.
   send: (board: string, die: string | undefined, text: string) => call<SendResult>('POST', 'api/send', { board, die, text, newline: true, timeoutMs: 0 }),
   proposals: (ids: string[], decision: 'apply' | 'reject', names?: Record<string, string>) => call('POST', 'api/proposals', { ids, decision, names }),
+  /** A person saw that boardd restored its database from a copy: the state stops reporting it. */
+  acknowledgeRestore: () => call('POST', 'api/database/acknowledge', {}),
   // The password goes only when typed; leaving it empty keeps the stored one.
   configureLab: (input: { id: string, enabled: boolean, url: string, username: string, password?: string, jump: string, devices: string }) => call<LabSettings>('POST', 'api/labs', { ...input, password: input.password || undefined }),
   testLab: (id: string) => call<LabSettings>('POST', 'api/labs/test', { id }),

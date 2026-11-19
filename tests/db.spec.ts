@@ -3,7 +3,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DatabaseSync } from 'node:sqlite'
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { backupDatabase, checkDatabase, listBackups, openDatabase, recoverDatabase, scheduleBackups } from 'boardlab-core/core/db.ts'
+import { acknowledgeRestore, backupDatabase, checkDatabase, listBackups, openDatabase, recoverDatabase, restoreRecord, scheduleBackups } from 'boardlab-core/core/db.ts'
+import { BoardLab } from 'boardlab-core/core/lab.ts'
 import { dir, useTempDir } from './fakes.ts'
 
 useTempDir()
@@ -74,7 +75,8 @@ describe('state database', () => {
     const said: string[] = []
     const reopened = openDatabase(file, { backups, log: message => said.push(message) })
     const kinds = reopened.prepare('SELECT kind FROM actions').all().map(row => String(row.kind))
-    expect(kinds).toEqual(['in-older', 'in-newest'])
+    // The copy's rows, and the restore itself recorded after them.
+    expect(kinds).toEqual(['in-older', 'in-newest', 'db-restore'])
     reopened.close()
 
     const aside = readdirSync(dir).filter(name => /^boards\.sqlite\.corrupt-[0-9TZ-]+$/.test(name))
@@ -95,6 +97,41 @@ describe('state database', () => {
     expect(db.prepare('SELECT count(*) AS n FROM boards').get()?.n).toBe(0)
     db.close()
     expect(said.join('\n')).toMatch(/没有可用的备份/)
+  })
+
+  it('keeps a restore in the database it made, reported in the state until a person acknowledges it', async () => {
+    const file = join(dir, 'boards.sqlite'), backups = join(dir, 'backups')
+    const db = openDatabase(file)
+    backupDatabase(db, file, backups, { now: at(0) })
+    db.close()
+    writeFileSync(file, Buffer.alloc(16384, 0x41))
+    const lab = new BoardLab({ db: openDatabase(file, { backups, log: () => {} }) })
+    const restored = lab.state('user:alice').restored!
+    expect(restored).toMatchObject({ backup: join(backups, 'boards-2026-11-19T12-00-00-000Z.sqlite'), aside: expect.stringMatching(/boards\.sqlite\.corrupt-/), reason: expect.any(String) })
+    expect(restored.aside.endsWith(restored.at.replace(/[:.]/g, '-'))).toBe(true)
+    // In the history too, as a failed action of boardd's, saying what was lost.
+    expect(lab.history().actions.find(action => action.kind === 'db-restore')).toMatchObject({ actor: 'boardd', ok: false, message: expect.stringMatching(/这份备份之后的改动丢了/) })
+    const call = (method: 'GET' | 'POST', path: string, holder: string) => lab.api.match(method, path)!.endpoint.handle({ body: {}, query: new URLSearchParams(), params: {}, caller: { holder, local: true }, signal: new AbortController().signal, upload: null })
+    expect(await call('GET', '/api/database', 'claude:x')).toEqual({ restored })
+    // Only a person acknowledges it: an agent reads it and leaves it.
+    expect(() => call('POST', '/api/database/acknowledge', 'claude:x')).toThrow(/要人来确认/)
+    expect(await call('POST', '/api/database/acknowledge', 'user:alice')).toEqual({ acknowledged: restored })
+    expect(lab.state('user:alice').restored).toBeNull()
+    expect(lab.history().actions.some(action => action.kind === 'db-restore-ack' && action.actor === 'user:alice')).toBe(true)
+    // It survives a restart until then; a healthy start adds nothing.
+    lab.kernel.db.close()
+    const again = openDatabase(file, { backups })
+    expect(restoreRecord(again)).toBeNull()
+    expect(acknowledgeRestore(again)).toBeNull()
+    again.close()
+  })
+
+  it('reports a start with no good copy as a restore too, to an empty database', () => {
+    const file = join(dir, 'boards.sqlite'), backups = join(dir, 'backups')
+    writeFileSync(file, Buffer.alloc(8192, 0x41))
+    const db = openDatabase(file, { backups, log: () => {} })
+    expect(restoreRecord(db)).toMatchObject({ backup: null, aside: expect.stringMatching(/corrupt-/) })
+    db.close()
   })
 
   it('copies a little after start and every six hours, and a failed copy is only logged', async () => {
