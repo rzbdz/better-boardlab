@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { mkdirSync } from 'node:fs'
-import { createServer, type Server } from 'node:net'
+import { createServer, type Server, type Socket } from 'node:net'
 import { join } from 'node:path'
 import { encodeMessage, FrameDecoder, SerialMux } from '../src/modules/serial-mux/client.ts'
 import { dir, useTempDir } from './fakes.ts'
@@ -56,6 +56,33 @@ describe('serial-mux protocol', () => {
     expect(await output).toBe('echo:ls\n')
     expect(received[0]).toEqual({ type: 'hello', interactive: false })
     session.close()
+  })
+
+  it('ends a session with reasons a person reads, in Chinese, when the port is lost or the daemon goes', async () => {
+    const home = join(dir, 'mux')
+    mkdirSync(join(home, 'sock'), { recursive: true })
+    const sockets: Socket[] = []
+    server = createServer(socket => {
+      sockets.push(socket)
+      const decoder = new FrameDecoder()
+      socket.on('data', chunk => {
+        for (const message of decoder.push(chunk)) {
+          if (message.type === 'hello') socket.write(Buffer.concat([encodeMessage({ type: 'hello_ack', alias: 'com260', device: '/dev/ttyUSB1', baud: 115200, transport: 'serial' }), encodeMessage({ type: 'history', lines: [] })]))
+        }
+      })
+    })
+    await new Promise<void>(resolve => server.listen(join(home, 'sock', 'com260.sock'), resolve))
+    const reasons: string[] = []
+    const lost = await new SerialMux(home).open('com260')
+    const ended = new Promise<void>(resolve => lost.onClose(reason => { reasons.push(reason); resolve() }))
+    sockets[0]!.write(encodeMessage({ type: 'serial_lost', reason: 'device unplugged' }))
+    await ended
+    lost.close()
+    const gone = await new SerialMux(home).open('com260')
+    const closed = new Promise<void>(resolve => gone.onClose(reason => { reasons.push(reason); resolve() }))
+    sockets[1]!.destroy()
+    await closed
+    expect(reasons).toEqual(['serial-mux com260 丢了串口：device unplugged', 'serial-mux com260 关闭了连接'])
   })
 })
 

@@ -141,8 +141,10 @@ export function muxSession(stream: Duplex, name: string, options: { token?: stri
     const fail = (error: Error) => { if (!settled) { settled = true; clearTimeout(timer); stream.destroy(); reject(error) } }
     const end = (reason: string) => { if (closed) return; closed = true; closes.forEach(fn => fn(reason)) }
     stream.write(encodeMessage({ type: 'hello', interactive: false, ...(options.token ? { token: options.token } : {}) }))
-    stream.on('error', error => { fail(new Error(`serial-mux ${name}：${error.message}`)); end(error.message) })
-    stream.on('close', () => { fail(new Error(`serial-mux ${name} 关闭了连接`)); end('closed') })
+    stream.on('error', error => { fail(new Error(`serial-mux ${name}：${error.message}`)); end(`serial-mux ${name}：${error.message}`) })
+    // The reasons a session ends are what a person reads on the console ("串口断开：<reason>"): in the words of the
+    // client's other messages, never a bare word of the protocol's.
+    stream.on('close', () => { fail(new Error(`serial-mux ${name} 关闭了连接`)); end(`serial-mux ${name} 关闭了连接`) })
     stream.on('data', (chunk: Buffer) => {
       let messages: Array<Record<string, unknown>>
       try { messages = decoder.push(chunk) } catch (error) { stream.destroy(); return fail(error as Error) }
@@ -163,7 +165,7 @@ export function muxSession(stream: Duplex, name: string, options: { token?: stri
           const data = Buffer.from(String(message.data), 'base64')
           outputs.forEach(fn => fn(data))
         } else if (message.type === 'error' && !settled) fail(new Error(`serial-mux ${name}：${message.message}`))
-        else if (message.type === 'serial_lost') end(`serial lost: ${message.reason}`)
+        else if (message.type === 'serial_lost') end(`serial-mux ${name} 丢了串口${message.reason ? `：${message.reason}` : ''}`)
       }
     })
   })
