@@ -6,6 +6,7 @@
 import { Fragment, useEffect, useState, type ReactNode } from 'react'
 import { api, type PageState } from '../../../src/ui/api.ts'
 import { clearConsole, reconnectConsole, SerialConsole, STATUS_TEXT, type ConsoleStatus } from '../../../src/ui/console.tsx'
+import { consoleStatusText } from '../../../src/ui/console-session.ts'
 import { ACTIONS, PURPOSES } from '../../../src/ui/format.ts'
 import { prefs } from '../../../src/ui/notify.ts'
 import type { Board, BoardChannels, BoardDetail } from 'boardlab-core/shared/types.ts'
@@ -47,6 +48,7 @@ export function BoardPage({ state, name, dark, full, setFull, watched }: { state
   const board = state.boards.find(b => b.name === name)
   const [tab, setTab] = useState<'tty' | 'log'>('tty')
   const [status, setStatus] = useState<ConsoleStatus>('connecting')
+  const [reason, setReason] = useState<string | null>(null)
   const [die, setDie] = useState<string | undefined>()
   const ui = useUI()
   if (!board) return <div className="page"><section className="hero"><h1>没有这块板子</h1><p>可能被移除了。<a href="#/">回到板子</a></p></section></div>
@@ -65,7 +67,7 @@ export function BoardPage({ state, name, dark, full, setFull, watched }: { state
           <button className={`tab${tab === 'log' ? ' on' : ''}`} onClick={() => setTab('log')}>日志</button>
           {full && <span className="cname">{upper(board.name)}</span>}
           <span className="gap" />
-          <span className="st"><span className={`dot ${m.flags.gone || m.flags.offline ? 'bad' : status === 'live' ? 'live' : status === 'retry' || status === 'closed' ? 'warn' : ''}`} />{m.flags.gone ? '串口离线' : STATUS_TEXT[status]}</span>
+          <span className="st"><span className={`dot ${m.flags.gone || m.flags.offline ? 'bad' : status === 'live' ? 'live' : status === 'retry' || status === 'closed' ? 'warn' : ''}`} />{m.flags.gone ? '串口离线' : consoleStatusText(status, reason, STATUS_TEXT)}</span>
           {tab === 'tty' && <button className="ib" title="清屏（保留连接）" aria-label="清屏" onClick={() => clearConsole(board.name, chosen)}>清屏</button>}
           {tab === 'tty' && status !== 'live' && <button className="ib" title="现在重连串口" aria-label="重连" onClick={() => reconnectConsole(board.name, chosen)}>重连</button>}
           {dies.length > 1 && <span className="seg2">{dies.map(d => <button key={d} className={d === chosen ? 'on' : ''} onClick={() => setDie(d)}>{d}</button>)}</span>}
@@ -73,7 +75,7 @@ export function BoardPage({ state, name, dark, full, setFull, watched }: { state
         </div>
         {tab === 'log' ? <LogPanel board={board.name} die={chosen} />
           : dies.length || board.lab ? <>
-            <SerialConsole key={`${board.name}:${chosen ?? ''}`} board={board.name} die={chosen} dark={dark} onStatus={setStatus} className="terminal" jumpClassName="jump" />
+            <SerialConsole key={`${board.name}:${chosen ?? ''}`} board={board.name} die={chosen} dark={dark} onStatus={(next, why) => { setStatus(next); setReason(why) }} className="terminal" jumpClassName="jump" />
             {!m.mine && <div className="ro"><Icon name="eye" />{m.holder ? `${holder(m.holder).name} 拿着锁，你的输入会和他们的混在一起` : '没拿锁也能输入；长时间用请拿锁'}</div>}
           </> : <div className="term-empty">这块板子没有在线的串口</div>}
       </section>

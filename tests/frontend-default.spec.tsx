@@ -87,3 +87,24 @@ describe('TroyMitchellDefault frontend', () => {
       id: 'bsp', confirmed: true, method: 'probe', host: 'host-b', slot: 'host-b/s6', values: { prefer: '12,13' } }), wait)
   })
 })
+
+describe('TroyMitchellDefault console', () => {
+  it('says why the console dropped in its status, and that boardd restarted', async () => {
+    const { FakeEventSource } = await import('./frontend-setup.ts')
+    const streamsOf = () => FakeEventSource.instances.filter(item => item.url.startsWith('api/console?raw=1&board=bsp-k1-musecard'))
+    await tab('板子')
+    await tab('实验室 bsp')
+    const card = await waitFor(() => { const el = document.querySelector('[data-board="bsp-k1-musecard"]'); if (!el) throw new Error('no card'); return el as HTMLElement }, wait)
+    fireEvent.click(card)
+    const status = await screen.findByTestId('console-status', {}, wait)
+    const stream = streamsOf().at(-1)!
+    stream.emit('hello', { boot: 'b1' })
+    stream.emit('history', ['root@k1:~# '])
+    await waitFor(() => expect(status.textContent).toContain('实时'), wait)
+    stream.emit('closed', 'adapter unplugged')
+    await waitFor(() => expect(status.textContent).toContain('串口断开：adapter unplugged，重连中'), wait)
+    await waitFor(() => expect(streamsOf().at(-1)).not.toBe(stream), wait)
+    streamsOf().at(-1)!.emit('restart', { reason: '服务重启' })
+    await waitFor(() => expect(status.textContent).toContain('服务重启，重连中'), wait)
+  })
+})

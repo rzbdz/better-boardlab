@@ -12,11 +12,14 @@ import { consoleErrorText, createConsoleSession, type ConsoleSession } from './c
 
 import type { ConsoleStatus } from './console-session.ts'
 export type { ConsoleStatus } from './console-session.ts'
+export { consoleStatusText } from './console-session.ts'
 
 interface Live {
   el: HTMLDivElement
   status: ConsoleStatus
-  onStatus: (status: ConsoleStatus) => void
+  /** Why it is not live, when boardd said (see ConsoleSession.reason). */
+  reason: string | null
+  onStatus: (status: ConsoleStatus, reason: string | null) => void
   onError: (text: string) => void
   fit(): void
   focus(): void
@@ -52,7 +55,7 @@ function open(board: string, die: string | undefined, dark: boolean): Live {
   let opened = false, frame = 0
   let session!: ConsoleSession
   const live: Live = {
-    el, status: 'connecting', onStatus: () => {}, onError: text => console.error(`Console input: ${text}`),
+    el, status: 'connecting', reason: null, onStatus: () => {}, onError: text => console.error(`Console input: ${text}`),
     // At most once a frame, and only when the cell grid changes: resizing to the same rows and columns is what made
     // a maximised window shake (fit → reflow → resize event → fit …).
     fit() {
@@ -89,7 +92,7 @@ function open(board: string, die: string | undefined, dark: boolean): Live {
   session = createConsoleSession({
     board, die,
     onOutput: data => term.write(data),
-    onStatus: status => { live.status = status; live.onStatus(status) },
+    onStatus: (status, reason) => { live.status = status; live.reason = reason; live.onStatus(status, reason) },
     onError: error => live.onError(consoleErrorText(error)),
   })
   term.onData(session.input)
@@ -158,14 +161,15 @@ function JumpToBottom({ live, box, className }: { live: Live, box: HTMLDivElemen
   )
 }
 
-export function SerialConsole({ board, die, dark, onStatus, className = 'bl-terminal', jumpClassName = 'bl-jump' }: { board: string, die?: string, dark: boolean, onStatus?: (status: ConsoleStatus) => void, className?: string, jumpClassName?: string }) {
+/** `onStatus` gets the console's status and, when it is not live, why (as `consoleStatusText` shows it). */
+export function SerialConsole({ board, die, dark, onStatus, className = 'bl-terminal', jumpClassName = 'bl-jump' }: { board: string, die?: string, dark: boolean, onStatus?: (status: ConsoleStatus, reason: string | null) => void, className?: string, jumpClassName?: string }) {
   const host = useRef<HTMLDivElement>(null)
   const [, setStatus] = useState<ConsoleStatus>('connecting')
   const [current, setCurrent] = useState<Live | null>(null)
   useEffect(() => {
     const live = open(board, die, dark)
     setCurrent(live)
-    live.onStatus = status => { setStatus(status); onStatus?.(status) }
+    live.onStatus = (status, reason) => { setStatus(status); onStatus?.(status, reason) }
     // Inside the box's padding, so a frontend still pads its console.
     const pad = getComputedStyle(host.current!)
     live.el.style.inset = `${pad.paddingTop} ${pad.paddingRight} ${pad.paddingBottom} ${pad.paddingLeft}`
@@ -173,10 +177,11 @@ export function SerialConsole({ board, die, dark, onStatus, className = 'bl-term
     const observer = new ResizeObserver(() => live.fit())
     observer.observe(host.current!)
     live.fit(); requestAnimationFrame(() => live.focus())
-    onStatus?.(live.status)
+    onStatus?.(live.status, live.reason)
     return () => { observer.disconnect(); live.el.remove(); live.onStatus = () => {}; setCurrent(null) }
   }, [board, die])
   return <div ref={host} className={className} style={{ position: 'relative', overflow: 'hidden' }}>{current && <JumpToBottom live={current} box={host.current} className={jumpClassName} />}</div>
 }
 
+/** The word for each status; `consoleStatusText(status, reason, STATUS_TEXT)` adds why, when boardd said. */
 export const STATUS_TEXT: Record<ConsoleStatus, string> = { connecting: '连接中', live: '实时', closed: '已断开，重连中', retry: '重连中' }
