@@ -121,7 +121,9 @@ export function bsp(options: { bin?: string, stateDir?: string, sdk?: SdkRunner,
                 const revision = shipped.revision()
                 if (site && revision) site.recordHost(id, { revision, at: new Date().toISOString(), ok: true, message: '安装时放的' })
                 say(`bspd ${done.version} 在 ${done.target} 上跑起来了，接入实验室 ${id}…`)
-                await lab.backends.configure(caller.holder, id, { enabled: true, url: done.url, username: '', password: done.token, devices: '' })
+                // A host installed without a token takes none: the old one is forgotten, so the lab (and the next
+                // reinstall's form) says so, rather than keeping a token the host no longer asks for.
+                await lab.backends.configure(caller.holder, id, { enabled: true, url: done.url, username: '', password: done.token || null, clearPassword: !done.token, devices: '' })
                 const tested = await lab.backends.test(caller.holder, id).catch(error => ({ verifyMessage: (error as Error).message, verifyOk: false }))
                 return { done, tested }
               })
