@@ -127,6 +127,21 @@ boardlab sdk build sdk-a kernel                  # 编译，输出实时显示�
 boardlab sdk release sdk-a
 ```
 
+**先对齐上游，除非用户明确说就在本地分支上做。** `acquire` 从源码树当前检出的提交切出任务分支，这个提交可能落后远端很多。用户没有明确说“就用本地分支/当前代码”时，改代码之前对每个开发仓库（`boardlab sdk show` 列出）先 fetch 再比较：
+
+```sh
+boardlab sdk exec sdk-a -- git -C linux-6.18 fetch origin
+boardlab sdk exec sdk-a -- git -C linux-6.18 status -sb                 # 是否 behind 上游
+boardlab sdk exec sdk-a -- git -C linux-6.18 log --oneline HEAD..@{u}   # 远端有、本地没有的
+boardlab sdk exec sdk-a -- git -C linux-6.18 log --oneline @{u}..HEAD   # 本地有、远端没有的
+```
+
+- 已是最新：直接继续。
+- 只是落后、没有本地独有提交：告诉用户落后多少，**问**要不要基于最新远端开发；同意后在刚切出的 `bsp/<task>` 上 `git merge --ff-only @{u}`（在你提交任何东西之前）。
+- 有本地独有提交、已分叉或没设上游：不要自己 rebase / reset，说清看到了什么，问用户用哪个基线。
+- fetch 失败（构建服务器没网或没权限）：说出来，问用户是否就用本地状态继续。
+- 永远不动所有者自己的分支，只让任务分支跟上远端。
+
 编好以后在板子上验证，不用把产物拷来拷去：
 
 ```sh
