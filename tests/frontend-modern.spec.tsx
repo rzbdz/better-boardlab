@@ -268,6 +268,21 @@ describe('Modern frontend', () => {
     go('#/')
   })
 
+  it('says how the last run ended when it needs a person, and nothing after a success', async () => {
+    const pico = state.boards.find(b => b.name === 'bsp-k1-pico')!
+    pico.run = { id: 'run-a1b2c3d4', boards: ['bsp-k1-pico'], kind: 'boot', label: '刷机中', by: 'user:alice', since: '2026-11-10T09:00:00.000Z', line: 'flash rootfs', status: 'interrupted' as const, message: 'boardd 在它运行时重启了，没能跟到它结束', endedAt: '2026-11-10T09:20:00.000Z' }
+    const source = await stateStream()
+    source.emit('changed', { board: pico.name })
+    go('#/board/bsp-k1-pico')
+    await waitFor(() => expect(document.querySelector('.detail .last-run')?.textContent).toContain('刷机没跟到结束'), wait)
+    expect(document.querySelector('.detail .last-run')?.textContent).toContain('boardd 在它运行时重启了')
+    pico.run = { ...pico.run, status: 'succeeded', message: null }
+    source.emit('changed', { board: pico.name })
+    await waitFor(() => expect(document.querySelector('.detail .last-run')).toBeNull(), wait)
+    pico.run = null
+    go('#/')
+  })
+
   it('keeps the board shortcuts out of the open switcher', async () => {
     // bsp-k3-deb1 is yours, so R resets it; a letter typed in the open list does not.
     go('#/board/bsp-k3-deb1')

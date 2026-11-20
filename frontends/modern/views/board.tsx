@@ -7,7 +7,7 @@ import { Fragment, useEffect, useState, type ReactNode } from 'react'
 import { api, type PageState } from '../../../src/ui/api.ts'
 import { clearConsole, reconnectConsole, SerialConsole, STATUS_TEXT, type ConsoleStatus } from '../../../src/ui/console.tsx'
 import { consoleStatusText } from '../../../src/ui/console-session.ts'
-import { ACTIONS, PURPOSES } from '../../../src/ui/format.ts'
+import { ACTIONS, lastRun, PURPOSES } from '../../../src/ui/format.ts'
 import { prefs } from '../../../src/ui/notify.ts'
 import type { Board, BoardChannels, BoardDetail } from 'boardlab-core/shared/types.ts'
 import { canRediscover, useBoardActions, type FlashPackage } from '../actions.tsx'
@@ -227,7 +227,9 @@ function Side({ state, board, m, watched, openLogs }: { state: PageState, board:
 export const canStop = (board: Board, m: Model) => !!m.flags.busy?.cancellable && (m.mine || !board.lease)
 
 function Flags({ board, m, act }: { board: Board, m: Model, act: ReturnType<typeof useBoardActions> }) {
+  const ended = lastRun(board)
   return <>
+    {ended && <div className={`flag ${ended.tone === 'bad' ? 'bad' : 'attn'} last-run`}><Icon name="warn" /><div><b>{ended.title}</b><span>{ended.text}</span></div></div>}
     {m.flags.attn && <div className="flag attn"><Icon name="hand" /><div><b>等人操作 · {where(board)}</b><span>{m.flags.attn}</span></div>{m.canConfirm && <button className="pill sm dark" disabled={act.has('confirm')} onClick={act.confirm}>{act.has('confirm') ? <span className="spin" /> : <Icon name="check" />}我操作好了</button>}</div>}
     {m.flags.gone && <div className="flag bad"><Icon name="warn" /><div><b>串口离线</b><span>{slotOf(board).host} 上找不到这块板子的串口。最近重新布线过的话，重新发现这台主机（在用的板子不受影响）。</span></div><button className="pill sm" onClick={canRediscover(board) ? act.rediscover : act.rebuild}><Icon name="rebuild" />{canRediscover(board) ? '重新发现' : '重建'}</button></div>}
     {m.flags.progress && <div className="flag run"><span className="spin" /><div><b>{m.flags.progress}</b>{m.flags.pct != null && <div className="bar2"><i style={{ width: `${m.flags.pct}%` }} /></div>}</div>
