@@ -17,7 +17,11 @@ import { shipHostTools } from './host-tools.ts'
 
 /** `ca`: a certificate the host must trust (the network's own CA), installed before anything is downloaded there. */
 /** `noToken`: the host takes every request (no token anywhere), for a lab whose port only trusted machines reach. */
-export interface HostSetup { id: string, access: Access, port?: number, board?: string, ca?: string | null, noToken?: boolean }
+/**
+ * `force`: restart the host's bspd even while it runs jobs. Without it, the installer waits for them right before the
+ * restart and refuses, naming them, when they outlast its wait; with it, they end `interrupted by a service restart`.
+ */
+export interface HostSetup { id: string, access: Access, port?: number, board?: string, ca?: string | null, noToken?: boolean, force?: boolean }
 /** A host config the site carries (`<site>/hosts/<id>.yaml`): its provider sections are merged into the host's own file. */
 export interface SiteHostConfig { id: string, file: string }
 export interface Installed { target: string, port: number, token: string, version: string, url: string }
@@ -324,7 +328,7 @@ export async function installHost(hosts: Hosts, bspTree: string, setup: HostSetu
     // and a bar), and the lines under it carry the stage too, so the lab's busy line stays at the latest stage.
     let stage: string | null = null
     const run = await exec.run(
-      `set -e; cd ${remote}; tar -xzf bsp.tgz; ${sudo}bash deploy/bspd-install.sh --id '${setup.id}' --port ${port} --bind 0.0.0.0 ${made ? `--token '${made}'` : '--no-token'} ${setup.board ? `--board '${setup.board}'` : ''} ${ca} ${siteHostsArg}; cd /; rm -rf ${remote}`,
+      `set -e; cd ${remote}; tar -xzf bsp.tgz; ${sudo}bash deploy/bspd-install.sh --id '${setup.id}' --port ${port} --bind 0.0.0.0 ${made ? `--token '${made}'` : '--no-token'} ${setup.board ? `--board '${setup.board}'` : ''} ${ca} ${siteHostsArg} ${setup.force === true ? '--force' : ''}; cd /; rm -rf ${remote}`,
       {
         timeoutMs: 1_800_000, onLine: line => {
           if (!line.trim()) return
