@@ -196,7 +196,7 @@ boardlab registry hosts                             # 每台主机拿到的目�
 ```
 
 - 板卡主机上的 site 文件（`/etc/boardctrl/site/…`，旧的安装是 `/etc/bsp/site/…`）改了不生效：`boardlab registry hosts` 会把它列成 NOT IN EFFECT。要生效就 put 进目录。怀疑主机拿的不是最新版本，就运行 `boardlab registry refresh`。
-- put 会说这次改动送到了哪些主机（reaches），没送到的是哪些（NOT REACHED：那台主机没在向目录报到）。refresh 列出每台主机拿到的版本和没送到的主机；一台在报到的主机都没有时，refresh 直接报错。看到没送到的主机，不要自己去改那台主机上的文件：告诉用户，再用 `boardlab feedback` 报一条。
+- put 会逐台列出这次改动：`delivered rev N, verified, in effect` 是送到并核对过；`NOT DELIVERED` 后面写着原因（连不上、不再报到、主机没配 server.announce、拿到了但加载不了）和 `next:` 该做什么。refresh 让每台主机从头重新拿，同样逐台列出；一台都没拿到时 refresh 直接报错并说明原因。看到没送到的主机，不要自己去改那台主机上的文件：告诉用户，再用 `boardlab feedback` 报一条。
 - 别人在你之后改过同一个文档，put 会报冲突：重新 get、把你的改动做在新版本上再 put，不要 `--force` 盖掉别人的。
 - 校验不过（引用了不存在的服务器、产物或步骤）什么都不会写，按报错改。
 - 新流程没在硬件上验证过，`-m` 里写明；第一次用它刷机前告诉用户。
