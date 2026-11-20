@@ -222,9 +222,14 @@ describe('bsp lab driver', () => {
     expect(await lab.builds!.flash!(config, on('k3-a', 'T1'), { url: 'https://images.test/k3/pkg.zip?sig=1', flasher: null }, line => progress.push(line), abort.signal))
       .toBe('[   0.0s] download package\n[  41.0s] flash rootfs 100%\n刷机工具：tool-b，用时 41 秒')
     await lab.builds!.flash!(config, on('k3-a', 'T1'), { path: '/files/abc/pkg.zip', sha256: 'abc', flasher: 'tool-b' }, () => {})
+    // `refresh` reaches bsp for a link only: an uploaded file has nothing to download again.
+    await lab.builds!.flash!(config, on('k3-a', 'T1'), { url: 'https://images.test/k3/pkg.zip', flasher: null, refresh: true }, () => {})
+    await lab.builds!.flash!(config, on('k3-a', 'T1'), { path: '/files/abc/pkg.zip', sha256: 'abc', flasher: null, refresh: true }, () => {})
     expect(bsp.calls.map(call => call.args.slice(2).join(' '))).toEqual([
       'dut flash k3-a --package https://images.test/k3/pkg.zip?sig=1 --lease T1 --timeout 3600',
       'dut flash k3-a --package /files/abc/pkg.zip --sha256 abc --flasher tool-b --lease T1 --timeout 3600',
+      'dut flash k3-a --package https://images.test/k3/pkg.zip --refresh --lease T1 --timeout 3600',
+      'dut flash k3-a --package /files/abc/pkg.zip --sha256 abc --lease T1 --timeout 3600',
     ])
     expect(progress).toEqual(['[  12.0s] flash rootfs 40%'])
     // The runner gets the signal that kills it: the lock ending stops the CLI, a cancel first tells the host.
