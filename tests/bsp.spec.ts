@@ -620,3 +620,37 @@ describe('bsp debug stream', () => {
     expect(bsp.calls.filter(call => call.args.includes('add'))).toHaveLength(1)
   })
 })
+
+describe('bsp runs boardd lost', () => {
+  it('reports the host job a flash names as its handle, and follows that job again to its end', async () => {
+    const handles: string[] = []
+    const run: BspRunner = async (args, options) => {
+      options.onStderr?.('k3-a @ h1: flash pkg.zip with tool-b, job flash-17-4')
+      options.onStderr?.('[  12.0s] flash rootfs 40%')
+      return fakeBsp(() => ok({ job: 'flash-17-4', lines: [], flasher: 'tool-b' })).run(args, options)
+    }
+    await bspLab({ run }).builds!.flash!(config, on('k3-a', 'T1'), { url: 'https://images.test/pkg.zip', flasher: null }, () => {}, undefined, { handle: handle => handles.push(handle) })
+    expect(handles).toHaveLength(1)
+
+    // The next boardd follows the job on its host until it ends, with the board's lease.
+    const views = [
+      { status: 'running', lines: ['flash rootfs 80%'], next: 3 },
+      { status: 'succeeded', lines: ['flash rootfs 100%'], next: 4 },
+    ]
+    const bsp = fakeBsp(() => ok(views.shift()))
+    const progress: string[] = []
+    expect(await bspLab({ run: bsp.run }).follow!(config, on('k3-a', 'T1'), handles[0]!, line => progress.push(line), new AbortController().signal))
+      .toBe('flash rootfs 80%\nflash rootfs 100%')
+    expect(progress).toEqual(['flash rootfs 80%', 'flash rootfs 100%'])
+    expect(bsp.calls.map(call => call.args.slice(2).join(' '))).toEqual([
+      '-r h1 job get flash-17-4 --since 0 --wait 30',
+      '-r h1 job get flash-17-4 --since 3 --wait 30',
+    ])
+
+    // A job that failed or was cancelled on the host ends that way.
+    const failed = fakeBsp(() => ok({ status: 'failed', lines: [], next: 0, error: { message: 'flasher exited 2' } }))
+    await expect(bspLab({ run: failed.run }).follow!(config, on('k3-a', 'T1'), handles[0]!, () => {}, new AbortController().signal)).rejects.toThrow(/flasher exited 2/)
+    const cancelled = fakeBsp(() => ok({ status: 'cancelled', lines: [], next: 0 }))
+    await expect(bspLab({ run: cancelled.run }).follow!(config, on('k3-a', 'T1'), handles[0]!, () => {}, new AbortController().signal)).rejects.toMatchObject({ code: 'cancelled' })
+  })
+})

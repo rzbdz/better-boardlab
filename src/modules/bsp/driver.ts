@@ -17,6 +17,8 @@ import { bspDebug } from './debug.ts'
 import { openRaw } from './console.ts'
 import { cancellable, EXIT_CANCELLED, runCli, spawnPipe } from './process.ts'
 import { nothingToCancel } from './cancel.ts'
+import { followJob, reportingJob } from './follow.ts'
+import { debugOf, DEVICE_NAME, isSlot, SLOT_LEASE, type BspDut, type BspPin, type BspSlot, type BspSpec } from './records.ts'
 import type { BspResult } from './process.ts'
 export { EXIT_CANCELLED, jobIn, killGroup, runCli, type BspResult } from './process.ts'
 
@@ -49,45 +51,6 @@ export type BspSpawner = (args: string[], env: NodeJS.ProcessEnv) => { stream: D
  * job's CLI may take to follow the job to its end before it is killed.
  */
 export interface BspOptions { bin?: string, run?: BspRunner, spawn?: BspSpawner, sshKey?: string, stateDir?: string, cancelGraceMs?: number }
-
-/** A DUT spec as bsp probe proposes it (`bsp dut add` takes it back). */
-interface BspSpec {
-  id: string, board?: string, soc?: string | null, console?: { alias?: string, device?: string }, fastboot?: { usb?: string },
-  control?: { backend?: string, reset?: { pin?: string, mode?: string }, fdl?: { strategy?: string, pin?: string } }
-}
-
-/** A slot as `bsp --json slot list` reports it: a serial console on a host, with or without a board. */
-interface BspSlot { id: string, host: string, ref: string, alias?: string | null, online: boolean, console_up?: boolean, dut?: string | null }
-
-/** An empty slot is addressed as `<host>/s4`; a board by its DUT name. */
-const isSlot = (device: string) => device.includes('/')
-/** The lease boardd holds on an empty slot: bsp leases boards, and an empty slot has none yet. */
-const SLOT_LEASE = 'slot'
-/** A board name bsp's `dut add` takes: the same rule its CLI enforces. */
-const DEVICE_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/
-
-/** A header pin as `bsp --json gpio list` reports it (the fields boardd uses). */
-interface BspPin { target: string, label?: string, aliases?: string[], state?: string, actions?: string[], channel?: { mode?: string } }
-
-/** The debug role of a DUT as its host reports it in `services` (`{debug: {provider, kinds}}`), or null. */
-function debugOf(services: Record<string, unknown> | undefined): { provider: string, kinds: string[] } | null {
-  const debug = services?.debug
-  if (!debug || typeof debug !== 'object') return null
-  const record = debug as { provider?: string, kinds?: string[] }
-  return record.provider && record.provider !== 'none' ? { provider: record.provider, kinds: record.kinds ?? [] } : null
-}
-
-/** A bsp DUT as `bsp --json dut list` reports it (the fields boardd uses). */
-interface BspDut {
-  id: string, host: string, slot?: string | null, board?: string | null, soc?: string | null, usb?: string | null, console?: string | null,
-  stage?: string, console_up?: boolean, slot_online?: boolean | null, sdks?: string[], sdks_explicit?: boolean, lease?: { holder: string, purpose?: string, expires_in_s?: number } | null,
-  /** Which provider serves the console: `serial-mux` speaks that protocol, another serves plain bytes. */
-  console_provider?: string | null,
-  needs_human?: { id?: string | null, action: string, message: string, waiting_s: number } | null,
-  control?: { backend?: string, reset?: { pin?: string }, fdl?: { strategy?: string, pin?: string } },
-  media_boot?: { method: string | null, available: boolean, why?: string } | null,
-  services?: Record<string, unknown>,
-}
 
 /** How a board's bsp record may be changed from boardlab (`bsp dut set`); fields left out stay as they are. */
 export interface BspBoardChange {
@@ -671,6 +634,9 @@ export function bspLab(options: BspOptions = {}): BspBackend {
 
     // What it stops by telling the host: the host's job ends before its next step, and boardd follows it to its end.
     cancels: ['reset', 'download', 'stage', 'boot', 'build', 'flash', 'refresh', 'discover'],
+    // A run boardd lost (it restarted) is followed by the host job its progress named.
+    follow: (config, { device, lease: token }, handle, progress, signal) =>
+      followJob(handle, progress, (args, timeoutMs, host) => bsp(config, args, timeoutMs, undefined, host, signal, { device, lease: token })),
     async cancel(config, { device, lease: token }) {
       let done: { cancelled?: string[] }
       try { done = await bsp<{ cancelled?: string[] }>(config, ['dut', 'cancel', device, ...lease(token)], 60_000) }
@@ -679,11 +645,11 @@ export function bspLab(options: BspOptions = {}): BspBackend {
     },
 
     builds: {
-      async boot(config, { device, lease: token }, sdk, progress, signal) {
+      async boot(config, { device, lease: token }, sdk, progress, signal, report) {
         // The board host pulls the SDK's build from its build server and runs the SDK's boot recipe.
         const job = await bsp<{ lines?: string[] }>(config, ['dut', 'boot', device, '--sdk', sdk.sdk, '--method', sdk.method,
           ...(sdk.variant ? ['--variant', sdk.variant] : []), ...(sdk.brk ? ['--break', sdk.brk] : []),
-          ...lease(token), '--timeout', '3600'], 3_600_000 + 60_000, progress, undefined, signal, { device, lease: token })
+          ...lease(token), '--timeout', '3600'], 3_600_000 + 60_000, reportingJob(progress, report), undefined, signal, { device, lease: token })
         return (job.lines ?? []).join('\n')
       },
       async breaks(config, sdk) {
@@ -704,11 +670,11 @@ export function bspLab(options: BspOptions = {}): BspBackend {
         breaksAsking.set(key, ask)
         try { return await ask } finally { breaksAsking.delete(key) }
       },
-      async flash(config, { device, lease: token }, pkg, progress, signal) {
+      async flash(config, { device, lease: token }, pkg, progress, signal, report) {
         // A link is downloaded by the board host itself; a file here is uploaded by bsp, checked against its sha256.
         const job = await bsp<{ job?: string, lines?: string[], flasher?: string, elapsed_s?: number }>(config, ['dut', 'flash', device,
           '--package', pkg.url ?? pkg.path!, ...(pkg.sha256 ? ['--sha256', pkg.sha256] : []), ...(pkg.flasher ? ['--flasher', pkg.flasher] : []), ...(pkg.refresh && pkg.url ? ['--refresh'] : []),
-          ...lease(token), '--timeout', '3600'], 3_600_000 + 60_000, progress, undefined, signal, { device, lease: token })
+          ...lease(token), '--timeout', '3600'], 3_600_000 + 60_000, reportingJob(progress, report), undefined, signal, { device, lease: token })
         const lines = job.lines ?? []
         return [...lines, ...(job.flasher ? [`刷机工具：${job.flasher}${job.elapsed_s ? `，用时 ${Math.round(job.elapsed_s)} 秒` : ''}`] : [])].join('\n')
       },

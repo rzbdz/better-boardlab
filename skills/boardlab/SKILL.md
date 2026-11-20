@@ -94,7 +94,8 @@ boardlab unlock com260                       # 锁没有时间限制，用完一
   ```
 
 - **启动/刷机**本身是后台任务：`boardlab boot …` 会跟着任务走，`--timeout` 给比预期略长的值；等太久可以
-  `boardlab cancel <board>`，不要让它一直挂着。
+  `boardlab cancel <board>`，不要让它一直挂着。boardd 中途重启时启动/刷机不会丢：命令行说一次「连接断了」，
+  然后接着跟到它结束，按它真正的结果退出（0 成功；失败、取消或「被打断」都不是 0）；`boardlab show <board>` 也看得到它最后一次怎样结束。被打断的不要直接重跑，先看板子现在的样子。
 - **板子在等人**（`lab.attention`）：等用户，不要 sleep 猜；用户说做完了再 `boardlab confirm <board> --request <lab.attentionRequest>`。提示已经消失（实验室自己看到板子到位）说明不用再确认，不要把它当失败重试。
 - **确实没有阻塞接口时才轮询**：间隔从短到长（0.5 秒、1 秒、2 秒…）并设总超时，拿到结果立即继续。
 
