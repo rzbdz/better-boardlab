@@ -7,7 +7,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { BoardsApiError, type BoardsClient } from 'boardlab-core/shared/client.ts'
-import { sdkCommand as sdkStream } from '../../shared/bsp-client.ts'
+import { sdkCommand as sdkStream, sdkFollowing } from '../../shared/bsp-client.ts'
 import { installedAgentSkills, noAgentsMessage } from 'boardlab-core/cli/agents.ts'
 import { write, type Command, type CommandContext, type CommandGroup } from 'boardlab-core/cli/command.ts'
 
@@ -95,7 +95,7 @@ async function sdkCommand({ client, argv, json, out }: CommandContext) {
   const at = args.findIndex((arg, index) => index > 0 && ['-o', '--output'].includes(args[index - 1]!))
   const target = at >= 0 ? resolve(args[at]!) : null
   if (at >= 0) args[at] = '@download'
-  const result = await sdkStream(client, args, json, write)
+  const result = await sdkFollowing(client, args, json, write)
   if (target && result.download) await client.fetchFile(result.download, target)
   process.exitCode = result.code
 }
