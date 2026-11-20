@@ -161,6 +161,13 @@ describe('setting up a bsp board host', () => {
       const shipped = join(remote, 'opt/boardctrl/tools/flasher')
       expect(readFileSync(shipped, 'utf8')).toContain('echo riscv64')
       expect(statSync(shipped).mode & 0o777).toBe(0o755)
+      // A host installed before the rename has only the old tools/: they go to the new one, on the service's PATH,
+      // and to the old one as well, never to the old one alone.
+      rmSync(join(remote, 'opt'), { recursive: true })
+      mkdirSync(join(remote, 'opt/bspd/tools'), { recursive: true })
+      await installHost(hosts, fakeBspTree(), setup, null, () => {}, undefined, tools)
+      expect(readFileSync(shipped, 'utf8')).toContain('echo riscv64')
+      expect(readFileSync(join(remote, 'opt/bspd/tools/flasher'), 'utf8')).toContain('echo riscv64')
       // A file that is not what host-tools.json says does not go.
       rmSync(join(remote, 'opt'), { recursive: true })
       writeFileSync(join(tools, 'riscv64/flasher'), 'something else')
