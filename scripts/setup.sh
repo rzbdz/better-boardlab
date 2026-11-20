@@ -200,6 +200,8 @@ if [ -n "$SERVICE" ]; then
 LimitCORE=1G"
     case $(cat /proc/sys/kernel/core_pattern 2>/dev/null) in core|core.*) ;; *) say "core dumps: kernel.core_pattern is not a plain 'core' here, so crashed workers' cores go where it says, not to $STATE/cores" ;; esac
   fi
+  # What the running supervisor was started with, but for the release named in its description.
+  UNIT_BEFORE=$(grep -v '^Description=' /etc/systemd/system/boardd.service 2>/dev/null || true)
   cat > /etc/systemd/system/boardd.service <<EOF
 [Unit]
 Description=boardd: the board lab (boardlab $VERSION)
@@ -236,6 +238,10 @@ EOF
     fi
   fi
   [ -z "$SUPERVISED" ] && systemctl restart boardd.service
+  # A handover keeps the supervisor, so a changed unit (node, its flags, core dumps, the port) waits for its next start.
+  if [ -n "$SUPERVISED" ] && [ "$UNIT_BEFORE" != "$(grep -v '^Description=' /etc/systemd/system/boardd.service)" ]; then
+    say "the boardd unit changed; it takes effect at the next 'systemctl restart boardd' (do it while no board is locked)"
+  fi
   for i in $(seq 1 30); do curl -fsS -m 2 -o /dev/null -H "Host: 127.0.0.1:$PORT" "http://127.0.0.1:$PORT/api/state" 2>/dev/null && break; sleep 1; done
   # The release just installed may have been built earlier than the ones already here: its install time decides.
   touch "$PREFIX/releases/$VERSION-$REV"
