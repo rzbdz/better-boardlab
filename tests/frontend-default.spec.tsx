@@ -122,4 +122,28 @@ describe('TroyMitchellDefault console', () => {
     streamsOf().at(-1)!.emit('restart', { reason: '服务重启' })
     await waitFor(() => expect(status.textContent).toContain('服务重启，重连中'), wait)
   })
+
+  it('switches the console to another board from its title, by click or keys', async () => {
+    const consoleTitle = () => document.querySelector('.console .board-switch h3')?.textContent
+    await waitFor(() => expect(consoleTitle()).toBe('bsp-k1-musecard'), wait)
+    const name = document.querySelector('.console .board-switch [role=button]') as HTMLElement
+    const list = () => document.querySelector('.console [role=listbox]') as HTMLElement | null
+    fireEvent.click(name)
+    await waitFor(() => expect(list()).toBeTruthy(), wait)
+    // Only boards with a console, the one shown marked, each with where it is and who has it.
+    const options = within(list()!).getAllByRole('option')
+    expect(options.filter(o => o.getAttribute('aria-selected') === 'true').map(o => o.querySelector('b')!.textContent)).toEqual(['bsp-k1-musecard'])
+    const cm1 = options.find(o => o.querySelector('b')!.textContent === 'bsp-k3-cm1')!
+    expect(cm1.textContent).toContain('实验室 bsp')
+    fireEvent.keyDown(list()!, { key: 'Escape' })
+    await waitFor(() => expect(list()).toBeNull(), wait)
+    expect(document.activeElement).toBe(name)
+    fireEvent.keyDown(name, { key: 'Enter' })
+    await waitFor(() => expect(list()).toBeTruthy(), wait)
+    fireEvent.click(within(list()!).getAllByRole('option').find(o => o.querySelector('b')!.textContent === 'bsp-k3-cm1')!)
+    await waitFor(() => expect(consoleTitle()).toBe('bsp-k3-cm1'), wait)
+    expect(list()).toBeNull()
+    const { FakeEventSource } = await import('./frontend-setup.ts')
+    await waitFor(() => expect(FakeEventSource.instances.some(item => item.url.startsWith('api/console?raw=1&board=bsp-k3-cm1'))).toBe(true), wait)
+  })
 })
