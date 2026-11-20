@@ -16,7 +16,7 @@ import { askedIn } from 'boardlab-core/core/relay.ts'
 import { bspDebug } from './debug.ts'
 import { openRaw } from './console.ts'
 import { cancellable, EXIT_CANCELLED, runCli, spawnPipe } from './process.ts'
-
+import { nothingToCancel } from './cancel.ts'
 import type { BspResult } from './process.ts'
 export { EXIT_CANCELLED, jobIn, killGroup, runCli, type BspResult } from './process.ts'
 
@@ -25,6 +25,7 @@ export const HOLDER_PREFIX = 'boardlab:'
 /** bsp leases end unless renewed; boardd renews at every lab sync (each minute). */
 const LEASE_TTL_S = 600
 const TIMEOUT_MS = 60_000
+
 /** A reset of a board that needs a person waits for them. */
 const RESET_TIMEOUT_MS = 30 * 60_000
 const BOOT_TIMEOUT_MS = 30 * 60_000
@@ -139,7 +140,7 @@ export function bspLab(options: BspOptions = {}): BspBackend {
       (onLine, kill) => run([...global(config, host), ...args], { env: env(config), timeoutMs, onStderr: onLine, signal: kill }),
       (what, at) => bsp(config, what, 60_000, undefined, at ?? host),
       { onStderr, signal, stop: on ? ['dut', 'cancel', on.device, ...lease(on.lease)] : undefined, jobArgs: on ? lease(on.lease) : [], graceMs: cancelGraceMs })
-    let envelope: { ok: boolean, result?: T, warnings?: string[], error?: { code?: string, message?: string, hint?: string } } | null = null
+    let envelope: { ok: boolean, result?: T, warnings?: string[], error?: { code?: string, message?: string, hint?: string, details?: Record<string, unknown> } } | null = null
     try { envelope = JSON.parse(result.stdout) } catch {}
     const what = `bsp ${args.slice(0, 2).join(' ')}`
     const cancelling = !!signal?.aborted && signal.reason instanceof CancelledError && !signal.reason.refused
@@ -160,7 +161,7 @@ export function bspLab(options: BspOptions = {}): BspBackend {
       return envelope.result as T
     }
     const error = envelope?.error
-    if (error) throw new Error(`bsp ${args.slice(0, 2).join(' ')}：${error.message}${error.hint ? `（${error.hint}）` : ''}`)
+    if (error) throw Object.assign(new Error(`bsp ${args.slice(0, 2).join(' ')}：${error.message}${error.hint ? `（${error.hint}）` : ''}`), { bsp: error })
     const text = `${result.stdout}\n${result.stderr}`.trim().split('\n').slice(-4).join('\n')
     throw new Error(`bsp ${args.slice(0, 2).join(' ')} 失败${result.code === null ? '（超时或没能运行）' : `（退出码 ${result.code}）`}${text ? `：${text}` : ''}`)
   }
@@ -671,7 +672,9 @@ export function bspLab(options: BspOptions = {}): BspBackend {
     // What it stops by telling the host: the host's job ends before its next step, and boardd follows it to its end.
     cancels: ['reset', 'download', 'stage', 'boot', 'build', 'flash', 'refresh', 'discover'],
     async cancel(config, { device, lease: token }) {
-      const done = await bsp<{ cancelled?: string[] }>(config, ['dut', 'cancel', device, ...lease(token)], 60_000)
+      let done: { cancelled?: string[] }
+      try { done = await bsp<{ cancelled?: string[] }>(config, ['dut', 'cancel', device, ...lease(token)], 60_000) }
+      catch (error) { throw nothingToCancel(device, error) ?? error }
       return `让 ${done.cancelled?.join('、') ?? '它'} 停下`
     },
 

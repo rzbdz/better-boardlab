@@ -398,6 +398,22 @@ describe('bsp lab rename', () => {
   })
 })
 
+describe('bsp lab cancel', () => {
+  it('says there is nothing to cancel, and what ran last, instead of a board that would not stop', async () => {
+    const nothing = (details: unknown) => fakeBsp(() => ({ code: 1, stdout: JSON.stringify({ ok: false, error: { code: 'invalid_request', message: 'k3-a: no job running', hint: 'nothing to cancel', details } }), stderr: '' }))
+    const last = nothing({ running: false, last_job: { id: 'flash-7', kind: 'flash', status: 'failed', error: { message: 'line busy' } } })
+    const error = await bspLab({ run: last.run }).cancel!(config, on('k3-a', 'tok')).catch(e => e)
+    expect(error).toMatchObject({ code: 'conflict', message: expect.stringMatching(/不用取消.*flash-7（flash）failed：line busy.*bsp job get flash-7/) })
+    const never = nothing({ running: false, last_job: null })
+    await expect(bspLab({ run: never.run }).cancel!(config, on('k3-a', 'tok'))).rejects.toMatchObject({ code: 'conflict', message: expect.stringMatching(/也没跑过/) })
+    // Any other refusal stays an error of its own (boardd reports it as a board that did not stop).
+    const refused = fakeBsp(() => fail('lease held by someone else'))
+    const other = await bspLab({ run: refused.run }).cancel!(config, on('k3-a', 'tok')).catch(e => e)
+    expect(other.code).toBeUndefined()
+    expect(other.message).toMatch(/lease held/)
+  })
+})
+
 describe('bsp lab news', () => {  it('follows the registry: port changes become news, and an ended stream says so', async () => {
     const out = new PassThrough()
     let args: string[] = []
