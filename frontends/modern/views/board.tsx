@@ -13,6 +13,7 @@ import type { Board, BoardChannels, BoardDetail } from 'boardlab-core/shared/typ
 import { canRediscover, useBoardActions, type FlashPackage } from '../actions.tsx'
 import { age, clock, copyText, hhmm, holder, Icon, model, refreshNow, slotOf, Ticking, upper, useUI, where, Who, type Model } from '../kit.tsx'
 import { ViewPanel, viewsFor } from '../render.tsx'
+import { usePicker } from '../../../src/ui/picker.ts'
 import { LogPanel } from './logs.tsx'
 
 const LAST_BOOT = 'boardlab.modern.lastBoot'
@@ -53,11 +54,11 @@ export function BoardPage({ state, name, dark, full, setFull, watched }: { state
   const ui = useUI()
   if (!board) return <div className="page"><section className="hero"><h1>没有这块板子</h1><p>可能被移除了。<a href="#/">回到板子</a></p></section></div>
   const m = model(board, state.you)
-  const dies = board.chips.filter(c => c.online || board.lab).map(c => c.die), chosen = die ?? dies[0]
+  const dies = board.chips.filter(c => c.online || board.lab).map(c => c.die), chosen = die && dies.includes(die) ? die : dies[0]
   const lab = board.lab ? state.labs.find(item => item.id === board.lab!.id) : null
   return (
     <div className={`detail${full ? ' full' : ''}`}>
-      <aside className="side">{full ? <Rail board={board} m={m} /> : <Side state={state} board={board} m={m} watched={watched} openLogs={() => setTab('log')} />}</aside>
+      <aside className="side">{full ? <Rail board={board} m={m} /> : <Side key={board.name} state={state} board={board} m={m} watched={watched} openLogs={() => setTab('log')} />}</aside>
       <section className="con">
         {lab?.discovery?.running && <div className="flag run" style={{ margin: '0 12px 8px' }}><span className="spin" /><div><b>实验室正在发现板子</b><span>{lab.discovery.line}</span></div>
           <button className="pill sm" onClick={() => void api.cancelDiscovery(lab.id).then(out => ui.toast('取消发现', out.message), error => ui.fail('取消发现失败', error))}>取消发现</button></div>}
@@ -93,6 +94,46 @@ function Rail({ board, m }: { board: Board, m: Model }) {
     <button className="pill icon" title="复位（R）" aria-label="复位" disabled={off} onClick={act.reset}><Icon name="power" /></button>
     <button className="pill icon" title="下载模式（D）" aria-label="下载模式" disabled={off} onClick={act.fastboot}><Icon name="zap" /></button>
   </>
+}
+
+/**
+ * The board's name, which is also the way to another board: it looks like a field on hover (always on a touch screen),
+ * and opens the boards to switch to, each with where it is and its state. The page keeps its tab across the switch.
+ */
+function BoardSwitch({ state, board }: { state: PageState, board: Board }) {
+  // Yours first, then by host and slot, as on the boards page; an empty slot only when it is the one shown.
+  const boards = state.boards.filter(b => !b.lab?.empty || b.name === board.name)
+    .map(b => ({ b, m: model(b, state.you) }))
+    .sort((x, y) => Number(y.m.mine) - Number(x.m.mine) || (x.b.slotRef ?? x.b.name).localeCompare(y.b.slotRef ?? y.b.name, 'en', { numeric: true }))
+  const p = usePicker({
+    items: boards, key: x => x.b.name, current: board.name,
+    text: x => [x.b.name, upper(x.b.name), where(x.b), x.b.product, x.m.word].join(' '),
+    onPick: x => { location.hash = `#/board/${encodeURIComponent(x.b.name)}` },
+  })
+  return (
+    <div className={`bswitch${p.open ? ' open' : ''}`} {...p.rootProps}>
+      {/* The heading holds the button, not the other way round: a button's content is not read as a heading. */}
+      <h1 className="bname">
+        <span className="bswitch-t" {...p.triggerProps} title={`${upper(board.name)} · 换一块板子`} aria-label={`${upper(board.name)}，换一块板子`}>
+          {upper(board.name)}<Icon name="chev" />
+        </span>
+      </h1>
+      {p.open && <div className="pop">
+        {p.filtering && <label className="find"><Icon name="search" /><input {...p.inputProps} placeholder="找板子" aria-label="找板子" /></label>}
+        <ul {...p.listProps} aria-label="换一块板子">
+          {p.shown.map((x, i) => (
+            <li key={x.b.name} {...p.optionProps(x, i)}>
+              <span className={`dot ${x.m.tone}`} />
+              <span className="bs-name">{upper(x.b.name)}</span>
+              <span className="bs-sub">{where(x.b)} · {x.m.word}</span>
+              {x.b.name === board.name && <Icon name="check" />}
+            </li>
+          ))}
+          {!p.shown.length && <li className="bs-none">没有匹配的板子</li>}
+        </ul>
+      </div>}
+    </div>
+  )
 }
 
 function Side({ state, board, m, watched, openLogs }: { state: PageState, board: Board, m: Model, watched: string[], openLogs: () => void }) {
@@ -153,7 +194,7 @@ function Side({ state, board, m, watched, openLogs }: { state: PageState, board:
         </div>}
       </div>
     </div>
-    <h1 className="bname" title={upper(board.name)}>{upper(board.name)}</h1>
+    <BoardSwitch state={state} board={board} />
     <div className="bwhere">{where(board)}{board.product ? ` · ${board.product}` : ''}</div>
     <Flags board={board} m={m} act={act} />
     <LockBox state={state} board={board} m={m} act={act} />

@@ -203,6 +203,87 @@ describe('Modern frontend', () => {
     go('#/')
   })
 
+  it('switches to another board from the name, by mouse or keys, keeping the tab it shows', async () => {
+    go('#/board/bsp-k3-cm1')
+    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BSP-K3-CM1'), wait)
+    fireEvent.click(await button('日志'))
+    // The board's side panel starts over on a switch, the name with it: look it up each time.
+    let name = document.querySelector('.bswitch [role=button]') as HTMLElement
+    expect(name.getAttribute('aria-expanded')).toBe('false')
+    expect(name.closest('h1')?.className).toBe('bname')
+    expect(name.getAttribute('aria-label')).toMatch(/^BSP-K3-CM1，/)
+    fireEvent.click(name)
+    const list = () => document.querySelector('.bswitch [role=listbox]') as HTMLElement | null
+    await waitFor(() => expect(list()).toBeTruthy(), wait)
+    // Every board but the empty slots, the one shown marked; a short list has no filter box and takes the keys itself.
+    const options = within(list()!).getAllByRole('option')
+    expect(options.map(o => o.querySelector('.bs-name')!.textContent)).toContain('BSP-K1-PICO')
+    expect(options.some(o => /HOST-B-S6/.test(o.textContent ?? ''))).toBe(false)
+    expect(options.filter(o => o.getAttribute('aria-selected') === 'true').map(o => o.querySelector('.bs-name')!.textContent)).toEqual(['BSP-K3-CM1'])
+    expect(document.querySelector('.bswitch input')).toBeNull()
+    expect(document.activeElement).toBe(list())
+    const at = () => list()!.querySelector('[data-active]')!.querySelector('.bs-name')!.textContent
+    expect(at()).toBe('BSP-K3-CM1')
+    // Esc closes it and gives the focus back; so does a press outside.
+    fireEvent.keyDown(list()!, { key: 'Escape' })
+    await waitFor(() => expect(list()).toBeNull(), wait)
+    expect(document.activeElement).toBe(name)
+    fireEvent.keyDown(name, { key: 'Enter' })
+    await waitFor(() => expect(list()).toBeTruthy(), wait)
+    fireEvent.pointerDown(document.querySelector('.ctb')!)
+    await waitFor(() => expect(list()).toBeNull(), wait)
+    // The arrows move from the board shown, Enter picks: its page, on the same tab.
+    fireEvent.keyDown(name, { key: 'ArrowDown' })
+    await waitFor(() => expect(list()).toBeTruthy(), wait)
+    fireEvent.keyDown(list()!, { key: 'ArrowDown' })
+    const next = at()!
+    expect(next).not.toBe('BSP-K3-CM1')
+    fireEvent.keyDown(list()!, { key: 'Enter' })
+    window.dispatchEvent(new HashChangeEvent('hashchange'))
+    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe(next), wait)
+    expect(document.querySelector('.ctb .tab.on')?.textContent).toBe('日志')
+
+    // More than eight boards: a filter box, which has the keys; a click picks.
+    const extra = ['bsp-k1-extra-a', 'bsp-k1-extra-b'].map(n => ({ ...structuredClone(state.boards.find(b => b.name === 'bsp-k1-musecard')!), name: n }))
+    state.boards.push(...extra)
+    const source = await stateStream()
+    source.emit('changed', { board: null })
+    name = document.querySelector('.bswitch [role=button]') as HTMLElement
+    fireEvent.click(name)
+    await waitFor(() => expect(within(list()!).getAllByRole('option')).toHaveLength(9), wait)
+    const filter = document.querySelector('.bswitch input') as HTMLInputElement
+    expect(document.activeElement).toBe(filter)
+    fireEvent.change(filter, { target: { value: 'musecard' } })
+    await waitFor(() => expect(within(list()!).getAllByRole('option')).toHaveLength(1), wait)
+    fireEvent.change(filter, { target: { value: 'k3-cm' } })
+    await waitFor(() => expect(within(list()!).getAllByRole('option')).toHaveLength(1), wait)
+    fireEvent.click(within(list()!).getByRole('option'))
+    window.dispatchEvent(new HashChangeEvent('hashchange'))
+    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BSP-K3-CM1'), wait)
+    expect(location.hash).toBe('#/board/bsp-k3-cm1')
+    expect(list()).toBeNull()
+    await waitFor(() => expect(calls.filter(c => c.path.startsWith('api/logs?')).at(-1)!.path).toMatch(/board=bsp-k3-cm1/), wait)
+    state.boards.splice(state.boards.length - extra.length, extra.length)
+    source.emit('changed', { board: null })
+    go('#/')
+  })
+
+  it('keeps the board shortcuts out of the open switcher', async () => {
+    // bsp-k3-deb1 is yours, so R resets it; a letter typed in the open list does not.
+    go('#/board/bsp-k3-deb1')
+    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BSP-K3-DEB1'), wait)
+    fireEvent.click(document.querySelector('.bswitch [role=button]')!)
+    const list = () => document.querySelector('.bswitch [role=listbox]') as HTMLElement | null
+    await waitFor(() => expect(list()).toBeTruthy(), wait)
+    fireEvent.keyDown(list()!, { key: 'r' })
+    fireEvent.keyDown(list()!, { key: 'd' })
+    await new Promise(r => setTimeout(r, 50))
+    expect(calls.some(c => c.path === 'api/reset' || c.path === 'api/fastboot')).toBe(false)
+    fireEvent.keyDown(list()!, { key: 'Escape' })
+    await waitFor(() => expect(list()).toBeNull(), wait)
+    go('#/')
+  })
+
   it('makes the console fill the screen and back', async () => {
     go('#/board/bsp-k3-cm1')
     await waitFor(() => expect(document.querySelector('.handle')).toBeTruthy(), wait)

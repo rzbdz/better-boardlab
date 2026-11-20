@@ -214,6 +214,26 @@ body.console-full .detail{height:100vh}
 .back{display:inline-flex;align-items:center;gap:3px;color:var(--sub);font-weight:500;text-decoration:none;height:28px}
 .back:hover{color:var(--fg)}
 .bname{font-size:20px;font-weight:650;letter-spacing:.02em;line-height:1.2;text-transform:uppercase;overflow-wrap:anywhere;margin:0}
+/* the name is also a picker of another board: a field on hover or focus, always one on a touch or narrow screen */
+.bswitch{position:relative;margin:0 -8px}
+.bswitch-t{display:flex;align-items:center;gap:6px;padding:3px 8px;border-radius:10px;cursor:pointer;outline:0;transition:background .12s,box-shadow .12s}
+.bswitch-t>svg.i{width:15px;height:15px;color:var(--sub);transform:rotate(90deg);opacity:0;transition:opacity .12s,transform .15s}
+.bswitch-t:hover,.bswitch-t:focus-visible,.bswitch.open .bswitch-t{background:var(--tile);box-shadow:inset 0 0 0 1px var(--line)}
+.bswitch-t:focus-visible{box-shadow:inset 0 0 0 1.5px var(--blue)}
+.bswitch-t:hover>svg.i,.bswitch-t:focus-visible>svg.i,.bswitch.open .bswitch-t>svg.i{opacity:1}
+.bswitch.open .bswitch-t>svg.i{transform:rotate(-90deg)}
+.bswitch .pop{position:absolute;left:0;right:0;top:calc(100% + 6px);z-index:30;display:flex;flex-direction:column;gap:5px;max-height:min(60vh,420px);padding:5px;border-radius:12px;background:var(--elev);box-shadow:0 12px 40px rgba(0,0,0,.18),inset 0 0 0 1px var(--line);animation:fade .12s}
+.bswitch .find{margin:0;width:auto;flex:none}
+.bswitch ul{list-style:none;margin:0;padding:0;overflow:auto;outline:0;min-height:0}
+.bswitch li{display:grid;grid-template-columns:7px minmax(0,1fr) 16px;grid-template-rows:auto auto;column-gap:9px;align-items:center;padding:6px 9px;border-radius:8px;cursor:pointer}
+.bswitch li .dot{grid-row:1/3}
+.bswitch li>svg.i{grid-column:3;grid-row:1/3;width:14px;height:14px;color:var(--blue)}
+.bswitch li[data-active]{background:var(--tile)}
+.bswitch li[aria-selected=true] .bs-name{color:var(--blue)}
+.bs-name{font-size:13px;font-weight:600;letter-spacing:.02em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bs-sub{grid-column:2;font:500 10.5px var(--mono);letter-spacing:.04em;color:var(--sub);text-transform:uppercase;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bswitch li.bs-none{display:block;cursor:default;color:var(--sub);font-size:12.5px}
+@media (hover:none),(max-width:900px){.bswitch-t>svg.i{opacity:1}}
 .bwhere{font:500 11px var(--mono);letter-spacing:.05em;color:var(--sub);text-transform:uppercase;margin:5px 0 12px}
 .tilebox{border-radius:14px;background:var(--tile);padding:14px;margin:10px 0}
 .tilebox p{margin:6px 0 9px}
