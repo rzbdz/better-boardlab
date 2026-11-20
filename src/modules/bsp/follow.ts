@@ -11,6 +11,17 @@ interface JobHandle { job: string, host: string | null }
 
 /** How long one `job get` waits for news on the host. */
 const WAIT_S = 30
+/** The waits before a `job get` that could not reach the host is tried again; the last one repeats. */
+const RETRY_MS = [2_000, 5_000, 15_000, 30_000]
+/** How long the host may stay out of reach before following its job gives up (the job goes on there). */
+const AWAY_MS = 30 * 60_000
+
+/** An answer about the job itself, not about reaching its host: the host does not know the job, or refused to say. */
+function verdict(error: unknown): boolean {
+  if (error instanceof CancelledError) return true
+  const code = (error as { bsp?: { code?: string } } | null)?.bsp?.code
+  return code === 'not_found' || code === 'invalid_request' || code === 'forbidden'
+}
 
 /** Progress lines that also report the first host job they name as the run's handle. */
 export function reportingJob(progress: (line: string) => void, report?: RunReport): (line: string) => void {
@@ -30,13 +41,25 @@ interface JobView { status: 'running' | 'succeeded' | 'failed' | 'cancelled', li
  * it succeeded, an error when it failed, a CancelledError when it was cancelled). `get` runs `job get` on the job's host.
  */
 export async function followJob(handle: string, progress: (line: string) => void,
-  get: (args: string[], timeoutMs: number, host: string | undefined) => Promise<JobView>): Promise<string> {
+  get: (args: string[], timeoutMs: number, host: string | undefined) => Promise<JobView>,
+  options: { retryMs?: readonly number[], awayMs?: number, signal?: AbortSignal } = {}): Promise<string> {
   let parsed: JobHandle
   try { parsed = JSON.parse(handle) } catch { throw new Error(`认不出这个主机任务：${handle}`) }
   if (!parsed?.job) throw new Error(`认不出这个主机任务：${handle}`)
   const lines: string[] = []
-  for (let since = 0; ;) {
-    const view = await get(['job', 'get', parsed.job, '--since', String(since), '--wait', String(WAIT_S)], (WAIT_S + 60) * 1000, parsed.host ?? undefined)
+  const retryMs = options.retryMs ?? RETRY_MS, awayMs = options.awayMs ?? AWAY_MS
+  for (let since = 0, misses = 0, away = 0; ;) {
+    let view: JobView
+    try { view = await get(['job', 'get', parsed.job, '--since', String(since), '--wait', String(WAIT_S)], (WAIT_S + 60) * 1000, parsed.host ?? undefined) }
+    catch (error) {
+      // A host out of reach for a while (a network blip, its daemon restarting) is asked again; the job runs on there.
+      if (verdict(error) || options.signal?.aborted) throw error
+      away ||= Date.now()
+      if (Date.now() - away > awayMs) throw new Error(`主机上的任务 ${parsed.job} 跟不上了：${Math.round(awayMs / 60_000)} 分钟连不上它的主机（${(error as Error).message}）；任务可能还在主机上跑，boardlab bsp job get ${parsed.job} 看它`)
+      await new Promise(resolve => setTimeout(resolve, retryMs[Math.min(misses++, retryMs.length - 1)]))
+      continue
+    }
+    misses = 0; away = 0
     for (const line of view.lines ?? []) { lines.push(line); progress(line) }
     since = view.next ?? since + (view.lines?.length ?? 0)
     if (view.status === 'running') continue

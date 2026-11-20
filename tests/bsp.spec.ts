@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PassThrough, Duplex } from 'node:stream'
 import { bspLab, type BspRunner } from '../src/modules/bsp/driver.ts'
+import { followJob } from '../src/modules/bsp/follow.ts'
 import { encodeMessage, FrameDecoder } from '../src/modules/serial-mux/client.ts'
 import type { BoardTarget, LabConfig } from 'boardlab-core/core/backend.ts'
 
@@ -652,5 +653,30 @@ describe('bsp runs boardd lost', () => {
     await expect(bspLab({ run: failed.run }).follow!(config, on('k3-a', 'T1'), handles[0]!, () => {}, new AbortController().signal)).rejects.toThrow(/flasher exited 2/)
     const cancelled = fakeBsp(() => ok({ status: 'cancelled', lines: [], next: 0 }))
     await expect(bspLab({ run: cancelled.run }).follow!(config, on('k3-a', 'T1'), handles[0]!, () => {}, new AbortController().signal)).rejects.toMatchObject({ code: 'cancelled' })
+  })
+
+  it('asks a host it cannot reach again, and stops on what the host says about the job', async () => {
+    const handle = JSON.stringify({ job: 'flash-17-4', host: 'h1' })
+    const answers: Array<() => unknown> = [
+      () => { throw new Error('ssh: connect to host h1: Connection refused') },
+      () => { throw new Error('bsp job get: timed out') },
+      () => ({ status: 'running', lines: ['flash rootfs 90%'], next: 5 }),
+      () => ({ status: 'succeeded', lines: ['done'], next: 6 }),
+    ]
+    const asked: string[] = []
+    const get = async (args: string[]) => { asked.push(args.join(' ')); return answers.shift()!() as never }
+    expect(await followJob(handle, () => {}, get, { retryMs: [1] })).toBe('flash rootfs 90%\ndone')
+    expect(asked).toEqual([
+      'job get flash-17-4 --since 0 --wait 30', 'job get flash-17-4 --since 0 --wait 30',
+      'job get flash-17-4 --since 0 --wait 30', 'job get flash-17-4 --since 5 --wait 30',
+    ])
+    // A host that does not know the job answers about it: not asked again.
+    let calls = 0
+    const unknown = async () => { calls++; throw Object.assign(new Error('no job flash-17-4'), { bsp: { code: 'not_found' } }) }
+    await expect(followJob(handle, () => {}, unknown, { retryMs: [1] })).rejects.toThrow(/no job/)
+    expect(calls).toBe(1)
+    // One out of reach for too long is given up on, saying the job may still run there.
+    const away = async () => { throw new Error('Connection refused') }
+    await expect(followJob(handle, () => {}, away, { retryMs: [5], awayMs: 20 })).rejects.toThrow(/跟不上了.*job get flash-17-4/)
   })
 })

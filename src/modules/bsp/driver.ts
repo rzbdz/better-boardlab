@@ -98,11 +98,11 @@ export function bspLab(options: BspOptions = {}): BspBackend {
     ...(options.sshKey && bspdUrl(config).startsWith('ssh://') ? { BSP_SSH_OPTIONS: `-i ${options.sshKey} -o IdentitiesOnly=yes` } : {}),
   })
   /** Run a bsp command; `signal` stops it as `cancellable` says (`dut`/`job cancel` under the lease of `on`, the board). */
-  const bsp = async <T>(config: LabConfig, args: string[], timeoutMs = TIMEOUT_MS, onStderr?: (line: string) => void, host?: string, signal?: AbortSignal, on?: { device: string, lease: string | null }): Promise<T> => {
+  const bsp = async <T>(config: LabConfig, args: string[], timeoutMs = TIMEOUT_MS, onStderr?: (line: string) => void, host?: string, signal?: AbortSignal, on?: { readonly device: string, readonly lease: string | null }): Promise<T> => {
     const result = await cancellable(
       (onLine, kill) => run([...global(config, host), ...args], { env: env(config), timeoutMs, onStderr: onLine, signal: kill }),
       (what, at) => bsp(config, what, 60_000, undefined, at ?? host),
-      { onStderr, signal, stop: on ? ['dut', 'cancel', on.device, ...lease(on.lease)] : undefined, jobArgs: on ? lease(on.lease) : [], graceMs: cancelGraceMs })
+      { onStderr, signal, stop: on ? () => ['dut', 'cancel', on.device, ...lease(on.lease)] : undefined, jobArgs: on ? () => lease(on.lease) : undefined, graceMs: cancelGraceMs })
     let envelope: { ok: boolean, result?: T, warnings?: string[], error?: { code?: string, message?: string, hint?: string, details?: Record<string, unknown> } } | null = null
     try { envelope = JSON.parse(result.stdout) } catch {}
     const what = `bsp ${args.slice(0, 2).join(' ')}`
@@ -371,15 +371,17 @@ export function bspLab(options: BspOptions = {}): BspBackend {
     relay: {
       // A board reset by a person makes bsp print what to do (`ACTION NEEDED: …`) and wait for `bsp dut confirm`, until
       // the lock it runs under ends.
-      reset: async (config, { device, lease: token }, notice, signal) => {
+      reset: async (config, at, notice, signal) => {
+        const { device, lease: token } = at
         const tell = once(notice)
         const watching = watchingHuman(config, device, tell, signal)
-        try { await bsp(config, ['dut', 'reset', device, '--no-fdl', ...lease(token), '--timeout', '1800'], RESET_TIMEOUT_MS, attention(tell), undefined, signal, { device, lease: token }) } finally { watching() }
+        try { await bsp(config, ['dut', 'reset', device, '--no-fdl', ...lease(token), '--timeout', '1800'], RESET_TIMEOUT_MS, attention(tell), undefined, signal, at) } finally { watching() }
       },
-      enterDownload: async (config, { device, lease: token }, notice, signal) => {
+      enterDownload: async (config, at, notice, signal) => {
+        const { device, lease: token } = at
         const tell = once(notice)
         const watching = watchingHuman(config, device, tell, signal)
-        try { await bsp(config, ['dut', 'reset', device, ...lease(token), '--timeout', '1800'], RESET_TIMEOUT_MS, attention(tell), undefined, signal, { device, lease: token }) } finally { watching() }
+        try { await bsp(config, ['dut', 'reset', device, ...lease(token), '--timeout', '1800'], RESET_TIMEOUT_MS, attention(tell), undefined, signal, at) } finally { watching() }
       },
       confirm: async (config, { device }, note, request) => {
         // The request id makes it idempotent: answered already (the board showed it on its own), bsp says so.
@@ -462,12 +464,13 @@ export function bspLab(options: BspOptions = {}): BspBackend {
         return (await bsp<{ present: boolean }>(config, ['dut', 'present', target.device])).present
       },
 
-      async boot(config, { device, lease: token }, files, timing, signal) {
+      async boot(config, at, files, timing, signal) {
+        const { device, lease: token } = at
         // `boardlab boot` starts with the board already in download mode, as boardd's own boot does.
         const refs = files.map(file => file.source === 'backend' && !/^https?:\/\//.test(file.path) ? `host:${file.path}` : file.path)
         const job = await bsp<{ lines?: string[], elapsed_s?: number }>(config, ['dut', 'boot', device, '--files', ...refs, '--no-reset',
           '--first-wait', String(timing.firstMs / 1000), '--later-wait', String(timing.laterMs / 1000), '--port-timeout', String(timing.waitMs / 1000),
-          ...lease(token), '--timeout', '1800'], BOOT_TIMEOUT_MS, undefined, undefined, signal, { device, lease: token })
+          ...lease(token), '--timeout', '1800'], BOOT_TIMEOUT_MS, undefined, undefined, signal, at)
         return (job.lines ?? []).join('\n')
       },
     },
@@ -635,8 +638,8 @@ export function bspLab(options: BspOptions = {}): BspBackend {
     // What it stops by telling the host: the host's job ends before its next step, and boardd follows it to its end.
     cancels: ['reset', 'download', 'stage', 'boot', 'build', 'flash', 'refresh', 'discover'],
     // A run boardd lost (it restarted) is followed by the host job its progress named.
-    follow: (config, { device, lease: token }, handle, progress, signal) =>
-      followJob(handle, progress, (args, timeoutMs, host) => bsp(config, args, timeoutMs, undefined, host, signal, { device, lease: token })),
+    follow: (config, at, handle, progress, signal) =>
+      followJob(handle, progress, (args, timeoutMs, host) => bsp(config, args, timeoutMs, undefined, host, signal, at), { signal }),
     async cancel(config, { device, lease: token }) {
       let done: { cancelled?: string[] }
       try { done = await bsp<{ cancelled?: string[] }>(config, ['dut', 'cancel', device, ...lease(token)], 60_000) }
@@ -645,11 +648,12 @@ export function bspLab(options: BspOptions = {}): BspBackend {
     },
 
     builds: {
-      async boot(config, { device, lease: token }, sdk, progress, signal, report) {
+      async boot(config, at, sdk, progress, signal, report) {
+        const { device, lease: token } = at
         // The board host pulls the SDK's build from its build server and runs the SDK's boot recipe.
         const job = await bsp<{ lines?: string[] }>(config, ['dut', 'boot', device, '--sdk', sdk.sdk, '--method', sdk.method,
           ...(sdk.variant ? ['--variant', sdk.variant] : []), ...(sdk.brk ? ['--break', sdk.brk] : []),
-          ...lease(token), '--timeout', '3600'], 3_600_000 + 60_000, reportingJob(progress, report), undefined, signal, { device, lease: token })
+          ...lease(token), '--timeout', '3600'], 3_600_000 + 60_000, reportingJob(progress, report), undefined, signal, at)
         return (job.lines ?? []).join('\n')
       },
       async breaks(config, sdk) {
@@ -670,11 +674,12 @@ export function bspLab(options: BspOptions = {}): BspBackend {
         breaksAsking.set(key, ask)
         try { return await ask } finally { breaksAsking.delete(key) }
       },
-      async flash(config, { device, lease: token }, pkg, progress, signal, report) {
+      async flash(config, at, pkg, progress, signal, report) {
+        const { device, lease: token } = at
         // A link is downloaded by the board host itself; a file here is uploaded by bsp, checked against its sha256.
         const job = await bsp<{ job?: string, lines?: string[], flasher?: string, elapsed_s?: number }>(config, ['dut', 'flash', device,
           '--package', pkg.url ?? pkg.path!, ...(pkg.sha256 ? ['--sha256', pkg.sha256] : []), ...(pkg.flasher ? ['--flasher', pkg.flasher] : []), ...(pkg.refresh && pkg.url ? ['--refresh'] : []),
-          ...lease(token), '--timeout', '3600'], 3_600_000 + 60_000, reportingJob(progress, report), undefined, signal, { device, lease: token })
+          ...lease(token), '--timeout', '3600'], 3_600_000 + 60_000, reportingJob(progress, report), undefined, signal, at)
         const lines = job.lines ?? []
         return [...lines, ...(job.flasher ? [`刷机工具：${job.flasher}${job.elapsed_s ? `，用时 ${Math.round(job.elapsed_s)} 秒` : ''}`] : [])].join('\n')
       },
