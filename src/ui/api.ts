@@ -42,12 +42,28 @@ const fetched = new Set<() => void>()
 export function onFetched(listener: () => void): () => void { fetched.add(listener); return () => { fetched.delete(listener) } }
 const tellFetched = () => queueMicrotask(() => { for (const listener of fetched) listener() })
 
+/**
+ * The waits before a read is tried again while boardd is away (the connection failed, or a proxy in front answered
+ * 502-504 while a boardd worker restarts): about 30 s in all. A write is never tried again, since it may have been done.
+ */
+const READ_RETRY_MS = [200, 300, 500, 1000, 2000, 3000, 5000, 8000, 10_000]
+const AWAY = new Set([502, 503, 504])
+
 export async function call<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
   const user = identity.get()
-  const response = await fetch(path, {
+  const send = () => fetch(path, {
     method, headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...(user ? { 'X-Boards-User': user } : {}) },
     body: body === undefined ? undefined : JSON.stringify(body),
   })
+  let response: Response
+  for (let attempt = 0; ; attempt++) {
+    const last = method !== 'GET' || attempt >= READ_RETRY_MS.length
+    try { response = await send() }
+    catch (error) { if (last) throw error; await new Promise(resolve => setTimeout(resolve, READ_RETRY_MS[attempt])); continue }
+    if (last || !AWAY.has(response.status)) break
+    await response.body?.cancel()
+    await new Promise(resolve => setTimeout(resolve, READ_RETRY_MS[attempt]))
+  }
   const text = await response.text()
   if (!response.ok) throw refusal(response.status, text)
   const value = (response.headers.get('content-type') ?? '').includes('json') ? JSON.parse(text) as T : text as T

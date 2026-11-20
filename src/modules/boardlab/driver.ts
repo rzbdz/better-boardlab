@@ -23,9 +23,13 @@ export function hostLab(options: HostOptions = {}): Backend {
   const transports = new Map<string, Transport>()
   const reach = (config: LabConfig) => { const key = `${config.url}\0${config.username}`; let t = transports.get(key); if (!t) transports.set(key, t = transport(config)); return t }
   /** A client acting for `holder` on the host: a person by name, an agent by its holder. */
+  // A host's worker restarting is back within a second or two; a host that is gone is said at once, not after the
+  // client's half minute of waiting, since the hub keeps asking anyway.
+  const HOST_RETRY_MS = [200, 500, 1000]
   const as = (config: LabConfig, holder?: string | null): BoardsClient => {
-    if (!holder) return new BoardsClient(reach(config))
-    const client = new BoardsClient(reach(config), holder)
+    const client = new BoardsClient(reach(config), holder || undefined)
+    client.retryMs = HOST_RETRY_MS
+    if (!holder) return client
     if (!holder.startsWith('user:')) return client
     const person = holder.slice(5)
     const open = client.open.bind(client)
