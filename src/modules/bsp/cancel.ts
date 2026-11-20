@@ -9,7 +9,7 @@ export function nothingToCancel(device: string, error: unknown): BoardError | nu
   const answer = (error as { bsp?: { code?: string, details?: Record<string, unknown> } } | null)?.bsp
   if (answer?.code !== 'invalid_request' || answer.details?.running !== false) return null
   const last = answer.details.last_job as { id?: string, kind?: string, status?: string, error?: { message?: string } | null } | null | undefined
-  if (!last?.id) return new BoardError('conflict', `${device} 在主机上没有在跑的任务，也没跑过（自主机启动以来），不用取消`)
+  if (!last?.id) return new BoardError('conflict', `${device} 在主机上没有在跑的任务，主机也没有它跑过任务的记录，不用取消`)
   const why = last.error?.message ? `：${last.error.message}` : ''
   return new BoardError('conflict', `${device} 在主机上没有在跑的任务，不用取消；上一个任务 ${last.id}（${last.kind ?? '?'}）${last.status ?? '已结束'}${why}。日志：boardlab bsp job get ${last.id}`)
 }

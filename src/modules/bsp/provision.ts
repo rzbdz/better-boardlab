@@ -365,6 +365,8 @@ export async function uninstallHost(hosts: Hosts, access: Access, purge: boolean
   const run = await exec.run(`set -e; d=$(mktemp -d); cd $d; ` +
     `if [ -x /opt/boardctrl/current/app/deploy/bspd-install.sh ]; then ${sudo}bash /opt/boardctrl/current/app/deploy/bspd-install.sh --uninstall ${purge ? '--purge' : ''}; ` +
     `elif [ -x /opt/bspd/current/app/deploy/bspd-install.sh ]; then ${sudo}bash /opt/bspd/current/app/deploy/bspd-install.sh --uninstall ${purge ? '--purge' : ''}; ` +
-    `else echo BOARDCTRLD-REMOVED; fi`, { timeoutMs: 120_000 })
+    // The installer waits for running jobs first (BOARDCTRL_UPGRADE_WAIT, 600 s by default) and says so line by
+    // line: the timeout outlasts that wait, and the lines are the progress.
+    `else echo BOARDCTRLD-REMOVED; fi`, { timeoutMs: 900_000, onLine: line => { if (line.trim() && !/(?:BOARDCTRLD|BSPD)-REMOVED/.test(line)) progress(line.trim()) } })
   if (!/(?:BOARDCTRLD|BSPD)-REMOVED/.test(run.stdout)) throw new Error(`卸载 boardctrld 失败：${(run.stderr || run.stdout).trim().split('\n').slice(-3).join(' / ')}`)
 }

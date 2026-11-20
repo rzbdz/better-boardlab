@@ -405,7 +405,7 @@ describe('bsp lab cancel', () => {
     const error = await bspLab({ run: last.run }).cancel!(config, on('k3-a', 'tok')).catch(e => e)
     expect(error).toMatchObject({ code: 'conflict', message: expect.stringMatching(/不用取消.*flash-7（flash）failed：line busy.*bsp job get flash-7/) })
     const never = nothing({ running: false, last_job: null })
-    await expect(bspLab({ run: never.run }).cancel!(config, on('k3-a', 'tok'))).rejects.toMatchObject({ code: 'conflict', message: expect.stringMatching(/也没跑过/) })
+    await expect(bspLab({ run: never.run }).cancel!(config, on('k3-a', 'tok'))).rejects.toMatchObject({ code: 'conflict', message: expect.stringMatching(/没有它跑过任务的记录/) })
     // Any other refusal stays an error of its own (boardd reports it as a board that did not stop).
     const refused = fakeBsp(() => fail('lease held by someone else'))
     const other = await bspLab({ run: refused.run }).cancel!(config, on('k3-a', 'tok')).catch(e => e)
