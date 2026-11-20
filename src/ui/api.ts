@@ -56,15 +56,19 @@ export async function call<T>(method: 'GET' | 'POST', path: string, body?: unkno
     body: body === undefined ? undefined : JSON.stringify(body),
   })
   let response: Response
+  let text: string | null = null
   for (let attempt = 0; ; attempt++) {
     const last = method !== 'GET' || attempt >= READ_RETRY_MS.length
     try { response = await send() }
     catch (error) { if (last) throw error; await new Promise(resolve => setTimeout(resolve, READ_RETRY_MS[attempt])); continue }
     if (last || !AWAY.has(response.status)) break
-    await response.body?.cancel()
+    // boardd's own answer (a board host that failed is a 502 with its code): an answer, not boardd being away.
+    text = await response.text()
+    if (refusal(response.status, text).code) break
+    text = null
     await new Promise(resolve => setTimeout(resolve, READ_RETRY_MS[attempt]))
   }
-  const text = await response.text()
+  text ??= await response.text()
   if (!response.ok) throw refusal(response.status, text)
   const value = (response.headers.get('content-type') ?? '').includes('json') ? JSON.parse(text) as T : text as T
   tellFetched()
