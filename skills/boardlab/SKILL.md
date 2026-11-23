@@ -1,6 +1,6 @@
 ---
 name: boardlab
-description: 通过 boardlab CLI 使用实验室开发板和 SDK：先拿锁，再复位、fastboot、看串口、发命令；在构建服务器上租 SDK 源码树、编译、改代码（boardlab sdk）；用 SDK 的产物或本机文件内存启动、刷机，或用刷机包（链接或文件）刷机；用完放锁。要操作开发板、编译并在板子上验证内核或固件、看板子串口输出、找新接上的板子时使用。
+description: 通过 boardlab CLI 使用实验室开发板和 SDK：先拿锁，再复位、fastboot、看串口、发命令；在构建服务器上租 SDK 源码树、编译、改代码（boardlab sdk）；用 SDK 的产物或本机文件内存启动、刷机，或用镜像市场里的镜像、刷机包（链接或文件）刷机，可以只刷几个分区；用完放锁。要操作开发板、编译并在板子上验证内核或固件、看板子串口输出、找新接上的板子时使用。
 ---
 
 # 开发板（boardlab）
@@ -154,10 +154,21 @@ boardlab unlock bsp-board-1
 ```
 
 - `boardlab show <board> --json` 里 `lab.sdks` 是这块板能跑的 SDK；不在里面的不要硬启动。
-- SDK 配方拿不到的本机自定义文件（例如自己打的 FIT）才让 CLI 用 scp 送过去：`boardlab boot <board> fsbl u-boot-opensbi ./Image.itb`。URL 或板端已有路径用 `boardlab boot <board> https://…/Image.itb`、`boardlab boot <board> host:/绝对路径`，由板端自己取并计算 sha256，不上传。网页和 HTTP 上传已禁用。
+- SDK 配方拿不到的本机自定义文件（例如自己打的 FIT）才让 CLI 用 scp 送过去：`boardlab boot <board> fsbl u-boot-opensbi ./Image.itb`。URL 或板端已有路径用 `boardlab boot <board> https://…/Image.itb`、`boardlab boot <board> host:/绝对路径`，由板端自己取并计算 sha256，不上传。网页上传是给人用的（分片传，boardd 自己算 sha256）；CLI 一律用 scp。
 - 只在调 U-Boot、edk2 或它们加载的内核时：`boardlab boot <board> --sdk <sdk> --break <名字>` 停在 recipe 的 `breaker:` 那一步（常见 `uboot`、`edk2`；页面启动对话框的「停在哪」列出的就是可用的名字，没有列出来的不要猜）。edk2 的流程停在 UEFI Shell / ACPI 阶段，U-Boot 的停在自己的命令行，之后在串口里自己操作。
 - 启动或刷机卡住了用 `boardlab cancel <board>`：正在跑的这一步会被停下（连同它起的进程），锁还在你手里。被取消的命令以**退出码 4** 结束（3 是被占用或连不上，0 才是成功）：不要把 4 当成功，也不要自动重跑。
-- 现成的刷机包（用户给的链接或本机文件）用 `boardlab flash <board> <链接|文件> [--flasher <工具>]`：http(s) 链接由板子所在主机自己下载，本机文件先由 CLI scp 到 boardd、再到板卡主机。板卡主机可能按链接把下载过的包留一段时间，同一个链接再刷就不再下载（日志里会说是缓存的）；链接后面的内容换过了就加 `--refresh` 重新下载。同样要拿锁，会改写板子的存储，先说明原因；`lab.canFlashPackage` 为 false 的板子不支持。
+- 镜像市场里的刷机包（站点配好的仓库或构建服务器目录）用名字刷，不用自己拼链接：
+
+  ```sh
+  boardlab images                                   # 有哪些镜像市场
+  boardlab images <市场>:<目录> --soc <soc>          # 一层目录，新的在前；--soc 只看这块板的 SoC
+  boardlab images <市场>:<镜像> --targets            # 这个镜像能刷到哪些板子上
+  boardlab flash <board> --image <市场>:<镜像> --plan   # 只看会写哪些分区，不碰板子（要拿锁）
+  boardlab flash <board> --image <市场>:<镜像> [--partitions a,b] [--reset]
+  ```
+
+  `--plan` 列出每个介质上的分区、包里对应的文件，以及能不能单独刷（`·` 标记的可以）。只改了某几个分区时用 `--partitions`（名字照 `--plan` 列的），不要整包重刷；`--reset` 刷完复位，从刚写的系统启动。用户说“刷最新的镜像”时，先 `images` 找到这块板 SoC 的最新那个，说清楚是哪一个再刷。
+- 现成的刷机包（用户给的链接或本机文件）用 `boardlab flash <board> <链接|文件> [--flasher <工具>]`（`--plan`、`--partitions`、`--reset` 一样能用）：http(s) 链接由板子所在主机自己下载，本机文件先由 CLI scp 到 boardd、再到板卡主机。板卡主机可能按链接把下载过的包留一段时间，同一个链接再刷就不再下载（日志里会说是缓存的）；链接后面的内容换过了就加 `--refresh` 重新下载。同样要拿锁，会改写板子的存储，先说明原因；`lab.canFlashPackage` 为 false 的板子不支持。
 
 ## 分层知识：先问平台，再问 SDK，不要问用户
 
