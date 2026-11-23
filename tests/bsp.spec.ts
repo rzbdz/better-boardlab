@@ -238,6 +238,28 @@ describe('bsp lab driver', () => {
     expect(signals[1]).toBeUndefined()
   })
 
+  it('says which packages it takes, flashes chosen partitions, and asks the host what a package would write', async () => {
+    const plan = { package: 'pkg.zip', partial: true, notes: [], media: [{ id: 'disk', label: 'disk', size: 1 << 20, partitions: [{ name: 'boot', offset: 0, size: 4096, image: 'boot.img', payload: 100, selectable: true }] }] }
+    let planning = true
+    const bsp = fakeBsp(() => planning ? ok({ plan }) : ok({ job: 'flash-9', lines: ['done'], flashed: true }))
+    const lab = bspLab({ run: bsp.run })
+    expect(lab.builds!.accepts).toEqual({ schemes: ['http', 'https', 'ssh'], suffixes: ['.zip', '.tar.gz', '.tgz', '.tar'] })
+    // A plan touches no board: the host reads the package and answers with its layout.
+    expect(await lab.builds!.plan!(config, on('k3-a', 'T1'), { url: 'ssh://builder@build.example.org/out/pkg.zip' }, () => {})).toEqual(plan)
+    expect(bsp.calls.at(-1)!.args.slice(2).join(' ')).toBe('dut flash k3-a --package ssh://builder@build.example.org/out/pkg.zip --plan --lease T1 --timeout 900')
+    // Chosen partitions go to the host as a list; none chosen flashes the whole package.
+    planning = false
+    await lab.builds!.flash!(config, on('k3-a', 'T1'), { url: 'https://images.test/pkg.zip', partitions: ['boot', 'rootfs'] }, () => {})
+    await lab.builds!.flash!(config, on('k3-a', 'T1'), { url: 'https://images.test/pkg.zip', partitions: [] }, () => {})
+    expect(bsp.calls.slice(-2).map(call => call.args.slice(2).join(' '))).toEqual([
+      'dut flash k3-a --package https://images.test/pkg.zip --partitions boot,rootfs --lease T1 --timeout 3600',
+      'dut flash k3-a --package https://images.test/pkg.zip --lease T1 --timeout 3600',
+    ])
+    // A host whose bsp does not know --plan answers without one: say so.
+    const old = bspLab({ run: fakeBsp(() => ok({})).run })
+    await expect(old.builds!.plan!(config, on('k3-a', 'T1'), { url: 'https://images.test/pkg.zip' }, () => {})).rejects.toThrow(/--plan/)
+  })
+
   it('registers boards as bsp finds them, on the slots asked for, and says why a slot found nothing', async () => {
     const seen: string[] = []
     const bsp = fakeBsp(() => ok({ results: { h1: { proposals: [{ spec: { id: 'k3-s4' }, warnings: [], registered: { dut: 'k3-s4' } }], registered: [{ dut: 'k3-s4', slot: 's4' }], reasons: ['no reset line made console(s) s5 speak'] } } }))

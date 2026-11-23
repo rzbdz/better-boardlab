@@ -9,7 +9,7 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { CancelledError } from 'boardlab-core/core/errors.ts'
 import { CHANNEL_ACTIONS, type LabConfig, type LabDevice, type LabFinding, type Backend, type LabHolder, type LabNews, type LabSlots, type Notice } from 'boardlab-core/core/backend.ts'
-import type { DiscoveryContext, DiscoveryMethod, DiscoveryValues } from 'boardlab-core/shared/types.ts'
+import type { DiscoveryContext, DiscoveryMethod, DiscoveryValues, FlashPlan } from 'boardlab-core/shared/types.ts'
 import type { ConsoleSession } from 'boardlab-core/core/console.ts'
 import { muxSession } from '../serial-mux/client.ts'
 import { askedIn } from 'boardlab-core/core/relay.ts'
@@ -674,14 +674,26 @@ export function bspLab(options: BspOptions = {}): BspBackend {
         breaksAsking.set(key, ask)
         try { return await ask } finally { breaksAsking.delete(key) }
       },
+      // What a board host unpacks and flashes: a package at a link, or one pulled from a build server over ssh.
+      accepts: { schemes: ['http', 'https', 'ssh'], suffixes: ['.zip', '.tar.gz', '.tgz', '.tar'] },
       async flash(config, at, pkg, progress, signal, report) {
         const { device, lease: token } = at
         // A link is downloaded by the board host itself; a file here is uploaded by bsp, checked against its sha256.
         const job = await bsp<{ job?: string, lines?: string[], flasher?: string, elapsed_s?: number }>(config, ['dut', 'flash', device,
           '--package', pkg.url ?? pkg.path!, ...(pkg.sha256 ? ['--sha256', pkg.sha256] : []), ...(pkg.flasher ? ['--flasher', pkg.flasher] : []), ...(pkg.refresh && pkg.url ? ['--refresh'] : []),
+          ...(pkg.partitions?.length ? ['--partitions', pkg.partitions.join(',')] : []),
           ...lease(token), '--timeout', '3600'], 3_600_000 + 60_000, reportingJob(progress, report), undefined, signal, at)
         const lines = job.lines ?? []
         return [...lines, ...(job.flasher ? [`刷机工具：${job.flasher}${job.elapsed_s ? `，用时 ${Math.round(job.elapsed_s)} 秒` : ''}`] : [])].join('\n')
+      },
+      async plan(config, at, pkg, progress, signal) {
+        const { device, lease: token } = at
+        // The host fetches and unpacks the package and reads its partition tables, then says what flashing it would write: no board is touched.
+        const answer = await bsp<{ plan?: FlashPlan }>(config, ['dut', 'flash', device,
+          '--package', pkg.url ?? pkg.path!, ...(pkg.sha256 ? ['--sha256', pkg.sha256] : []), ...(pkg.refresh && pkg.url ? ['--refresh'] : []),
+          '--plan', ...lease(token), '--timeout', '900'], 900_000 + 60_000, progress, undefined, signal, at)
+        if (!answer.plan) throw new Error('板卡主机没有给出刷机包的内容（它的 bsp 太旧，不认 --plan？）')
+        return answer.plan
       },
     },
 
