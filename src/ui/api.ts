@@ -2,7 +2,7 @@
  * Browser access to boardd's API, for every frontend and for modules' UI parts. The page acts as the local user, so it
  * never handles lease tokens. Paths are relative, so a page also works behind a reverse proxy under `/boardlab/`.
  */
-import type { Action, BoardChannels, BoardDetail, DiscoveryContext, DiscoveryMethod, LabPorts, LabSettings, Lease, LockResult, SendResult, State } from 'boardlab-core/shared/types.ts'
+import type { Action, BoardChannels, BoardDetail, DiscoveryContext, DiscoveryMethod, FlashPlan, LabPorts, LabSettings, Lease, LockResult, Market, MarketListing, MarketTarget, SendResult, State } from 'boardlab-core/shared/types.ts'
 import type { Scan, Slot } from '../shared/local.ts'
 import type { HaSettings } from '../shared/home-assistant.ts'
 
@@ -151,8 +151,27 @@ export const api = {
   bootSdk: (board: string, sdk: string, method: 'load' | 'download', brk?: string) => call<{ output: string }>('POST', 'api/boot/sdk', { board, sdk, method, ...(brk ? { brk } : {}) }),
   /** Where an SDK's recipe can stop early (empty when it has none). */
   bootBreaks: (board: string, sdk: string) => call<{ load: string[], download: string[] }>('GET', `api/boot/breaks?board=${encodeURIComponent(board)}&sdk=${encodeURIComponent(sdk)}`),
-  /** Flash a package: a `url` the board's backend downloads itself. */
-  flashPackage: (board: string, input: { url: string, flasher?: string }) => call<{ output: string }>('POST', 'api/flash/package', { board, ...input }),
+  /** Flash a package: a `url` the board's backend downloads itself, or an image of a market by its place there; only the chosen partitions when some are given, and a reset after when asked. */
+  flashPackage: (board: string, input: { url?: string, image?: { market: string, path: string }, flasher?: string, partitions?: string[], reset?: boolean }) => call<{ output: string }>('POST', 'api/flash/package', { board, ...input }),
+  /** What a package would write, medium by medium, without touching the board: the backend's progress (fetching the package) goes to `line`. */
+  flashPlan: async (board: string, input: { url?: string, image?: { market: string, path: string }, flasher?: string }, line: (text: string) => void, signal?: AbortSignal): Promise<FlashPlan> => {
+    const done = await stream('api/flash/plan', { board, ...input }, { line }, signal) as unknown as { plan?: FlashPlan }
+    if (!done.plan) throw new Error('看不了刷机包里有什么')
+    return done.plan
+  },
+  /** The image markets that are set up, and why one cannot be used when it cannot. */
+  markets: () => call<Array<Market & { error: string | null }>>('GET', 'api/markets'),
+  /** One folder of a market, newest first; `soc` keeps that SoC's entries, `board` marks what that board cannot take, `refresh` reads the market again instead of using the minute's cache. */
+  marketFolder: (market: string, path = '', options: { soc?: string | null, refresh?: boolean, board?: string | null } = {}) => {
+    const query = new URLSearchParams({ path })
+    if (options.soc) query.set('soc', options.soc)
+    if (options.refresh) query.set('refresh', '1')
+    // For a board: each image says why that board cannot take it (`refused`), as boardd decides.
+    if (options.board) query.set('board', options.board)
+    return call<MarketListing>('GET', `api/markets/${encodeURIComponent(market)}/list?${query}`)
+  },
+  /** The boards an image could be flashed onto: yours first, then free ones, then the rest with why not. */
+  marketTargets: (market: string, path: string) => call<MarketTarget[]>('GET', `api/markets/${encodeURIComponent(market)}/targets?path=${encodeURIComponent(path)}`),
   fastboot: (board: string) => call('POST', 'api/fastboot', { board }),
   /** Keystrokes for the online console, sent as they are. */
   // People on the page type without the lock (agents use the CLI and need it).
