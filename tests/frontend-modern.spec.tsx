@@ -7,7 +7,7 @@
  */
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
-import { calls, FakeEventSource, state } from './frontend-setup.ts'
+import { calls, FakeEventSource, state, uploadGate } from './frontend-setup.ts'
 
 vi.mock('../src/ui/console.tsx', () => ({ SerialConsole: () => null, reconnectConsole: () => {}, clearConsole: vi.fn(), STATUS_TEXT: { connecting: '连接中', live: '实时', closed: '已断开，重连中', retry: '重连中' } }))
 
@@ -213,11 +213,37 @@ describe('Modern frontend', () => {
     fireEvent.change(dialog().querySelector('input[type=file]')!, { target: { files: [big] } })
     await waitFor(() => expect(dialog().textContent).toContain('传好了'), wait)
     // Two pieces, each from where the last stopped, then the seal; the browser hashes nothing.
-    expect(calls.filter(c => c.path.startsWith('api/files/uploads/u1?')).map(c => c.path)).toEqual(['api/files/uploads/u1?offset=0', `api/files/uploads/u1?offset=${8 * 1024 * 1024}`])
+    const id = calls.find(c => c.method === 'PUT' && c.path.startsWith('api/files/uploads/'))!.path.split('/')[3]!.split('?')[0]!
+    expect(calls.filter(c => c.path.startsWith(`api/files/uploads/${id}?`)).map(c => c.path)).toEqual([`api/files/uploads/${id}?offset=0`, `api/files/uploads/${id}?offset=${8 * 1024 * 1024}`])
     expect(calls.find(c => c.path === 'api/files/uploads')?.body).toEqual({ name: 'local.zip', size: big.size })
-    expect(calls.some(c => c.path === 'api/files/uploads/u1/seal')).toBe(true)
+    expect(calls.some(c => c.path === `api/files/uploads/${id}/seal`)).toBe(true)
     fireEvent.click(await button('开始刷机', dialog()))
     await waitFor(() => expect(calls.filter(c => c.path === 'api/flash/package').at(-1)?.body).toMatchObject({ board: 'bsp-k3-deb1', sha256: 'ab'.repeat(32) }), wait)
+    go('#/')
+  })
+
+  it('sends only the newest file when another is picked while one is still being sent', async () => {
+    const dialog = () => document.querySelector('[role=dialog]') as HTMLElement
+    let letGo!: () => void
+    uploadGate.name = 'first.zip'; uploadGate.open = new Promise<void>(resolve => { letGo = resolve })
+    go('#/board/bsp-k3-deb1')
+    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BSP-K3-DEB1'), wait)
+    fireEvent.click(await button(/^刷机/, document.querySelector('.controls') as HTMLElement))
+    await waitFor(() => expect(dialog()).toBeTruthy(), wait)
+    fireEvent.click(await tab(/^上传文件/, dialog()))
+    const input = () => dialog().querySelector('input[type=file]')!
+    fireEvent.change(input(), { target: { files: [new File([new Uint8Array(100)], 'first.zip')] } })
+    await waitFor(() => expect(dialog().textContent).toContain('传给 boardd'), wait)
+    // The second file replaces the first: the first is stopped and given up, the second is sent and sealed.
+    fireEvent.change(input(), { target: { files: [new File([new Uint8Array(200)], 'second.zip')] } })
+    await waitFor(() => expect(dialog().textContent).toContain('传好了 · sha256 cdcdcdcdcdcd'), wait)
+    letGo()
+    const [first, second] = calls.filter(c => c.path.startsWith('api/files/uploads/') && c.method === 'PUT').map(c => c.path.split('/')[3]!.split('?')[0]!).filter((id, i, all) => all.indexOf(id) === i).slice(-2)
+    await waitFor(() => expect(calls.some(c => c.path === `api/files/uploads/${first}/abandon`)).toBe(true), wait)
+    expect(calls.some(c => c.path === `api/files/uploads/${second}/seal`)).toBe(true)
+    expect(calls.some(c => c.path === `api/files/uploads/${first}/seal`)).toBe(false)
+    expect(dialog().textContent).not.toContain('没传上去')
+    fireEvent.click(await button('取消', dialog()))
     go('#/')
   })
 

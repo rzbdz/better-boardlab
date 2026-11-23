@@ -92,8 +92,8 @@ export function FlashDialog({ board, close, onPackage, onSdk, initial }: { board
   const [sent, setSent] = useState<Uploaded | null>(null)
   const [sending, setSending] = useState<{ sent: number, size: number } | null>(null)
   const [sendError, setSendError] = useState<string | null>(null)
-  const [stopper, setStopper] = useState<AbortController | null>(null)
-  // The plan now being read: stopped when another is read, the package changes or the dialog closes.
+  // The upload now being sent, and the plan now being read: stopped when replaced or when the dialog closes.
+  const sendStop = useRef<AbortController | null>(null)
   const planStop = useRef<AbortController | null>(null)
   const [plan, setPlan] = useState<FlashPlan | null>(null)
   const [planLine, setPlanLine] = useState<string | null>(null)
@@ -117,16 +117,18 @@ export function FlashDialog({ board, close, onPackage, onSdk, initial }: { board
     : source === 'link' && /^[a-z][a-z0-9+.-]*:\/\/\S+$/i.test(link) ? { url: link }
     : source === 'file' && sent ? { sha256: sent.sha256 } : null, [source, market, image, link, sent])
   const send = async (picked: File) => {
-    stopper?.abort()
+    sendStop.current?.abort()
     const stop = new AbortController()
-    setFile(picked); setSent(null); setSendError(null); setStopper(stop); setSending({ sent: 0, size: picked.size })
-    try { setSent(await uploadFile(picked, progress => setSending(progress), stop.signal)) }
-    catch (error) { if (!stop.signal.aborted) setSendError((error as Error).message) }
-    finally { setSending(null); setStopper(null) }
+    sendStop.current = stop
+    setFile(picked); setSent(null); setSendError(null); setSending({ sent: 0, size: picked.size })
+    // An upload a newer one replaced says nothing more: only the newest one's progress and result are shown.
+    const current = () => sendStop.current === stop
+    try { const got = await uploadFile(picked, progress => { if (current()) setSending(progress) }, stop.signal); if (current()) setSent(got) }
+    catch (error) { if (current() && !stop.signal.aborted) setSendError((error as Error).message) }
+    finally { if (current()) { setSending(null); sendStop.current = null } }
   }
-  // Closing the dialog stops a file still being sent.
-  useEffect(() => () => stopper?.abort(), [stopper])
-  useEffect(() => () => planStop.current?.abort(), [])
+  // Closing the dialog stops a file still being sent, and a plan still being read on the board host.
+  useEffect(() => () => { sendStop.current?.abort(); planStop.current?.abort() }, [])
   // A package changes: forget its plan and the partitions chosen from it.
   useEffect(() => { planStop.current?.abort(); planStop.current = null; setPlan(null); setPlanError(null); setPlanLine(null); setWhole(true); setChosen(new Set()) }, [pkg?.url, pkg?.sha256, pkg?.image?.market, pkg?.image?.path])
 
@@ -190,7 +192,7 @@ export function FlashDialog({ board, close, onPackage, onSdk, initial }: { board
         </label>
         {sending && <div className='fl-send'><div className='bar2'><i style={{ width: `${sending.size ? Math.floor(100 * sending.sent / sending.size) : 0}%` }} /></div>
           <span className='sub small'>传给 boardd：{sizeText(sending.sent)} / {sizeText(sending.size)}</span>
-          <button type='button' className='pill sm' onClick={() => { stopper?.abort(); setFile(null) }}>停止</button></div>}
+          <button type='button' className='pill sm' onClick={() => { sendStop.current?.abort(); sendStop.current = null; setSending(null); setFile(null) }}>停止</button></div>}
         {sent && <span className='sub small'><Icon name='check' /> 传好了 · sha256 <span className='mono'>{sent.sha256.slice(0, 12)}…</span>（boardd 留三天；同一个文件不会传第二次）</span>}
         {sendError && <div className='mv-note warn'>没传上去：{sendError}{file && <button type='button' className='pill sm' style={{ marginLeft: 8 }} onClick={() => void send(file)}>再传</button>}</div>}
       </div>}

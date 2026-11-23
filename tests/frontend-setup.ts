@@ -42,6 +42,9 @@ const labHosts = [
   { host: 'host-b', consoles: [{ id: 'ttyUSB8', label: 'serial-mux b8' }, { id: 'ttyUSB9', label: 'serial-mux b9' }], usb: [{ id: '1-1.3', label: '1-1.3 boot' }, { id: '1-1.4', label: '1-1.4 boot' }] },
 ]
 const uploads = new Map<string, { size: number, received: number, name: string }>()
+/** A test sets this to keep an upload's pieces from landing (by its file name) until it lets them go. */
+let uploadCount = 0
+export const uploadGate: { name: string | null, open: Promise<void> | null } = { name: null, open: null }
 const sole = (items: Array<{ id: string }>) => items.length === 1 ? items[0]!.id : null
 
 globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
@@ -72,13 +75,19 @@ globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestIni
   if (path.startsWith('/api/docs/')) return reply({ name: path.slice('/api/docs/'.length), title: '帮助', text: `# 帮助：${path.slice('/api/docs/'.length)}\n\n说明文字，[看这里](https://example.com/a) 和 [别点](javascript:alert(1))。\n\n\`\`\`yaml\nid: x\n\`\`\`` })
   if (path === '/api/files/usage') return reply({ used: 3 * 2 ** 30, files: 4, pending: 0, max: 20 * 2 ** 30, free: 100 * 2 ** 30, keepDays: 3 })
   // A file sent in pieces: boardd keeps what arrived, and the seal says the sha256 it hashed to.
-  if (path === '/api/files/uploads' && method === 'POST') { uploads.set('u1', { size: body.size, received: 0, name: body.name }); return reply({ id: 'u1', piece: 8 * 1024 * 1024 }) }
+  if (path === '/api/files/uploads' && method === 'POST') { const id = `u${++uploadCount}`; uploads.set(id, { size: body.size, received: 0, name: body.name }); return reply({ id, piece: 8 * 1024 * 1024 }) }
   const upload = /^\/api\/files\/uploads\/([^/]+)(\/seal|\/abandon)?$/.exec(path)
   if (upload) {
     const at = uploads.get(upload[1]!)!
-    if (upload[2] === '/seal') return reply({ sha256: 'ab'.repeat(32), size: at.size, name: at.name, done: true, stored: true, received: at.size })
+    if (upload[2] === '/seal') return reply({ sha256: at.name === 'local.zip' ? 'ab'.repeat(32) : 'cd'.repeat(32), size: at.size, name: at.name, done: true, stored: true, received: at.size })
     if (upload[2] === '/abandon') { uploads.delete(upload[1]!); return reply({ ok: true }) }
-    if (method === 'PUT') { const size = (init?.body as Blob).size; at.received += size; return reply({ received: at.received, size: at.size }) }
+    if (method === 'PUT') {
+      if (uploadGate.name === at.name && uploadGate.open) {
+        // Held until the test lets go, or broken off when the page stops the upload.
+        const signal = init?.signal
+        await Promise.race([uploadGate.open, new Promise((_, reject) => signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))))])
+      }
+      const size = (init?.body as Blob).size; at.received += size; return reply({ received: at.received, size: at.size }) }
     return reply({ id: upload[1], name: at.name, size: at.size, received: at.received })
   }
   if (path.startsWith('/api/files/')) return reply({ sha256: path.slice('/api/files/'.length), present: false })
