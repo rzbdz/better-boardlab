@@ -16,6 +16,7 @@ import { hostsFor } from '../hosts/ssh.ts'
 import { installHost, uninstallHost } from './provision.ts'
 import { panelEndpoints } from './panel.ts'
 import { Site } from './site.ts'
+import { readMarkets } from './markets.ts'
 import { siteEndpoints } from './site-api.ts'
 import { bspSdk, CATALOG_ACTIONS, RAW_REFUSED, SDK_ACTIONS, type SdkGroup, type SdkReach, type SdkRunner, type SdkStream } from './sdk.ts'
 
@@ -49,6 +50,26 @@ export function bsp(options: { bin?: string, stateDir?: string, sdk?: SdkRunner,
       const site = options.stateDir ? new Site(join(options.stateDir, 'bsp', 'site'), lab.kernel.settings('bsp.site'), {
         tree: options.tree, sshCommands: hosts ? () => hosts.sshCommands() : undefined, bin: options.bin ?? process.env.BOARDS_BSP ?? 'bsp',
       }) : null
+      // The image markets the site sets up (markets/<id>.yaml): read now and again after every change to the site's files.
+      // A file that is not a market, or a market its driver refuses, is listed with what is wrong; the rest still load.
+      if (site) {
+        const readSiteMarkets = () => {
+          const { markets } = readMarkets(site.dir)
+          const kept: string[] = []
+          for (const { id, setup } of markets) {
+            // A market id core refuses is still a file of the site: it is listed under a name core takes, with why.
+            try { lab.markets.configure(id, setup); kept.push(id) }
+            catch (error) {
+              const safe = `site-${id.replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 58)}`
+              lab.markets.configure(safe, { kind: '', title: id, config: {}, source: 'site', problem: `markets/${id}.yaml：${(error as Error).message}` })
+              kept.push(safe)
+            }
+          }
+          lab.markets.retain('site', kept)
+        }
+        site.changed = readSiteMarkets
+        readSiteMarkets()
+      }
       /** The site for a host being installed (its images fetched first), and the revision it is; nothing when there is none. */
       const siteFor = (say: (line: string) => void) => {
         let revision: string | null = null
