@@ -41,6 +41,7 @@ const labHosts = [
   { host: 'host-a', consoles: [{ id: 'ttyUSB7', label: 'serial-mux a7' }], usb: [{ id: '1-1.2', label: '1-1.2 boot' }] },
   { host: 'host-b', consoles: [{ id: 'ttyUSB8', label: 'serial-mux b8' }, { id: 'ttyUSB9', label: 'serial-mux b9' }], usb: [{ id: '1-1.3', label: '1-1.3 boot' }, { id: '1-1.4', label: '1-1.4 boot' }] },
 ]
+const uploads = new Map<string, { size: number, received: number, name: string }>()
 const sole = (items: Array<{ id: string }>) => items.length === 1 ? items[0]!.id : null
 
 globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
@@ -69,6 +70,16 @@ globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestIni
     return reply({ debug: { message: `${action} 已完成`, data: [{ label: 'pc', value: '0x08000421' }] } })
   }
   if (path.startsWith('/api/docs/')) return reply({ name: path.slice('/api/docs/'.length), title: '帮助', text: `# 帮助：${path.slice('/api/docs/'.length)}\n\n说明文字，[看这里](https://example.com/a) 和 [别点](javascript:alert(1))。\n\n\`\`\`yaml\nid: x\n\`\`\`` })
+  // A file sent in pieces: boardd keeps what arrived, and the seal says the sha256 it hashed to.
+  if (path === '/api/files/uploads' && method === 'POST') { uploads.set('u1', { size: body.size, received: 0, name: body.name }); return reply({ id: 'u1', piece: 8 * 1024 * 1024 }) }
+  const upload = /^\/api\/files\/uploads\/([^/]+)(\/seal|\/abandon)?$/.exec(path)
+  if (upload) {
+    const at = uploads.get(upload[1]!)!
+    if (upload[2] === '/seal') return reply({ sha256: 'ab'.repeat(32), size: at.size, name: at.name, done: true, stored: true, received: at.size })
+    if (upload[2] === '/abandon') { uploads.delete(upload[1]!); return reply({ ok: true }) }
+    if (method === 'PUT') { const size = (init?.body as Blob).size; at.received += size; return reply({ received: at.received, size: at.size }) }
+    return reply({ id: upload[1], name: at.name, size: at.size, received: at.received })
+  }
   if (path.startsWith('/api/files/')) return reply({ sha256: path.slice('/api/files/'.length), present: false })
   if (path === '/api/labs/slots') return reply({ hosts: labHosts, at: state.now, refreshing: false, error: null })
   if (path === '/api/labs/discover/methods') {

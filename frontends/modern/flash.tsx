@@ -1,17 +1,19 @@
 /**
- * Flashing a board, apart from booting it: what to flash (an image of a market, a link, or an SDK's build), then what
+ * Flashing a board, apart from booting it: what to flash (an image of a market, a link, a file from this computer, or an
+ * SDK's build), then what
  * the package would write, drawn as maps, with the whole package or chosen partitions and a reset after. The markets,
  * their folders, which images a board takes and the plan all come from boardd; nothing here knows a market's kind, a
  * backend or a format.
  */
 import { useEffect, useMemo, useState } from 'react'
 import { api } from '../../src/ui/api.ts'
+import { uploadFile, type Uploaded } from '../../src/ui/upload.ts'
 import type { Board, FlashPlan, Market, MarketEntry } from 'boardlab-core/shared/types.ts'
 import type { FlashPackage } from './actions.tsx'
 import { PlanMap, sizeText } from './flashmap.tsx'
 import { Icon, upper, useUI } from './kit.tsx'
 
-type Source = 'market' | 'link' | 'sdk'
+type Source = 'market' | 'link' | 'file' | 'sdk'
 const LAST = 'boardlab.modern.lastFlash'
 interface Last { source: Source, market?: string, path?: string, url?: string, flasher?: string }
 const lastFlash = (board: string): Last | null => { try { return JSON.parse(localStorage.getItem(LAST) ?? '{}')[board] ?? null } catch { return null } }
@@ -85,6 +87,12 @@ export function FlashDialog({ board, close, onPackage, onSdk, initial }: { board
   const [flasher, setFlasher] = useState(last?.flasher ?? '')
   const [sdk, setSdk] = useState(sdks[0] ?? '')
   const [filter, setFilter] = useState('')
+  // A file from this computer: sent to boardd in pieces before anything else, then flashed by its sha256.
+  const [file, setFile] = useState<File | null>(null)
+  const [sent, setSent] = useState<Uploaded | null>(null)
+  const [sending, setSending] = useState<{ sent: number, size: number } | null>(null)
+  const [sendError, setSendError] = useState<string | null>(null)
+  const [stopper, setStopper] = useState<AbortController | null>(null)
   const [plan, setPlan] = useState<FlashPlan | null>(null)
   const [planLine, setPlanLine] = useState<string | null>(null)
   const [planError, setPlanError] = useState<string | null>(null)
@@ -104,9 +112,20 @@ export function FlashDialog({ board, close, onPackage, onSdk, initial }: { board
 
   const link = url.trim()
   const pkg = useMemo<FlashPackage | null>(() => source === 'market' && market && image ? { image: { market, path: image } }
-    : source === 'link' && /^[a-z][a-z0-9+.-]*:\/\/\S+$/i.test(link) ? { url: link } : null, [source, market, image, link])
+    : source === 'link' && /^[a-z][a-z0-9+.-]*:\/\/\S+$/i.test(link) ? { url: link }
+    : source === 'file' && sent ? { sha256: sent.sha256 } : null, [source, market, image, link, sent])
+  const send = async (picked: File) => {
+    stopper?.abort()
+    const stop = new AbortController()
+    setFile(picked); setSent(null); setSendError(null); setStopper(stop); setSending({ sent: 0, size: picked.size })
+    try { setSent(await uploadFile(picked, progress => setSending(progress), stop.signal)) }
+    catch (error) { if (!stop.signal.aborted) setSendError((error as Error).message) }
+    finally { setSending(null); setStopper(null) }
+  }
+  // Closing the dialog stops a file still being sent.
+  useEffect(() => () => stopper?.abort(), [stopper])
   // A package changes: forget its plan and the partitions chosen from it.
-  useEffect(() => { setPlan(null); setPlanError(null); setPlanLine(null); setWhole(true); setChosen(new Set()) }, [pkg?.url, pkg?.image?.market, pkg?.image?.path])
+  useEffect(() => { setPlan(null); setPlanError(null); setPlanLine(null); setWhole(true); setChosen(new Set()) }, [pkg?.url, pkg?.sha256, pkg?.image?.market, pkg?.image?.path])
 
   const readPlan = async () => {
     if (!pkg) return
@@ -120,13 +139,13 @@ export function FlashDialog({ board, close, onPackage, onSdk, initial }: { board
   const start = () => {
     if (source === 'sdk') { close(); return onSdk(sdk) }
     if (!pkg) return
-    saveFlash(board.name, { source, market, path: image ?? undefined, url: link || undefined, flasher: flasher.trim() || undefined })
+    saveFlash(board.name, { source: source === 'file' ? 'market' : source, market, path: image ?? undefined, url: link || undefined, flasher: flasher.trim() || undefined })
     close()
     onPackage({ ...pkg, flasher: flasher.trim() || undefined, ...(!whole && chosen.size ? { partitions: [...chosen] } : {}), ...(reset ? { reset: true } : {}) })
   }
   const usable = (markets ?? []).filter(item => !item.error)
   const tabs: Array<[Source, string, string]> = [
-    ...(canPackage ? [['market', 'box', '镜像市场'] as [Source, string, string], ['link', 'link', '链接'] as [Source, string, string]] : []),
+    ...(canPackage ? [['market', 'box', '镜像市场'] as [Source, string, string], ['link', 'link', '链接'] as [Source, string, string], ['file', 'dl', '上传文件'] as [Source, string, string]] : []),
     ...(sdks.length ? [['sdk', 'dl', '用 SDK 刷机'] as [Source, string, string]] : []),
   ]
 
@@ -156,6 +175,18 @@ export function FlashDialog({ board, close, onPackage, onSdk, initial }: { board
 
       {source === 'link' && <label className='field'>链接<input className='input' type='url' value={url} onChange={e => setUrl(e.target.value)} placeholder='https://…/package.zip' />
         <span className='sub small'>板子所在的主机自己下载{board.lab?.packages?.schemes.length ? `（${board.lab.packages.schemes.join('、')}）` : ''}。</span></label>}
+
+      {source === 'file' && <div className='field'>文件
+        <label className={`fl-drop${file ? ' has' : ''}`} onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); const dropped = e.dataTransfer.files[0]; if (dropped) void send(dropped) }}>
+          <input type='file' onChange={e => { const picked = e.target.files?.[0]; if (picked) void send(picked) }} />
+          <Icon name='dl' /><span>{file ? <><b className='mono'>{file.name}</b> · {sizeText(file.size)}</> : '选一个刷机包，或拖到这里'}</span>
+        </label>
+        {sending && <div className='fl-send'><div className='bar2'><i style={{ width: `${sending.size ? Math.floor(100 * sending.sent / sending.size) : 0}%` }} /></div>
+          <span className='sub small'>传给 boardd：{sizeText(sending.sent)} / {sizeText(sending.size)}</span>
+          <button type='button' className='pill sm' onClick={() => { stopper?.abort(); setFile(null) }}>停止</button></div>}
+        {sent && <span className='sub small'><Icon name='check' /> 传好了 · sha256 <span className='mono'>{sent.sha256.slice(0, 12)}…</span>（boardd 留三天；同一个文件不会传第二次）</span>}
+        {sendError && <div className='mv-note warn'>没传上去：{sendError}{file && <button type='button' className='pill sm' style={{ marginLeft: 8 }} onClick={() => void send(file)}>再传</button>}</div>}
+      </div>}
 
       {source === 'sdk' && <label className='field'>SDK<select className='select' value={sdk} onChange={e => setSdk(e.target.value)}>{sdks.map(s => <option key={s}>{s}</option>)}</select>
         <span className='sub small'>用这个 SDK 编好的产物整包写进 eMMC / SD；之后复位从存储启动。</span></label>}

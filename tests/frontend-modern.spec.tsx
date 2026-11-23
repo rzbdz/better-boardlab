@@ -175,7 +175,7 @@ describe('Modern frontend', () => {
     go('#/')
   })
 
-  it('flashes a package from a link, offers the last link again, and never uploads a file', async () => {
+  it('flashes a package from a link, and offers the last link again', async () => {
     const dialog = () => document.querySelector('[role=dialog]') as HTMLElement
     const open = async () => { fireEvent.click(await button(/^刷机/, document.querySelector('.controls') as HTMLElement)); await waitFor(() => expect(dialog()).toBeTruthy(), wait) }
     go('#/board/bsp-k3-deb1')
@@ -195,13 +195,29 @@ describe('Modern frontend', () => {
     fireEvent.click(await button('开始刷机', dialog()))
     await waitFor(() => expect(calls.find(c => c.path === 'api/flash/package')?.body).toEqual({ board: 'bsp-k3-deb1', url: 'https://images.test/k3/pkg.zip', flasher: 'tool-b' }), wait)
 
-    // The link and tool are offered again; the page has no file picker at all (uploading is disabled for RISC-V Node).
+    // The link and tool are offered again.
     await open()
     expect((dialog().querySelector('input[type=url]') as HTMLInputElement).value).toBe('https://images.test/k3/pkg.zip')
-    expect(dialog().querySelector('input[type=file]')).toBeNull()
-    expect(within(dialog()).queryAllByRole('button').some(el => /上传文件/.test(el.textContent ?? ''))).toBe(false)
     fireEvent.click(await button('取消', dialog()))
-    expect(calls.some(c => c.path.startsWith('api/files/'))).toBe(false)
+    go('#/')
+  })
+
+  it('sends a file from this computer in pieces, then flashes it by the sha256 boardd hashed', async () => {
+    const dialog = () => document.querySelector('[role=dialog]') as HTMLElement
+    go('#/board/bsp-k3-deb1')
+    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BSP-K3-DEB1'), wait)
+    fireEvent.click(await button(/^刷机/, document.querySelector('.controls') as HTMLElement))
+    await waitFor(() => expect(dialog()).toBeTruthy(), wait)
+    fireEvent.click(await tab(/^上传文件/, dialog()))
+    const big = new File([new Uint8Array(8 * 1024 * 1024 + 100)], 'local.zip')
+    fireEvent.change(dialog().querySelector('input[type=file]')!, { target: { files: [big] } })
+    await waitFor(() => expect(dialog().textContent).toContain('传好了'), wait)
+    // Two pieces, each from where the last stopped, then the seal; the browser hashes nothing.
+    expect(calls.filter(c => c.path.startsWith('api/files/uploads/u1?')).map(c => c.path)).toEqual(['api/files/uploads/u1?offset=0', `api/files/uploads/u1?offset=${8 * 1024 * 1024}`])
+    expect(calls.find(c => c.path === 'api/files/uploads')?.body).toEqual({ name: 'local.zip', size: big.size })
+    expect(calls.some(c => c.path === 'api/files/uploads/u1/seal')).toBe(true)
+    fireEvent.click(await button('开始刷机', dialog()))
+    await waitFor(() => expect(calls.filter(c => c.path === 'api/flash/package').at(-1)?.body).toMatchObject({ board: 'bsp-k3-deb1', sha256: 'ab'.repeat(32) }), wait)
     go('#/')
   })
 

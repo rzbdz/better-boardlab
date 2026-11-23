@@ -593,3 +593,10 @@ label.check input{width:15px;height:15px;accent-color:var(--fg)}
 .fl-picked{display:flex;align-items:center;gap:8px;margin:0 0 8px;padding:6px 6px 6px 12px;border-radius:10px;background:var(--tile);font-size:12.5px}
 .fl-picked .ell{flex:1}
 .fl-picked svg.i{width:14px;height:14px;color:var(--faint)}
+.fl-drop{position:relative;display:flex;align-items:center;gap:10px;min-height:64px;padding:12px 16px;border-radius:12px;border:1.5px dashed var(--line);background:var(--tile);color:var(--sub);cursor:pointer;font-size:12.5px}
+.fl-drop:hover{border-color:var(--faint)}
+.fl-drop.has{border-style:solid;color:var(--fg)}
+.fl-drop input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.fl-drop span{min-width:0;overflow-wrap:anywhere}
+.fl-send{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 10px;margin-top:8px}
+.fl-send .bar2{grid-column:1/-1}
