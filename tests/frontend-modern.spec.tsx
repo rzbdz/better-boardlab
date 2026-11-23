@@ -215,7 +215,7 @@ describe('Modern frontend', () => {
     // The tree is read folder by folder, filtered to the board's SoC.
     fireEvent.click(await button(/^soc-a/, dialog()))
     await waitFor(() => expect(calls.some(c => c.path.startsWith('api/markets/shelf/list?path=soc-a'))).toBe(true), wait)
-    expect(calls.find(c => c.path.startsWith('api/markets/shelf/list?path=soc-a'))!.path).toContain('soc=k3')
+    expect(calls.find(c => c.path.startsWith('api/markets/shelf/list?path=soc-a'))!.path).toMatch(/soc=k3.*board=bsp-k3-deb1/)
     // An image its backend does not take cannot be picked.
     expect((await button(/^disk\.iso/, dialog())).disabled).toBe(true)
     fireEvent.click(await button(/^new\.zip/, dialog()))
@@ -228,6 +228,35 @@ describe('Modern frontend', () => {
     fireEvent.click(await button('rootfs', dialog()))
     fireEvent.click(await button('开始刷机', dialog()))
     await waitFor(() => expect(calls.filter(c => c.path === 'api/flash/package').at(-1)?.body).toEqual({ board: 'bsp-k3-deb1', image: { market: 'shelf', path: 'soc-a/new.zip' }, flasher: 'tool-b', partitions: ['rootfs'], reset: true }), wait)
+    go('#/')
+  })
+
+  it('browses an image market by SoC, and flashes an image onto a free board, locked for the person', async () => {
+    const dialog = () => document.querySelector('[role=dialog]') as HTMLElement
+    go('#/')
+    await waitFor(() => expect([...document.querySelectorAll('.nav a')].some(a => a.textContent === '镜像')).toBe(true), wait)
+    go('#/images')
+    await waitFor(() => expect(document.querySelector('.hero h1')?.textContent).toBe('镜像'), wait)
+    // The SoCs to filter by are the ones the market files its folders under.
+    fireEvent.click(await button('K3'))
+    await waitFor(() => expect(location.hash).toBe('#/images?market=shelf&soc=k3'), wait)
+    fireEvent.click(await button(/^soc-a/))
+    fireEvent.click(await button(/^new\.zip/))
+    await waitFor(() => expect(document.querySelector('.mk-detail h2')?.textContent).toBe('new.zip'), wait)
+    expect(document.querySelector('.mk-detail')!.textContent).toContain('3 MiB')
+    fireEvent.click(await button('刷机…'))
+    await waitFor(() => expect(dialog()?.textContent).toContain('刷到哪块板子'), wait)
+    // Boardd says where it can go: yours, a free one, one held by someone else that cannot be picked.
+    expect((await button('不能刷', dialog())).disabled).toBe(true)
+    expect(await button('刷这块', dialog())).toBeTruthy()
+    fireEvent.click(await button('拿锁并刷', dialog()))
+    await waitFor(() => expect(calls.find(c => c.path === 'api/lock' && (c.body as { board?: string }).board === 'bsp-k1-pico')?.body).toMatchObject({ board: 'bsp-k1-pico', purpose: '刷机 new.zip' }), wait)
+    // The flash dialog opens on the image picked, for that board.
+    await waitFor(() => expect(dialog()?.querySelector('h2')?.textContent).toBe('刷机'), wait)
+    expect(dialog().textContent).toContain('BSP-K1-PICO')
+    expect(dialog().querySelector('.fl-picked')?.textContent).toContain('soc-a/new.zip')
+    expect(await button('先看看会写什么', dialog())).toBeTruthy()
+    fireEvent.click(await button('取消', dialog()))
     go('#/')
   })
 

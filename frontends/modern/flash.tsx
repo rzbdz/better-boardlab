@@ -17,27 +17,37 @@ interface Last { source: Source, market?: string, path?: string, url?: string, f
 const lastFlash = (board: string): Last | null => { try { return JSON.parse(localStorage.getItem(LAST) ?? '{}')[board] ?? null } catch { return null } }
 const saveFlash = (board: string, value: Last) => { try { localStorage.setItem(LAST, JSON.stringify({ ...JSON.parse(localStorage.getItem(LAST) ?? '{}'), [board]: value })) } catch {} }
 
-/** Whether a board's backend takes an image by this name (its link's scheme is the market's affair). */
-export function takesName(board: Board, name: string): boolean {
-  const kinds = board.lab?.packages
-  if (!kinds) return !!board.lab?.canFlashPackage
-  const lower = name.toLowerCase()
-  return !kinds.suffixes.length || kinds.suffixes.some(suffix => lower.endsWith(suffix.toLowerCase()))
-}
-
 const when = (iso: string | null | undefined) => iso ? iso.slice(0, 16).replace('T', ' ') : ''
 
-/** One folder of a market, read when opened; its folders open in place. Only images the board takes can be picked. */
-function Folder({ board, market, path, depth, picked, onPick, filter }: { board: Board, market: string, path: string, depth: number, picked: string | null, onPick: (entry: MarketEntry) => void, filter: string }) {
+export interface TreeProps {
+  market: string
+  /** Only this SoC's entries (and those filed under none); null for all. */
+  soc: string | null
+  picked: string | null
+  onPick: (entry: MarketEntry) => void
+  filter: string
+  /** The board the images are for: boardd says which of them it cannot take. */
+  board?: string | null
+  /** Bumped to read every open folder again (the market's minute cache skipped). */
+  refresh?: number
+}
+
+/** A market's tree from its top: folders read when opened, newest first. */
+export function MarketTree(props: TreeProps) {
+  return <div className='mk-tree'><Folder {...props} path='' depth={0} /></div>
+}
+
+/** One folder of a market, read when opened; its folders open in place. */
+function Folder({ market, soc, path, depth, picked, onPick, filter, board = null, refresh = 0 }: TreeProps & { path: string, depth: number }) {
   const [entries, setEntries] = useState<MarketEntry[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [open, setOpen] = useState<Set<string>>(new Set())
   useEffect(() => {
     let live = true
     setEntries(null); setError(null)
-    void api.marketFolder(market, path, { soc: board.soc }).then(got => { if (live) setEntries(got.entries) }, e => { if (live) setError((e as Error).message) })
+    void api.marketFolder(market, path, { soc, refresh: refresh > 0, board }).then(got => { if (live) setEntries(got.entries) }, e => { if (live) setError((e as Error).message) })
     return () => { live = false }
-  }, [market, path, board.soc])
+  }, [market, path, soc, refresh, board])
   if (error) return <div className='mk-row mk-err' style={{ paddingLeft: 10 + depth * 16 }}><Icon name='warn' />{error}</div>
   if (!entries) return <div className='mk-row sub' style={{ paddingLeft: 10 + depth * 16 }}><span className='spin' />读取中…</div>
   const words = filter.trim().toLowerCase()
@@ -51,12 +61,12 @@ function Folder({ board, market, path, depth, picked, onPick, filter }: { board:
           onClick={() => setOpen(now => { const next = new Set(now); if (on) next.delete(entry.path); else next.add(entry.path); return next })}>
           <Icon name='chev' /><span className='mk-name'>{entry.name}</span>{entry.note && <span className='mk-note'>{entry.note}</span>}{entry.soc && <span className='tag'>{upper(entry.soc)}</span>}
         </button>
-        {on && <Folder board={board} market={market} path={entry.path} depth={depth + 1} picked={picked} onPick={onPick} filter={filter} />}
+        {on && <Folder market={market} soc={soc} path={entry.path} depth={depth + 1} picked={picked} onPick={onPick} filter={filter} board={board} refresh={refresh} />}
       </div>
     }
-    const takes = takesName(board, entry.name)
-    return <button type='button' key={entry.path} className={`mk-row mk-image${picked === entry.path ? ' on' : ''}`} style={{ paddingLeft: 26 + depth * 16 }} disabled={!takes}
-      title={takes ? entry.path : `${upper(board.name)} 的后端不收这种包`} onClick={() => onPick(entry)}>
+    const why = entry.refused ?? null
+    return <button type='button' key={entry.path} className={`mk-row mk-image${picked === entry.path ? ' on' : ''}`} style={{ paddingLeft: 26 + depth * 16 }} disabled={!!why}
+      title={why ?? entry.path} onClick={() => onPick(entry)}>
       <Icon name='doc' /><span className='mk-name'>{entry.name}</span>
       <span className='mk-meta'>{[sizeText(entry.size ?? null) === '—' ? '' : sizeText(entry.size ?? null), when(entry.modified)].filter(Boolean).join(' · ')}</span>
       {picked === entry.path && <Icon name='check' />}
@@ -129,7 +139,7 @@ export function FlashDialog({ board, close, onPackage, onSdk, initial }: { board
       ))}</div>
 
       {source === 'market' && (markets === null ? <p className='sub'><span className='spin' /> 读取镜像市场…</p>
-        : !markets.length ? <div className='mv-note'>还没有设好的镜像市场。站点的 markets/ 里加一个，或者用链接。</div>
+        : !markets.length ? <div className='mv-note'>还没有设好的镜像市场，用链接或上传文件。</div>
         : <>
           <div className='fl-row'>
             {usable.length > 1 && <select className='select' value={market} onChange={e => { setMarket(e.target.value); setImage(null) }} aria-label='镜像市场'>{usable.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select>}
@@ -138,7 +148,10 @@ export function FlashDialog({ board, close, onPackage, onSdk, initial }: { board
             {board.soc && <span className='sub small'>只看 {upper(board.soc)} 的</span>}
           </div>
           {markets.filter(item => item.error).map(item => <div key={item.id} className='mv-note warn'>{item.title} 用不了：{item.error}</div>)}
-          {market && <div className='mk-tree' role='tree'><Folder board={board} market={market} path='' depth={0} picked={image} onPick={entry => setImage(entry.path)} filter={filter} /></div>}
+          {image && <div className='fl-picked'><Icon name='doc' /><span className='mono ell' title={image}>{image}</span>
+            <button type='button' className='pill sm' onClick={() => setImage(null)}>换一个</button></div>}
+          {market && <MarketTree market={market} soc={board.soc} picked={image} onPick={entry => setImage(entry.path)} filter={filter}
+            board={board.name} />}
         </>)}
 
       {source === 'link' && <label className='field'>链接<input className='input' type='url' value={url} onChange={e => setUrl(e.target.value)} placeholder='https://…/package.zip' />

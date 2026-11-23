@@ -577,3 +577,19 @@ button.mk-row:hover:not(:disabled){background:var(--tile-2)}
 .fl-plan>.pill{justify-self:start}
 label.check{display:flex;align-items:center;gap:8px;margin:10px 0 2px;font-size:12.5px;cursor:pointer}
 label.check input{width:15px;height:15px;accent-color:var(--fg)}
+
+/* the image markets page (views/images.tsx): the tree on the left, the picked image on the right */
+.mk-about{margin:-4px 0 10px}
+.mk-page{display:grid;grid-template-columns:minmax(0,1fr) 320px;gap:16px;align-items:start}
+.mk-page .mk-tree{max-height:calc(100vh - 260px);min-height:240px;background:var(--elev);box-shadow:inset 0 0 0 1px var(--line);padding:6px}
+.mk-detail{position:sticky;top:64px;display:grid;gap:10px;padding:16px;border-radius:var(--r);background:var(--elev);box-shadow:inset 0 0 0 1px var(--line)}
+.mk-detail h2{margin:0;font-size:16px;overflow-wrap:anywhere}
+.mk-detail .mk-path{overflow-wrap:anywhere;margin-top:-6px}
+.mk-detail .mk-sha{overflow-wrap:anywhere;font-size:11px}
+.mk-detail .acts{display:flex;flex-wrap:wrap;gap:8px}
+.mk-detail.empty{place-items:center;text-align:center;color:var(--sub);min-height:200px}
+.mk-detail.empty svg.i{width:28px;height:28px;color:var(--faint)}
+@media (max-width:900px){.mk-page{grid-template-columns:minmax(0,1fr)}.mk-detail{position:static}}
+.fl-picked{display:flex;align-items:center;gap:8px;margin:0 0 8px;padding:6px 6px 6px 12px;border-radius:10px;background:var(--tile);font-size:12.5px}
+.fl-picked .ell{flex:1}
+.fl-picked svg.i{width:14px;height:14px;color:var(--faint)}

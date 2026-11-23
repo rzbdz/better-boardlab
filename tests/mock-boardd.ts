@@ -25,6 +25,7 @@ const board = (name: string, extra: Partial<Board>): Board => ({
 export function mockState(you = 'user:alice'): State {
   return {
     you, now,
+    markets: [{ id: 'shelf', kind: 'shelf', kindTitle: '书架', about: '', title: 'Test images', source: 'site' }],
     yields: [{ id: 'y1', board: 'bsp-k1-musecard', holder: 'claude:kernel-bisect-mmc', purpose: 'bisect the mmc0 timeout', owner: you, at: now, until: now }],
     modules: [{ id: 'local', title: '本机' }, { id: 'home-assistant', title: 'Home Assistant' }, { id: 'script-slots', title: '脚本槽位' }, { id: 'bsp', title: 'bsp 板卡主机' }, { id: 'clients', title: '客户端配置' }, { id: 'system', title: '系统' }],
     boards: [

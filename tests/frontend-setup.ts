@@ -100,11 +100,13 @@ globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestIni
     const entries = at === '' ? [{ path: 'soc-a', name: 'soc-a', kind: 'folder', soc: 'k3' }]
       : at === 'soc-a' ? [{ path: 'soc-a/new.zip', name: 'new.zip', kind: 'image', soc: 'k3', size: 3 << 20, modified: '2026-11-20T08:00:00Z' }, { path: 'soc-a/disk.iso', name: 'disk.iso', kind: 'image', soc: 'k3', size: 1 << 20, modified: '2026-11-19T08:00:00Z' }]
       : []
+    // For a board, boardd says which images it cannot take (here: anything but a .zip).
+    if (url.searchParams.get('board')) for (const entry of entries as Array<Record<string, unknown>>) if (entry.kind === 'image') entry.refused = String(entry.name).endsWith('.zip') ? null : `${url.searchParams.get('board')} 的后端刷不了这种包`
     return reply({ market: 'shelf', path: at, entries, readAt: state.now })
   }
   if (path === '/api/markets/shelf/targets') return reply([
     { board: 'bsp-k3-deb1', soc: 'k3', mine: true, free: false, why: null },
-    { board: 'bsp-k3-free', soc: 'k3', mine: false, free: true, why: null },
+    { board: 'bsp-k1-pico', soc: 'k1', mine: false, free: true, why: null },
     { board: 'bsp-k3-cm1', soc: 'k3', mine: false, free: false, why: 'user:bob 在用' },
   ])
   // What a package would write: streamed like the backend fetching it, then its plan.
