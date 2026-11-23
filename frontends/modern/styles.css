@@ -600,3 +600,11 @@ label.check input{width:15px;height:15px;accent-color:var(--fg)}
 .fl-drop span{min-width:0;overflow-wrap:anywhere}
 .fl-send{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 10px;margin-top:8px}
 .fl-send .bar2{grid-column:1/-1}
+
+/* how full a store is (settings: boardd's files, a lab host's cache) */
+.usage{display:grid;gap:6px}
+.usage-top{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px;font-variant-numeric:tabular-nums}
+.usage-free{margin-left:auto}
+.usage-bar{height:6px;border-radius:3px;background:var(--tile-2);overflow:hidden}
+.usage-bar i{display:block;height:100%;background:var(--fg);border-radius:3px}
+.usage-bar.hot i{background:var(--warn)}

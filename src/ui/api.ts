@@ -119,6 +119,9 @@ function readModels(): Promise<string[]> {
   return modelsRead
 }
 
+/** boardd's file store as `GET /api/files/usage` says: bytes kept and arriving, the bound past which the least used go, the disk's free space. */
+export interface FilesUsage { used: number, files: number, pending: number, max: number, free: number | null, keepDays: number }
+
 export const api = {
   state: () => call<RawPageState>('GET', 'api/state').then(page),
   board: (name: string) => call<BoardDetail>('GET', `api/board?name=${encodeURIComponent(name)}`),
@@ -159,6 +162,8 @@ export const api = {
     if (!done.plan) throw new Error('看不了刷机包里有什么')
     return done.plan
   },
+  /** How much boardd's file store holds: kept files, what is still arriving, its bound, the disk's free space. */
+  filesUsage: () => call<FilesUsage>('GET', 'api/files/usage'),
   /** The image markets that are set up, and why one cannot be used when it cannot. */
   markets: () => call<Array<Market & { error: string | null }>>('GET', 'api/markets'),
   /** One folder of a market, newest first; `soc` keeps that SoC's entries, `board` marks what that board cannot take, `refresh` reads the market again instead of using the minute's cache. */

@@ -528,6 +528,15 @@ describe('Modern frontend', () => {
     go('#/')
   })
 
+  it('shows how full boardd\'s file store is in settings', async () => {
+    go('#/settings/files')
+    await waitFor(() => expect(document.querySelector('#s-files')?.textContent).toContain('3 GiB / 上限 20 GiB'), wait)
+    expect(document.querySelector('#s-files')!.textContent).toContain('磁盘还剩 100 GiB')
+    expect(document.querySelector('#s-files')!.textContent).toContain('4 个文件 · 不用的留 3 天')
+    expect((document.querySelector('#s-files .usage-bar i') as HTMLElement).style.width).toBe('15%')
+    go('#/')
+  })
+
   it('opens a settings section by its address', async () => {
     go('#/settings/bsp-hosts')
     await waitFor(() => expect(document.querySelector('.settings-nav button.on')?.textContent).toBe('bsp 板卡主机'), wait)

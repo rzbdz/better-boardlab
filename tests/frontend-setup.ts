@@ -70,6 +70,7 @@ globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestIni
     return reply({ debug: { message: `${action} 已完成`, data: [{ label: 'pc', value: '0x08000421' }] } })
   }
   if (path.startsWith('/api/docs/')) return reply({ name: path.slice('/api/docs/'.length), title: '帮助', text: `# 帮助：${path.slice('/api/docs/'.length)}\n\n说明文字，[看这里](https://example.com/a) 和 [别点](javascript:alert(1))。\n\n\`\`\`yaml\nid: x\n\`\`\`` })
+  if (path === '/api/files/usage') return reply({ used: 3 * 2 ** 30, files: 4, pending: 0, max: 20 * 2 ** 30, free: 100 * 2 ** 30, keepDays: 3 })
   // A file sent in pieces: boardd keeps what arrived, and the seal says the sha256 it hashed to.
   if (path === '/api/files/uploads' && method === 'POST') { uploads.set('u1', { size: body.size, received: 0, name: body.name }); return reply({ id: 'u1', piece: 8 * 1024 * 1024 }) }
   const upload = /^\/api\/files\/uploads\/([^/]+)(\/seal|\/abandon)?$/.exec(path)
