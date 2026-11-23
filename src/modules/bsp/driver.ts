@@ -60,7 +60,12 @@ export interface BspBoardChange {
 export const FDL_STRATEGIES = ['strapped', 'button', 'unset'] as const
 
 /** The bsp backend, and what only the bsp module asks of it. */
+/** What a host's artifact cache holds against its bounds, as the host's status reports it (bytes, but `entries`, `held`). */
+export interface HostCache { path: string, used: number, entries: number, held: number, max_bytes: number, ttl_s: number, min_free_bytes: number, free: number | null }
+
 export interface BspBackend extends Backend {
+  /** Each host of the lab and its artifact cache (null from a host without the policy, an error for one not reached). */
+  caches(config: LabConfig): Promise<Array<{ host: string, cache: HostCache | null, error: string | null }>>
   /** Change a board's record in bspd, holding its lease (`token`); says which fields changed. */
   change(config: LabConfig, device: string, token: string | null, change: BspBoardChange): Promise<string[]>
   /** The board's own record and the actual choices on its host for a dropdown editor. */
@@ -745,6 +750,10 @@ export function bspLab(options: BspOptions = {}): BspBackend {
         return result.token
       },
       give: async (config, device, token) => { if (!isSlot(device) && token !== SLOT_LEASE) await bsp(config, ['dut', 'release', device, ...lease(token)]) },
+    },
+    async caches(config) {
+      const hosts = await bsp<Array<{ host: string, cache?: HostCache | null, error?: string }>>(config, ['hosts'], 30_000).catch(error => { throw new Error(`读不到主机：${(error as Error).message}`) })
+      return (hosts ?? []).map(item => ({ host: item.host, cache: item.cache ?? null, error: item.error ?? null }))
     },
     async boardConfig(config, device, fresh = false) {
       // `dut status` carries the effective SDKs and whether the board's own list is explicit (an empty list means every

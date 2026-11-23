@@ -238,6 +238,14 @@ export function bsp(options: { bin?: string, stateDir?: string, sdk?: SdkRunner,
           return (route.backend as BspBackend).boardConfig(route.config, route.target.device)
         },
       }, {
+        method: 'GET', path: '/api/bsp/hosts/:id/cache', about: '一个 bsp 实验室每台主机的产物缓存：用了多少、上限、留多久、磁盘还剩多少（主机太旧时 cache 为 null）',
+        handle: async ({ params }) => {
+          const id = String(params.id ?? '')
+          const backend = lab.backends.get(id)
+          if (!('caches' in backend.backend)) throw new BoardError('invalid', `${id} 不是 bsp 实验室`)
+          return (backend.backend as BspBackend).caches(lab.backends.config(id))
+        },
+      }, {
         method: 'GET', path: '/api/bsp/boards', about: 'bsp 认识的板卡主机型号（有 GPIO 排针图的）：装主机时选',
         handle: () => ({ boards: hostBoards(options.tree ?? null) }),
       }, {

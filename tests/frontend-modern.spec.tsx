@@ -537,6 +537,20 @@ describe('Modern frontend', () => {
     go('#/')
   })
 
+  it('shows what each board host keeps in its cache, read when opened', async () => {
+    go('#/settings/bsp-hosts')
+    const opener = () => [...document.querySelectorAll('button')].find(item => /的主机缓存/.test(item.textContent ?? ''))
+    await waitFor(() => expect(opener()).toBeTruthy(), wait)
+    expect(calls.some(c => /^api\/bsp\/hosts\/.*\/cache/.test(c.path))).toBe(false)
+    fireEvent.click(opener()!)
+    const box = () => opener()!.parentElement!
+    await waitFor(() => expect(box().textContent).toContain('host-a：46.0 GiB / 50.0 GiB'), wait)
+    expect(box().textContent).toContain('12 项（1 项正在用） · 不用的留 7 天 · 磁盘还剩 80.0 GiB')
+    expect(box().textContent).toContain('host-b：主机上的 bsp 太旧')
+    expect(box().querySelector('progress, [role=progressbar], .mv-progress')).toBeTruthy()
+    go('#/')
+  })
+
   it('opens a settings section by its address', async () => {
     go('#/settings/bsp-hosts')
     await waitFor(() => expect(document.querySelector('.settings-nav button.on')?.textContent).toBe('bsp 板卡主机'), wait)

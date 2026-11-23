@@ -238,6 +238,13 @@ describe('bsp lab driver', () => {
     expect(signals[1]).toBeUndefined()
   })
 
+  it('reads what each host of a lab keeps in its cache, and says which hosts it could not reach', async () => {
+    const cache = { path: '/var/cache/a', used: 10, entries: 2, held: 1, max_bytes: 100, ttl_s: 86400, min_free_bytes: 5, free: 1000 }
+    const bsp = fakeBsp(() => ok([{ host: 'h1', via: 'http', modules: ['dut'], duts: [], cache }, { host: 'h2', via: 'ssh', modules: ['dut'], duts: [], cache: null }, { host: 'h3', error: 'refused' }]))
+    expect(await bspLab({ run: bsp.run }).caches(config)).toEqual([{ host: 'h1', cache, error: null }, { host: 'h2', cache: null, error: null }, { host: 'h3', cache: null, error: 'refused' }])
+    expect(bsp.calls[0]!.args.slice(2)).toEqual(['hosts'])
+  })
+
   it('says which packages it takes, flashes chosen partitions, and asks the host what a package would write', async () => {
     const plan = { package: 'pkg.zip', partial: true, notes: [], media: [{ id: 'disk', label: 'disk', size: 1 << 20, partitions: [{ name: 'boot', offset: 0, size: 4096, image: 'boot.img', payload: 100, selectable: true }] }] }
     let planning = true

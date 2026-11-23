@@ -82,6 +82,10 @@ globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestIni
     return reply({ id: upload[1], name: at.name, size: at.size, received: at.received })
   }
   if (path.startsWith('/api/files/')) return reply({ sha256: path.slice('/api/files/'.length), present: false })
+  if (/^\/api\/bsp\/hosts\/[^/]+\/cache$/.test(path)) return reply([
+    { host: 'host-a', cache: { path: '/var/cache/a', used: 46 * 2 ** 30, entries: 12, held: 1, max_bytes: 50 * 2 ** 30, ttl_s: 7 * 86400, min_free_bytes: 5 * 2 ** 30, free: 80 * 2 ** 30 }, error: null },
+    { host: 'host-b', cache: null, error: null },
+  ])
   if (path === '/api/labs/slots') return reply({ hosts: labHosts, at: state.now, refreshing: false, error: null })
   if (path === '/api/labs/discover/methods') {
     const host = url.searchParams.get('host') ?? '', slot = url.searchParams.get('slot') ?? ''
