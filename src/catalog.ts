@@ -12,6 +12,7 @@ import { entry as terminal } from './modules/terminal/catalog.ts'
 import { entry as system } from './modules/system/catalog.ts'
 import { entry as feedback } from './modules/feedback/catalog.ts'
 import { entry as spacemitDcCa } from './modules/spacemit-dc-ca/catalog.ts'
+import { entry as nexusImages } from './modules/nexus-images/catalog.ts'
 import { entry as human } from './modules/human/catalog.ts'
 
-export const CATALOG: CatalogEntry[] = [local, homeAssistant, scriptSlots, bmc, firefly, bsp, clients, boardlab, terminal, system, feedback, spacemitDcCa, human]
+export const CATALOG: CatalogEntry[] = [local, homeAssistant, scriptSlots, bmc, firefly, bsp, clients, boardlab, terminal, system, feedback, spacemitDcCa, nexusImages, human]
