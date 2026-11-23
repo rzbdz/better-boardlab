@@ -31,7 +31,7 @@ export function mockState(you = 'user:alice'): State {
     boards: [
       board('bsp-k1-musecard', { product: 'k1-x_MUSE-Card', soc: 'k1', slotRef: 'bsp/host-a/s1',
         lab: inLab('k1-musecard', { debug: { provider: 'my-swd', title: 'SWD over GPIO', kinds: ['halt', 'run', 'step', 'regs', 'trace'] } }) }),
-      board('bsp-k3-deb1', { product: 'k3_deb1', soc: 'k3', slotRef: 'bsp/host-b/s3', lease: lease('bsp-k3-deb1', you, '临时调试'), lab: inLab('k3-deb1', { mediaBoot: { method: 'rom-handoff', available: true, why: null }, packages: { schemes: ['https'], suffixes: ['.zip'] } }) }),
+      board('bsp-k3-deb1', { product: 'k3_deb1', soc: 'k3', slotRef: 'bsp/host-b/s3', lease: lease('bsp-k3-deb1', you, '临时调试'), lab: inLab('k3-deb1', { mediaBoot: { method: 'rom-handoff', available: true, why: null }, packages: { schemes: ['https'], suffixes: ['.zip'] }, canPlan: true }) }),
       board('bsp-k3-cm1', { product: 'k3_com260', soc: 'k3', slotRef: 'bsp/host-b/s4', lease: lease('bsp-k3-cm1', 'user:bob', '跑启动回归'), waiters: [{ id: 'w1', board: 'bsp-k3-cm1', holder: 'user:carol', purpose: '临时开发任务', queuedAt: now }], lab: inLab('k3-cm1') }),
       board('bsp-k1-pico', { product: 'k1-x_pico', soc: 'k1', slotRef: 'bsp/host-a/s2', lab: inLab('k1-pico', { attention: '请按一下 k1-pico 的 RESET 键，然后点「我已完成」' }) }),
       board('bsp-k3-gone', { product: 'k3_deb1', soc: 'k3', slotRef: 'bsp/host-b/s1', chips: [chip('bsp-k3-gone', false)], lab: inLab('k3-gone', { slotGone: true }) }),

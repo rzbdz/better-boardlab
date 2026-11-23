@@ -271,7 +271,8 @@ describe('Modern frontend', () => {
     await waitFor(() => expect(dialog()?.querySelector('h2')?.textContent).toBe('刷机'), wait)
     expect(dialog().textContent).toContain('BSP-K1-PICO')
     expect(dialog().querySelector('.fl-picked')?.textContent).toContain('soc-a/new.zip')
-    expect(await button('先看看会写什么', dialog())).toBeTruthy()
+    // Its backend cannot say what a package would write, so that is not offered.
+    expect(dialog().textContent).not.toContain('先看看会写什么')
     fireEvent.click(await button('取消', dialog()))
     go('#/')
   })

@@ -5,7 +5,7 @@
  * their folders, which images a board takes and the plan all come from boardd; nothing here knows a market's kind, a
  * backend or a format.
  */
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../../src/ui/api.ts'
 import { uploadFile, type Uploaded } from '../../src/ui/upload.ts'
 import type { Board, FlashPlan, Market, MarketEntry } from 'boardlab-core/shared/types.ts'
@@ -93,6 +93,8 @@ export function FlashDialog({ board, close, onPackage, onSdk, initial }: { board
   const [sending, setSending] = useState<{ sent: number, size: number } | null>(null)
   const [sendError, setSendError] = useState<string | null>(null)
   const [stopper, setStopper] = useState<AbortController | null>(null)
+  // The plan now being read: stopped when another is read, the package changes or the dialog closes.
+  const planStop = useRef<AbortController | null>(null)
   const [plan, setPlan] = useState<FlashPlan | null>(null)
   const [planLine, setPlanLine] = useState<string | null>(null)
   const [planError, setPlanError] = useState<string | null>(null)
@@ -124,14 +126,19 @@ export function FlashDialog({ board, close, onPackage, onSdk, initial }: { board
   }
   // Closing the dialog stops a file still being sent.
   useEffect(() => () => stopper?.abort(), [stopper])
+  useEffect(() => () => planStop.current?.abort(), [])
   // A package changes: forget its plan and the partitions chosen from it.
-  useEffect(() => { setPlan(null); setPlanError(null); setPlanLine(null); setWhole(true); setChosen(new Set()) }, [pkg?.url, pkg?.sha256, pkg?.image?.market, pkg?.image?.path])
+  useEffect(() => { planStop.current?.abort(); planStop.current = null; setPlan(null); setPlanError(null); setPlanLine(null); setWhole(true); setChosen(new Set()) }, [pkg?.url, pkg?.sha256, pkg?.image?.market, pkg?.image?.path])
 
   const readPlan = async () => {
     if (!pkg) return
+    planStop.current?.abort()
+    const stop = new AbortController()
+    planStop.current = stop
     setPlan(null); setPlanError(null); setPlanLine('读取刷机包…')
-    try { setPlan(await api.flashPlan(board.name, { ...pkg, ...(flasher.trim() ? { flasher: flasher.trim() } : {}) }, text => setPlanLine(text.trim() || null))); setPlanLine(null) }
-    catch (error) { setPlanError((error as Error).message); setPlanLine(null) }
+    try { const got = await api.flashPlan(board.name, { ...pkg, ...(flasher.trim() ? { flasher: flasher.trim() } : {}) }, text => { if (!stop.signal.aborted) setPlanLine(text.trim() || null) }, stop.signal); if (!stop.signal.aborted) { setPlan(got); setPlanLine(null) } }
+    catch (error) { if (!stop.signal.aborted) { setPlanError((error as Error).message); setPlanLine(null) } }
+    finally { if (planStop.current === stop) planStop.current = null }
   }
   const selectable = plan ? plan.media.flatMap(medium => medium.partitions.filter(part => part.selectable && part.image).map(part => part.name)) : []
   const partial = !!plan?.partial && selectable.length > 0
@@ -193,7 +200,7 @@ export function FlashDialog({ board, close, onPackage, onSdk, initial }: { board
 
       {source !== 'sdk' && <>
         <label className='field'>刷机工具（可选）<input className='input' value={flasher} onChange={e => setFlasher(e.target.value)} placeholder='留空由后端按刷机包选' /></label>
-        {pkg && <div className='fl-plan'>
+        {pkg && board.lab?.canPlan && <div className='fl-plan'>
           {!plan && !planLine && !planError && <button type='button' className='pill sm' onClick={() => void readPlan()}><Icon name='eye' />先看看会写什么</button>}
           {planLine && <div className='sub small'><span className='spin' /> {planLine}</div>}
           {planError && <div className='mv-note warn'>看不了这个包会写什么：{planError}<button type='button' className='pill sm' style={{ marginLeft: 8 }} onClick={() => void readPlan()}>再试</button></div>}
