@@ -18,6 +18,11 @@ const button = async (label: string | RegExp, scope: HTMLElement = document.body
   await waitFor(() => expect(within(scope).getAllByRole('button').some(visible)).toBe(true), wait)
   return within(scope).getAllByRole('button').find(visible)! as HTMLButtonElement
 }
+/** A tab of a tab list (the flash dialog's sources), by its visible text. */
+const tab = async (label: RegExp, scope: HTMLElement) => {
+  await waitFor(() => expect(within(scope).getAllByRole('tab').some(el => label.test((el.textContent ?? '').replace(/\s/g, '')))).toBe(true), wait)
+  return within(scope).getAllByRole('tab').find(el => label.test((el.textContent ?? '').replace(/\s/g, '')))! as HTMLButtonElement
+}
 const go = (hash: string) => { location.hash = hash; window.dispatchEvent(new HashChangeEvent('hashchange')) }
 /** The page's own event stream, not a board's trace: the fake browser keeps every source it was handed. */
 const stateStreams = () => FakeEventSource.instances.filter(source => /(^|\/)api\/events(\?|$)/.test(source.url))
@@ -172,25 +177,57 @@ describe('Modern frontend', () => {
 
   it('flashes a package from a link, offers the last link again, and never uploads a file', async () => {
     const dialog = () => document.querySelector('[role=dialog]') as HTMLElement
-    const open = async () => { fireEvent.click(await button(/^启动/, document.querySelector('.controls') as HTMLElement)); await waitFor(() => expect(dialog()).toBeTruthy(), wait) }
+    const open = async () => { fireEvent.click(await button(/^刷机/, document.querySelector('.controls') as HTMLElement)); await waitFor(() => expect(dialog()).toBeTruthy(), wait) }
     go('#/board/bsp-k3-deb1')
     await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BSP-K3-DEB1'), wait)
+    // Booting no longer flashes: 启动 only loads into memory.
+    fireEvent.click(await button(/^启动/, document.querySelector('.controls') as HTMLElement))
+    await waitFor(() => expect(dialog()).toBeTruthy(), wait)
+    expect(within(dialog()).queryAllByRole('button').some(el => /刷机包|^刷机/.test(el.textContent ?? ''))).toBe(false)
+    fireEvent.click(await button('取消', dialog()))
+    await waitFor(() => expect(dialog()).toBeNull(), wait)
     await open()
-    fireEvent.click(await button(/^刷机包/, dialog()))
-    expect((await button('开始', dialog())).disabled).toBe(true)
+    fireEvent.click(await tab(/^链接/, dialog()))
+    expect((await button('开始刷机', dialog())).disabled).toBe(true)
     fireEvent.change(dialog().querySelector('input[type=url]')!, { target: { value: 'https://images.test/k3/pkg.zip' } })
     fireEvent.change(screen.getByPlaceholderText('留空由后端按刷机包选'), { target: { value: 'tool-b' } })
-    fireEvent.click(await button('开始', dialog()))
+    fireEvent.click(dialog().querySelector('label.check input')!)
+    fireEvent.click(await button('开始刷机', dialog()))
     await waitFor(() => expect(calls.find(c => c.path === 'api/flash/package')?.body).toEqual({ board: 'bsp-k3-deb1', url: 'https://images.test/k3/pkg.zip', flasher: 'tool-b' }), wait)
 
     // The link and tool are offered again; the page has no file picker at all (uploading is disabled for RISC-V Node).
     await open()
-    fireEvent.click(await button(/^刷机包/, dialog()))
     expect((dialog().querySelector('input[type=url]') as HTMLInputElement).value).toBe('https://images.test/k3/pkg.zip')
     expect(dialog().querySelector('input[type=file]')).toBeNull()
     expect(within(dialog()).queryAllByRole('button').some(el => /上传文件/.test(el.textContent ?? ''))).toBe(false)
     fireEvent.click(await button('取消', dialog()))
     expect(calls.some(c => c.path.startsWith('api/files/'))).toBe(false)
+    go('#/')
+  })
+
+  it('flashes an image of a market: the tree for the board\'s SoC, what it would write, chosen partitions and a reset', async () => {
+    const dialog = () => document.querySelector('[role=dialog]') as HTMLElement
+    go('#/board/bsp-k3-deb1')
+    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BSP-K3-DEB1'), wait)
+    fireEvent.click(await button(/^刷机/, document.querySelector('.controls') as HTMLElement))
+    await waitFor(() => expect(dialog()).toBeTruthy(), wait)
+    fireEvent.click(await tab(/^镜像市场/, dialog()))
+    // The tree is read folder by folder, filtered to the board's SoC.
+    fireEvent.click(await button(/^soc-a/, dialog()))
+    await waitFor(() => expect(calls.some(c => c.path.startsWith('api/markets/shelf/list?path=soc-a'))).toBe(true), wait)
+    expect(calls.find(c => c.path.startsWith('api/markets/shelf/list?path=soc-a'))!.path).toContain('soc=k3')
+    // An image its backend does not take cannot be picked.
+    expect((await button(/^disk\.iso/, dialog())).disabled).toBe(true)
+    fireEvent.click(await button(/^new\.zip/, dialog()))
+    fireEvent.click(await button('先看看会写什么', dialog()))
+    await waitFor(() => expect(dialog().querySelectorAll('.fl-map').length).toBe(1), wait)
+    // The tool typed last time on this board (the link test) is remembered and goes with the plan too.
+    expect(calls.find(c => c.path === 'api/flash/plan')?.body).toEqual({ board: 'bsp-k3-deb1', image: { market: 'shelf', path: 'soc-a/new.zip' }, flasher: 'tool-b' })
+    fireEvent.click(await button('指定分区', dialog()))
+    expect((await button('开始刷机', dialog())).disabled).toBe(true)
+    fireEvent.click(await button('rootfs', dialog()))
+    fireEvent.click(await button('开始刷机', dialog()))
+    await waitFor(() => expect(calls.filter(c => c.path === 'api/flash/package').at(-1)?.body).toEqual({ board: 'bsp-k3-deb1', image: { market: 'shelf', path: 'soc-a/new.zip' }, flasher: 'tool-b', partitions: ['rootfs'], reset: true }), wait)
     go('#/')
   })
 

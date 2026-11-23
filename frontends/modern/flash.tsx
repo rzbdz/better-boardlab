@@ -1,0 +1,177 @@
+/**
+ * Flashing a board, apart from booting it: what to flash (an image of a market, a link, or an SDK's build), then what
+ * the package would write, drawn as maps, with the whole package or chosen partitions and a reset after. The markets,
+ * their folders, which images a board takes and the plan all come from boardd; nothing here knows a market's kind, a
+ * backend or a format.
+ */
+import { useEffect, useMemo, useState } from 'react'
+import { api } from '../../src/ui/api.ts'
+import type { Board, FlashPlan, Market, MarketEntry } from 'boardlab-core/shared/types.ts'
+import type { FlashPackage } from './actions.tsx'
+import { PlanMap, sizeText } from './flashmap.tsx'
+import { Icon, upper, useUI } from './kit.tsx'
+
+type Source = 'market' | 'link' | 'sdk'
+const LAST = 'boardlab.modern.lastFlash'
+interface Last { source: Source, market?: string, path?: string, url?: string, flasher?: string }
+const lastFlash = (board: string): Last | null => { try { return JSON.parse(localStorage.getItem(LAST) ?? '{}')[board] ?? null } catch { return null } }
+const saveFlash = (board: string, value: Last) => { try { localStorage.setItem(LAST, JSON.stringify({ ...JSON.parse(localStorage.getItem(LAST) ?? '{}'), [board]: value })) } catch {} }
+
+/** Whether a board's backend takes an image by this name (its link's scheme is the market's affair). */
+export function takesName(board: Board, name: string): boolean {
+  const kinds = board.lab?.packages
+  if (!kinds) return !!board.lab?.canFlashPackage
+  const lower = name.toLowerCase()
+  return !kinds.suffixes.length || kinds.suffixes.some(suffix => lower.endsWith(suffix.toLowerCase()))
+}
+
+const when = (iso: string | null | undefined) => iso ? iso.slice(0, 16).replace('T', ' ') : ''
+
+/** One folder of a market, read when opened; its folders open in place. Only images the board takes can be picked. */
+function Folder({ board, market, path, depth, picked, onPick, filter }: { board: Board, market: string, path: string, depth: number, picked: string | null, onPick: (entry: MarketEntry) => void, filter: string }) {
+  const [entries, setEntries] = useState<MarketEntry[] | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [open, setOpen] = useState<Set<string>>(new Set())
+  useEffect(() => {
+    let live = true
+    setEntries(null); setError(null)
+    void api.marketFolder(market, path, { soc: board.soc }).then(got => { if (live) setEntries(got.entries) }, e => { if (live) setError((e as Error).message) })
+    return () => { live = false }
+  }, [market, path, board.soc])
+  if (error) return <div className='mk-row mk-err' style={{ paddingLeft: 10 + depth * 16 }}><Icon name='warn' />{error}</div>
+  if (!entries) return <div className='mk-row sub' style={{ paddingLeft: 10 + depth * 16 }}><span className='spin' />读取中…</div>
+  const words = filter.trim().toLowerCase()
+  const shown = words ? entries.filter(entry => entry.kind === 'folder' || entry.name.toLowerCase().includes(words)) : entries
+  if (!shown.length) return <div className='mk-row sub' style={{ paddingLeft: 10 + depth * 16 }}>（空）</div>
+  return <>{shown.map(entry => {
+    if (entry.kind === 'folder') {
+      const on = open.has(entry.path)
+      return <div key={entry.path}>
+        <button type='button' className={`mk-row mk-folder${on ? ' open' : ''}`} style={{ paddingLeft: 10 + depth * 16 }} aria-expanded={on}
+          onClick={() => setOpen(now => { const next = new Set(now); if (on) next.delete(entry.path); else next.add(entry.path); return next })}>
+          <Icon name='chev' /><span className='mk-name'>{entry.name}</span>{entry.note && <span className='mk-note'>{entry.note}</span>}{entry.soc && <span className='tag'>{upper(entry.soc)}</span>}
+        </button>
+        {on && <Folder board={board} market={market} path={entry.path} depth={depth + 1} picked={picked} onPick={onPick} filter={filter} />}
+      </div>
+    }
+    const takes = takesName(board, entry.name)
+    return <button type='button' key={entry.path} className={`mk-row mk-image${picked === entry.path ? ' on' : ''}`} style={{ paddingLeft: 26 + depth * 16 }} disabled={!takes}
+      title={takes ? entry.path : `${upper(board.name)} 的后端不收这种包`} onClick={() => onPick(entry)}>
+      <Icon name='doc' /><span className='mk-name'>{entry.name}</span>
+      <span className='mk-meta'>{[sizeText(entry.size ?? null) === '—' ? '' : sizeText(entry.size ?? null), when(entry.modified)].filter(Boolean).join(' · ')}</span>
+      {picked === entry.path && <Icon name='check' />}
+    </button>
+  })}</>
+}
+
+export function FlashDialog({ board, close, onPackage, onSdk, initial }: { board: Board, close: () => void, onPackage: (pkg: FlashPackage) => void, onSdk: (sdk: string) => void, initial?: { market: string, path: string } }) {
+  const ui = useUI()
+  const sdks = board.lab?.sdks ?? [], canPackage = !!board.lab?.canFlashPackage, last = lastFlash(board.name)
+  const [markets, setMarkets] = useState<Array<Market & { error: string | null }> | null>(null)
+  const [source, setSource] = useState<Source>(initial ? 'market' : last?.source ?? (canPackage ? 'market' : 'sdk'))
+  const [market, setMarket] = useState(initial?.market ?? last?.market ?? '')
+  const [image, setImage] = useState<string | null>(initial?.path ?? null)
+  const [url, setUrl] = useState(last?.url ?? '')
+  const [flasher, setFlasher] = useState(last?.flasher ?? '')
+  const [sdk, setSdk] = useState(sdks[0] ?? '')
+  const [filter, setFilter] = useState('')
+  const [plan, setPlan] = useState<FlashPlan | null>(null)
+  const [planLine, setPlanLine] = useState<string | null>(null)
+  const [planError, setPlanError] = useState<string | null>(null)
+  const [whole, setWhole] = useState(true)
+  const [chosen, setChosen] = useState<Set<string>>(new Set())
+  const [reset, setReset] = useState(true)
+  useEffect(() => {
+    if (!canPackage) { setMarkets([]); return }
+    let live = true
+    void api.markets().then(list => {
+      if (!live) return
+      setMarkets(list)
+      setMarket(now => list.some(item => item.id === now && !item.error) ? now : list.find(item => !item.error)?.id ?? '')
+    }, () => { if (live) setMarkets([]) })
+    return () => { live = false }
+  }, [canPackage])
+
+  const link = url.trim()
+  const pkg = useMemo<FlashPackage | null>(() => source === 'market' && market && image ? { image: { market, path: image } }
+    : source === 'link' && /^[a-z][a-z0-9+.-]*:\/\/\S+$/i.test(link) ? { url: link } : null, [source, market, image, link])
+  // A package changes: forget its plan and the partitions chosen from it.
+  useEffect(() => { setPlan(null); setPlanError(null); setPlanLine(null); setWhole(true); setChosen(new Set()) }, [pkg?.url, pkg?.image?.market, pkg?.image?.path])
+
+  const readPlan = async () => {
+    if (!pkg) return
+    setPlan(null); setPlanError(null); setPlanLine('读取刷机包…')
+    try { setPlan(await api.flashPlan(board.name, { ...pkg, ...(flasher.trim() ? { flasher: flasher.trim() } : {}) }, text => setPlanLine(text.trim() || null))); setPlanLine(null) }
+    catch (error) { setPlanError((error as Error).message); setPlanLine(null) }
+  }
+  const selectable = plan ? plan.media.flatMap(medium => medium.partitions.filter(part => part.selectable && part.image).map(part => part.name)) : []
+  const partial = !!plan?.partial && selectable.length > 0
+  const ready = source === 'sdk' ? !!sdk : !!pkg && (whole || chosen.size > 0)
+  const start = () => {
+    if (source === 'sdk') { close(); return onSdk(sdk) }
+    if (!pkg) return
+    saveFlash(board.name, { source, market, path: image ?? undefined, url: link || undefined, flasher: flasher.trim() || undefined })
+    close()
+    onPackage({ ...pkg, flasher: flasher.trim() || undefined, ...(!whole && chosen.size ? { partitions: [...chosen] } : {}), ...(reset ? { reset: true } : {}) })
+  }
+  const usable = (markets ?? []).filter(item => !item.error)
+  const tabs: Array<[Source, string, string]> = [
+    ...(canPackage ? [['market', 'box', '镜像市场'] as [Source, string, string], ['link', 'link', '链接'] as [Source, string, string]] : []),
+    ...(sdks.length ? [['sdk', 'dl', '用 SDK 刷机'] as [Source, string, string]] : []),
+  ]
+
+  return <>
+    <h2>刷机</h2>
+    <p className='lead'><b>{upper(board.name)}</b>{board.soc ? ` · ${upper(board.soc)}` : ''} · 写进板子的存储，要几分钟。开始后可以关掉这个窗口，进度在板子上显示。</p>
+    {!tabs.length ? <div className='mv-note warn'>这块板子的后端不能刷机：没有可用的 SDK，也不收刷机包。</div> : <>
+      <div className='seg2 fl-src' role='tablist'>{tabs.map(([key, icon, label]) => (
+        <button key={key} type='button' role='tab' aria-selected={source === key} className={source === key ? 'on' : ''} onClick={() => setSource(key)}><Icon name={icon} />{label}</button>
+      ))}</div>
+
+      {source === 'market' && (markets === null ? <p className='sub'><span className='spin' /> 读取镜像市场…</p>
+        : !markets.length ? <div className='mv-note'>还没有设好的镜像市场。站点的 markets/ 里加一个，或者用链接。</div>
+        : <>
+          <div className='fl-row'>
+            {usable.length > 1 && <select className='select' value={market} onChange={e => { setMarket(e.target.value); setImage(null) }} aria-label='镜像市场'>{usable.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select>}
+            {usable.length === 1 && <span className='tag'>{usable[0]!.title}</span>}
+            <label className='find grow'><Icon name='search' /><input value={filter} onChange={e => setFilter(e.target.value)} placeholder='找镜像' aria-label='找镜像' /></label>
+            {board.soc && <span className='sub small'>只看 {upper(board.soc)} 的</span>}
+          </div>
+          {markets.filter(item => item.error).map(item => <div key={item.id} className='mv-note warn'>{item.title} 用不了：{item.error}</div>)}
+          {market && <div className='mk-tree' role='tree'><Folder board={board} market={market} path='' depth={0} picked={image} onPick={entry => setImage(entry.path)} filter={filter} /></div>}
+        </>)}
+
+      {source === 'link' && <label className='field'>链接<input className='input' type='url' value={url} onChange={e => setUrl(e.target.value)} placeholder='https://…/package.zip' />
+        <span className='sub small'>板子所在的主机自己下载{board.lab?.packages?.schemes.length ? `（${board.lab.packages.schemes.join('、')}）` : ''}。</span></label>}
+
+      {source === 'sdk' && <label className='field'>SDK<select className='select' value={sdk} onChange={e => setSdk(e.target.value)}>{sdks.map(s => <option key={s}>{s}</option>)}</select>
+        <span className='sub small'>用这个 SDK 编好的产物整包写进 eMMC / SD；之后复位从存储启动。</span></label>}
+
+      {source !== 'sdk' && <>
+        <label className='field'>刷机工具（可选）<input className='input' value={flasher} onChange={e => setFlasher(e.target.value)} placeholder='留空由后端按刷机包选' /></label>
+        {pkg && <div className='fl-plan'>
+          {!plan && !planLine && !planError && <button type='button' className='pill sm' onClick={() => void readPlan()}><Icon name='eye' />先看看会写什么</button>}
+          {planLine && <div className='sub small'><span className='spin' /> {planLine}</div>}
+          {planError && <div className='mv-note warn'>看不了这个包会写什么：{planError}<button type='button' className='pill sm' style={{ marginLeft: 8 }} onClick={() => void readPlan()}>再试</button></div>}
+          {plan && <>
+            <PlanMap plan={plan} chosen={whole ? null : chosen} />
+            {plan.notes.map(note => <div key={note} className='mv-note'>{note}</div>)}
+            {partial && <div className='field'>写哪些
+              <div className='chips'>
+                <button type='button' className={`chip${whole ? ' on' : ''}`} onClick={() => setWhole(true)}>整包</button>
+                <button type='button' className={`chip${!whole ? ' on' : ''}`} onClick={() => setWhole(false)}>指定分区</button>
+              </div>
+              {!whole && <div className='chips'>{selectable.map(name => (
+                <button type='button' key={name} className={`chip${chosen.has(name) ? ' on' : ''}`} aria-pressed={chosen.has(name)}
+                  onClick={() => setChosen(now => { const next = new Set(now); if (next.has(name)) next.delete(name); else next.add(name); return next })}>{name}</button>
+              ))}</div>}
+            </div>}
+          </>}
+        </div>}
+        <label className='check'><input type='checkbox' checked={reset} onChange={e => setReset(e.target.checked)} />刷完复位，从刚写的系统启动</label>
+      </>}
+    </>}
+    <div className='foot'><button type='button' className='pill' onClick={close}>取消</button>
+      <button type='button' className='pill dark' disabled={!ready} onClick={() => { try { start() } catch (error) { ui.fail('开始不了', error) } }}><Icon name='flash' />开始刷机</button></div>
+  </>
+}

@@ -93,6 +93,29 @@ globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestIni
     return reply([probe, ...(bind ? [bind] : []), lookup])
   }
   if (path === '/api/flash/package' && method === 'POST') return reply({ output: 'job flash-1 succeeded' })
+  // One image market with a made-up tree: its kind, folders and SoCs are only names to the page.
+  if (path === '/api/markets') return reply([{ id: 'shelf', kind: 'shelf', kindTitle: '书架', about: '', title: 'Test images', source: 'site', error: null }])
+  if (path === '/api/markets/shelf/list') {
+    const at = url.searchParams.get('path') ?? ''
+    const entries = at === '' ? [{ path: 'soc-a', name: 'soc-a', kind: 'folder', soc: 'k3' }]
+      : at === 'soc-a' ? [{ path: 'soc-a/new.zip', name: 'new.zip', kind: 'image', soc: 'k3', size: 3 << 20, modified: '2026-11-20T08:00:00Z' }, { path: 'soc-a/disk.iso', name: 'disk.iso', kind: 'image', soc: 'k3', size: 1 << 20, modified: '2026-11-19T08:00:00Z' }]
+      : []
+    return reply({ market: 'shelf', path: at, entries, readAt: state.now })
+  }
+  if (path === '/api/markets/shelf/targets') return reply([
+    { board: 'bsp-k3-deb1', soc: 'k3', mine: true, free: false, why: null },
+    { board: 'bsp-k3-free', soc: 'k3', mine: false, free: true, why: null },
+    { board: 'bsp-k3-cm1', soc: 'k3', mine: false, free: false, why: 'user:bob 在用' },
+  ])
+  // What a package would write: streamed like the backend fetching it, then its plan.
+  if (path === '/api/flash/plan' && method === 'POST') {
+    const plan = { package: 'new.zip', partial: true, notes: [], media: [{ id: 'disk', label: 'disk · 8 MiB', size: 8 << 20, partitions: [
+      { name: 'boot', offset: 0, size: 2 << 20, image: 'boot.img', payload: 1 << 20, selectable: true },
+      { name: 'rootfs', offset: 2 << 20, size: null, image: 'rootfs.img', payload: 3 << 20, selectable: true },
+    ] }] }
+    const text = `event: out\ndata: ${JSON.stringify({ text: 'fetching new.zip 100%' })}\n\nevent: exit\ndata: ${JSON.stringify({ ok: true, plan })}\n\n`
+    return new Response(text, { headers: { 'content-type': 'text/event-stream' } })
+  }
   if (path === '/api/logs') return reply({ lines: ['[2026-11-10 08:59:58] U-Boot SPL 2022.10', '[2026-11-10 09:00:00] ERROR: mmc0 timeout'], matched: 2, truncated: false, source: 'backend' })
   // A person acknowledging boardd's database restore: the state stops reporting it.
   if (path === '/api/database/acknowledge' && method === 'POST') { const acknowledged = state.restored ?? null; state.restored = null; return reply({ acknowledged }) }
