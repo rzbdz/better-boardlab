@@ -5,7 +5,7 @@
  */
 import { Fragment, useEffect, useState, type ReactNode } from 'react'
 import { api, type PageState } from '../../../src/ui/api.ts'
-import { clearConsole, reconnectConsole, SerialConsole, STATUS_TEXT, type ConsoleStatus } from '../../../src/ui/console.tsx'
+import { clearConsole, reconnectConsole, searchConsole, SerialConsole, STATUS_TEXT, type ConsoleStatus } from '../../../src/ui/console.tsx'
 import { consoleStatusText } from '../../../src/ui/console-session.ts'
 import { ACTIONS, lastRun, PURPOSES } from '../../../src/ui/format.ts'
 import { prefs } from '../../../src/ui/notify.ts'
@@ -15,7 +15,7 @@ import { FlashDialog } from '../flash.tsx'
 import { age, clock, copyText, hhmm, holder, Icon, model, refreshNow, slotOf, Ticking, upper, useUI, where, Who, type Model } from '../kit.tsx'
 import { ViewPanel, viewsFor } from '../render.tsx'
 import { usePicker } from '../../../src/ui/picker.ts'
-import { LogPanel } from './logs.tsx'
+import { LogPanel, type LogQuery } from './logs.tsx'
 
 const LAST_BOOT = 'boardlab.modern.lastBoot'
 const lastBoot = (board: string): { sdk: string, method: 'load' | 'download' } | null => { try { return JSON.parse(localStorage.getItem(LAST_BOOT) ?? '{}')[board] ?? null } catch { return null } }
@@ -45,6 +45,8 @@ function prefetchBreaks(board: string, sdk: string) { if (sdk) void readBreaks(b
 export function BoardPage({ state, name, dark, full, setFull, watched }: { state: PageState, name: string, dark: boolean, full: boolean, setFull: (full: boolean) => void, watched: string[] }) {
   const board = state.boards.find(b => b.name === name)
   const [tab, setTab] = useState<'tty' | 'log'>('tty')
+  // A search the console handed to the log: the log opens on it.
+  const [logQuery, setLogQuery] = useState<LogQuery | null>(null)
   const [status, setStatus] = useState<ConsoleStatus>('connecting')
   const [reason, setReason] = useState<string | null>(null)
   const [die, setDie] = useState<string | undefined>()
@@ -66,14 +68,16 @@ export function BoardPage({ state, name, dark, full, setFull, watched }: { state
           {full && <span className="cname">{upper(board.name)}</span>}
           <span className="gap" />
           <span className="st"><span className={`dot ${m.flags.gone || m.flags.offline ? 'bad' : status === 'live' ? 'live' : status === 'retry' || status === 'closed' ? 'warn' : ''}`} />{m.flags.gone ? '串口离线' : consoleStatusText(status, reason, STATUS_TEXT)}</span>
+          {tab === 'tty' && <button className="ib" title="在串口里搜索（Ctrl+F）" aria-label="搜索" onClick={() => searchConsole(board.name, chosen)}><Icon name="search" /></button>}
           {tab === 'tty' && <button className="ib" title="清屏（保留连接）" aria-label="清屏" onClick={() => clearConsole(board.name, chosen)}>清屏</button>}
           {tab === 'tty' && status !== 'live' && <button className="ib" title="现在重连串口" aria-label="重连" onClick={() => reconnectConsole(board.name, chosen)}>重连</button>}
           {dies.length > 1 && <span className="seg2">{dies.map(d => <button key={d} className={d === chosen ? 'on' : ''} onClick={() => setDie(d)}>{d}</button>)}</span>}
           <button className="ib" title={full ? '还原' : '占满'} aria-label={full ? '还原' : '占满'} onClick={() => setFull(!full)}><Icon name={full ? 'shrink' : 'expand'} /></button>
         </div>
-        {tab === 'log' ? <LogPanel board={board.name} die={chosen} />
+        {tab === 'log' ? <LogPanel board={board.name} die={chosen} query={logQuery} />
           : dies.length || board.lab ? <>
-            <SerialConsole key={`${board.name}:${chosen ?? ''}`} board={board.name} die={chosen} dark={dark} onStatus={(next, why) => { setStatus(next); setReason(why) }} className="terminal" jumpClassName="jump" />
+            <SerialConsole key={`${board.name}:${chosen ?? ''}`} board={board.name} die={chosen} dark={dark} onStatus={(next, why) => { setStatus(next); setReason(why) }} className="terminal" jumpClassName="jump" searchClassName="tsearch"
+              onSearchHistory={(grep, regex) => { setLogQuery({ grep, regex }); setTab('log') }} />
             {!m.mine && <div className="ro"><Icon name="eye" />{m.holder ? `${holder(m.holder).name} 拿着锁，你的输入会和他们的混在一起` : '没拿锁也能输入；长时间用请拿锁'}</div>}
           </> : <div className="term-empty">这块板子没有在线的串口</div>}
       </section>

@@ -5,11 +5,12 @@
  * switch, the pinned banner for a board waiting for a person, flashing a package from a link, and
  * help pages with their AI hints.
  */
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { calls, FakeEventSource, state, uploadGate } from './frontend-setup.ts'
 
-vi.mock('../src/ui/console.tsx', () => ({ SerialConsole: () => null, reconnectConsole: () => {}, clearConsole: vi.fn(), STATUS_TEXT: { connecting: '连接中', live: '实时', closed: '已断开，重连中', retry: '重连中' } }))
+const consoleProps = vi.hoisted(() => ({ last: null as null | { onSearchHistory?: (text: string, regex: boolean) => void } }))
+vi.mock('../src/ui/console.tsx', () => ({ SerialConsole: (props: { onSearchHistory?: (text: string, regex: boolean) => void }) => { consoleProps.last = props; return null }, reconnectConsole: () => {}, clearConsole: vi.fn(), searchConsole: vi.fn(), STATUS_TEXT: { connecting: '连接中', live: '实时', closed: '已断开，重连中', retry: '重连中' } }))
 
 const wait = { timeout: 4000 }
 const card = async (board: string) => { await waitFor(() => expect(document.querySelector(`[data-board="${board}"]`)).toBeTruthy(), wait); return document.querySelector(`[data-board="${board}"]`) as HTMLElement }
@@ -176,6 +177,20 @@ describe('Modern frontend', () => {
     expect(document.querySelector('.ll.on .no')?.textContent).toBe('4201')
     expect(await button('复制wget')).toBeTruthy()
     expect(await button('下载.log')).toBeTruthy()
+  })
+
+  it('takes a search from the console to the whole log, which opens on its first match', async () => {
+    const consoleUi = await import('../src/ui/console.tsx')
+    go('#/board/bsp-k3-cm1')
+    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BSP-K3-CM1'), wait)
+    fireEvent.click(await button('串口', document.querySelector('.ctb') as HTMLElement))
+    fireEvent.click(await button('搜索', document.querySelector('.ctb') as HTMLElement))
+    expect(consoleUi.searchConsole).toHaveBeenCalledWith('bsp-k3-cm1', 'die0')
+    await waitFor(() => expect(consoleProps.last?.onSearchHistory).toBeTruthy(), wait)
+    act(() => consoleProps.last!.onSearchHistory!('mmc0', false))
+    await waitFor(() => expect((document.querySelector('.lq input') as HTMLInputElement)?.value).toBe('mmc0'), wait)
+    await waitFor(() => expect(document.querySelector('.lcount')?.textContent).toBe('– / 2'), wait)
+    go('#/')
   })
 
   it('offers to stop a fastboot boot at U-Boot when the SDK\'s recipe has that break point', async () => {

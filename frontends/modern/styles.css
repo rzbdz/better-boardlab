@@ -319,6 +319,17 @@ body.console-full .detail{height:100vh}
 .terminal .jump.has-new{background:var(--blue);color:#fff;box-shadow:0 0 0 1px rgba(255,255,255,.15),0 8px 24px rgba(0,0,0,.45)}
 .terminal .jump.has-new:hover{background:var(--blue);color:#fff;filter:brightness(1.1)}
 @keyframes jump-in{from{opacity:0;scale:.85}}
+/* the console's search: the toolbar's dark pill, in the corner */
+.terminal .tsearch{display:flex;align-items:center;gap:2px;height:34px;padding:0 4px 0 10px;border-radius:999px;background:#1d1e22;box-shadow:0 0 0 1px rgba(255,255,255,.12),0 8px 24px rgba(0,0,0,.45);font:12px var(--font);color:#c9cacd;animation:jump-in .14s cubic-bezier(.2,.8,.2,1)}
+.terminal .tsearch input{width:190px;border:0;outline:0;background:none;color:#f2f2f3;font:12px var(--mono)}
+.terminal .tsearch input.bad{color:#f87171}
+.terminal .tsearch .count{min-width:6ch;text-align:right;color:#9a9ca1;font:11.5px var(--mono);margin-right:4px}
+.terminal .tsearch button{height:26px;min-width:26px;padding:0 6px;border-radius:999px;color:#c9cacd;font:600 12px var(--mono)}
+.terminal .tsearch button.wide{font-family:var(--font);padding:0 9px}
+.terminal .tsearch button:hover:not(:disabled){background:#2a2b30}
+.terminal .tsearch button.on{background:#f2f2f3;color:#111}
+.terminal .tsearch button:disabled{opacity:.35}
+@media (max-width:640px){.terminal .tsearch{left:8px}.terminal .tsearch input{width:auto;flex:1;min-width:0}}
 .ro{align-self:flex-end;margin:8px 14px 10px;max-width:calc(100% - 28px);display:flex;align-items:center;gap:8px;padding:6px 6px 6px 12px;border-radius:999px;background:#1d1e22;color:#c9cacd;font-size:12px;box-shadow:0 8px 24px rgba(0,0,0,.4)}
 .ro .pill{height:26px;font-size:12px;padding:0 11px;background:#f2f2f3;color:#111;box-shadow:none}
 .term-empty{flex:1;display:grid;place-items:center;color:#6e7076;font-size:13px}
