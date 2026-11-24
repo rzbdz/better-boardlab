@@ -14,6 +14,7 @@ import type { Module } from 'boardlab-core/core/module.ts'
 import { bspLab, FDL_STRATEGIES, type BspBackend, type BspBoardChange } from './driver.ts'
 import { hostsFor } from '../hosts/ssh.ts'
 import { installHost, uninstallHost } from './provision.ts'
+import { forgetBootMarks } from './logs.ts'
 import { panelEndpoints } from './panel.ts'
 import { Site } from './site.ts'
 import { readMarkets } from './markets.ts'
@@ -139,6 +140,8 @@ export function bsp(options: { bin?: string, stateDir?: string, sdk?: SdkRunner,
                 // with the machine, they reach it as part of the same repository as the provider.
                 const hostFile = site && existsSync(join(site.dir, 'hosts', `${id}.yaml`)) ? join(site.dir, 'hosts', `${id}.yaml`) : null
                 const done = await installHost(hosts, options.tree!, { id, access: how, board: boardChoice(body.board), ca: lab.kernel.setting('ca.cert'), noToken: body.noToken === true, force: body.force === true }, null, say, shipped.bundle, undefined, hostFile ? { id, file: hostFile } : null)
+                // The site that went with the install may have changed the boards' boot marks: they are read again.
+                if (shipped.bundle) forgetBootMarks()
                 const revision = shipped.revision()
                 if (site && revision) site.recordHost(id, { revision, at: new Date().toISOString(), ok: true, message: '安装时放的' })
                 say(`bspd ${done.version} 在 ${done.target} 上跑起来了，接入实验室 ${id}…`)
