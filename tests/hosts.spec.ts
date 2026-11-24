@@ -128,6 +128,18 @@ describe('a hub over host boardds', () => {
     } finally { await one.running.close() }
   })
 
+  it('reads the host\'s log through the hub: a search with line numbers, where every match is, and a window around one', async () => {
+    const one = await host()
+    try {
+      const central = await hub({ lab1: portOf(one.running) })
+      expect(await central.consoles.logs('lab1-bsp-k3-a', undefined, { grep: 'login', hits: true })).toMatchObject({ matched: 1, hits: [0], total: 1, source: 'backend' })
+      const window = await central.consoles.logs('lab1-bsp-k3-a', undefined, { at: 'line:0', before: 3, after: 3 })
+      expect(window).toMatchObject({ lines: ['k3-a login:'], numbers: [0], moreBefore: false, moreAfter: false })
+      // The host's position for the line, passed back through the hub, names the same line.
+      expect(await central.consoles.logs('lab1-bsp-k3-a', undefined, { at: window.positions![0] })).toMatchObject({ lines: ['k3-a login:'], snapped: false })
+    } finally { await one.running.close() }
+  }, 30_000)
+
   it('gives the board to the hub\'s waiter once the host\'s holder releases it, and takes it on the host for them', async () => {
     const one = await host()
     try {

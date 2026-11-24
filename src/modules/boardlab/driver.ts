@@ -163,9 +163,10 @@ export function hostLab(options: HostOptions = {}): Backend {
       async logs(config, target, query) {
         const params = new URLSearchParams({ board: target.device })
         if (target.die && target.die !== 'die0') params.set('die', target.die)
-        for (const [key, value] of Object.entries({ since: query.since, until: query.until, grep: query.grep, limit: query.limit })) if (value != null && value !== '') params.set(key, String(value))
+        for (const [key, value] of Object.entries({ since: query.since, until: query.until, grep: query.grep, limit: query.limit, maxHits: query.maxHits, at: query.at, before: query.before, after: query.after })) if (value != null && value !== '') params.set(key, String(value))
         if (query.regex) params.set('regex', '1')
         if (query.first) params.set('first', '1')
+        if (query.hits) params.set('hits', '1')
         return call(as(config).call('GET', `/api/logs?${params}`))
       },
     },
