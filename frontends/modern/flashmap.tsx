@@ -38,31 +38,35 @@ function LaneRow({ lane, total }: { lane: Lane, total: number }) {
   const edges = new Set<number>()
   for (const item of lane.blocks) { edges.add(item.offset); edges.add(item.offset + item.size) }
   const range = (item: Block) => `${sizeText(item.offset)}–${item.rest ? '末尾' : sizeText(item.offset + item.size)}`
-  // Too narrow to hold its name in the track: it is said above the track still (hovering shows the rest).
+  // A lane holds each partition once, so its name is its key; two media that name one alike are two maps.
+  // Narrow segments share the track: a segment too narrow for its name is written in its lane's second line instead,
+  // so every partition is named in a row that reads (the legend below gives its size and range).
   const narrow = (item: Block) => 100 * item.size / total < 9
+  let narrowSeen = 0
+  const lines = lane.blocks.map(item => narrow(item) ? 1 + narrowSeen++ % 2 : 0)
   return (
     <div className='fl-map-lane'>
       <span className='fl-lane-label'>{lane.label}</span>
       <div>
         <div className='fl-map-track' aria-hidden='true'>
-          {lane.blocks.map(item => (
+          {lane.blocks.map((item, index) => (
             <span key={item.name} data-kind={lane.kind} data-highlight={hot === item.name ? 'true' : 'false'}
               style={{ left: `${100 * item.offset / total}%`, width: `${100 * item.size / total}%` }}
               title={`${item.name} · ${item.rest ? '剩余空间' : sizeText(item.size)} · ${range(item)}`}>
-              <b>{item.name}</b>
+              {lines[index] === 0 && <b>{item.name}</b>}
             </span>
           ))}
           {[...edges].filter(at => at > 0 && at < total).map(at => <i key={at} className='fl-map-boundary' style={{ left: `${100 * at / total}%` }} />)}
         </div>
-        <div className='fl-map-names' aria-hidden='true'>
-          {lane.blocks.map(item => (
-            <span key={item.name} className={narrow(item) ? 'tight' : ''} style={{ left: `${100 * item.offset / total}%`, maxWidth: `${100 * item.size / total}%` }}
+        {lines.some(line => line > 0) && <div className='fl-map-names' aria-hidden='true'>
+          {lane.blocks.map((item, index) => lines[index] === 0 ? null : (
+            <span key={item.name} className='tight' style={{ left: `${100 * item.offset / total}%`, top: `${(lines[index]! - 1) * 15}px` }}
               onMouseEnter={() => setHot(item.name)} onMouseLeave={() => setHot(null)} title={`${item.name} · ${range(item)}`}>{item.name}</span>
           ))}
-        </div>
+        </div>}
         <ul className='fl-map-legend'>
           {lane.blocks.map(item => (
-            <li key={item.name} data-kind={lane.kind} tabIndex={0}
+            <li key={item.name} data-kind={lane.kind} tabIndex={0} title={`${item.name} · ${range(item)}`}
               onMouseEnter={() => setHot(item.name)} onMouseLeave={() => setHot(null)} onFocus={() => setHot(item.name)} onBlur={() => setHot(null)}>
               <strong>{item.name}</strong><span>{item.rest ? '剩余空间' : sizeText(item.size)} · {range(item)}</span>
             </li>
