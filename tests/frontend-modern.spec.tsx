@@ -14,7 +14,8 @@ vi.mock('../src/ui/console.tsx', () => ({ SerialConsole: () => null, reconnectCo
 const wait = { timeout: 4000 }
 const card = async (board: string) => { await waitFor(() => expect(document.querySelector(`[data-board="${board}"]`)).toBeTruthy(), wait); return document.querySelector(`[data-board="${board}"]`) as HTMLElement }
 const button = async (label: string | RegExp, scope: HTMLElement = document.body) => {
-  const visible = (el: Element) => { const t = (el.textContent ?? '').replace(/\s/g, ''); return typeof label === 'string' ? t === label : label.test(t) }
+  // Its text, or for a button that shows only an icon, its label.
+  const visible = (el: Element) => [el.textContent ?? '', el.getAttribute('aria-label') ?? ''].map(t => t.replace(/\s/g, '')).some(t => t && (typeof label === 'string' ? t === label : label.test(t)))
   await waitFor(() => expect(within(scope).getAllByRole('button').some(visible)).toBe(true), wait)
   return within(scope).getAllByRole('button').find(visible)! as HTMLButtonElement
 }
@@ -155,10 +156,24 @@ describe('Modern frontend', () => {
     expect(document.querySelector('.tilebox')?.textContent).toContain('使用中')
     expect(await button('排队')).toBeTruthy()
     fireEvent.click(await button('日志'))
-    await waitFor(() => expect(screen.getByTestId('log-lines').textContent).toContain('mmc0 timeout'), wait)
-    expect(calls.filter(c => c.path.startsWith('api/logs?')).at(-1)!.path).toMatch(/board=bsp-k3-cm1/)
+    // The whole log is as long as it is: only the lines in view are read, a page at a time, from the end.
+    await waitFor(() => expect(document.querySelector('.lfoot')?.textContent).toContain('共 5,000 行'), wait)
+    expect(calls.filter(c => c.path.startsWith('api/logs?')).at(0)!.path).toMatch(/board=bsp-k3-cm1&at=end/)
+    await waitFor(() => expect(screen.getByTestId('log-lines').textContent).toContain('U-Boot SPL line 4999'), wait)
+    const reads = calls.filter(c => c.path.startsWith('api/logs?') && /at=line%3A/.test(c.path))
+    expect(reads.length).toBeLessThanOrEqual(2)
+    expect(document.querySelectorAll('.ll').length).toBeLessThan(300)
+    // A search: boardd says where every match is, the count shows, and the next one is scrolled to and read.
     fireEvent.change(document.querySelector('.lq input') as HTMLInputElement, { target: { value: 'mmc0' } })
-    await waitFor(() => expect(document.querySelectorAll('.ll.hit').length).toBe(1), wait)
+    await waitFor(() => expect(document.querySelector('.lcount')?.textContent).toBe('– / 2'), wait)
+    expect(calls.filter(c => c.path.includes('hits=1')).at(-1)!.path).toMatch(/grep=mmc0/)
+    fireEvent.click(await button('下一个匹配'))
+    await waitFor(() => expect(document.querySelector('.lcount')?.textContent).toBe('1 / 2'), wait)
+    await waitFor(() => expect(document.querySelector('.ll.on')?.textContent).toContain('mmc0 timeout'), wait)
+    expect(document.querySelector('.ll.on mark')?.textContent).toBe('mmc0')
+    fireEvent.click(await button('下一个匹配'))
+    await waitFor(() => expect(document.querySelector('.ll.on')?.textContent).toContain('mmc0: retry'), wait)
+    expect(document.querySelector('.ll.on .no')?.textContent).toBe('4201')
     expect(await button('复制wget')).toBeTruthy()
     expect(await button('下载.log')).toBeTruthy()
   })

@@ -335,6 +335,18 @@ body.console-full .detail{height:100vh}
 .logs.searching .ll:not(.hit){color:#8e9096}
 .ll mark{background:#facc15;color:#111;border-radius:2px;padding:0 1px}
 .gap-l{color:#4b4d52;padding:1px 4px}
+/* the whole log as one tall list: rows are placed by line number, only those in view exist */
+.logs.virt{position:relative;padding:0;overflow:auto;overflow-anchor:none}
+.logs.virt .vspace{position:relative;min-width:100%;width:max-content}
+.logs.virt .ll{position:absolute;left:0;right:0;height:19px;line-height:19px;white-space:pre;word-break:normal;padding:0 14px 0 6px;border-radius:0}
+.logs.virt .ll .no{display:inline-block;min-width:7ch;text-align:right;color:#3d3f44;margin-right:10px;user-select:none}
+.logs.virt .ll.wait{background:linear-gradient(90deg,transparent 9ch,rgba(255,255,255,.025) 9ch 40%,transparent 40%)}
+.logs.virt .ll.hit{background:rgba(250,204,21,.07)}
+.logs.virt .ll.on{background:rgba(250,204,21,.18);box-shadow:inset 2px 0 0 #facc15}
+.lq .lcount{color:#c9cacd;font:12px var(--mono);min-width:6ch;text-align:right}
+.lq .chip:disabled{opacity:.4}
+.lq .chip .up{transform:rotate(-90deg)}
+.lq .chip .down{transform:rotate(90deg)}
 .lfoot{display:flex;align-items:center;gap:6px;flex:none;padding:7px 10px 7px 20px;border-top:1px solid #1f2024;color:#9a9ca1;font-size:11.5px}
 .lfoot .gap{flex:1}
 .lfoot .pill{height:28px;font-size:12px;background:#1d1e22;color:#f2f2f3;box-shadow:none}

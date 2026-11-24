@@ -143,7 +143,22 @@ globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestIni
     const text = `event: out\ndata: ${JSON.stringify({ text: 'fetching new.zip 100%' })}\n\nevent: exit\ndata: ${JSON.stringify({ ok: true, plan })}\n\n`
     return new Response(text, { headers: { 'content-type': 'text/event-stream' } })
   }
-  if (path === '/api/logs') return reply({ lines: ['[2026-11-10 08:59:58] U-Boot SPL 2022.10', '[2026-11-10 09:00:00] ERROR: mmc0 timeout'], matched: 2, truncated: false, source: 'backend' })
+  if (path === '/api/logs') {
+    // A log of 5000 lines, read as boardd reads one: a window around a line, or where every match is.
+    const total = 5000, text = (n: number) => n === 1 ? '[2026-11-10 09:00:00] ERROR: mmc0 timeout' : n === 4200 ? '[2026-11-10 09:40:00] mmc0: retry' : `[2026-11-10 08:59:58] U-Boot SPL line ${n}`
+    const at = url.searchParams.get('at'), grep = url.searchParams.get('grep')?.toLowerCase()
+    if (at) {
+      const n = at === 'end' ? total - 1 : at === 'start' ? 0 : Number(at.slice('line:'.length))
+      const from = Math.max(0, n - Number(url.searchParams.get('before') ?? 0)), to = Math.min(total, n + Number(url.searchParams.get('after') ?? 0) + 1)
+      const numbers = Array.from({ length: to - from }, (_, i) => from + i)
+      return reply({ lines: numbers.map(text), numbers, positions: numbers.map(i => `d:${i}`), matched: numbers.length, truncated: false, total, base: 0, moreBefore: from > 0, moreAfter: to < total, source: 'backend' })
+    }
+    if (url.searchParams.get('hits') === '1') {
+      const hits = Array.from({ length: total }, (_, i) => i).filter(i => !grep || text(i).toLowerCase().includes(grep))
+      return reply({ lines: [], matched: hits.length, truncated: false, hits, hitsTruncated: false, total, base: 0, source: 'backend' })
+    }
+    return reply({ lines: [text(0), text(1)], matched: 2, truncated: false, source: 'backend' })
+  }
   // A person acknowledging boardd's database restore: the state stops reporting it.
   if (path === '/api/database/acknowledge' && method === 'POST') { const acknowledged = state.restored ?? null; state.restored = null; return reply({ acknowledged }) }
   if (path === '/api/lock' && method === 'POST') {
