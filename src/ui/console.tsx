@@ -10,7 +10,7 @@ import { SearchAddon, type ISearchOptions } from '@xterm/addon-search'
 import { Terminal } from '@xterm/xterm'
 import { useEffect, useRef, useState } from 'react'
 import { BootRail } from './bootrail.tsx'
-import { BootMarksAddon, bootMarks, type BootLine, type BootMark } from './boots.ts'
+import { BootMarksAddon, bootMarks, forgetBootMarks, type BootLine, type BootMark } from './boots.ts'
 import { CONSOLE_WORDS, consoleErrorText, createConsoleSession, type ConsoleSession } from './console-session.ts'
 
 import type { ConsoleStatus } from './console-session.ts'
@@ -159,8 +159,12 @@ function open(board: string, die: string | undefined, dark: boolean): Live {
 
 window.addEventListener('pagehide', () => { for (const live of [...lives.values()]) live.dispose() })
 
-/** Connect a board's console again now (a frontend's 重连 button). */
-export function reconnectConsole(board: string, die?: string) { lives.get(`${board}\0${die ?? ''}`)?.reconnect() }
+/** Connect a board's console again now (a frontend's 重连 button). Its boot marks are read again with it: a site sync
+ * may have changed them while the console was open. */
+export function reconnectConsole(board: string, die?: string) {
+  forgetBootMarks(board, die)
+  lives.get(`${board}\0${die ?? ''}`)?.reconnect()
+}
 
 /** Clear a board's console (a frontend's 清屏 button): the screen and its scrollback, without disconnecting. */
 export function clearConsole(board: string, die?: string) { lives.get(`${board}\0${die ?? ''}`)?.clear() }

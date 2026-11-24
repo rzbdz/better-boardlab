@@ -15,20 +15,25 @@ export type { BootLine, BootMark }
 /** A boot: where it starts, its stages in order, and the number it has counted from the oldest (1 is the first). */
 export interface Boot { number: number, line: number, stages: BootLine[] }
 
-const marksOf = new Map<string, Promise<BootMark[]>>()
-/** The boot marks of a board's console (asked once per page). */
+/** How long a board's boot marks are kept on the page: a site sync changes them, and the page is not reloaded for it. */
+const MARKS_TTL_MS = 60_000
+
+const marksOf = new Map<string, { at: number, value: Promise<BootMark[]> }>()
+/** The boot marks of a board's console: asked at most once a minute, and again when its console is opened again. */
 export function bootMarks(board: string, die?: string): Promise<BootMark[]> {
-  const key = `${board}\0${die ?? ''}`
-  let marks = marksOf.get(key)
-  if (!marks) {
-    // An older boardd has no boot marks: none, rather than an answer that is not a list.
-    marks = call<unknown>('GET', `api/boot-marks?board=${encodeURIComponent(board)}${die ? `&die=${encodeURIComponent(die)}` : ''}`)
-      .then(got => Array.isArray(got) ? got as BootMark[] : [])
-    marks.catch(() => marksOf.delete(key))
-    marksOf.set(key, marks)
-  }
-  return marks
+  const key = `${board}\0${die ?? ''}`, now = Date.now()
+  const had = marksOf.get(key)
+  if (had && now - had.at < MARKS_TTL_MS) return had.value
+  // An older boardd has no boot marks: none, rather than an answer that is not a list.
+  const value = call<unknown>('GET', `api/boot-marks?board=${encodeURIComponent(board)}${die ? `&die=${encodeURIComponent(die)}` : ''}`)
+    .then(got => Array.isArray(got) ? got as BootMark[] : [])
+  value.catch(() => marksOf.delete(key))
+  marksOf.set(key, { at: now, value })
+  return value
 }
+
+/** A console is opened again: its marks are asked for again (the rules may have changed since the page read them). */
+export function forgetBootMarks(board: string, die?: string) { marksOf.delete(`${board}\0${die ?? ''}`) }
 
 /** Group boot lines (in line order) into boots: a stage no later than the one before it starts a new boot. */
 export function groupBoots(lines: readonly BootLine[], marks: readonly BootMark[]): Boot[] {
