@@ -78,6 +78,18 @@ export function sftpMarket(settings: Record<string, unknown>, run: Runner): Imag
       const at = root(parts[0])
       return (await files(at, at.glob)).map((file): MarketEntry => ({ path: `${at.name}/${file.name}`, name: file.name, kind: 'image', soc: at.soc, size: file.size, modified: file.modified }))
     },
+    // A directory is one `find` and a search asks each of them in turn: a few directories, over ssh.
+    async search(text) {
+      const words = text.toLowerCase()
+      const out: MarketEntry[] = []
+      for (const at of roots) {
+        const matches = (await files(at, at.glob)).filter(file => file.name.toLowerCase().includes(words))
+        if (!matches.length) continue
+        out.push({ path: at.name, name: at.title, kind: 'folder', soc: at.soc, note: at.dir, order: roots.indexOf(at) })
+        for (const file of matches) out.push({ path: `${at.name}/${file.name}`, name: file.name, kind: 'image', soc: at.soc, size: file.size, modified: file.modified })
+      }
+      return out
+    },
     async locate(path): Promise<MarketImage> {
       const parts = path.split('/').filter(Boolean)
       if (parts.length !== 2) throw new Error(`${path} 不是一个镜像`)
