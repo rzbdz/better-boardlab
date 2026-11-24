@@ -177,14 +177,24 @@ export function FlashDialog({ board, close, onPackage, onSdk, initial }: { board
   }
   // Closing the dialog stops a file still being sent, and a plan still being read on the board host.
   useEffect(() => () => { sendStop.current?.abort(); planStop.current?.abort() }, [])
+  // The package the plan shown belongs to, and the partitions chosen from it.
+  const plannedKey = useRef('')
+  const pkgKey = pkg?.image ? `image:${pkg.image.market}\0${pkg.image.path}` : pkg?.sha256 ? `file:${pkg.sha256}` : ''
   // A package changes: forget its plan and the partitions chosen from it, and read the new one at once, so what it
   // would write (its partitions, its map) is there before anything is chosen.
   useEffect(() => {
-    planStop.current?.abort(); planStop.current = null; setPlan(null); setPlanError(null); setPlanLine(null); setWhole(true); setChosen(new Set())
+    // No package (another tab, a link still being typed): what was read stays, and comes back with its package.
+    if (!pkgKey) return
+    // The same package again, with its plan read already: nothing to ask the board host for a second time.
+    if (pkgKey === plannedKey.current && plan) return
+    planStop.current?.abort(); planStop.current = null; plannedKey.current = pkgKey
+    setPlan(null); setPlanError(null); setPlanLine(null); setWhole(true); setChosen(new Set())
     // A picked package is read at once; a link is read when asked (the host downloads it, and a link being typed is
     // not one yet).
-    if (pkg && (pkg.image || pkg.sha256) && board.lab?.canPlan) void readPlan()
-  }, [pkg?.url, pkg?.sha256, pkg?.image?.market, pkg?.image?.path])
+    if (board.lab?.canPlan) void readPlan()
+  }, [pkgKey])
+
+
 
   const readPlan = async () => {
     if (!pkg) return
@@ -259,7 +269,7 @@ export function FlashDialog({ board, close, onPackage, onSdk, initial }: { board
         {pkg && board.lab?.canPlan && <div className='fl-plan'>
           {!plan && !planLine && !planError && <button type='button' className='pill sm' onClick={() => void readPlan()}><Icon name='eye' />看看会写什么</button>}
           {planLine && <div className='sub small'><span className='spin' /> {planLine}</div>}
-          {plan && <div className='sub small fl-plan-head'>这个包会写这些分区（按介质画出来；点分区名只刷它那一片）</div>}
+          {plan && <div className='sub small fl-plan-head'>这个包会写这些分区（按介质画出来{partial ? '；选「指定分区」后点分区名只刷它那一片' : ''}）</div>}
           {planError && <div className='mv-note warn'>看不了这个包会写什么：{planError}<button type='button' className='pill sm' style={{ marginLeft: 8 }} onClick={() => void readPlan()}>再试</button></div>}
           {plan && <>
             <PlanMap plan={plan} chosen={whole ? null : chosen} />
