@@ -49,11 +49,15 @@ const tellFetched = () => queueMicrotask(() => { for (const listener of fetched)
 const READ_RETRY_MS = [200, 300, 500, 1000, 2000, 3000, 5000, 8000, 10_000]
 const AWAY = new Set([502, 503, 504])
 
-export async function call<T>(method: 'GET' | 'POST', path: string, body?: unknown): Promise<T> {
+/**
+ * `signal` stops a read the page no longer wants (a search the words moved on from): the request is dropped, and its
+ * answer, if it comes, is not read.
+ */
+export async function call<T>(method: 'GET' | 'POST', path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
   const user = identity.get()
   const send = () => fetch(path, {
     method, headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...(user ? { 'X-Boards-User': user } : {}) },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: body === undefined ? undefined : JSON.stringify(body), ...(signal ? { signal } : {}),
   })
   let response: Response
   let text: string | null = null
@@ -176,12 +180,12 @@ export const api = {
     return call<MarketListing>('GET', `api/markets/${encodeURIComponent(market)}/list?${query}`)
   },
   /** A market searched whole: the images whose name has `text`, and the folders leading to them, in the tree's order. */
-  marketSearch: (market: string, text: string, options: { soc?: string | null, board?: string | null, refresh?: boolean } = {}) => {
+  marketSearch: (market: string, text: string, options: { soc?: string | null, board?: string | null, refresh?: boolean, signal?: AbortSignal } = {}) => {
     const query = new URLSearchParams({ q: text })
     if (options.soc) query.set('soc', options.soc)
     if (options.board) query.set('board', options.board)
     if (options.refresh) query.set('refresh', '1')
-    return call<MarketSearch>('GET', `api/markets/${encodeURIComponent(market)}/search?${query}`)
+    return call<MarketSearch>('GET', `api/markets/${encodeURIComponent(market)}/search?${query}`, undefined, options.signal)
   },
   /** The boards an image could be flashed onto: yours first, then free ones, then the rest with why not. */
   marketTargets: (market: string, path: string) => call<MarketTarget[]>('GET', `api/markets/${encodeURIComponent(market)}/targets?path=${encodeURIComponent(path)}`),
