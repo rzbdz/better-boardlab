@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs'
 import { request as httpRequest } from 'node:http'
 import { request as httpsRequest } from 'node:https'
 import tls from 'node:tls'
-import type { ImageMarket, MarketImage } from 'boardlab-core/core/markets.ts'
+import type { ImageMarket, MarketFound, MarketImage } from 'boardlab-core/core/markets.ts'
 import type { Module } from 'boardlab-core/core/module.ts'
 import type { MarketEntry } from 'boardlab-core/shared/types.ts'
 
@@ -42,6 +42,21 @@ export function matches(pattern: string, text: string): boolean {
 /** How many pages of Nexus's index a search reads (1000 assets a page; the real repository answers 50): past it, what
  * it did not reach is not found. A common word such as a SoC's name matches a few thousand assets here. */
 const FIND_PAGES = 100
+
+/**
+ * A folder, then what is in it, each in the order its path reads: by name one level at a time, so `a`, `a/x.zip`, `a-b`
+ * (a plain sort of the paths strings would put `a-b` between `a` and `a/x.zip`, which the page would draw inside `a`).
+ */
+function treeOrder(entries: MarketEntry[]): MarketEntry[] {
+  const parts = new Map(entries.map(entry => [entry, entry.path.split('/')]))
+  return entries.sort((x, y) => {
+    const a = parts.get(x)!, b = parts.get(y)!
+    for (let i = 0; i < Math.min(a.length, b.length); i++) {
+      if (a[i] !== b[i]) return a[i]! < b[i]! ? -1 : 1
+    }
+    return a.length - b.length
+  })
+}
 
 const roots = new Map<string, string[]>()
 /** The certificates a request trusts: the bundled and the system's, and the distribution's own CA file when it has one. */
@@ -132,12 +147,13 @@ export function nexusMarket(settings: Record<string, unknown>, caFile: () => str
   /**
    * Images by name, from Nexus's own index of the repository (`search/assets?q=`): every page of it, so all of them are
    * found, each with its folders above it and nothing else. Nexus matches a path or a name without regard to case, so
-   * the answer is checked against the name — its matches are more, never fewer.
+   * the answer is checked against the name — its matches are more, never fewer. Past `FIND_PAGES` the index is left
+   * where it is and the answer says it is not whole.
    */
-  async function find(text: string, signal?: AbortSignal): Promise<MarketEntry[]> {
+  async function find(text: string, signal?: AbortSignal): Promise<MarketFound> {
     const words = text.toLowerCase()
     const found = new Map<string, MarketEntry>()
-    let token: string | undefined
+    let token: string | undefined, partial = false
     for (let page = 0; page < FIND_PAGES; page++) {
       const query = new URLSearchParams({ repository: config.repository, q: text })
       if (token) query.set('continuationToken', token)
@@ -156,9 +172,9 @@ export function nexusMarket(settings: Record<string, unknown>, caFile: () => str
       }
       token = answer.continuationToken ?? undefined
       if (!token) break
+      partial = page === FIND_PAGES - 1
     }
-    // A folder, then what is in it: sorted by path with a folder before what it holds (`a` before `a/b`).
-    return [...found.values()].sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
+    return { entries: treeOrder([...found.values()]), partial }
   }
 
   return {

@@ -97,13 +97,21 @@ describe('nexus-images', () => {
     const market = nexusMarket({ url: base, repository: 'images', socs: { 'a/': 'soc-a', 'b/': 'soc-b' }, exclude: ['*/__probe__*'] })
     // Nexus answered a path match (img-folder-only) and a file outside the name (other.zip): neither is in the answer,
     // nor is one under an excluded path. The case of what was typed does not matter, and it keeps reading pages.
-    const found = await market.search!('IMG')
+    const answer = await market.search!('IMG')
+    const found = Array.isArray(answer) ? answer : answer.entries
+    expect(Array.isArray(answer) ? false : answer.partial).toBe(false)
     expect(found.map(entry => `${entry.kind} ${entry.path} ${entry.soc}`)).toEqual([
       'folder a soc-a', 'image a/img.zip soc-a',
       'folder b soc-b', 'folder b/v2 soc-b', 'image b/v2/IMG2.zip soc-b',
     ])
     expect(found.find(entry => entry.path === 'a/img.zip')).toMatchObject({ size: 1234, sha256: sha })
     expect(asked.filter(item => item.startsWith('search'))).toEqual(['search images IMG ', 'search images IMG next'])
+    // A folder, then what is in it: `a-b` (which sorts between `a` and `a/x.zip` as plain strings) comes after `a`'s
+    // contents, so the page draws each image under its own folder.
+    const order = (field: { entries: Array<{ path: string }> }) => field.entries.map(entry => entry.path)
+    // The excluded path is not in it, and `a/img-folder-only` is not an image whose name matches.
+    const sorted = await nexusMarket({ url: base, repository: 'images', exclude: ['*/__probe__*'] }).search!('img') as { entries: Array<{ path: string }> }
+    expect(order(sorted)).toEqual(['a', 'a/img.zip', 'b', 'b/v2', 'b/v2/IMG2.zip'])
   })
 
   it('says where an image is fetched from, with the sha256 it must hash to, and refuses an excluded path', async () => {
