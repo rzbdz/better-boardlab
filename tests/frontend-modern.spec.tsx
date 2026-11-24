@@ -329,6 +329,13 @@ describe('Modern frontend', () => {
     // The tool typed last time on this board (the link test) is remembered and goes with the plan too.
     // The plan of this package, read as it was picked (other tests' plans came before it).
     expect(calls.filter(c => c.path === 'api/flash/plan').at(-1)?.body).toEqual({ board: 'bsp-k3-deb1', image: { market: 'shelf', path: 'soc-a/new.zip' }, flasher: 'tool-b' })
+    // A look at another tab and back to the same image is not another package: its plan is kept, not asked for again.
+    const plans = () => calls.filter(c => c.path === 'api/flash/plan').length
+    const once = plans()
+    fireEvent.click(await tab(/^链接/, dialog()))
+    fireEvent.click(await tab(/^镜像市场/, dialog()))
+    await waitFor(() => expect(dialog().querySelectorAll('.fl-map').length).toBe(1), wait)
+    expect(plans()).toBe(once)
     fireEvent.click(await button('指定分区', dialog()))
     expect((await button('开始刷机', dialog())).disabled).toBe(true)
     fireEvent.click(await button('rootfs', dialog()))
@@ -361,6 +368,10 @@ describe('Modern frontend', () => {
     fireEvent.change(find, { target: { value: 'nothing' } })
     await waitFor(() => expect(dialog().querySelector('.mk-found')?.textContent).toContain('没有名字里有「nothing」的镜像'), wait)
     expect([...dialog().querySelectorAll('.mk-found .mk-row.mk-folder')].length).toBe(0)
+    // The shelf was searched whole: nothing says an image may be missing.
+    fireEvent.change(find, { target: { value: 'deep' } })
+    await waitFor(() => expect(dialog().querySelector('.mk-found')?.textContent).toContain('deep.zip'), wait)
+    expect(dialog().querySelector('.mk-count')?.textContent ?? '').not.toContain('可能有遗漏')
     fireEvent.click(await button('取消', dialog()))
     go('#/')
   })
@@ -390,7 +401,8 @@ describe('Modern frontend', () => {
     expect(dialog().textContent).toContain('BSP-K1-PICO')
     expect(dialog().querySelector('.fl-picked')?.textContent).toContain('soc-a/new.zip')
     // Its backend cannot say what a package would write, so that is not offered.
-    expect(dialog().textContent).not.toContain('先看看会写什么')
+    expect(dialog().textContent).not.toContain('看看会写什么')
+    expect(dialog().querySelector('.fl-plan')).toBeNull()
     fireEvent.click(await button('取消', dialog()))
     go('#/')
   })

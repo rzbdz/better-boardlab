@@ -136,7 +136,8 @@ globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestIni
     const entries = words === 'nothing' ? [] : tree.filter(([at, kind, name]) => kind === 'image' ? name.includes(words) : tree.some(([below, k2]) => k2 === 'image' && below.startsWith(`${at}/`) && below.split('/').at(-1)!.includes(words)))
       .map(([at, kind, name]) => ({ path: at, name, kind, soc: 'k3', ...(kind === 'image' ? { size: 2 << 20, modified: '2026-11-20T08:00:00Z' } : {}) }))
     if (url.searchParams.get('board')) for (const entry of entries) if (entry.kind === 'image') (entry as Record<string, unknown>).refused = entry.name.endsWith('zip') ? null : 'bsp-k3-deb1 的后端刷不了这种包'
-    return reply({ market: 'shelf', text: words, entries, folders: 3, partial: false, readAt: state.now })
+    // A market searched by an index that stopped short says so; the shelf answers whole.
+    return reply({ market: 'shelf', text: words, entries, folders: 3, by: 'index', partial: false, readAt: state.now })
   }
   if (path === '/api/markets/shelf/targets') return reply([
     { board: 'bsp-k3-deb1', soc: 'k3', mine: true, free: false, why: null },
