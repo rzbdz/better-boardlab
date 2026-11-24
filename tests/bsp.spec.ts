@@ -294,6 +294,23 @@ describe('bsp lab driver', () => {
     expect(bsp.calls[0]!.args.slice(2)).toEqual(['dut', 'logs', 'k3-a', '--since', '2026-11-10 08:00:00', '--grep', 'error', '--limit', '500'])
   })
 
+  it('reads a window of the host\'s log by line or position, and where every match and boot line is', async () => {
+    const answers: Record<string, unknown> = {
+      window: { dut: 'k3-a', lines: ['a', 'b'], positions: ['2026-11-10:0', '2026-11-10:2'], numbers: [7, 8], at: '2026-11-10:2', more_before: true, more_after: false, snapped: false, total: 9 },
+      hits: { dut: 'k3-a', lines: [], positions: [], numbers: [], matched: 2, total: 9, hits: [3, 8], hits_truncated: false, truncated: false, marks: [{ line: 1, id: 'linux', text: 'Linux version 6.6 (' }], marks_truncated: false },
+    }
+    const bsp = fakeBsp(args => ok(args.includes('--at') ? answers.window : answers.hits))
+    const lab = bspLab({ run: bsp.run })
+    expect(await lab.serial.logs!(config, on('k3-a'), { at: 'line:8', before: 1, after: 3 })).toEqual({
+      lines: ['a', 'b'], matched: 2, truncated: false, positions: ['2026-11-10:0', '2026-11-10:2'], numbers: [7, 8], total: 9, base: 0, at: '2026-11-10:2', moreBefore: true, moreAfter: false, snapped: false,
+    })
+    expect(bsp.calls[0]!.args.slice(2)).toEqual(['dut', 'logs', 'k3-a', '--at', 'line:8', '--before', '1', '--after', '3'])
+    const marks = [{ id: 'linux', title: 'Linux', pattern: 'Linux version \\d', stage: 4, tone: 'kernel' as const }]
+    expect(await lab.serial.logs!(config, on('k3-a'), { grep: 'err', hits: true, maxHits: 50, marks, fromLine: 4 })).toMatchObject({ hits: [3, 8], hitsTruncated: false, marks: [{ line: 1, id: 'linux' }], marksTruncated: false, total: 9, matched: 2 })
+    expect(bsp.calls[1]!.args.slice(2)).toEqual(['dut', 'logs', 'k3-a', '--grep', 'err', '--limit', '20000', '--hits', '--max-hits', '50',
+      '--marks', JSON.stringify([{ id: 'linux', pattern: 'Linux version \\d', flags: '' }]), '--from-line', '4'])
+  })
+
   it('greys a board whose slot lost its adapter', async () => {
     const bsp = fakeBsp(args => args.includes('slot') ? ok([]) : ok([{ ...DUTS[0], slot: 's3', slot_online: false }]))
     const [device] = await bspLab({ run: bsp.run }).inventory!.devices(config)
