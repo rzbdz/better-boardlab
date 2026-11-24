@@ -43,6 +43,13 @@ export const logs = {
     if (search.maxHits) p.set('maxHits', String(search.maxHits))
     return call<LogResult>('GET', `api/logs?${p}`)
   },
+  /** Every boot line in the log (from line `fromLine` on, when given), and how many lines the log keeps. */
+  boots: (at: { board: string, die?: string, fromLine?: number }) => {
+    const p = new URLSearchParams({ board: at.board, marks: '1' })
+    if (at.die) p.set('die', at.die)
+    if (at.fromLine !== undefined) p.set('fromLine', String(at.fromLine))
+    return call<LogResult>('GET', `api/logs?${p}`)
+  },
   /** The lines around a place in the log, each with its number. */
   window: (at: LogWindow) => {
     const p = new URLSearchParams({ board: at.board, at: at.at, before: String(at.before ?? 0), after: String(at.after ?? 0) })
