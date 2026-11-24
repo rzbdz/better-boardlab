@@ -9,11 +9,12 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { CancelledError } from 'boardlab-core/core/errors.ts'
 import { CHANNEL_ACTIONS, type LabConfig, type LabDevice, type LabFinding, type Backend, type LabHolder, type LabNews, type LabSlots, type Notice } from 'boardlab-core/core/backend.ts'
-import type { DiscoveryContext, DiscoveryMethod, DiscoveryValues, FlashPlan } from 'boardlab-core/shared/types.ts'
+import type { BootMark, DiscoveryContext, DiscoveryMethod, DiscoveryValues, FlashPlan } from 'boardlab-core/shared/types.ts'
 import type { ConsoleSession } from 'boardlab-core/core/console.ts'
 import { muxSession } from '../serial-mux/client.ts'
 import { askedIn } from 'boardlab-core/core/relay.ts'
 import { bspDebug } from './debug.ts'
+import { bootMarksOf, logArgs, logRange, newerQuery, OLD_HOST_LINES, oldHostLog, olderHost, type HostLog } from './logs.ts'
 import { openRaw } from './console.ts'
 import { cancellable, EXIT_CANCELLED, runCli, spawnPipe } from './process.ts'
 import { nothingToCancel } from './cancel.ts'
@@ -61,13 +62,6 @@ export const FDL_STRATEGIES = ['strapped', 'button', 'unset'] as const
 
 /** The bsp backend, and what only the bsp module asks of it. */
 /** What a host's artifact cache holds against its bounds, as the host's status reports it (bytes, but `entries`, `held`). */
-/** A board host's answer to `bsp dut logs`: its lines, numbered and placed (an older host gives only the lines). */
-interface HostLog {
-  lines: string[], matched?: number, truncated?: boolean, positions?: Array<string | null>, numbers?: number[], total?: number
-  hits?: number[], hits_truncated?: boolean, marks?: Array<{ line: number, id: string, text: string }>, marks_truncated?: boolean
-  at?: string | null, more_before?: boolean, more_after?: boolean, snapped?: boolean
-}
-
 export interface HostCache { path: string, used: number, entries: number, held: number, max_bytes: number, ttl_s: number, min_free_bytes: number, free: number | null }
 
 export interface BspBackend extends Backend {
@@ -173,6 +167,7 @@ export function bspLab(options: BspOptions = {}): BspBackend {
   const BREAKS_TTL_MS = 30_000
   const breaksCache = new Map<string, { at: number, value: { load: string[], download: string[] } }>()
   const breaksAsking = new Map<string, Promise<{ load: string[], download: string[] }>>()
+  const bootMarks = bootMarksOf((config, device) => bsp<{ marks?: BootMark[] }>(config, ['dut', 'boot-marks', device], 30_000))
   /**
    * A person is asked to press something: bspd says what in the DUT's status (`needs_human`), while the reset (or
    * entering download mode) waits. The command's own output only reports it in passing, so it is polled here and the
@@ -432,26 +427,16 @@ export function bspLab(options: BspOptions = {}): BspBackend {
     },
 
     serial: {
+      // What the board's SoC prints as it boots (its boot ROM's lines, and any the site adds): the host's SoC facts.
+      bootMarks: (config, { device }) => bootMarks(config, device),
       // The board host keeps each console's log by day; bsp reads a range of it there and searches it, or reads a
       // window of it around a line, each line numbered and named by its place in the day's file.
       async logs(config, { device }, query) {
-        const window = query.at != null
-        const found = await bsp<HostLog>(config, ['dut', 'logs', device,
-          ...(window ? ['--at', query.at!, '--before', String(query.before ?? 0), '--after', String(query.after ?? 0)] : [
-            ...(query.since ? ['--since', query.since] : []), ...(query.until ? ['--until', query.until] : []),
-            ...(query.grep ? ['--grep', query.grep] : []), ...(query.regex ? ['--regex'] : []),
-            '--limit', String(query.limit ?? 20000), ...(query.first ? ['--first'] : []),
-            ...(query.hits ? ['--hits', ...(query.maxHits ? ['--max-hits', String(query.maxHits)] : [])] : []),
-            ...(query.marks ? ['--marks', JSON.stringify(query.marks.map(({ id, pattern, flags }) => ({ id, pattern, flags: flags ?? '' }))), ...(query.maxMarks ? ['--max-marks', String(query.maxMarks)] : [])] : []),
-            ...(query.fromLine !== undefined ? ['--from-line', String(query.fromLine)] : []),
-          ])], 120_000)
-        return {
-          lines: found.lines, matched: found.matched ?? found.lines.length, truncated: found.truncated ?? false,
-          ...(found.positions ? { positions: found.positions.map(position => position ?? '') } : {}), ...(found.numbers ? { numbers: found.numbers } : {}),
-          ...(found.total !== undefined ? { total: found.total, base: 0 } : {}),
-          ...(found.hits ? { hits: found.hits, hitsTruncated: !!found.hits_truncated } : {}),
-          ...(found.marks ? { marks: found.marks, marksTruncated: !!found.marks_truncated } : {}),
-          ...(window ? { at: found.at ?? null, moreBefore: !!found.more_before, moreAfter: !!found.more_after, snapped: !!found.snapped } : {}),
+        try { return logRange(await bsp<HostLog>(config, logArgs(device, query), 120_000), query.at != null) }
+        catch (error) {
+          // A host installed before it indexed its logs refuses the new flags: its last lines, numbered here.
+          if (!olderHost(error) || !newerQuery(query)) throw error
+          return oldHostLog(await bsp<HostLog>(config, ['dut', 'logs', device, '--limit', String(OLD_HOST_LINES)], 120_000), query)
         }
       },
       async open(config, { device }) {

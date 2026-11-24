@@ -311,6 +311,37 @@ describe('bsp lab driver', () => {
       '--marks', JSON.stringify([{ id: 'linux', pattern: 'Linux version \\d', flags: '' }]), '--from-line', '4'])
   })
 
+  it('reads an older host\'s last lines when it does not know windows or hits, numbered here, so the page still reads it', async () => {
+    const lines = Array.from({ length: 30 }, (_, i) => i === 12 ? '[    0.000000] Linux version 6.6.36 (b@h) (gcc) #1' : `line ${i}`)
+    const bsp = fakeBsp(args => {
+      // As an older bsp answers a flag it does not know: argparse's usage on stderr, exit 2, no envelope.
+      if (args.some(arg => ['--at', '--hits', '--marks', '--from-line'].includes(arg))) return { code: 2, stdout: '', stderr: 'usage: boardctrl [-h] <command> ...\nboardctrl: error: unrecognized arguments: --at end' }
+      return ok({ dut: 'k3-a', lines, matched: lines.length, truncated: false })
+    })
+    const lab = bspLab({ run: bsp.run })
+    expect(await lab.serial.logs!(config, on('k3-a'), { at: 'end', before: 2 })).toMatchObject({ lines: ['line 28', 'line 29'], numbers: [28, 29], total: 30, moreBefore: true })
+    expect(bsp.calls.at(-1)!.args.slice(2)).toEqual(['dut', 'logs', 'k3-a', '--limit', '20000'])
+    expect(await lab.serial.logs!(config, on('k3-a'), { grep: 'linux', hits: true })).toMatchObject({ hits: [12], matched: 1, total: 30 })
+    const marks = [{ id: 'linux', title: 'Linux', pattern: 'Linux version \\d', stage: 4, tone: 'kernel' as const }]
+    expect((await lab.serial.logs!(config, on('k3-a'), { marks })).marks).toEqual([{ line: 12, id: 'linux', text: lines[12] }])
+    // A plain search from an older host is its own answer, and other failures are still failures.
+    expect(await lab.serial.logs!(config, on('k3-a'), { grep: 'line 1' })).toMatchObject({ lines, matched: 30 })
+    const down = fakeBsp(() => fail('host unreachable'))
+    await expect(bspLab({ run: down.run }).serial.logs!(config, on('k3-a'), { at: 'end', before: 2 })).rejects.toThrow(/unreachable/)
+  })
+
+  it('says what the board\'s SoC prints as it boots, as its host knows it, and none from an older host', async () => {
+    const marks = [{ id: 'rom', title: 'Boot ROM', pattern: '(?:ROMA: boot start)', flags: '', stage: 0, tone: 'rom' }]
+    const bsp = fakeBsp(args => args[0] === 'dut' && args[1] === 'boot-marks' ? ok({ dut: 'k3-a', soc: 'soc-a', marks }) : ok({}))
+    const lab = bspLab({ run: bsp.run })
+    expect(await lab.serial.bootMarks!(config, on('k3-a'))).toEqual(marks)
+    // Asked once a while, however often the page opens the console.
+    await lab.serial.bootMarks!(config, on('k3-a'))
+    expect(bsp.calls.filter(call => call.args.includes('boot-marks'))).toHaveLength(1)
+    const old = fakeBsp(() => { throw new Error('invalid choice: boot-marks') })
+    expect(await bspLab({ run: old.run }).serial.bootMarks!(config, on('k3-a'))).toEqual([])
+  })
+
   it('greys a board whose slot lost its adapter', async () => {
     const bsp = fakeBsp(args => args.includes('slot') ? ok([]) : ok([{ ...DUTS[0], slot: 's3', slot_online: false }]))
     const [device] = await bspLab({ run: bsp.run }).inventory!.devices(config)
