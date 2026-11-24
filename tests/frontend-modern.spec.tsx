@@ -159,7 +159,7 @@ describe('Modern frontend', () => {
     fireEvent.click(await button('日志'))
     // The whole log is as long as it is: only the lines in view are read, a page at a time, from the end.
     await waitFor(() => expect(document.querySelector('.lfoot')?.textContent).toContain('共 5,000 行'), wait)
-    expect(calls.filter(c => c.path.startsWith('api/logs?')).at(0)!.path).toMatch(/board=bsp-k3-cm1&at=end/)
+    expect(calls.some(c => /^api\/logs\?board=bsp-k3-cm1&at=end/.test(c.path))).toBe(true)
     await waitFor(() => expect(screen.getByTestId('log-lines').textContent).toContain('U-Boot SPL line 4999'), wait)
     const reads = calls.filter(c => c.path.startsWith('api/logs?') && /at=line%3A/.test(c.path))
     expect(reads.length).toBeLessThanOrEqual(2)
@@ -177,6 +177,39 @@ describe('Modern frontend', () => {
     expect(document.querySelector('.ll.on .no')?.textContent).toBe('4201')
     expect(await button('复制wget')).toBeTruthy()
     expect(await button('下载.log')).toBeTruthy()
+  })
+
+  it('marks every boot beside the log, goes to one, and remembers which stages the person shows for that console', async () => {
+    localStorage.removeItem('boardlab.boots.shown')
+    go('#/board/bsp-k3-cm1')
+    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BSP-K3-CM1'), wait)
+    fireEvent.click(await button('日志', document.querySelector('.ctb') as HTMLElement))
+    const rail = () => document.querySelector('.logwrap .lboots') as HTMLElement
+    await waitFor(() => expect(rail()?.querySelectorAll('.tick').length).toBe(5), wait)
+    // Each tick sits where its line is in the whole log, tinted by its stage.
+    const ticks = [...rail().querySelectorAll<HTMLElement>('.tick')]
+    expect(ticks.map(tick => tick.style.top)).toEqual(['2.01%', '2.81%', '40.01%', '80.01%', '81.01%'])
+    expect(ticks.map(tick => tick.className.split(' ')[1])).toEqual(['t-spl', 't-kernel', 't-kernel', 't-spl', 't-kernel'])
+    // Two boots by stage order (SPL then Linux, a lone Linux, SPL then Linux): three.
+    expect(rail().querySelector('.kn')!.textContent).toContain('次启动')
+    fireEvent.click(ticks[2]!)
+    await waitFor(() => expect(document.querySelector('.ll[data-line="2000"]')?.textContent).toContain('2001'), wait)
+    // The panel: the boots, newest first, and the kinds of line to show; showing only kernels is remembered.
+    fireEvent.click(rail().querySelector('.kn')!)
+    const panel = () => rail().querySelector('.panel') as HTMLElement
+    expect([...panel().querySelectorAll('.boot .n')].map(n => n.textContent)).toEqual(['#3', '#2', '#1'])
+    fireEvent.click(within(panel()).getByRole('button', { name: 'U-Boot SPL', pressed: true }))
+    await waitFor(() => expect(rail().querySelectorAll('.tick').length).toBe(3), wait)
+    expect(JSON.parse(localStorage.getItem('boardlab.boots.shown')!)).toEqual({ 'bsp-k3-cm1.die0': ['spl'] })
+    fireEvent.click(within(panel()).getAllByRole('button', { name: 'Linux' }).at(-1)!)
+    await waitFor(() => expect(document.querySelector('.ll[data-line="140"]')).toBeTruthy(), wait)
+    expect(rail().querySelector('.panel')).toBeNull()
+    // Another visit to the console keeps the choice.
+    go('#/')
+    go('#/board/bsp-k3-cm1')
+    await waitFor(() => expect(document.querySelector('.logwrap .lboots')?.querySelectorAll('.tick').length).toBe(3), wait)
+    localStorage.removeItem('boardlab.boots.shown')
+    go('#/')
   })
 
   it('takes a search from the console to the whole log, which opens on its first match', async () => {

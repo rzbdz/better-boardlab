@@ -47,12 +47,13 @@ export function BootRail({ board, die, marks, lines, first, count, current, go, 
   const ticks: BootLine[] = []
   let last = -1
   for (const line of shown) { const at = Math.floor(place(line.line) * MAX_TICKS); if (at !== last) { ticks.push(line); last = at } }
-  const toggle = (id: string) => {
-    const next = hidden.includes(id) ? hidden.filter(other => other !== id) : [...hidden, id]
+  const toggle = (id: string) => setHidden(now => {
+    const next = now.includes(id) ? now.filter(other => other !== id) : [...now, id]
     // Hiding every kind would leave nothing to go to: showing all again.
     const kept = marks.every(mark => next.includes(mark.id) || !lines.some(line => line.id === mark.id)) ? [] : next
-    setHidden(kept); setHiddenMarks(board, die, kept)
-  }
+    setHiddenMarks(board, die, kept)
+    return kept
+  })
   const step = (direction: 'next' | 'previous') => { const to = bootNear(shown, current, direction); if (to) go(to.line) }
   const here = bootNear(boots.map(boot => ({ line: boot.line, id: '', text: '' })), current + 1, 'previous')
   const now = here ? boots.find(boot => boot.line === here.line) ?? null : null
@@ -76,7 +77,7 @@ export function BootRail({ board, die, marks, lines, first, count, current, go, 
           <div className="kinds">{present.map(mark => (
             <button key={mark.id} type="button" className={`kind t-${mark.tone}${hidden.includes(mark.id) ? '' : ' on'}`} aria-pressed={!hidden.includes(mark.id)} onClick={() => toggle(mark.id)}>{mark.title}</button>
           ))}</div>
-          <div className="boots">{[...boots].reverse().slice(0, 200).map(boot => <BootRow key={boot.line} boot={boot} byId={byId} hidden={hidden} now={boot === now} go={line => { go(line); setOpen(false) }} />)}</div>
+          <div className="blist">{[...boots].reverse().slice(0, 200).map(boot => <BootRow key={boot.line} boot={boot} byId={byId} hidden={hidden} now={boot === now} go={line => { go(line); setOpen(false) }} />)}</div>
           {boots.length > 200 && <div className="more">只列了最近 200 次</div>}
         </div>}
       </div>

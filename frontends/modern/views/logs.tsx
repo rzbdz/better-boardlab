@@ -6,6 +6,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { logs, rangeOf, RANGES, type LogResult, type LogSearch } from '../../../src/ui/logs.ts'
 import { inView, isHit, LogPages, nextHit } from '../../../src/ui/logview.ts'
+import { BootRail } from '../../../src/ui/bootrail.tsx'
+import { bootMarks, type BootLine, type BootMark } from '../../../src/ui/boots.ts'
 import { copyText, Icon, useUI } from '../kit.tsx'
 
 const STAMP = /^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\] ?/
@@ -46,6 +48,8 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
   const [error, setError] = useState<string | null>(null)
   const [follow, setFollow] = useState(true)
   const [view, setView] = useState({ top: 0, height: 400 })
+  const [marks, setMarks] = useState<BootMark[]>([])
+  const [boots, setBoots] = useState<BootLine[]>([])
   const [, redraw] = useReducer((n: number) => n + 1, 0)
   const box = useRef<HTMLDivElement>(null)
   const pages = useMemo(() => new LogPages((at, before, after) => logs.window({ board, die, at, before, after }), redraw), [board, die])
@@ -65,12 +69,32 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
       setError(null)
     } catch (failure) { setError((failure as Error).message) }
   }, [pages, board, die])
+  // Every boot line in the log, read once; then only what is new, as the end is read again.
+  const bootsRead = useRef<{ key: string, next: number }>({ key: '', next: 0 })
+  const readBoots = useCallback(async () => {
+    const key = `${board}\0${die ?? ''}`
+    const known = bootsRead.current.key === key ? bootsRead.current : { key, next: 0 }
+    try {
+      const result = await logs.boots({ board, die, ...(known.next ? { fromLine: known.next } : {}) })
+      const base = result.base ?? 0, end = base + (result.total ?? 0)
+      // The oldest lines went (or this is the first read): all of them, else the new ones after those known.
+      setBoots(now => known.next && known.next >= base ? [...now.filter(line => line.line >= base), ...(result.marks ?? [])] : result.marks ?? [])
+      bootsRead.current = { key, next: end }
+    } catch {}
+  }, [board, die])
+  useEffect(() => {
+    let live = true
+    setBoots([]); bootsRead.current = { key: '', next: 0 }
+    void bootMarks(board, die).then(found => { if (live) setMarks(found) }, () => {})
+    void readBoots()
+    return () => { live = false }
+  }, [board, die, readBoots])
   useEffect(() => { void readEnd() }, [readEnd])
   useEffect(() => {
     if (!follow) return
-    const timer = setInterval(() => void readEnd(), FOLLOW_MS)
+    const timer = setInterval(() => { void readEnd(); void readBoots() }, FOLLOW_MS)
     return () => clearInterval(timer)
-  }, [follow, readEnd])
+  }, [follow, readEnd, readBoots])
 
   // Scaled when the log is taller than a browser scrolls: a row's place is still its number, times `scale`.
   const rows = pages.total, height = Math.min(rows * ROW, MAX_HEIGHT), scale = rows * ROW > MAX_HEIGHT ? MAX_HEIGHT / (rows * ROW) : 1
@@ -108,12 +132,13 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
   }, [board, die, text, regex, span.since, span.until])
 
   const hits = found?.hits ?? []
-  /** Scroll so line `number` is in the middle of the view. */
-  const goTo = (number: number) => {
+  /** Scroll so line `number` is in the middle of the view (or near its top: a boot is read from where it starts). */
+  const goTo = (number: number, where: 'middle' | 'top' = 'middle') => {
     const el = box.current
     if (!el) return
     setFollow(false)
-    const top = Math.max(0, (number - pages.base) * ROW * scale - (el.clientHeight || view.height) / 2 + ROW / 2)
+    const offset = where === 'top' ? ROW * 2 : (el.clientHeight || view.height) / 2 - ROW / 2
+    const top = Math.max(0, (number - pages.base) * ROW * scale - offset)
     el.scrollTop = top
     setView({ top, height: el.clientHeight || view.height })
   }
@@ -148,9 +173,13 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
       <select value={range} onChange={e => setRange(e.target.value)} aria-label="搜索的时间范围">{RANGES.map(r => <option key={r.label} value={r.minutes === null ? 'all' : String(r.minutes)}>{r.label}</option>)}<option value="custom">自定义…</option></select>
       {range === 'custom' && <><input type="datetime-local" step={1} value={since} onChange={e => setSince(e.target.value)} aria-label="开始" /><span>到</span><input type="datetime-local" step={1} value={until} onChange={e => setUntil(e.target.value)} aria-label="结束" /></>}
     </div>
-    <div ref={box} className={`logs virt${found ? ' searching' : ''}`} data-testid="log-lines" onScroll={onScroll}>
-      <div className="vspace" style={{ height }}>{lines}</div>
-      {!rows && <div className="term-empty" style={{ height: '100%' }}>{error ?? '日志里还没有行'}</div>}
+    <div className="logwrap">
+      <div ref={box} className={`logs virt${found ? ' searching' : ''}`} data-testid="log-lines" onScroll={onScroll}>
+        <div className="vspace" style={{ height }}>{lines}</div>
+        {!rows && <div className="term-empty" style={{ height: '100%' }}>{error ?? '日志里还没有行'}</div>}
+      </div>
+      <BootRail board={board} die={die} marks={marks} lines={boots} first={pages.base} count={rows} current={pages.base + Math.floor(rowAt(view.top + view.height / 2))}
+        go={line => goTo(line, 'top')} className="lboots" />
     </div>
     <div className="lfoot">
       <span>{rows ? `共 ${rows.toLocaleString()} 行` : ''}{found ? ` · ${found.matched.toLocaleString()} 行匹配` : ''}{source === 'buffer' ? ' · 来自串口缓冲（最近的输出）' : ''}{error && rows ? ` · ${error}` : ''}</span>

@@ -9,6 +9,8 @@ import { FitAddon } from '@xterm/addon-fit'
 import { SearchAddon, type ISearchOptions } from '@xterm/addon-search'
 import { Terminal } from '@xterm/xterm'
 import { useEffect, useRef, useState } from 'react'
+import { BootRail } from './bootrail.tsx'
+import { BootMarksAddon, bootMarks, type BootLine, type BootMark } from './boots.ts'
 import { CONSOLE_WORDS, consoleErrorText, createConsoleSession, type ConsoleSession } from './console-session.ts'
 
 import type { ConsoleStatus } from './console-session.ts'
@@ -43,6 +45,15 @@ interface Live {
   /** Open the search bar (a frontend's button, or Ctrl+F in the console). */
   openSearch(): void
   onOpenSearch: () => void
+  /** The boot lines in what the console holds (see BootMarksAddon), and the marks they were found with. */
+  boots: BootMarksAddon
+  marks: BootMark[]
+  /** The buffer's size and the line in the middle of the view, for the boot rail. */
+  view(): { first: number, count: number, current: number }
+  /** Scroll so line `line` of the buffer is near the top, and stop following the output. */
+  scrollTo(line: number): void
+  /** Told when the view moves (scrolled, or output arrived). */
+  onView: Set<() => void>
   dispose(): void
 }
 
@@ -72,6 +83,9 @@ function open(board: string, die: string | undefined, dark: boolean): Live {
   // At most this many matches are highlighted; past it the count says so (and the log tab searches it all).
   const finder = new SearchAddon({ highlightLimit: 2000 })
   term.loadAddon(finder)
+  // Where each boot starts in what the console holds, found as output is written.
+  const boots = new BootMarksAddon()
+  term.loadAddon(boots)
   // Ctrl+F (Cmd+F on a Mac) in the console opens its search instead of being typed to the board.
   term.attachCustomKeyEventHandler(event => {
     if (event.type === 'keydown' && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f') { event.preventDefault(); live.openSearch(); return false }
@@ -94,7 +108,7 @@ function open(board: string, die: string | undefined, dark: boolean): Live {
     },
     focus() { term.focus() },
     reconnect() { session.reconnect() },
-    clear() { term.clear(); term.focus() },
+    clear() { term.clear(); boots.reset(); term.focus() },
     bottom() { term.scrollToBottom(); term.focus() },
     away: { up: false, unseen: 0 }, onAway: () => {},
     search(text, options, direction) {
@@ -106,6 +120,10 @@ function open(board: string, die: string | undefined, dark: boolean): Live {
     onResults: () => {},
     openSearch() { live.onOpenSearch() },
     onOpenSearch: () => {},
+    boots, marks: [],
+    view() { const buffer = term.buffer.active; return { first: 0, count: buffer.length, current: buffer.viewportY + Math.floor(term.rows / 2) } },
+    scrollTo(line) { term.scrollToLine(Math.max(0, line - 2)) },
+    onView: new Set(),
     dispose() { session.dispose(); term.dispose(); el.remove(); lives.delete(key) },
   }
   // Scrolled up means the viewport is above the newest line. New output while away is counted (in lines it moved the
@@ -116,6 +134,7 @@ function open(board: string, die: string | undefined, dark: boolean): Live {
     live.away = next; live.onAway(next)
   }
   const look = () => {
+    live.onView.forEach(fn => fn())
     const buffer = term.buffer.active
     const up = buffer.viewportY < buffer.baseY
     const grew = Math.max(0, buffer.baseY - base); base = buffer.baseY
@@ -132,6 +151,7 @@ function open(board: string, die: string | undefined, dark: boolean): Live {
     onError: error => live.onError(consoleErrorText(error)),
   })
   term.onData(session.input)
+  void bootMarks(board, die).then(marks => { live.marks = marks; boots.setMarks(marks) }, () => {})
   lives.set(key, live)
   while (lives.size > MAX) [...lives.values()][0]!.dispose()
   return live
@@ -174,7 +194,8 @@ function JumpToBottom({ live, box, className }: { live: Live, box: HTMLDivElemen
     setSpot({ x: Math.min(1, Math.max(0, x)), y: Math.min(1, Math.max(0, y)) })
   }
   if (!away.up) return null
-  const at = spot ?? { x: 1, y: 1 }
+  // Unmoved, it sits bottom centre, clear of the scrollbar and the boot rail beside it.
+  const at = spot ?? { x: 0.5, y: 1 }
   return (
     <button ref={self} type="button" className={`${className}${away.unseen ? ' has-new' : ''}`} aria-label="滚到最新输出" title="滚到最新输出（可拖动）"
       style={{ position: 'absolute', zIndex: 4, touchAction: 'none', left: `calc(8px + (100% - 16px) * ${at.x})`, top: `calc(8px + (100% - 16px) * ${at.y})`, transform: `translate(${-at.x * 100}%, ${-at.y * 100}%)` }}
@@ -243,10 +264,27 @@ function SearchBar({ live, className, onHistory }: { live: Live, className: stri
   )
 }
 
+/** The boot rail over the live console: the boot lines its buffer holds, followed as output arrives and scrolls. */
+function ConsoleBoots({ live, board, die, className }: { live: Live, board: string, die?: string, className: string }) {
+  const [, tick] = useState(0)
+  useEffect(() => {
+    // Output and scrolling move where the view is; a frame at most per change keeps it light under a flood of output.
+    let frame = 0
+    const later = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; tick(n => n + 1) }) }
+    const off = live.boots.onChange(later)
+    live.onView.add(later)
+    return () => { off(); live.onView.delete(later); cancelAnimationFrame(frame) }
+  }, [live])
+  // Where each boot line is now: its marker moves as the buffer scrolls and drops its oldest lines.
+  const lines: BootLine[] = live.boots.lines.map(item => ({ line: item.marker.line, id: item.id, text: item.text }))
+  const view = live.view()
+  return <BootRail board={board} die={die} marks={live.marks} lines={lines} first={view.first} count={view.count} current={view.current} go={line => live.scrollTo(line)} className={className} />
+}
+
 /** `onStatus` gets the console's status and, when it is not live, why (as `consoleStatusText` shows it). */
-export function SerialConsole({ board, die, dark, onStatus, className = 'bl-terminal', jumpClassName = 'bl-jump', searchClassName = 'bl-search', onSearchHistory }: {
+export function SerialConsole({ board, die, dark, onStatus, className = 'bl-terminal', jumpClassName = 'bl-jump', searchClassName = 'bl-search', bootsClassName = 'bl-boots', onSearchHistory }: {
   board: string, die?: string, dark: boolean, onStatus?: (status: ConsoleStatus, reason: string | null) => void, className?: string, jumpClassName?: string
-  searchClassName?: string
+  searchClassName?: string, bootsClassName?: string
   /** Search the whole log for what the console's search has (a frontend's log view). */
   onSearchHistory?: (text: string, regex: boolean) => void
 }) {
@@ -270,6 +308,7 @@ export function SerialConsole({ board, die, dark, onStatus, className = 'bl-term
   return <div ref={host} className={className} style={{ position: 'relative', overflow: 'hidden' }}>
     {current && <JumpToBottom live={current} box={host.current} className={jumpClassName} />}
     {current && <SearchBar live={current} className={searchClassName} onHistory={onSearchHistory} />}
+    {current && <ConsoleBoots live={current} board={board} die={die} className={bootsClassName} />}
   </div>
 }
 

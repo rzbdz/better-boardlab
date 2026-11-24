@@ -143,6 +143,9 @@ globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestIni
     const text = `event: out\ndata: ${JSON.stringify({ text: 'fetching new.zip 100%' })}\n\nevent: exit\ndata: ${JSON.stringify({ ok: true, plan })}\n\n`
     return new Response(text, { headers: { 'content-type': 'text/event-stream' } })
   }
+  if (path === '/api/boot-marks') return reply([
+    { id: 'spl', title: 'U-Boot SPL', pattern: 'U-Boot SPL', stage: 1, tone: 'spl' }, { id: 'linux', title: 'Linux', pattern: 'Linux version', stage: 4, tone: 'kernel' },
+  ])
   if (path === '/api/logs') {
     // A log of 5000 lines, read as boardd reads one: a window around a line, or where every match is.
     const total = 5000, text = (n: number) => n === 1 ? '[2026-11-10 09:00:00] ERROR: mmc0 timeout' : n === 4200 ? '[2026-11-10 09:40:00] mmc0: retry' : `[2026-11-10 08:59:58] U-Boot SPL line ${n}`
@@ -152,6 +155,12 @@ globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestIni
       const from = Math.max(0, n - Number(url.searchParams.get('before') ?? 0)), to = Math.min(total, n + Number(url.searchParams.get('after') ?? 0) + 1)
       const numbers = Array.from({ length: to - from }, (_, i) => from + i)
       return reply({ lines: numbers.map(text), numbers, positions: numbers.map(i => `d:${i}`), matched: numbers.length, truncated: false, total, base: 0, moreBefore: from > 0, moreAfter: to < total, source: 'backend' })
+    }
+    // Three boots: two stages of the first, the kernel of the second and third.
+    if (url.searchParams.get('marks') === '1') {
+      const all = [{ line: 100, id: 'spl', text: 'U-Boot SPL 2022.10' }, { line: 140, id: 'linux', text: 'Linux version 6.6.36 (b@h)' }, { line: 2000, id: 'linux', text: 'Linux version 6.6.36 (b@h)' }, { line: 4000, id: 'spl', text: 'U-Boot SPL 2022.10' }, { line: 4050, id: 'linux', text: 'Linux version 6.6.36 (b@h)' }]
+      const from = Number(url.searchParams.get('fromLine') ?? 0)
+      return reply({ lines: [], matched: 0, truncated: false, total, base: 0, marks: all.filter(mark => mark.line >= from), marksTruncated: false, source: 'backend' })
     }
     if (url.searchParams.get('hits') === '1') {
       const hits = Array.from({ length: total }, (_, i) => i).filter(i => !grep || text(i).toLowerCase().includes(grep))
