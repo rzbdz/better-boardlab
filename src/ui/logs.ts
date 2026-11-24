@@ -3,6 +3,7 @@
  * `wget` command that fetches the same file from a terminal. URLs are absolute (from the page's own address), so the
  * command works wherever the page does, behind a reverse proxy under `/boardlab/` too.
  */
+import type { LogResult } from 'boardlab-core/shared/types.ts'
 import { call } from './api.ts'
 
 export interface LogSearch {
@@ -16,7 +17,10 @@ export interface LogSearch {
   limit?: number
 }
 
-export interface LogResult { lines: string[], matched: number, truncated: boolean, source: 'backend' | 'buffer' }
+export type { LogResult } from 'boardlab-core/shared/types.ts'
+
+/** Where to read: a window around `at` (a position, `line:<n>`, `start` or `end`), lines before and after it. */
+export interface LogWindow { board: string, die?: string, at: string, before?: number, after?: number }
 
 function params(search: LogSearch, download: boolean): URLSearchParams {
   const p = new URLSearchParams({ board: search.board })
@@ -32,6 +36,19 @@ function params(search: LogSearch, download: boolean): URLSearchParams {
 
 export const logs = {
   search: (search: LogSearch) => call<LogResult>('GET', `api/logs?${params(search, false)}`),
+  /** Only where every match is (line numbers), and how many lines the log keeps. */
+  hits: (search: LogSearch & { maxHits?: number }) => {
+    const p = params(search, false)
+    p.set('hits', '1')
+    if (search.maxHits) p.set('maxHits', String(search.maxHits))
+    return call<LogResult>('GET', `api/logs?${p}`)
+  },
+  /** The lines around a place in the log, each with its number. */
+  window: (at: LogWindow) => {
+    const p = new URLSearchParams({ board: at.board, at: at.at, before: String(at.before ?? 0), after: String(at.after ?? 0) })
+    if (at.die) p.set('die', at.die)
+    return call<LogResult>('GET', `api/logs?${p}`)
+  },
   /** The file's address, absolute from the page's own (`base`: the page's URL, for tests). */
   url: (search: LogSearch, base = location.href) => new URL(`api/logs?${params(search, true)}`, base).toString(),
   /** A shell command fetching the file, named the way the server names it. */
