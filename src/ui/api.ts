@@ -2,7 +2,7 @@
  * Browser access to boardd's API, for every frontend and for modules' UI parts. The page acts as the local user, so it
  * never handles lease tokens. Paths are relative, so a page also works behind a reverse proxy under `/boardlab/`.
  */
-import type { Action, BoardChannels, BoardDetail, DiscoveryContext, DiscoveryMethod, FlashPlan, LabPorts, LabSettings, Lease, LockResult, Market, MarketListing, MarketTarget, SendResult, State } from 'boardlab-core/shared/types.ts'
+import type { Action, BoardChannels, BoardDetail, DiscoveryContext, DiscoveryMethod, FlashPlan, LabPorts, LabSettings, Lease, LockResult, Market, MarketListing, MarketSearch, MarketTarget, SendResult, State } from 'boardlab-core/shared/types.ts'
 import type { Scan, Slot } from '../shared/local.ts'
 import type { HaSettings } from '../shared/home-assistant.ts'
 
@@ -174,6 +174,14 @@ export const api = {
     // For a board: each image says why that board cannot take it (`refused`), as boardd decides.
     if (options.board) query.set('board', options.board)
     return call<MarketListing>('GET', `api/markets/${encodeURIComponent(market)}/list?${query}`)
+  },
+  /** A market searched whole: the images whose name has `text`, and the folders leading to them, in the tree's order. */
+  marketSearch: (market: string, text: string, options: { soc?: string | null, board?: string | null, refresh?: boolean } = {}) => {
+    const query = new URLSearchParams({ q: text })
+    if (options.soc) query.set('soc', options.soc)
+    if (options.board) query.set('board', options.board)
+    if (options.refresh) query.set('refresh', '1')
+    return call<MarketSearch>('GET', `api/markets/${encodeURIComponent(market)}/search?${query}`)
   },
   /** The boards an image could be flashed onto: yours first, then free ones, then the rest with why not. */
   marketTargets: (market: string, path: string) => call<MarketTarget[]>('GET', `api/markets/${encodeURIComponent(market)}/targets?path=${encodeURIComponent(path)}`),

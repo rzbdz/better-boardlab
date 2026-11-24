@@ -129,6 +129,15 @@ globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestIni
     if (url.searchParams.get('board')) for (const entry of entries as Array<Record<string, unknown>>) if (entry.kind === 'image') entry.refused = String(entry.name).endsWith('.zip') ? null : `${url.searchParams.get('board')} 的后端刷不了这种包`
     return reply({ market: 'shelf', path: at, entries, readAt: state.now })
   }
+  // A search over the whole tree: only what leads to a matching image, as boardd answers it.
+  if (path === '/api/markets/shelf/search') {
+    const words = (url.searchParams.get('q') ?? '').trim().toLowerCase()
+    const tree: Array<[string, string, string]> = [['soc-a', 'folder', 'soc-a'], ['soc-a/new.zip', 'image', 'new.zip'], ['soc-a/old', 'folder', 'soc-a/old'], ['soc-a/old/deep.zip', 'image', 'deep.zip'], ['soc-b', 'folder', 'soc-b'], ['soc-b/disk.iso', 'image', 'disk.iso']]
+    const entries = words === 'nothing' ? [] : tree.filter(([at, kind, name]) => kind === 'image' ? name.includes(words) : tree.some(([below, k2]) => k2 === 'image' && below.startsWith(`${at}/`) && below.split('/').at(-1)!.includes(words)))
+      .map(([at, kind, name]) => ({ path: at, name, kind, soc: 'k3', ...(kind === 'image' ? { size: 2 << 20, modified: '2026-11-20T08:00:00Z' } : {}) }))
+    if (url.searchParams.get('board')) for (const entry of entries) if (entry.kind === 'image') (entry as Record<string, unknown>).refused = entry.name.endsWith('zip') ? null : 'bsp-k3-deb1 的后端刷不了这种包'
+    return reply({ market: 'shelf', text: words, entries, folders: 3, partial: false, readAt: state.now })
+  }
   if (path === '/api/markets/shelf/targets') return reply([
     { board: 'bsp-k3-deb1', soc: 'k3', mine: true, free: false, why: null },
     { board: 'bsp-k1-pico', soc: 'k1', mine: false, free: true, why: null },

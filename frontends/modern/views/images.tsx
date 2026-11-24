@@ -70,7 +70,7 @@ export function ImagesPage({ state, initial }: { state: PageState, initial: { ma
               <button className={!soc ? 'on' : ''} onClick={() => setSoc('')}>全部</button>
               {socs.map(item => <button key={item} className={soc === item ? 'on' : ''} onClick={() => setSoc(item)}>{upper(item)}</button>)}
             </div>}
-            <label className="find"><Icon name="search" /><input value={filter} onChange={e => setFilter(e.target.value)} placeholder="找镜像（打开的文件夹里）" aria-label="找镜像" /></label>
+            <label className="find"><Icon name="search" /><input value={filter} onChange={e => setFilter(e.target.value)} placeholder="找镜像（整个市场）" aria-label="找镜像" /></label>
             <button className="pill sm" title="不用一分钟内读过的，重新问市场" onClick={() => setRefresh(refresh + 1)}><Icon name="rebuild" />刷新</button>
           </div>
           {current && <div className="sub small mk-about">{current.kindTitle} · {current.source} 设的{current.about ? ` · ${current.about}` : ''}</div>}

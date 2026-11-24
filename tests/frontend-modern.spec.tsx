@@ -327,12 +327,41 @@ describe('Modern frontend', () => {
     fireEvent.click(await button('先看看会写什么', dialog()))
     await waitFor(() => expect(dialog().querySelectorAll('.fl-map').length).toBe(1), wait)
     // The tool typed last time on this board (the link test) is remembered and goes with the plan too.
-    expect(calls.find(c => c.path === 'api/flash/plan')?.body).toEqual({ board: 'bsp-k3-deb1', image: { market: 'shelf', path: 'soc-a/new.zip' }, flasher: 'tool-b' })
+    // The plan of this package, read as it was picked (other tests' plans came before it).
+    expect(calls.filter(c => c.path === 'api/flash/plan').at(-1)?.body).toEqual({ board: 'bsp-k3-deb1', image: { market: 'shelf', path: 'soc-a/new.zip' }, flasher: 'tool-b' })
     fireEvent.click(await button('指定分区', dialog()))
     expect((await button('开始刷机', dialog())).disabled).toBe(true)
     fireEvent.click(await button('rootfs', dialog()))
     fireEvent.click(await button('开始刷机', dialog()))
     await waitFor(() => expect(calls.filter(c => c.path === 'api/flash/package').at(-1)?.body).toEqual({ board: 'bsp-k3-deb1', image: { market: 'shelf', path: 'soc-a/new.zip' }, flasher: 'tool-b', partitions: ['rootfs'], reset: true }), wait)
+    go('#/')
+  })
+
+  it('searches the whole market at once: the folders leading to a match, expanded, and nothing else', async () => {
+    const dialog = () => document.querySelector('[role=dialog]') as HTMLElement
+    go('#/board/bsp-k3-deb1')
+    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BSP-K3-DEB1'), wait)
+    fireEvent.click(await button(/^刷机/, document.querySelector('.controls') as HTMLElement))
+    await waitFor(() => expect(dialog()).toBeTruthy(), wait)
+    fireEvent.click(await tab(/^镜像市场/, dialog()))
+    const find = dialog().querySelector('input[aria-label=找镜像]') as HTMLInputElement
+    // The whole tree is read in boardd at once, filtered the board's SoC and marked for its backend.
+    fireEvent.change(find, { target: { value: 'deep' } })
+    await waitFor(() => expect(calls.some(c => c.path.startsWith('api/markets/shelf/search?q=deep'))).toBe(true), wait)
+    expect(calls.find(c => c.path.startsWith('api/markets/shelf/search'))!.path).toMatch(/soc=k3.*board=bsp-k3-deb1/)
+    // Only the folders leading to the match, expanded all the way, and the match itself.
+    await waitFor(() => expect(dialog().querySelector('.mk-found')?.textContent).toContain('deep.zip'), wait)
+    const rows = [...dialog().querySelectorAll('.mk-found .mk-row')].map(row => row.textContent ?? '')
+    expect(rows.some(row => row.includes('soc-b'))).toBe(false)
+    expect(rows.some(row => row.includes('soc-a'))).toBe(true)
+    expect(rows.some(row => row.includes('old'))).toBe(true)
+    expect(rows.find(row => row.includes('deep.zip'))).toBeTruthy()
+    fireEvent.click(await button(/deep\.zip/, dialog()))
+    // Nothing matches: said so, with no folder left behind.
+    fireEvent.change(find, { target: { value: 'nothing' } })
+    await waitFor(() => expect(dialog().querySelector('.mk-found')?.textContent).toContain('没有名字里有「nothing」的镜像'), wait)
+    expect([...dialog().querySelectorAll('.mk-found .mk-row.mk-folder')].length).toBe(0)
+    fireEvent.click(await button('取消', dialog()))
     go('#/')
   })
 

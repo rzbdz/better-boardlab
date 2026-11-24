@@ -8,7 +8,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../../src/ui/api.ts'
 import { uploadFile, type Uploaded } from '../../src/ui/upload.ts'
-import type { Board, FlashPlan, Market, MarketEntry } from 'boardlab-core/shared/types.ts'
+import type { Board, FlashPlan, Market, MarketEntry, MarketSearch } from 'boardlab-core/shared/types.ts'
 import type { FlashPackage } from './actions.tsx'
 import { PlanMap, sizeText } from './flashmap.tsx'
 import { Icon, upper, useUI } from './kit.tsx'
@@ -34,9 +34,57 @@ export interface TreeProps {
   refresh?: number
 }
 
-/** A market's tree from its top: folders read when opened, newest first. */
+/**
+ * A market's tree. Typing in its search reads the whole market in boardd and shows only what leads to an image whose
+ * name has the words — the folders between, expanded all the way, so every match is in view at once. Without words
+ * it is browsed a folder at a time, read when opened, newest first.
+ */
 export function MarketTree(props: TreeProps) {
-  return <div className='mk-tree'><Folder {...props} path='' depth={0} /></div>
+  const words = props.filter.trim()
+  if (!words) return <div className='mk-tree'><Folder {...props} path='' depth={0} /></div>
+  return <SearchMatches {...props} words={words} />
+}
+
+/** The market searched: one read of the whole tree, kept while the same words are typed on (a new one when they change). */
+function SearchMatches({ market, soc, picked, onPick, board = null, refresh = 0, words }: TreeProps & { words: string }) {
+  const [found, setFound] = useState<MarketSearch | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [reading, setReading] = useState(true)
+  useEffect(() => {
+    let live = true
+    setReading(true); setError(null); setFound(null)
+    // A slow answer only says it is still reading after a moment: most searches of a market come back at once.
+    const slow = window.setTimeout(() => { if (live) setReading(false) }, 350)
+    void api.marketSearch(market, words, { soc, board, refresh: refresh > 0 }).then(got => { if (live) { setFound(got); setReading(false) } },
+      e => { if (live) { setFound(null); setReading(false); setError((e as Error).message) } })
+    return () => { live = false; window.clearTimeout(slow) }
+  }, [market, soc, board, words, refresh])
+  if (error) return <div className='mk-tree'><div className='mk-row mk-err'><Icon name='warn' />找不了：{error}</div></div>
+  const depthOf = (path: string) => path.split('/').length - 1
+  const folders = new Set((found?.entries ?? []).filter(entry => entry.kind === 'folder').map(entry => entry.path))
+  return (
+    <div className='mk-tree mk-found'>
+      {!found && !reading ? null : !found ? <div className='mk-row sub'><span className='spin' />在整个市场里找「{words}」…</div>
+        : <>
+          <div className='mk-row sub mk-count'>{found.entries.some(entry => entry.kind === 'image')
+            ? `找到 ${found.entries.filter(entry => entry.kind === 'image').length} 个镜像，整棵树展开`
+            : `没有名字里有「${words}」的镜像`}{found.partial ? ' · 没读完整个市场（文件夹太多或太慢），可能有遗漏' : ''}</div>
+          {found.entries.map(entry => {
+            const why = entry.refused ?? null
+            return entry.kind === 'folder'
+              ? <div key={entry.path} className='mk-row mk-folder open' style={{ paddingLeft: 10 + depthOf(entry.path) * 16 }} title={entry.path}>
+                <Icon name='chev' /><span className='mk-name'>{entry.name}</span>{entry.soc && <span className='tag'>{upper(entry.soc)}</span>}
+              </div>
+              : <button type='button' key={entry.path} className={`mk-row mk-image${picked === entry.path ? ' on' : ''}`} style={{ paddingLeft: 26 + Math.max(0, depthOf(entry.path) - (folders.has(entry.path.slice(0, entry.path.lastIndexOf('/'))) ? 0 : 1)) * 16 }} disabled={!!why}
+                title={why ?? entry.path} onClick={() => onPick(entry)}>
+                <Icon name='doc' /><span className='mk-name'>{entry.name}</span>
+                <span className='mk-meta'>{[sizeText(entry.size ?? null) === '—' ? '' : sizeText(entry.size ?? null), when(entry.modified)].filter(Boolean).join(' · ')}</span>
+                {picked === entry.path && <Icon name='check' />}
+              </button>
+          })}
+        </>}
+    </div>
+  )
 }
 
 /** One folder of a market, read when opened; its folders open in place. */
@@ -172,7 +220,7 @@ export function FlashDialog({ board, close, onPackage, onSdk, initial }: { board
           <div className='fl-row'>
             {usable.length > 1 && <select className='select' value={market} onChange={e => { setMarket(e.target.value); setImage(null) }} aria-label='镜像市场'>{usable.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select>}
             {usable.length === 1 && <span className='tag'>{usable[0]!.title}</span>}
-            <label className='find grow'><Icon name='search' /><input value={filter} onChange={e => setFilter(e.target.value)} placeholder='找镜像' aria-label='找镜像' /></label>
+            <label className='find grow'><Icon name='search' /><input value={filter} onChange={e => setFilter(e.target.value)} placeholder='找镜像（整个市场）' aria-label='找镜像' /></label>
             {board.soc && <span className='sub small'>只看 {upper(board.soc)} 的</span>}
           </div>
           {markets.filter(item => item.error).map(item => <div key={item.id} className='mv-note warn'>{item.title} 用不了：{item.error}</div>)}
