@@ -45,39 +45,50 @@ export function MarketTree(props: TreeProps) {
   return <SearchMatches {...props} words={words} />
 }
 
-/** The market searched: one read of the whole tree, kept while the same words are typed on (a new one when they change). */
+/** How long typing pauses before the market is searched: a word typed on does not start a search of its own. */
+const SEARCH_AFTER_MS = 350
+
+/**
+ * The market searched: one read of the whole tree, kept while the same words are typed on (a new one when they change).
+ * Typing pauses before a search starts, and one still running is stopped: the market is asked for the words on screen.
+ */
 function SearchMatches({ market, soc, picked, onPick, board = null, refresh = 0, words }: TreeProps & { words: string }) {
   const [found, setFound] = useState<MarketSearch | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [reading, setReading] = useState(true)
+  // The refresh this search was asked to read past: only the search right after a 刷新 skips the market's minute, not
+  // every word typed after it.
+  const read = useRef(refresh)
   useEffect(() => {
     let live = true
-    setReading(true); setError(null); setFound(null)
-    // A slow answer only says it is still reading after a moment: most searches of a market come back at once.
-    const slow = window.setTimeout(() => { if (live) setReading(false) }, 350)
-    void api.marketSearch(market, words, { soc, board, refresh: refresh > 0 }).then(got => { if (live) { setFound(got); setReading(false) } },
-      e => { if (live) { setFound(null); setReading(false); setError((e as Error).message) } })
-    return () => { live = false; window.clearTimeout(slow) }
+    const stop = new AbortController()
+    const fresh = refresh !== read.current
+    read.current = refresh
+    setError(null); setFound(null)
+    const start = window.setTimeout(() => {
+      void api.marketSearch(market, words, { soc, board, refresh: fresh, signal: stop.signal }).then(got => { if (live) setFound(got) },
+        e => { if (live && !stop.signal.aborted) { setFound(null); setError((e as Error).message) } })
+    }, SEARCH_AFTER_MS)
+    return () => { live = false; window.clearTimeout(start); stop.abort() }
   }, [market, soc, board, words, refresh])
   if (error) return <div className='mk-tree'><div className='mk-row mk-err'><Icon name='warn' />找不了：{error}</div></div>
   const depthOf = (path: string) => path.split('/').length - 1
   const folders = new Set((found?.entries ?? []).filter(entry => entry.kind === 'folder').map(entry => entry.path))
   return (
     <div className='mk-tree mk-found'>
-      {!found && !reading ? null : !found ? <div className='mk-row sub'><span className='spin' />在整个市场里找「{words}」…</div>
+      {!found ? <div className='mk-row sub'><span className='spin' />在整个市场里找「{words}」…</div>
         : <>
           <div className='mk-row sub mk-count'>{found.entries.some(entry => entry.kind === 'image')
             ? `找到 ${found.entries.filter(entry => entry.kind === 'image').length} 个镜像，整棵树展开`
-            : `没有名字里有「${words}」的镜像`}{found.partial ? ' · 没读完整个市场（文件夹太多或太慢），可能有遗漏' : ''}</div>
+            : `没有名字里有「${words}」的镜像`}{found.partial ? ' · 没找完整个市场（市场太大、太慢，或有目录读不了），可能有遗漏' : ''}</div>
           {found.entries.map(entry => {
             const why = entry.refused ?? null
             return entry.kind === 'folder'
               ? <div key={entry.path} className='mk-row mk-folder open' style={{ paddingLeft: 10 + depthOf(entry.path) * 16 }} title={entry.path}>
-                <Icon name='chev' /><span className='mk-name'>{entry.name}</span>{entry.soc && <span className='tag'>{upper(entry.soc)}</span>}
+                <Icon name='chev' /><span className='mk-name'>{entry.name}</span>{entry.note && <span className='mk-note'>{entry.note}</span>}{entry.soc && <span className='tag'>{upper(entry.soc)}</span>}
               </div>
               : <button type='button' key={entry.path} className={`mk-row mk-image${picked === entry.path ? ' on' : ''}`} style={{ paddingLeft: 26 + Math.max(0, depthOf(entry.path) - (folders.has(entry.path.slice(0, entry.path.lastIndexOf('/'))) ? 0 : 1)) * 16 }} disabled={!!why}
                 title={why ?? entry.path} onClick={() => onPick(entry)}>
-                <Icon name='doc' /><span className='mk-name'>{entry.name}</span>
+                <Icon name='doc' /><span className='mk-name'>{entry.name}</span>{entry.note && <span className='mk-note'>{entry.note}</span>}
                 <span className='mk-meta'>{[sizeText(entry.size ?? null) === '—' ? '' : sizeText(entry.size ?? null), when(entry.modified)].filter(Boolean).join(' · ')}</span>
                 {picked === entry.path && <Icon name='check' />}
               </button>
@@ -92,18 +103,20 @@ function Folder({ market, soc, path, depth, picked, onPick, filter, board = null
   const [entries, setEntries] = useState<MarketEntry[] | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [open, setOpen] = useState<Set<string>>(new Set())
+  // A folder is read past the market's minute once per 刷新, not on every read after one.
+  const read = useRef(refresh)
   useEffect(() => {
     let live = true
+    const fresh = refresh !== read.current
+    read.current = refresh
     setEntries(null); setError(null)
-    void api.marketFolder(market, path, { soc, refresh: refresh > 0, board }).then(got => { if (live) setEntries(got.entries) }, e => { if (live) setError((e as Error).message) })
+    void api.marketFolder(market, path, { soc, refresh: fresh, board }).then(got => { if (live) setEntries(got.entries) }, e => { if (live) setError((e as Error).message) })
     return () => { live = false }
   }, [market, path, soc, refresh, board])
   if (error) return <div className='mk-row mk-err' style={{ paddingLeft: 10 + depth * 16 }}><Icon name='warn' />{error}</div>
   if (!entries) return <div className='mk-row sub' style={{ paddingLeft: 10 + depth * 16 }}><span className='spin' />读取中…</div>
-  const words = filter.trim().toLowerCase()
-  const shown = words ? entries.filter(entry => entry.kind === 'folder' || entry.name.toLowerCase().includes(words)) : entries
-  if (!shown.length) return <div className='mk-row sub' style={{ paddingLeft: 10 + depth * 16 }}>（空）</div>
-  return <>{shown.map(entry => {
+  if (!entries.length) return <div className='mk-row sub' style={{ paddingLeft: 10 + depth * 16 }}>（空）</div>
+  return <>{entries.map(entry => {
     if (entry.kind === 'folder') {
       const on = open.has(entry.path)
       return <div key={entry.path}>
@@ -193,8 +206,6 @@ export function FlashDialog({ board, close, onPackage, onSdk, initial }: { board
     // not one yet).
     if (board.lab?.canPlan) void readPlan()
   }, [pkgKey])
-
-
 
   const readPlan = async () => {
     if (!pkg) return
