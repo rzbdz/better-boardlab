@@ -42,12 +42,18 @@ export function logRange(found: HostLog, window: boolean): LogRange {
 /** A board's boot marks are kept this long: they change only with the site's SoC facts. */
 const MARKS_TTL_MS = 10 * 60_000
 
+/** What each board's marks were, and when they were read. One cache for the module: a site sync drops all of it. */
+const knownMarks = new Map<string, { at: number, value: Promise<BootMark[]> }>()
+
+/** The site changed (its SoC facts may have): every board's marks are read again when next asked. */
+export function forgetBootMarks() { knownMarks.clear() }
+
 /**
  * A board's boot marks (`bsp dut boot-marks`: its SoC's boot ROM lines and any the site adds), asked once a while per
  * board. An older host has none, and the core's still apply.
  */
 export function bootMarksOf(ask: (config: LabConfig, device: string) => Promise<{ marks?: BootMark[] }>) {
-  const known = new Map<string, { at: number, value: Promise<BootMark[]> }>()
+  const known = knownMarks
   return (config: LabConfig, device: string): Promise<BootMark[]> => {
     const key = `${config.url}\0${device}`, now = Date.now(), had = known.get(key)
     if (had && now - had.at < MARKS_TTL_MS) return had.value

@@ -338,8 +338,25 @@ describe('bsp lab driver', () => {
     // Asked once a while, however often the page opens the console.
     await lab.serial.bootMarks!(config, on('k3-a'))
     expect(bsp.calls.filter(call => call.args.includes('boot-marks'))).toHaveLength(1)
+    // Another host entirely (nothing kept for it): one installed before it knew boot marks has none.
+    const { forgetBootMarks } = await import('../src/modules/bsp/logs.ts')
+    forgetBootMarks()
     const old = fakeBsp(() => { throw new Error('invalid choice: boot-marks') })
     expect(await bspLab({ run: old.run }).serial.bootMarks!(config, on('k3-a'))).toEqual([])
+  })
+
+  it('reads the boot marks again after a site sync, and not before', async () => {
+    const { bootMarksOf, forgetBootMarks } = await import('../src/modules/bsp/logs.ts')
+    let read = 0
+    const marks = bootMarksOf(async () => { read++; return { marks: [{ id: 'rom', title: 'Boot ROM', pattern: 'ROM: x', stage: 0, tone: 'rom' as const }] } })
+    const config = { url: 'ssh://lab-1', username: 'root' } as never
+    await marks(config, 'k3-a')
+    await marks(config, 'k3-a')
+    expect(read).toBe(1)
+    // The site changed (its SoCs may have): the next ask reads the host again.
+    forgetBootMarks()
+    await marks(config, 'k3-a')
+    expect(read).toBe(2)
   })
 
   it('greys a board whose slot lost its adapter', async () => {
