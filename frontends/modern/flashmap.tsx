@@ -38,6 +38,8 @@ function LaneRow({ lane, total }: { lane: Lane, total: number }) {
   const edges = new Set<number>()
   for (const item of lane.blocks) { edges.add(item.offset); edges.add(item.offset + item.size) }
   const range = (item: Block) => `${sizeText(item.offset)}–${item.rest ? '末尾' : sizeText(item.offset + item.size)}`
+  // Too narrow to hold its name in the track: it is said above the track still (hovering shows the rest).
+  const narrow = (item: Block) => 100 * item.size / total < 9
   return (
     <div className='fl-map-lane'>
       <span className='fl-lane-label'>{lane.label}</span>
@@ -51,6 +53,12 @@ function LaneRow({ lane, total }: { lane: Lane, total: number }) {
             </span>
           ))}
           {[...edges].filter(at => at > 0 && at < total).map(at => <i key={at} className='fl-map-boundary' style={{ left: `${100 * at / total}%` }} />)}
+        </div>
+        <div className='fl-map-names' aria-hidden='true'>
+          {lane.blocks.map(item => (
+            <span key={item.name} className={narrow(item) ? 'tight' : ''} style={{ left: `${100 * item.offset / total}%`, maxWidth: `${100 * item.size / total}%` }}
+              onMouseEnter={() => setHot(item.name)} onMouseLeave={() => setHot(null)} title={`${item.name} · ${range(item)}`}>{item.name}</span>
+          ))}
         </div>
         <ul className='fl-map-legend'>
           {lane.blocks.map(item => (

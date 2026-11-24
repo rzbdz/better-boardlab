@@ -324,7 +324,7 @@ describe('Modern frontend', () => {
     // An image its backend does not take cannot be picked.
     expect((await button(/^disk\.iso/, dialog())).disabled).toBe(true)
     fireEvent.click(await button(/^new\.zip/, dialog()))
-    fireEvent.click(await button('先看看会写什么', dialog()))
+    // Picking a package reads its plan at once: its map is there without asking for it.
     await waitFor(() => expect(dialog().querySelectorAll('.fl-map').length).toBe(1), wait)
     // The tool typed last time on this board (the link test) is remembered and goes with the plan too.
     // The plan of this package, read as it was picked (other tests' plans came before it).

@@ -596,6 +596,10 @@ body.console-full .detail{height:100vh}
 .fl-map-track [data-kind="partition"]{background:#c9d6e6;color:#1b2a3c}
 .fl-map-track [data-kind="write"]{background:#16806f;color:#fff}
 .fl-map-track [data-highlight="true"]{outline:2px solid var(--fg);outline-offset:-2px;z-index:3;min-width:3px}
+.fl-map-lane>div{min-width:0}
+.fl-map-names{position:relative;height:15px;margin-top:1px;font-size:10px;line-height:15px;color:var(--sub);font-variant-numeric:tabular-nums}
+.fl-map-names span{position:absolute;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;padding-left:2px}
+.fl-map-names span.tight{color:var(--fg);padding-left:0}
 .fl-map-boundary{position:absolute;inset-block:0;z-index:2;width:1px;background:rgba(23,26,32,.55);box-shadow:1px 0 rgba(255,255,255,.7);pointer-events:none}
 .fl-map-legend{display:flex;flex-wrap:wrap;gap:4px 14px;list-style:none;padding:0;margin:6px 0 2px}
 .fl-map-legend li{display:flex;align-items:center;gap:5px;font-size:11px;font-variant-numeric:tabular-nums;border-radius:4px;padding:1px 3px;cursor:default}
