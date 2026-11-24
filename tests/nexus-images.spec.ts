@@ -31,6 +31,19 @@ async function nexus(asked: string[]): Promise<string> {
         return void res.end(JSON.stringify({ result: { success: true, data: tree[call.data[0]!.node] ?? [] } }))
       }
       if (req.method === 'GET' && url.pathname === '/service/rest/v1/search/assets') {
+        const q = url.searchParams.get('q')
+        if (q) {
+          // A search of the whole repository: Nexus matches paths too, so it answers more than the name holds.
+          asked.push(`search ${url.searchParams.get('repository')} ${q} ${url.searchParams.get('continuationToken') ?? ''}`)
+          const first = q.toLowerCase() === 'img' && !url.searchParams.get('continuationToken')
+          const page = first ? [
+            { path: 'a/img.zip', fileSize: 1234, lastModified: '2026-03-01T00:00:00.000+00:00', checksum: { sha256: sha } },
+            { path: 'a/__probe__/img-inner.zip', fileSize: 1 },
+            { path: 'a/img-folder-only/x.txt', fileSize: 2 },
+            { path: 'b/other.zip', fileSize: 3 },
+          ] : [{ path: 'b/v2/IMG2.zip', fileSize: 4 }]
+          return void res.end(JSON.stringify({ items: page, continuationToken: first ? 'next' : null }))
+        }
         asked.push(`assets ${url.searchParams.get('repository')} ${url.searchParams.get('group')}`)
         return void res.end(JSON.stringify({ items: assets[url.searchParams.get('group')!] ?? [], continuationToken: null }))
       }
@@ -76,6 +89,21 @@ describe('nexus-images', () => {
     expect(asked).toEqual(['browse images /', 'browse images a', 'assets images /a'])
     // Its images all come from the repository's own address, by that scheme.
     expect(market.scheme).toBe('http')
+  })
+
+  it('searches the whole repository from its index: numbers a name matches, with the folders above them only', async () => {
+    const asked: string[] = []
+    const base = await nexus(asked)
+    const market = nexusMarket({ url: base, repository: 'images', socs: { 'a/': 'soc-a', 'b/': 'soc-b' }, exclude: ['*/__probe__*'] })
+    // Nexus answered a path match (img-folder-only) and a file outside the name (other.zip): neither is in the answer,
+    // nor is one under an excluded path. The case of what was typed does not matter, and it keeps reading pages.
+    const found = await market.search!('IMG')
+    expect(found.map(entry => `${entry.kind} ${entry.path} ${entry.soc}`)).toEqual([
+      'folder a soc-a', 'image a/img.zip soc-a',
+      'folder b soc-b', 'folder b/v2 soc-b', 'image b/v2/IMG2.zip soc-b',
+    ])
+    expect(found.find(entry => entry.path === 'a/img.zip')).toMatchObject({ size: 1234, sha256: sha })
+    expect(asked.filter(item => item.startsWith('search'))).toEqual(['search images IMG ', 'search images IMG next'])
   })
 
   it('says where an image is fetched from, with the sha256 it must hash to, and refuses an excluded path', async () => {

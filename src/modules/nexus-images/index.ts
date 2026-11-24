@@ -39,6 +39,10 @@ export function matches(pattern: string, text: string): boolean {
   return text.length - last.length >= at && text.endsWith(last)
 }
 
+/** How many pages of Nexus's index a search reads (1000 assets a page; the real repository answers 50): past it, what
+ * it did not reach is not found. A common word such as a SoC's name matches a few thousand assets here. */
+const FIND_PAGES = 100
+
 const roots = new Map<string, string[]>()
 /** The certificates a request trusts: the bundled and the system's, and the distribution's own CA file when it has one. */
 function trusted(file: string | null): string[] {
@@ -125,9 +129,44 @@ export function nexusMarket(settings: Record<string, unknown>, caFile: () => str
 
   const parent = (path: string) => path.includes('/') ? path.slice(0, path.lastIndexOf('/')) : ''
 
+  /**
+   * Images by name, from Nexus's own index of the repository (`search/assets?q=`): every page of it, so all of them are
+   * found, each with its folders above it and nothing else. Nexus matches a path or a name without regard to case, so
+   * the answer is checked against the name — its matches are more, never fewer.
+   */
+  async function find(text: string, signal?: AbortSignal): Promise<MarketEntry[]> {
+    const words = text.toLowerCase()
+    const found = new Map<string, MarketEntry>()
+    let token: string | undefined
+    for (let page = 0; page < FIND_PAGES; page++) {
+      const query = new URLSearchParams({ repository: config.repository, q: text })
+      if (token) query.set('continuationToken', token)
+      const answer = await ask('GET', `/service/rest/v1/search/assets?${query}`, undefined, signal) as { items?: Asset[], continuationToken?: string | null }
+      for (const asset of answer.items ?? []) {
+        const place = clean(asset.path ?? '')
+        if (!place || found.has(place) || left(place)) continue
+        const name = place.split('/').at(-1)!
+        if (!name.toLowerCase().includes(words)) continue
+        const parts = place.split('/').slice(0, -1)
+        for (let i = 1; i <= parts.length; i++) {
+          const folder = parts.slice(0, i).join('/')
+          if (!found.has(folder)) found.set(folder, { path: folder, name: parts[i - 1]!, kind: 'folder', soc: soc(folder) })
+        }
+        found.set(place, { path: place, name, kind: 'image', soc: soc(place), size: asset.fileSize ?? null, sha256: asset.checksum?.sha256 ?? null, modified: asset.lastModified ?? null })
+      }
+      token = answer.continuationToken ?? undefined
+      if (!token) break
+    }
+    // A folder, then what is in it: sorted by path with a folder before what it holds (`a` before `a/b`).
+    return [...found.values()].sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0)
+  }
+
   return {
     // Every image of a repository comes from its own address.
     scheme: new URL(config.base).protocol.replace(':', ''),
+    // Nexus's index answers a search of the whole repository far faster than every folder of it can be read: 763
+    // folders take ~20 s one at a time, a name's assets and their folders a few seconds.
+    search: (text, signal) => find(text, signal),
     async list(path, signal) {
       const nodes = (await browse(path, signal)).map(node => ({ node, path: clean(node.id || `${path}/${node.text}`) })).filter(item => !left(item.path))
       let details = new Map<string, Asset>()
