@@ -162,12 +162,13 @@ boardlab unlock bsp-board-1
   ```sh
   boardlab images                                   # 有哪些镜像市场
   boardlab images <市场>:<目录> --soc <soc>          # 一层目录，新的在前；--soc 只看这块板的 SoC
+  boardlab images <市场> --find <文字> [--soc <soc>] # 把整个市场读一遍，只列名字里有这几个字的镜像（和通往它们的目录）
   boardlab images <市场>:<镜像> --targets            # 这个镜像能刷到哪些板子上
   boardlab flash <board> --image <市场>:<镜像> --plan   # 只看会写哪些分区，不碰板子（要拿锁）
   boardlab flash <board> --image <市场>:<镜像> [--partitions a,b] [--reset]
   ```
 
-  `--plan` 列出每个介质上的分区、包里对应的文件，以及能不能单独刷（`·` 标记的可以）。只改了某几个分区时用 `--partitions`（名字照 `--plan` 列的），不要整包重刷；`--reset` 刷完复位，从刚写的系统启动。用户说“刷最新的镜像”时，先 `images` 找到这块板 SoC 的最新那个，说清楚是哪一个再刷。
+  `--plan` 列出每个介质上的分区、包里对应的文件，以及能不能单独刷（`·` 标记的可以）。只改了某几个分区时用 `--partitions`（名字照 `--plan` 列的），不要整包重刷；`--reset` 刷完复位，从刚写的系统启动。不知道镜像在哪个目录里时用 `--find`（例如 `boardlab images <市场> --find <版本或关键字> --soc <soc>`），它会读整个市场，不需要一层层找；文件夹太多或太慢时会说没读完整个市场，那时再按目录找。用户说“刷最新的镜像”时，先 `images` 或 `--find` 找到这块板 SoC 的最新那个，说清楚是哪一个再刷。
 - 现成的刷机包（用户给的链接或本机文件）用 `boardlab flash <board> <链接|文件> [--flasher <工具>]`（`--plan`、`--partitions`、`--reset` 一样能用）：http(s) 链接由板子所在主机自己下载，本机文件先由 CLI scp 到 boardd、再到板卡主机。板卡主机可能按链接把下载过的包留一段时间，同一个链接再刷就不再下载（日志里会说是缓存的）；链接后面的内容换过了就加 `--refresh` 重新下载。同样要拿锁，会改写板子的存储，先说明原因；`lab.canFlashPackage` 为 false 的板子不支持。
 
 ## 分层知识：先问平台，再问 SDK，不要问用户
