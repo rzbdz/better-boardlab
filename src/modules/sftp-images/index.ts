@@ -4,7 +4,7 @@
  * site's), never here. A configured directory is a folder of the market; a file in it that matches the directory's
  * pattern is an image, fetched later as `ssh://<host>/<path>` by the board's backend.
  */
-import type { ImageMarket, MarketImage } from 'boardlab-core/core/markets.ts'
+import type { ImageMarket, MarketFound, MarketImage } from 'boardlab-core/core/markets.ts'
 import type { Module } from 'boardlab-core/core/module.ts'
 import type { MarketEntry } from 'boardlab-core/shared/types.ts'
 import type { Access, Executor } from '../hosts/ssh.ts'
@@ -12,8 +12,8 @@ import type { Access, Executor } from '../hosts/ssh.ts'
 /** One directory of a build server, as the market's configuration names it. */
 export interface Root { name: string, title: string, host: string, user: string | null, address: string, dir: string, glob: string, soc: string | null }
 export interface Ran { code: number | null, stdout: string, stderr: string }
-/** Runs a shell command on a root's machine. */
-export type Runner = (root: Root, command: string) => Promise<Ran>
+/** Runs a shell command on a root's machine; `signal` stops it when the search that asked is over. */
+export type Runner = (root: Root, command: string, signal?: AbortSignal) => Promise<Ran>
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$/
 const HOST = /^(?:([A-Za-z0-9_.-]+)@)?([A-Za-z0-9_.:-]+)$/
@@ -63,8 +63,9 @@ export function sftpMarket(settings: Record<string, unknown>, run: Runner): Imag
   const roots = sftpConfig(settings)
   const root = (name: string | undefined) => roots.find(item => item.name === name) ?? (() => { throw new Error(`没有这个目录：${name}`) })()
   // Every value in a command was checked against a safe alphabet above, so single quotes are enough.
-  async function files(at: Root, name: string): Promise<Found[]> {
-    const result = await run(at, `find '${at.dir}' -maxdepth 1 -type f -name '${name}' -exec stat -c '%n|%s|%Y' {} +`)
+  async function files(at: Root, name: string, signal?: AbortSignal): Promise<Found[]> {
+    signal?.throwIfAborted()
+    const result = await run(at, `find '${at.dir}' -maxdepth 1 -type f -name '${name}' -exec stat -c '%n|%s|%Y' {} +`, signal)
     if (result.code !== 0) throw new Error(`${at.host} 上读不了 ${at.dir}：${result.stderr.trim().split('\n').filter(Boolean).at(-1) ?? `退出码 ${result.code}`}`)
     return found(result.stdout)
   }
@@ -79,16 +80,27 @@ export function sftpMarket(settings: Record<string, unknown>, run: Runner): Imag
       return (await files(at, at.glob)).map((file): MarketEntry => ({ path: `${at.name}/${file.name}`, name: file.name, kind: 'image', soc: at.soc, size: file.size, modified: file.modified }))
     },
     // A directory is one `find` and a search asks each of them in turn: a few directories, over ssh.
-    async search(text) {
+    async search(text, signal) {
       const words = text.toLowerCase()
       const out: MarketEntry[] = []
+      let partial = false
       for (const at of roots) {
-        const matches = (await files(at, at.glob)).filter(file => file.name.toLowerCase().includes(words))
+        // A machine that cannot be read (gone, or the words changed and the search stopped) leaves the answer short.
+        if (signal?.aborted) { partial = true; break }
+        let all: Found[]
+        try { all = await files(at, at.glob, signal) }
+        catch (error) {
+          if (signal?.aborted) { partial = true; break }
+          // One machine down is not the market: the others are still searched, and the answer says it is not whole.
+          partial = true
+          continue
+        }
+        const matches = all.filter(file => file.name.toLowerCase().includes(words))
         if (!matches.length) continue
         out.push({ path: at.name, name: at.title, kind: 'folder', soc: at.soc, note: at.dir, order: roots.indexOf(at) })
         for (const file of matches) out.push({ path: `${at.name}/${file.name}`, name: file.name, kind: 'image', soc: at.soc, size: file.size, modified: file.modified })
       }
-      return out
+      return { entries: out, partial }
     },
     async locate(path): Promise<MarketImage> {
       const parts = path.split('/').filter(Boolean)
@@ -109,11 +121,12 @@ export function sftpImages(reach: (access: Access) => Promise<Executor>): Module
     title: '构建服务器镜像市场',
     setup(lab) {
       const machines = new Map<string, Promise<Executor>>()
-      const run: Runner = async (at, command) => {
+      const run: Runner = async (at, command, signal) => {
+        signal?.throwIfAborted()
         let machine = machines.get(at.host)
         if (!machine) { machine = reach({ address: at.address, ...(at.user ? { user: at.user } : {}) }); machines.set(at.host, machine) }
         try {
-          const result = await (await machine).run(command, { timeoutMs: 30_000 })
+          const result = await (await machine).run(command, { timeoutMs: 30_000, signal })
           // 255 is ssh itself failing: reach the machine again next time.
           if (result.code === 255 || result.code === null) machines.delete(at.host)
           return result
