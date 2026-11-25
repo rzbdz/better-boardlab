@@ -3,10 +3,10 @@
  * as a faded background and a row or a page title can lead with its small drawing. Models are the product names a scan
  * reads from a board (a SoC prefix and the carrier's own name), which a person can also type in.
  *
- * A drawing is chosen by pattern, not by an exact list: `*pico*` is the green carrier whatever a board calls itself,
- * and `not` keeps boards off a drawing they must not have (the K1 boards are not the K3 pico/deb1, even though their
- * models say both). Patterns ignore case and `-`/`_`/spaces; first match wins, so the more specific drawing goes first.
- * A model with no drawing gets the generic board glyph, never another board's picture.
+ * A drawing is chosen by pattern, not by an exact list: `*pico*` is a carrier whatever a board calls itself, and
+ * `not` keeps boards off a drawing they must not have (another SoC's board can share a word). Patterns ignore case and
+ * `-`/`_`/spaces; first match wins, so the more specific drawing goes first. A model with no drawing gets the generic
+ * board glyph, never another board's picture.
  *
  * The drawings live in ./assets as the frontend's own files (built to dist/ui/modern/assets), and a distribution that
  * ships none carries this file with no rules: every board then gets the generic glyph.

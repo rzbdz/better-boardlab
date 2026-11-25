@@ -35,7 +35,7 @@ export interface HumanRequest {
   resolvedAt: string | null
   resolvedBy: string | null
   /**
-   * The thing the ask is about, stable per source (`board:CoM260-GPIO-k3-s3`, `slot:host-a/s2`): a second ask about
+   * The thing the ask is about, stable per source (`board:<name>`, `slot:<host>/<slot>`): a second ask about
    * the same thing while the first is open updates it rather than filing another, and when the thing stops needing a
    * person the source closes its ask through this key (`close`).
    */
