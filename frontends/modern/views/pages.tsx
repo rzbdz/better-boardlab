@@ -229,7 +229,7 @@ export function NotifyPrefs() {
           <li>点右下角 <b>Relaunch</b> 重启浏览器，回到这个页面再点「允许」</li>
         </ol>
         <button className="pill sm" onClick={() => void copyText(ui, insecure.origin, '复制了地址')}><Icon name="copy" />复制地址</button>
-        <span className="sub small" style={{ display: 'block', marginTop: 6 }}>注：Chrome 和 Edge 用同一个开关（`chrome://flags`、`edge://flags` 都能开）；Firefox 在 `about:config` 里设 `security.insecure_origin_as_secure.allowlist`。改了之后要重启浏览器。</span>
+        <span className="sub small" style={{ display: 'block', marginTop: 6 }}>注：Chrome 和 Edge 用同一个开关（chrome://flags 和 edge://flags 是同一套）；Firefox 在 about:config 里把 security.insecure_origin_as_secure.allowlist 设成这个地址。改了之后要重启浏览器。</span>
       </div>}
       {(Object.keys(TOPICS) as Topic[]).map(t => <div key={t} className="toggle"><span>{TOPICS[t]}</span><button className={`sw${p.enabled[t] ? ' on' : ''}`} aria-label={TOPICS[t]} onClick={() => prefs.topic(t, !p.enabled[t])} /></div>)}
       <div className="sub small">关注的板子：{p.watched.length ? <span className="chips" style={{ display: 'inline-flex', marginLeft: 4 }}>{p.watched.map(n => <span key={n} className="chip">{upper(n)}<button aria-label="不再关注" onClick={() => prefs.watch(n, false)}><Icon name="x" /></button></span>)}</span> : '还没有。在板子卡片上点铃铛。'}</div>
