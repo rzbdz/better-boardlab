@@ -32,20 +32,21 @@ const SOURCE_WORD: Record<string, string> = { ask: 'boardlab ask', relay: '板�
 const when = (iso: string) => new Date(iso).toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })
 const source = (item: HumanRequest) => SOURCE_WORD[item.source] ?? item.source
 
-// The history is read from boardd once per page (open asks already come with the state): a module's view is computed
-// synchronously, so the read is started here and the page draws again when `api.call` reports it finished.
-const histories = new WeakMap<PageState, HumanRequest[]>()
-const reading = new WeakSet<PageState>()
-function history(state: PageState): HumanRequest[] | null {
-  const have = histories.get(state)
-  if (have) return have
-  if (!reading.has(state)) {
-    reading.add(state)
+// The history is read from boardd (open asks already come with the state): a module's view is computed synchronously,
+// so the read is started here and the page draws again when `api.call` reports it finished. What was read is kept
+// between page states — every refresh makes a new one, and on a board that prints progress that is many a second — so
+// the list stays on screen while it is read again, and a page of asks does not fetch its own history on each event.
+let past: HumanRequest[] | null = null
+let readAt = 0
+let reading = false
+function history(): HumanRequest[] | null {
+  if (!reading && Date.now() - readAt > 10_000) {
+    reading = true
     void call<Inbox>('GET', 'api/human/requests?status=all&limit=200')
-      .then(out => histories.set(state, out.items.filter(item => item.status !== 'open')))
-      .catch(() => undefined)
+      .then(out => { past = out.items.filter(item => item.status !== 'open') }, () => undefined)
+      .then(() => { reading = false; readAt = Date.now() })
   }
-  return null
+  return past
 }
 
 export const ui: ModuleUi = {
@@ -53,7 +54,7 @@ export const ui: ModuleUi = {
   views(state: PageState): View[] {
     const inbox = (state as PageState & { human?: Inbox }).human
     const items = inbox?.items ?? []
-    const past = history(state)
+    const history_now = history()
     return [{
       id: 'human', slot: 'page', title: '人工请求', help: 'human',
       status: inbox ? { tone: inbox.open ? 'warn' : 'ok', text: inbox.open ? `${inbox.open} 件在等人` : '没有等人' } : undefined,
@@ -73,10 +74,10 @@ export const ui: ModuleUi = {
         },
         {
           kind: 'group', title: '历史', layout: 'stack',
-          body: past === null
+          body: history_now === null
             ? [{ kind: 'text', text: '正在读历史…', tone: 'neutral' }]
-            : past.length
-              ? [{ kind: 'timeline', items: past.map(item => ({ key: String(item.id), at: item.resolvedAt ?? item.at, tag: STATUS_WORD[item.status] ?? item.status, text: [`#${item.id} ${item.title} `, { muted: `· ${item.kind} · ${item.actor} · ${source(item)}` }, ...(item.resolution ? [` · ${item.resolution}`] : [])], tone: item.status === 'done' ? 'ok' : 'warn' })) }]
+            : history_now.length
+              ? [{ kind: 'timeline', items: history_now.map(item => ({ key: String(item.id), at: item.resolvedAt ?? item.at, tag: STATUS_WORD[item.status] ?? item.status, text: [`#${item.id} ${item.title} `, { muted: `· ${item.kind} · ${item.actor} · ${source(item)}` }, ...(item.resolution ? [` · ${item.resolution}`] : [])], tone: item.status === 'done' ? 'ok' : 'warn' })) }]
               : [{ kind: 'text', text: '还没有处理过的人工请求。', tone: 'neutral' }],
         },
       ],
