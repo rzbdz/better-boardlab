@@ -14,7 +14,8 @@
     "src/modules/spacemit-dc-ca",
     "tests/spacemit-dc-ca.spec.ts",
     "ca",
-    "modules.offered"
+    "modules.offered",
+    "frontends/modern/assets"
   ],
   "forbidden": [
     "dc\\.com",
@@ -55,6 +56,10 @@
   "dropLines": {
     "skills/boardlab/fit/spacemit/k3/boards.csv": [
       "^k3_BS01DCMA,"
+    ],
+    "frontends/modern/art.ts": [
+      "^  \\{ name: ",
+      "^  // The green |^  // The dark "
     ]
   }
 }

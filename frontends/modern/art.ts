@@ -8,7 +8,8 @@
  * models say both). Patterns ignore case and `-`/`_`/spaces; first match wins, so the more specific drawing goes first.
  * A model with no drawing gets the generic board glyph, never another board's picture.
  *
- * The drawings live in ./assets as the frontend's own files (built to dist/ui/modern/assets).
+ * The drawings live in ./assets as the frontend's own files (built to dist/ui/modern/assets), and a distribution that
+ * ships none carries this file with no rules: every board then gets the generic glyph.
  */
 export interface BoardArt {
   /** The drawing across a card's background (a product photo, cut out). */
