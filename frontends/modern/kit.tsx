@@ -4,6 +4,7 @@
  */
 import { createContext, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { Board, Busy } from 'boardlab-core/shared/types.ts'
+import { boardArt } from './art.ts'
 
 // ---------- icons ----------
 const P: Record<string, string> = {
@@ -66,6 +67,22 @@ export function Who({ id, you, full = false, max = 18, tag = true }: { id: strin
 /** Where a board sits: a lab board's `<lab>/<host>/<slot>`, or a local slot. */
 export function slotOf(b: Board) { const p = (b.slotRef ?? '').split('/'); return p.length === 3 ? { lab: p[0]!, host: p[1]!, slot: p[2]! } : { lab: 'local', host: '本机', slot: b.slot != null ? `槽位 ${b.slot}` : '—' } }
 export const where = (b: Board) => { const { host, slot } = slotOf(b); return `${host} · ${slot}` }
+
+/** A board's drawing for a card's background, when this frontend has one (see art.ts); the card fades it into its tile. */
+export function CardArt({ board }: { board: Board }) {
+  const art = boardArt(board.product)
+  return art ? <div className="art" style={{ backgroundImage: `url(${art.large})` }} aria-hidden="true" /> : null
+}
+/**
+ * The small drawing beside a name that has no card of its own (a list row, a page title, the switcher). A board whose
+ * model this frontend has no drawing for gets a generic board glyph, so every name keeps the same leading mark.
+ */
+export function ArtIcon({ board, className = 'bart' }: { board: Board, className?: string }) {
+  const art = boardArt(board.product)
+  return art
+    ? <span className={className} style={{ backgroundImage: `url(${art.icon})` }} aria-hidden="true" />
+    : <svg className={`i ${className === 'bart' ? 'bart bart-generic' : className}`} viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h10a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" /><path d="M9 7h6M9 10.5h6" /><circle cx="12" cy="16" r="1.6" /></svg>
+}
 
 // ---------- time ----------
 export function age(iso: string | null | undefined) {

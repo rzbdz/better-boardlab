@@ -12,7 +12,7 @@ import { prefs } from '../../../src/ui/notify.ts'
 import type { Board, BoardChannels, BoardDetail } from 'boardlab-core/shared/types.ts'
 import { canRediscover, useBoardActions } from '../actions.tsx'
 import { FlashDialog } from '../flash.tsx'
-import { age, clock, copyText, hhmm, holder, Icon, model, refreshNow, slotOf, Ticking, upper, useUI, where, Who, type Model } from '../kit.tsx'
+import { age, ArtIcon, clock, copyText, hhmm, holder, Icon, model, refreshNow, slotOf, Ticking, upper, useUI, where, Who, type Model } from '../kit.tsx'
 import { ViewPanel, viewsFor } from '../render.tsx'
 import { usePicker } from '../../../src/ui/picker.ts'
 import { LogPanel, type LogQuery } from './logs.tsx'
@@ -116,7 +116,7 @@ function BoardSwitch({ state, board }: { state: PageState, board: Board }) {
       {/* The heading holds the button, not the other way round: a button's content is not read as a heading. */}
       <h1 className="bname">
         <span className="bswitch-t" {...p.triggerProps} title={`${upper(board.name)} · 换一块板子`} aria-label={`${upper(board.name)}，换一块板子`}>
-          {upper(board.name)}<Icon name="chev" />
+          <ArtIcon board={board} className="bart big" />{upper(board.name)}<Icon name="chev" />
         </span>
       </h1>
       {p.open && <div className="pop">
@@ -125,7 +125,7 @@ function BoardSwitch({ state, board }: { state: PageState, board: Board }) {
           {p.shown.map((x, i) => (
             <li key={x.b.name} {...p.optionProps(x, i)}>
               <span className={`dot ${x.m.tone}`} />
-              <span className="bs-name">{upper(x.b.name)}</span>
+              <span className="bs-name"><ArtIcon board={x.b} />{upper(x.b.name)}</span>
               <span className="bs-sub">{where(x.b)} · {x.m.word}</span>
               {x.b.name === board.name && <Icon name="check" />}
             </li>
