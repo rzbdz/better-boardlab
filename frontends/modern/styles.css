@@ -139,9 +139,11 @@ body.console-full .detail{height:100vh}
 .card:hover,.card:focus-visible{transform:translateY(-2px);box-shadow:var(--shadow)}
 .card .hd{display:flex;align-items:flex-start;gap:8px}
 .card .hd>div{min-width:0;flex:1}
-.card .nm{font-size:14px;font-weight:650;letter-spacing:.02em;line-height:1.25;text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* the name takes up to two lines and wraps a long one, so a board is never called by a cut-off name */
+.card .nm{font-size:14px;font-weight:650;letter-spacing:.02em;line-height:1.22;text-transform:uppercase;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;margin-top:2px}
 .card .nm.long{font-size:12.5px}
-.card .wh{font:500 10.5px var(--mono);letter-spacing:.05em;color:var(--sub);margin-top:4px;text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* the quiet line above it: where the board is, in small mono, trimmed to one line if it is very long */
+.card .wh{font:500 10.5px var(--mono);letter-spacing:.05em;color:var(--sub);text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .card .soc{font:600 10px var(--mono);letter-spacing:.05em;padding:2px 7px;border-radius:999px;background:var(--elev);color:var(--sub)}
 .card .mid{align-self:end;display:grid;grid-template-rows:auto 18px 18px;row-gap:1px;padding-bottom:12px}
 .card .st{font-size:22px;font-weight:600;letter-spacing:-.01em;line-height:1.15}
