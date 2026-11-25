@@ -44,7 +44,10 @@ export function human(options: HumanOptions = {}): Module<{ inbox(): HumanInbox,
         if (e.type !== 'attention' || !e.board) return
         const subject = `board:${e.board}`
         if (!e.message) { archive.close(subject, 'done', 'user:boardd', '板子不再等人了'); return }
-        archive.file({ actor: e.holder ?? 'user:boardd', title: `${e.board}：等人操作`, body: e.message, kind: '按键', subject, source: 'relay', context: { request: (e as { request?: string | null }).request ?? null } })
+        // No kind: the attention event says what the board waits for in its own words, and a board's reset button is
+        // not the only thing it can wait for (a cable, a switch, a jumper). Labelling every ask "按键" would be this
+        // module inventing something the backend did not say.
+        archive.file({ actor: e.holder ?? 'user:boardd', title: `${e.board}：等人操作`, body: e.message, subject, source: 'relay', context: { request: (e as { request?: string | null }).request ?? null } })
       })
 
       lab.addState(() => ({ human: inbox() }) as unknown as Partial<State>)
