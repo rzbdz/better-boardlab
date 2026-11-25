@@ -134,7 +134,8 @@ export function model(b: Board, you: string): Model {
 interface Toast { id: number, title: string, body?: string, error?: boolean, action?: { label: string, run: () => void } }
 interface UI {
   toast(title: string, body?: string, action?: Toast['action']): void
-  fail(title: string, error: unknown): void
+  /** An action that failed: a toast, and (unless `quiet`) the operating system's notification centre. */
+  fail(title: string, error: unknown, quiet?: boolean): void
   /** Called with every note kept for the drawer (a failure the page reported), so the shell can log it too. */
   onNote(listener: ((note: { topic: 'failed', board: string, title: string, body: string, at: string }) => void) | null): void
   /** A dialog (or the drawer); `render` gets a close function. */
@@ -162,14 +163,15 @@ export function UIProvider({ children }: { children: ReactNode }) {
   const drop = (id: number) => setToasts(list => list.filter(t => t.id !== id))
   const ui: UI = {
     toast(title, body, action) { const id = ++seq; setToasts(list => [...list.slice(-3), { id, title, body, action }]); window.setTimeout(() => drop(id), action ? 8000 : 4000) },
-    fail(title, error) {
+    fail(title, error, quiet = false) {
       const body = error instanceof Error ? error.message : String(error)
-      // A failure also reaches the operating system, so a person who is not looking at the page still sees it. The same
-      // failure within a minute is one notification (a poll that keeps failing is not a stream of them); the page's
-      // toast still shows every one. The topic has its own switch in the notification settings.
-      const one = due(`fail|${title}|${body}`)
+      // A failure also reaches the operating system, so a person who is not looking at the page still sees it (`quiet`
+      // is for what went nowhere but is not a failure: a name that is not allowed, a lock someone else just took). The
+      // same failure within a minute is one notification (a poll that keeps failing is not a stream of them); the
+      // page's toast still shows every one. The topic has its own switch in the notification settings.
+      const one = !quiet && due(`fail|${title}|${body}`)
       if (one) show({ topic: 'failed', board: 'page', title, body })
-      // The drawer keeps one entry per failure, if the shell asked for them.
+      // The drawer keeps a failure too, at most one a minute per failure, so it can be read again.
       if (one) noteListener?.({ topic: 'failed', board: 'page', title, body, at: new Date().toISOString() })
       const id = ++seq; setToasts(list => [...list.slice(-3), { id, title, body, error: true }])
     },
@@ -251,7 +253,9 @@ export const copyText = async (ui: UI, text: string, ok: string) => {
     if (copied) { ui.toast(ok, text); return }
     const help = insecureHelp()
     ui.fail('复制不了', help
-      ? `浏览器不给 http 页面写剪贴板。让浏览器把这个地址当成安全页面后就能复制：地址栏打开 ${help.page}，在 Insecure origins treated as secure 里填 ${help.origin}，重启浏览器。现在是：${text}`
+      ? (help.firefox
+        ? `浏览器不给 http 页面写剪贴板。让浏览器把这个地址当成安全页面后就能复制：about:config 里把 security.insecure_origin_as_secure.allowlist 设成 ${help.origin}，重启浏览器。现在是：${text}`
+        : `浏览器不给 http 页面写剪贴板。让浏览器把这个地址当成安全页面后就能复制：地址栏打开 ${help.page}，在 Insecure origins treated as secure 里填 ${help.origin}，重启浏览器。现在是：${text}`)
       : `浏览器不让写剪贴板，手动复制：${text}`)
   }
 }
