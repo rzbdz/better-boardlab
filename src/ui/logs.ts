@@ -44,16 +44,28 @@ export const logs = {
     return call<LogResult>('GET', `api/logs?${p}`)
   },
   /** Every boot line in the log (from line `fromLine` on, when given), and how many lines the log keeps. */
-  boots: (at: { board: string, die?: string, fromLine?: number }) => {
+  boots: (at: { board: string, die?: string, fromLine?: number, maxMarks?: number }) => {
     const p = new URLSearchParams({ board: at.board, marks: '1' })
     if (at.die) p.set('die', at.die)
     if (at.fromLine !== undefined) p.set('fromLine', String(at.fromLine))
+    if (at.maxMarks) p.set('maxMarks', String(at.maxMarks))
     return call<LogResult>('GET', `api/logs?${p}`)
   },
   /** The lines around a place in the log, each with its number. */
   window: (at: LogWindow) => {
     const p = new URLSearchParams({ board: at.board, at: at.at, before: String(at.before ?? 0), after: String(at.after ?? 0) })
     if (at.die) p.set('die', at.die)
+    return call<LogResult>('GET', `api/logs?${p}`)
+  },
+  /**
+   * Where a time range's lines are, without reading them: `base` is its first line number and `total` how many it
+   * holds. A page draws a log of just that range from this, then reads its windows by number.
+   */
+  bounds: (at: { board: string, die?: string, since?: string, until?: string }) => {
+    const p = new URLSearchParams({ board: at.board, bounds: '1' })
+    if (at.die) p.set('die', at.die)
+    if (at.since) p.set('since', at.since)
+    if (at.until) p.set('until', at.until)
     return call<LogResult>('GET', `api/logs?${p}`)
   },
   /** The file's address, absolute from the page's own (`base`: the page's URL, for tests). */
@@ -83,8 +95,12 @@ export const RANGES: Array<{ label: string, minutes: number | null }> = [
   { label: '最近 24 小时', minutes: 24 * 60 }, { label: '最近 7 天', minutes: 7 * 24 * 60 }, { label: '全部', minutes: null },
 ]
 
+/**
+ * A quick range opens at its start and does not close: a log being followed keeps growing, so "最近 1 小时" means the
+ * hour before now, not the hour that had passed when the page was drawn. A custom range closes where a person said.
+ */
 export function rangeOf(minutes: number | null, now = new Date()): { since?: string, until?: string } {
   if (minutes === null) return {}
-  if (minutes === -1) { const start = new Date(now); start.setHours(0, 0, 0, 0); return { since: stamp(start), until: stamp(now) } }
-  return { since: stamp(new Date(now.getTime() - minutes * 60_000)), until: stamp(now) }
+  if (minutes === -1) { const start = new Date(now); start.setHours(0, 0, 0, 0); return { since: stamp(start) } }
+  return { since: stamp(new Date(now.getTime() - minutes * 60_000)) }
 }

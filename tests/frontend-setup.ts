@@ -157,8 +157,11 @@ globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestIni
     { id: 'spl', title: 'U-Boot SPL', pattern: 'U-Boot SPL', stage: 1, tone: 'spl' }, { id: 'linux', title: 'Linux', pattern: 'Linux version', stage: 4, tone: 'kernel' },
   ])
   if (path === '/api/logs') {
-    // A log of 5000 lines, read as boardd reads one: a window around a line, or where every match is.
-    const total = 5000, text = (n: number) => n === 1 ? '[2026-11-10 09:00:00] ERROR: mmc0 timeout' : n === 4200 ? '[2026-11-10 09:40:00] mmc0: retry' : `[2026-11-10 08:59:58] U-Boot SPL line ${n}`
+    // A log of 5000 lines a second apart, read as boardd reads one: a window around a line, where every match is, or
+    // where a time range's lines are.
+    const total = 5000
+    const stampOf = (n: number) => `2026-11-10 ${String(8 + Math.floor(n / 3600)).padStart(2, '0')}:${String(Math.floor(n / 60) % 60).padStart(2, '0')}:${String(n % 60).padStart(2, '0')}`
+    const text = (n: number) => n === 1 ? `[${stampOf(n)}] ERROR: mmc0 timeout` : n === 4200 ? `[${stampOf(n)}] mmc0: retry` : `[${stampOf(n)}] U-Boot SPL line ${n}`
     const at = url.searchParams.get('at'), grep = url.searchParams.get('grep')?.toLowerCase()
     if (at) {
       const n = at === 'end' ? total - 1 : at === 'start' ? 0 : Number(at.slice('line:'.length))
@@ -175,6 +178,12 @@ globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestIni
     if (url.searchParams.get('hits') === '1') {
       const hits = Array.from({ length: total }, (_, i) => i).filter(i => !grep || text(i).toLowerCase().includes(grep))
       return reply({ lines: [], matched: hits.length, truncated: false, hits, hitsTruncated: false, total, base: 0, source: 'backend' })
+    }
+    // Where a time range's lines are: the first one inside it and how many it holds, read no lines.
+    if (url.searchParams.get('bounds') === '1') {
+      const since = url.searchParams.get('since') ?? '', until = url.searchParams.get('until') ?? ''
+      const inside = Array.from({ length: total }, (_, i) => i).filter(i => (!since || stampOf(i) >= since) && (!until || stampOf(i) <= until))
+      return reply({ lines: [], matched: inside.length, truncated: false, total: inside.length, ...(inside.length ? { base: inside[0] } : {}), source: 'backend' })
     }
     return reply({ lines: [text(0), text(1)], matched: 2, truncated: false, source: 'backend' })
   }

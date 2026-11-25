@@ -179,6 +179,30 @@ describe('Modern frontend', () => {
     expect(await button('下载.log')).toBeTruthy()
   })
 
+  it('draws a log of just the time range asked for, and keeps drawing it as its pages are read', async () => {
+    go('#/board/bsp-k3-cm1')
+    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BSP-K3-CM1'), wait)
+    fireEvent.click(await button('日志'))
+    await waitFor(() => expect(document.querySelector('.lfoot')?.textContent).toContain('共 5,000 行'), wait)
+    const picker = () => document.querySelector('select[aria-label="搜索的时间范围"]') as HTMLSelectElement
+    fireEvent.change(picker(), { target: { value: 'custom' } })
+    fireEvent.change(document.querySelector('input[aria-label="开始"]')!, { target: { value: '2026-11-10T08:50:00' } })
+    fireEvent.change(document.querySelector('input[aria-label="结束"]')!, { target: { value: '2026-11-10T08:59:59' } })
+    // boardd says where the range's lines are (3000 to 3599), and the list is those 600 rows, not the whole log.
+    await waitFor(() => expect(document.querySelector('.lfoot')?.textContent).toContain('这段时间 600 行'), wait)
+    const asked = calls.filter(c => c.path.includes('bounds=1')).at(-1)!.path
+    // The range as a stamp a log line can be compared with, whatever the input added.
+    expect(asked).toContain('since=2026-11-10+08%3A50')
+    expect(asked).toContain('until=2026-11-10+08%3A59%3A59')
+    expect(asked).not.toContain('grep=')
+    // Reading a page of the range answers with the whole log's size: that must not put the whole log back.
+    await waitFor(() => expect(screen.getByTestId('log-lines').textContent).toContain('U-Boot SPL line 3599'), wait)
+    expect(document.querySelector('.lfoot')?.textContent).toContain('这段时间 600 行')
+    expect(document.querySelectorAll('.ll').length).toBeLessThan(300)
+    // Leave the panel as the next test expects to find it.
+    go('#/')
+  })
+
   it('marks every boot beside the log, goes to one, and remembers which stages the person shows for that console', async () => {
     localStorage.removeItem('boardlab.boots.shown')
     go('#/board/bsp-k3-cm1')

@@ -342,7 +342,7 @@ body.console-full .detail{height:100vh}
 .lq select,.lq input[type=datetime-local]{height:26px;border-radius:999px;border:0;background:#1d1e22;color:#e5e5e7;padding:0 9px;font-size:11.5px;color-scheme:dark}
 .logs{flex:1;min-height:0;overflow:auto;padding:8px 14px 12px 20px;font:12px/1.6 var(--mono)}
 .ll{white-space:pre-wrap;word-break:break-all;padding:0 4px;border-radius:3px}
-.ll .ts{color:#4b4d52;margin-right:9px;user-select:none}
+.ll .ts{color:#4b4d52;margin-right:9px;user-select:none;display:inline-block;width:14ch}
 .logs.searching .ll:not(.hit){color:#8e9096}
 .ll mark{background:#facc15;color:#111;border-radius:2px;padding:0 1px}
 .gap-l{color:#4b4d52;padding:1px 4px}
