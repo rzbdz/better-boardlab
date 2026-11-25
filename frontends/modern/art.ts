@@ -1,7 +1,7 @@
 /**
  * Board art: a board's model, matched against the drawings this frontend ships, so a card can wear the board itself
  * as a faded background and a row or a page title can lead with its small drawing. Models are the product names a scan
- * reads from a board (`k3-pico-itx`, `k3-com260`, …), which a person can also type in.
+ * reads from a board (a SoC prefix and the carrier's own name), which a person can also type in.
  *
  * A drawing is chosen by pattern, not by an exact list: `*pico*` is the green carrier whatever a board calls itself,
  * and `not` keeps boards off a drawing they must not have (the K1 boards are not the K3 pico/deb1, even though their
