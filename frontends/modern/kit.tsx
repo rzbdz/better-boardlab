@@ -5,7 +5,7 @@
 import { createContext, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { Board, Busy } from 'boardlab-core/shared/types.ts'
 import { boardArt } from './art.ts'
-import { insecureHelp } from '../../src/ui/notify.ts'
+import { insecureHelp, show } from '../../src/ui/notify.ts'
 
 // ---------- icons ----------
 const P: Record<string, string> = {
@@ -135,20 +135,45 @@ interface Toast { id: number, title: string, body?: string, error?: boolean, act
 interface UI {
   toast(title: string, body?: string, action?: Toast['action']): void
   fail(title: string, error: unknown): void
+  /** Called with every note kept for the drawer (a failure the page reported), so the shell can log it too. */
+  onNote(listener: ((note: { topic: 'failed', board: string, title: string, body: string, at: string }) => void) | null): void
   /** A dialog (or the drawer); `render` gets a close function. */
   layer(render: (close: () => void) => ReactNode, kind?: 'dialog' | 'wide' | 'drawer'): void
   close(): void
 }
+/** Whether this key has not been told in the last minute: the same failure stays one notification. */
+const told = new Map<string, number>()
+function due(key: string): boolean {
+  const now = Date.now(), last = told.get(key)
+  if (last !== undefined && now - last < 60_000) return false
+  told.set(key, now)
+  // The map only holds what failed lately; drop the old keys as it grows.
+  if (told.size > 200) for (const [k, at] of told) if (now - at >= 60_000) told.delete(k)
+  return true
+}
+
 const Ctx = createContext<UI>(null!)
 export const useUI = () => useContext(Ctx)
 let seq = 0
+let noteListener: ((note: { topic: 'failed', board: string, title: string, body: string, at: string }) => void) | null = null
 export function UIProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([])
   const [layer, setLayer] = useState<{ render: (close: () => void) => ReactNode, kind: string } | null>(null)
   const drop = (id: number) => setToasts(list => list.filter(t => t.id !== id))
   const ui: UI = {
     toast(title, body, action) { const id = ++seq; setToasts(list => [...list.slice(-3), { id, title, body, action }]); window.setTimeout(() => drop(id), action ? 8000 : 4000) },
-    fail(title, error) { const id = ++seq; setToasts(list => [...list.slice(-3), { id, title, body: error instanceof Error ? error.message : String(error), error: true }]) },
+    fail(title, error) {
+      const body = error instanceof Error ? error.message : String(error)
+      // A failure also reaches the operating system, so a person who is not looking at the page still sees it. The same
+      // failure within a minute is one notification (a poll that keeps failing is not a stream of them); the page's
+      // toast still shows every one. The topic has its own switch in the notification settings.
+      const one = due(`fail|${title}|${body}`)
+      if (one) show({ topic: 'failed', board: 'page', title, body })
+      // The drawer keeps one entry per failure, if the shell asked for them.
+      if (one) noteListener?.({ topic: 'failed', board: 'page', title, body, at: new Date().toISOString() })
+      const id = ++seq; setToasts(list => [...list.slice(-3), { id, title, body, error: true }])
+    },
+    onNote(listener) { noteListener = listener },
     layer(render, kind = 'dialog') { setLayer({ render, kind }) },
     close() { setLayer(null) },
   }

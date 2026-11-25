@@ -9,19 +9,20 @@
  */
 import type { Board, DatabaseRestore } from 'boardlab-core/shared/types.ts'
 
-export type Topic = 'free' | 'granted' | 'stolen' | 'attention'
+export type Topic = 'free' | 'granted' | 'stolen' | 'attention' | 'failed'
 export const TOPICS: Record<Topic, string> = {
   free: '关注的板子空闲了',
   granted: '排队轮到我、拿到锁',
   stolen: '我的锁被抢',
   attention: '板子等人操作（按 RESET 等）',
+  failed: '操作失败（拿锁、复位、刷机…）',
 }
 
 export interface Note { topic: Topic, board: string, title: string, body: string }
 
 interface Prefs { enabled: Record<Topic, boolean>, watched: string[] }
 const KEY = 'boardlab.notify'
-const DEFAULTS: Prefs = { enabled: { free: true, granted: true, stolen: true, attention: true }, watched: [] }
+const DEFAULTS: Prefs = { enabled: { free: true, granted: true, stolen: true, attention: true, failed: true }, watched: [] }
 
 export const prefs = {
   get(): Prefs {
