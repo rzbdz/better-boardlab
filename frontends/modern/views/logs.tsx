@@ -204,15 +204,17 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
   }, [height])
 
   // Where every match is: boardd counts them and gives their numbers; the lines are read only as they come into view.
+  // A newer search stops the one still running, so typing does not leave a queue of scans behind it.
   useEffect(() => {
     if (!rx || rx === 'bad') { setFound(null); setCurrent(-1); return }
     let live = true
+    const stop = new AbortController()
     setSearching(true)
     const timer = setTimeout(() => {
-      logs.hits({ ...search, maxHits: MAX_HITS }).then(result => { if (!live) return; pages.size(result); setFound(result); setCurrent(-1) }, failure => { if (live) { setFound(null); ui.fail('搜不了日志', failure) } })
+      logs.hits({ ...search, maxHits: MAX_HITS }, stop.signal).then(result => { if (!live) return; pages.size(result); setFound(result); setCurrent(-1) }, failure => { if (live && (failure as Error).name !== 'AbortError') { setFound(null); ui.fail('搜不了日志', failure) } })
         .finally(() => { if (live) setSearching(false) })
     }, 250)
-    return () => { live = false; clearTimeout(timer) }
+    return () => { live = false; clearTimeout(timer); stop.abort() }
   }, [board, die, text, regex, span.since, span.until])
 
   const hits = found?.hits ?? []

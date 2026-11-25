@@ -36,12 +36,12 @@ function params(search: LogSearch, download: boolean): URLSearchParams {
 
 export const logs = {
   search: (search: LogSearch) => call<LogResult>('GET', `api/logs?${params(search, false)}`),
-  /** Only where every match is (line numbers), and how many lines the log keeps. */
-  hits: (search: LogSearch & { maxHits?: number }) => {
+  /** Only where every match is (line numbers), and how many lines the log keeps. A newer search stops an older one. */
+  hits: (search: LogSearch & { maxHits?: number }, signal?: AbortSignal) => {
     const p = params(search, false)
     p.set('hits', '1')
     if (search.maxHits) p.set('maxHits', String(search.maxHits))
-    return call<LogResult>('GET', `api/logs?${p}`)
+    return call<LogResult>('GET', `api/logs?${p}`, undefined, signal)
   },
   /** Every boot line in the log (from line `fromLine` on, when given), and how many lines the log keeps. */
   boots: (at: { board: string, die?: string, fromLine?: number, maxMarks?: number }) => {
