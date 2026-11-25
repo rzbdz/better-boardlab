@@ -1,6 +1,8 @@
 /**
- * The serial console for every frontend: a live xterm on a chip's port, streamed from boardd. Kept per board while the
- * page is open, so switching boards and back shows it as it was. `className` styles its box in the frontend's look.
+ * The serial console: a live xterm on a chip's port, streamed from boardd. Kept per board while the page is open, so
+ * switching boards and back shows it as it was. `className` styles its box in the frontend's look. A frontend that uses
+ * this gets the newest output on opening and a view that stays where its person put it; one that draws its own xterm
+ * shares only the session (`console-session.ts`).
  *
  * A console that drops (the port went away, boardd restarted, the network hiccuped) connects again by itself, sooner at
  * first and then every few seconds, and at once when it is opened again or `reconnect` is called (a frontend's button).

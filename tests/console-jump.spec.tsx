@@ -44,7 +44,11 @@ vi.mock('@xterm/xterm', () => ({
     focus() { term.focus() }
   },
 }))
-vi.mock('@xterm/addon-fit', () => ({ FitAddon: class { proposeDimensions() { return null } } }))
+vi.mock('@xterm/addon-fit', () => ({
+  // A resize that really changes the grid: null leaves `fit()` doing nothing beyond its `settle()`, which cannot tell
+  // a fit that resized from one that did not.
+  FitAddon: class { proposeDimensions() { return { cols: 100, rows: 30 } } },
+}))
 vi.mock('@xterm/addon-search', () => ({
   SearchAddon: class {
     private index = -1
@@ -70,6 +74,21 @@ vi.mock('../src/ui/console-session.ts', () => ({
 // jsdom has no PointerEvent: one built on MouseEvent carries the coordinates and the pointer id, as a browser's does.
 globalThis.PointerEvent ??= class extends MouseEvent { pointerId: number; constructor(type: string, init: PointerEventInit = {}) { super(type, init); this.pointerId = init.pointerId ?? 0 } } as unknown as typeof PointerEvent
 globalThis.ResizeObserver ??= class { observe() {} disconnect() {} unobserve() {} } as unknown as typeof ResizeObserver
+
+/** The browsers' ResizeObserver callback, so a test can say "the box changed size" (a window resize, full screen). */
+const boxes = new Set<() => void>()
+globalThis.ResizeObserver = class {
+  private readonly fn: () => void
+  constructor(fn: () => void) { this.fn = fn; boxes.add(fn) }
+  observe() {} unobserve() {}
+  disconnect() { boxes.delete(this.fn) }
+} as unknown as typeof ResizeObserver
+/** Tell the console its box was resized, then let the fit scheduled for the next frame run. */
+const boxResized = () => act(async () => { boxes.forEach(fn => fn()); await new Promise(done => setTimeout(done, 40)) })
+// jsdom lays nothing out: the fit skips a box with no size, so the tests give every element the size a page would.
+for (const [property, value] of [['clientWidth', 816], ['clientHeight', 616]] as const) {
+  Object.defineProperty(HTMLElement.prototype, property, { get: () => value, configurable: true })
+}
 
 const { SerialConsole, searchConsole } = await import('../src/ui/console.tsx')
 const emit = (list: Array<() => void>) => act(() => { list.forEach(fn => fn()) })
@@ -124,6 +143,22 @@ describe('the console\'s place in its output', () => {
     expect(term.buffer.active.viewportY).toBe(40)
     expect(term.scrollToBottom.mock.calls.length).toBe(at)
     expect(container.querySelector('.jump')!.textContent).toContain('30 行新输出')
+  })
+
+  it('does not pull a person reading scrollback to the newest output when the box is resized', async () => {
+    // A window resize or full screen re-fits the console; that must not move a view the person put somewhere.
+    term.buffer.active.length = 400
+    term.buffer.active.baseY = 300; term.buffer.active.viewportY = 300
+    term.viewport = { scrollHeight: 1000, clientHeight: 500 }
+    const { container } = render(<SerialConsole board="place-d" dark={false} jumpClassName="jump" />)
+    await act(async () => {})
+    term.buffer.active.viewportY = 120; emit(term.scroll)
+    expect(container.querySelector('.jump')).toBeTruthy()
+    term.scrollToBottom.mockClear()
+    await boxResized()
+    expect(term.buffer.active.viewportY).toBe(120)
+    expect(term.scrollToBottom).not.toHaveBeenCalled()
+    expect(container.querySelector('.jump')).toBeTruthy()
   })
 })
 
