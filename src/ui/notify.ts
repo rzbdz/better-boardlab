@@ -64,6 +64,16 @@ export function changes(before: Board[], after: Board[], you: string, watched: s
   return notes
 }
 
+/**
+ * How to let this page notify (and copy) when it is served over plain http on a lab host: a browser refuses both
+ * outside a secure page, and the way around it is to treat this origin as secure. Each browser has its own switch;
+ * `page` is where to open it, and `origin` is the value to add there. Null on a secure page, where nothing is needed.
+ */
+export const insecureHelp = (): { origin: string, page: string } | null => {
+  if (typeof window === 'undefined' || window.isSecureContext) return null
+  return { origin: window.location.origin, page: 'chrome://flags/#unsafely-treat-insecure-origin-as-secure' }
+}
+
 /** Whether this page can notify, and if not, why. */
 export function support(): { ok: true } | { ok: false, why: string } {
   if (!('Notification' in window)) return { ok: false, why: '这个浏览器不支持系统通知' }

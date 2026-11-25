@@ -5,6 +5,7 @@
 import { createContext, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { Board, Busy } from 'boardlab-core/shared/types.ts'
 import { boardArt } from './art.ts'
+import { insecureHelp } from '../../src/ui/notify.ts'
 
 // ---------- icons ----------
 const P: Record<string, string> = {
@@ -213,5 +214,19 @@ export function useRun() {
 }
 
 export const copyText = async (ui: UI, text: string, ok: string) => {
-  try { await navigator.clipboard.writeText(text); ui.toast(ok, text) } catch { ui.fail('复制不了', `浏览器不让写剪贴板（页面不是 https 时常见），手动复制：${text}`) }
+  try { await navigator.clipboard.writeText(text); ui.toast(ok, text) } catch {
+    // An insecure page, or a browser that wants a click of its own: offer the same text through the old way, then
+    // say how to make copy work without asking.
+    const area = document.createElement('textarea')
+    area.value = text; area.setAttribute('readonly', ''); area.style.cssText = 'position:fixed;top:-1000px;opacity:0'
+    document.body.appendChild(area); area.select()
+    let copied = false
+    try { copied = document.execCommand('copy') } catch {}
+    area.remove()
+    if (copied) { ui.toast(ok, text); return }
+    const help = insecureHelp()
+    ui.fail('复制不了', help
+      ? `浏览器不给 http 页面写剪贴板。让浏览器把这个地址当成安全页面后就能复制：地址栏打开 ${help.page}，在 Insecure origins treated as secure 里填 ${help.origin}，重启浏览器。现在是：${text}`
+      : `浏览器不让写剪贴板，手动复制：${text}`)
+  }
 }

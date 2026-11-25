@@ -696,3 +696,12 @@ label.check input{width:15px;height:15px;accent-color:var(--fg)}
 .usage-bar{height:6px;border-radius:3px;background:var(--tile-2);overflow:hidden}
 .usage-bar i{display:block;height:100%;background:var(--fg);border-radius:3px}
 .usage-bar.hot i{background:var(--warn)}
+
+/* a coaching box: what to change outside the page, and how (the notify page, the copy failure) */
+.hint-box{padding:11px 13px;border-radius:12px;background:color-mix(in srgb,var(--warn) 9%,var(--tile));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--warn) 22%,transparent);font-size:12.5px;line-height:1.55;max-width:560px}
+.hint-box b{display:flex;align-items:center;gap:6px;color:var(--warn);font-weight:600}
+.hint-box b svg.i{width:15px;height:15px}
+.hint-box p{margin:6px 0}
+.hint-box ol{margin:6px 0 9px;padding-left:20px}
+.hint-box li{margin:3px 0}
+.hint-box code{font:11.5px var(--mono);padding:1px 5px;border-radius:5px;background:var(--elev);box-shadow:inset 0 0 0 1px var(--line);overflow-wrap:anywhere}
