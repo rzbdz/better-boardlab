@@ -41,6 +41,11 @@ export function human(options: HumanOptions = {}): Module<{ inbox(): HumanInbox,
       // writes, so the page's history is one list.
       lab.kernel.events.on('event', event => {
         const e = event as { type?: string, board?: string, message?: string | null, holder?: string | null }
+        if (e.type === 'renamed') {
+          const { from, to } = e as { from: string, to: string }
+          archive.rename(from, to)
+          return
+        }
         if (e.type !== 'attention' || !e.board) return
         const subject = `board:${e.board}`
         if (!e.message) { archive.close(subject, 'done', 'user:boardd', '板子不再等人了'); return }
@@ -98,19 +103,23 @@ export function human(options: HumanOptions = {}): Module<{ inbox(): HumanInbox,
         {
           method: 'POST', path: '/api/human/resolve',
           about: '处理一条人工请求：id、status=done|canceled|open（open 是重新打开）、note（说明，可选，例如「插好了」「线不够长」）',
-          handle: ({ body, caller }) => {
+          handle: async ({ body, caller }) => {
             const id = Number(body?.id)
             if (!Number.isInteger(id) || id <= 0) throw new BoardError('invalid', '缺少 id')
             const status = String(body?.status ?? 'done')
             if (!isStatus(status)) throw new BoardError('invalid', `status 要是 ${STATUSES.join('、')}`)
             const before = find(id)
             const note = typeof body?.note === 'string' && body.note.trim() ? cleaned(String(body.note)) : null
-            const now = lab.kernel.iso()
-            const reopen = status === 'open'
-            lab.kernel.db.prepare('UPDATE human_requests SET status=?, resolution=?, resolved_at=?, resolved_by=?, updated_at=? WHERE id=?')
-              .run(status, reopen ? null : note ?? before.resolution, reopen ? null : now, reopen ? null : caller.holder, now, id)
-            lab.kernel.changed(null)
-            return { message: `#${id} ${reopen ? '重新打开' : status === 'done' ? '做好了' : '做不了'}`, item: find(id) }
+            const done = archive.resolve(id, status, caller.holder, note)
+            // A board that stopped for a person has to be told too, or it stays '等人操作' with its run still waiting for
+            // an answer nobody will give. The request it waits on is the one it filed (`context.request`).
+            const board = before.source === 'relay' && before.subject?.startsWith('board:') ? before.subject.slice(6) : null
+            let delivered: string | null = null
+            if (board && status !== 'open') {
+              const request = (before.context as { request?: string | null } | null)?.request ?? null
+              delivered = await lab.relay.confirm(board, caller.holder, note ?? '', request).catch((error: unknown) => `板子那边没确认上：${(error as Error).message}`)
+            }
+            return { message: `#${id} ${status === 'open' ? '重新打开' : status === 'done' ? '做好了' : '做不了'}${delivered ? `；${delivered}` : ''}`, item: done }
           },
         },
       ])

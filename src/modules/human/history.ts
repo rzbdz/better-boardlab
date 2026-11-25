@@ -5,9 +5,9 @@
  * Both are the same row, so the page shows one history however the ask was made, and a second source -- a lab's own
  * helpdesk pushing asks in -- adds a caller, not a table.
  *
- * The archive is its own module-level piece (`human_history` rows): `human` owns the table and reads it, and whatever
- * turns a source into a row only calls `file`/`settle`/`close`. Nothing here knows what a "board" or a "provider" is:
- * a source says who asked, what for, and which thing it is about.
+ * The archive is its own module-level piece (`human_requests` rows): `human` owns the table and reads it, and whatever
+ * turns a source into a row only calls `file`, `resolve` or `close`. Nothing here knows what a "board" or a "provider"
+ * is: a source says who asked, what for, and which thing it is about.
  */
 import type { Kernel } from 'boardlab-core/core/kernel.ts'
 import { str, type Row } from 'boardlab-core/core/text.ts'
@@ -101,8 +101,12 @@ const toRequest = (row: Row): HumanRequest => ({
  */
 export interface HumanArchive {
   file(ask: HumanAsk): HumanRequest
+  /** End the ask `id`: done or canceled, or `open` to reopen it. Returns it, or null when there is none. */
+  resolve(id: number, status: HumanStatus, by: string, note?: string | null): HumanRequest | null
   /** End the open ask about `subject` (from a source): done or canceled. Returns it, or null when none was open. */
   close(subject: string, status: 'done' | 'canceled' | 'open', by: string, note?: string | null): HumanRequest | null
+  /** The subject of that ask now says the board is called `to`: a person renamed it. */
+  rename(from: string, to: string): void
   find(id: number): HumanRequest | null
   /** Requests by status (`null`: every one), newest first. */
   list(status: HumanStatus | null, limit?: number): HumanRequest[]
@@ -130,12 +134,37 @@ export function humanArchive(kernel: Kernel): HumanArchive {
     return row ? toRequest(row) : null
   }
 
+  const resolve = (id: number, status: HumanStatus, by: string, note: string | null = null): HumanRequest | null => {
+    const before = find(id)
+    if (!before) return null
+    const now = kernel.iso()
+    const reopening = status === 'open'
+    kernel.db.prepare('UPDATE human_requests SET status=?, resolution=?, resolved_at=?, resolved_by=?, updated_at=? WHERE id=?')
+      .run(status, reopening ? null : note ?? before.resolution, reopening ? null : now, reopening ? null : by, now, id)
+    kernel.changed(null)
+    return find(id)!
+  }
+  const close = (subject: string, status: HumanStatus, by: string, note: string | null = null): HumanRequest | null => {
+    const open = openBySubject(subject)
+    return open ? resolve(open.id, status, by, note) : null
+  }
+
   return {
     isStatus,
     count,
     find: (id) => find(id),
     list,
     inbox: (shown = 50) => ({ open: count(), items: list('open', shown) }),
+    resolve,
+    close,
+
+    /** The ask about a board follows the board's name: a person renamed it while it waited for someone. */
+    rename(from, to) {
+      const before = `board:${from}`
+      if (!kernel.db.prepare('SELECT id FROM human_requests WHERE subject=? LIMIT 1').get(before)) return
+      kernel.db.prepare('UPDATE human_requests SET subject=? WHERE subject=?').run(`board:${to}`, before)
+      kernel.changed(null)
+    },
 
     /**
      * File a request. With a `subject`, an open request about that subject is updated in place (the ask changed) and
@@ -165,17 +194,6 @@ export function humanArchive(kernel: Kernel): HumanArchive {
         .run(now, now, ask.actor, kind, title, body, context, key, subject, source)
       kernel.changed(null)
       return find(Number(result.lastInsertRowid))!
-    },
-
-    close(subject, status, by, note = null) {
-      const open = openBySubject(subject)
-      if (!open) return null
-      const now = kernel.iso()
-      const reopening = status === 'open'
-      kernel.db.prepare('UPDATE human_requests SET status=?, resolution=?, resolved_at=?, resolved_by=?, updated_at=? WHERE id=?')
-        .run(status, reopening ? null : note ?? open.resolution, reopening ? null : now, reopening ? null : by, now, open.id)
-      kernel.changed(null)
-      return find(open.id)!
     },
   }
 }
