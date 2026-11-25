@@ -218,6 +218,14 @@ describe('Modern frontend', () => {
     expect(rail().querySelector('.kn')!.textContent).toContain('次启动')
     fireEvent.click(ticks[2]!)
     await waitFor(() => expect(document.querySelector('.ll[data-line="2000"]')?.textContent).toContain('2001'), wait)
+    // ‹ › step from one boot to the next, not from stage to stage: from a boot's first line, next goes to the next
+    // boot's first line, not to the kernel that follows in the same boot.
+    fireEvent.click(ticks[0]!)
+    await waitFor(() => expect(document.querySelector('.ll[data-line="100"]')).toBeTruthy(), wait)
+    fireEvent.click(rail().querySelector('.kn + .kb') as HTMLElement)
+    await waitFor(() => expect(document.querySelector('.ll[data-line="2000"]')?.textContent).toContain('2001'), wait)
+    fireEvent.click(rail().querySelector('.kb') as HTMLElement)
+    await waitFor(() => expect(document.querySelector('.ll[data-line="100"]')).toBeTruthy(), wait)
     // The panel: the boots, newest first, and the kinds of line to show; showing only kernels is remembered.
     fireEvent.click(rail().querySelector('.kn')!)
     const panel = () => rail().querySelector('.panel') as HTMLElement

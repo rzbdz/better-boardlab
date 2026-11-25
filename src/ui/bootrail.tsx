@@ -17,7 +17,7 @@ export interface BootRailProps {
   lines: readonly BootLine[]
   first: number
   count: number
-  /** The line in the middle of the view, to say which boot is shown and to step from. */
+  /** The line in the middle of the view, which says which boot is shown and is where both buttons step from. */
   current: number
   go: (line: number) => void
   className?: string
@@ -41,6 +41,9 @@ export function BootRail({ board, die, marks, lines, first, count, current, go, 
   const byId = useMemo(() => new Map(marks.map(mark => [mark.id, mark])), [marks])
   const shown = useMemo(() => hidden.length ? lines.filter(line => !hidden.includes(line.id)) : lines, [lines, hidden])
   const boots = useMemo(() => groupBoots(lines, marks), [lines, marks])
+  // The boots a person can go to: those with a stage they show, each named by its first such stage — as the panel lists
+  // them. A boot whose stages are all hidden is not counted and not stepped over.
+  const visible = useMemo(() => boots.map(boot => boot.stages.filter(stage => !hidden.includes(stage.id))).filter(stages => stages.length), [boots, hidden])
   if (!lines.length || count <= 0) return null
   const place = (line: number) => Math.min(1, Math.max(0, (line - first + 0.5) / count))
   // One tick per pixel row's worth of the log at most: the rail stays light on a log with thousands of boots.
@@ -54,9 +57,19 @@ export function BootRail({ board, die, marks, lines, first, count, current, go, 
     setHiddenMarks(board, die, kept)
     return kept
   })
-  const step = (direction: 'next' | 'previous') => { const to = bootNear(shown, current, direction); if (to) go(to.line) }
-  const here = bootNear(boots.map(boot => ({ line: boot.line, id: '', text: '' })), current + 1, 'previous')
-  const now = here ? boots.find(boot => boot.line === here.line) ?? null : null
+  // ‹ › go to the boot before or after the one being read, not to the stages inside it: a boot is a whole run of
+  // stages, and a person pressing "上一次启动" means the boot, not U-Boot's banner after the kernel's. Both step from
+  // the boot the counter names, so the counter and the buttons always agree however the view is scrolled.
+  const starts = visible.map(stages => stages[0]!)
+  const here = bootNear(starts, current + 1, 'previous')
+  const at = here ? starts.findIndex(start => start.line === here.line) : -1
+  const now = at >= 0 ? boots.find(boot => boot.stages.includes(starts[at]!)) ?? null : null
+  const step = (direction: 'next' | 'previous') => {
+    if (!starts.length) return
+    // From the boot's own first line: the last start before it is the boot before, and the first after it the next.
+    const to = bootNear(starts, here ? here.line : current, direction)
+    if (to) go(to.line)
+  }
   const present = marks.filter(mark => lines.some(line => line.id === mark.id))
   return (
     <div className={className} data-open={open || undefined}>
@@ -68,11 +81,11 @@ export function BootRail({ board, die, marks, lines, first, count, current, go, 
         })}
       </div>
       <div className="knob" ref={panel}>
-        <button type="button" className="kb" aria-label="上一次启动" title="上一个启动行" onClick={() => step('previous')}>‹</button>
+        <button type="button" className="kb" aria-label="上一次启动" title="上一次启动" onClick={() => step('previous')}>‹</button>
         <button type="button" className="kn" aria-expanded={open} title="启动：选一次，或只看某些阶段" onClick={() => setOpen(!open)}>
-          {now ? `${now.number}/${boots.length}` : `${boots.length}`}<i>次启动</i>{hidden.length > 0 && <b className="dot" />}
+          {at >= 0 ? `${at + 1}/${visible.length}` : `${visible.length}`}<i>次启动</i>{hidden.length > 0 && <b className="dot" />}
         </button>
-        <button type="button" className="kb" aria-label="下一次启动" title="下一个启动行" onClick={() => step('next')}>›</button>
+        <button type="button" className="kb" aria-label="下一次启动" title="下一次启动" onClick={() => step('next')}>›</button>
         {open && <div className="panel" role="dialog" aria-label="启动">
           <div className="kinds">{present.map(mark => (
             <button key={mark.id} type="button" className={`kind t-${mark.tone}${hidden.includes(mark.id) ? '' : ' on'}`} aria-pressed={!hidden.includes(mark.id)} onClick={() => toggle(mark.id)}>{mark.title}</button>
