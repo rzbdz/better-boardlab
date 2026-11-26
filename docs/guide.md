@@ -112,6 +112,26 @@ boardd 能做什么由它加载的模块决定：
 
 没装的模块，它的接口、命令和网页上的部分都不存在。`GET /api` 列出所有接口和带来它的模块，别的程序和别的网页都用这套接口；`serve --ui <目录>` 换一个网页，`--no-ui` 只提供 `/api`。
 
+### 从模块市场装模块
+
+随 boardlab 发的模块之外，还可以从**模块市场**装：一个市场是一个 git 仓库，根上的 `market.json` 列出它提供哪些模块，每个模块是一个目录，入口文件默认是 `<模块>/module.js`。模块市场里的模块是普通的模块：同样在 boardd 配置里写它的名字，同样声明 `inject`/`provide`，同样随 boardd 启动装上。
+
+```sh
+boardlab market add pub git@github.com:rzbdz/boardlab-modules-pub.git
+boardlab market                          # 有哪些市场，各自提供什么
+boardlab market show pub                 # 一个市场的模块：id、说明、标签、要什么、给什么
+boardlab module search nexus             # 装了的和市场上有的，一起找
+boardlab market update --all             # 拉新版本，列出哪个模块的代码变了
+```
+
+市场克隆在 boardd 的状态目录里（`markets/<市场>`），boardd 启动时只 `import()` 配置选中的那几个，所以没有 `node_modules` 也能装。装什么由 `boardd.json` 说：
+
+```json
+{ "modules": { "boardctrl": {}, "nexus": { "base": "https://nexus.example.org" } } }
+```
+
+一个市场模块 `import 'boardlab'` 拿到的是 boardd 自己的那套（`BoardError`、`TextReply` 这些），所以它抛的错误和返回的回复，和随 boardlab 发的模块是同一套类。市场更新在**下次启动**生效：boardd 不会在运行中换掉已经装上的代码。两个市场提供同一个 id，或者市场提供了随 boardlab 发的 id，启动会拒绝并说出是哪个。
+
 ## 用 SDK 启动和刷机
 
 实验室的板子可以直接用 SDK 编好的产物启动：`boardlab boot <板子> --sdk <SDK> [--method load|download] [--variant V]`，刷机是 `boardlab flash <板子> --sdk <SDK>`；网页卡片上拿着锁时点「用 SDK 启动」。这是远程下载口这条路：板子所在的主机自己去构建服务器取产物、按 SDK 的启动流程加载或烧录（boardctrl 是 `boardctrl dut boot --sdk`），文件不经过 boardd，进度显示在卡片上。本机的板子走本机下载口，用 `boardlab boot <板子> <文件>…`。
