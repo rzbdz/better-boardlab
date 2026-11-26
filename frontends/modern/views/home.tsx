@@ -59,7 +59,7 @@ export function HomePage({ state, watched, open }: { state: PageState, watched: 
     need: ['需要处理', x => !!x.flags.attn || x.flags.gone],
   }
   const q = query.trim().toLowerCase()
-  const match = (b: Board) => !q || [b.name, upper(b.name), b.product, b.notes, b.slotRef, b.lease?.holder, b.lease?.purpose].join(' ').toLowerCase().includes(q)
+  const match = (b: Board) => !q || [b.name, upper(b.name), b.product, b.slotRef, b.lease?.holder, b.lease?.purpose].join(' ').toLowerCase().includes(q)
   // Stable order: yours first, then by host and slot, so a card never jumps when its state changes.
   const order = (list: Board[]) => [...list].sort((a, b) => Number(m(b).mine) - Number(m(a).mine) || (a.slotRef ?? a.name).localeCompare(b.slotRef ?? b.name, 'en', { numeric: true }))
   const shown = order(state.boards.filter(b => (layout === 'hosts' || FILTERS[filter][1](m(b), b)) && match(b)))
@@ -109,17 +109,12 @@ function Actions({ board, m, watched, open }: { board: Board, m: Model, watched:
 function lines(board: Board, m: Model, you: string): [JSX.Element | null, JSX.Element | null] {
   const holderLine = m.holder ? <><Who id={m.holder} you={you} max={16} tag={!m.mine} />{m.since ? <><span>·</span><span className={m.mine ? 'mono' : ''}><Ticking fn={() => m.mine ? clock(m.since!) : age(m.since)} /></span></> : <span>· 实验室自己在用</span>}</> : null
   if (m.lock === 'empty') return [<span>没有板子</span>, <span>插上板子后发现一下</span>]
-  // What the board is for right now (`boardlab note`), when nothing more urgent is on it: it is how two slots with the
-  // same kind of board tell each other apart.
-  const note = board.notes ? <span className="ln-note" title={board.notes}><Icon name="doc" />{board.notes}</span> : null
   const first = m.flags.attn ? <span className="ell" title={m.flags.attn}>{m.flags.attn}</span>
     : m.flags.gone ? <span>串口不见了，可能重新布线了</span>
     : holderLine ?? <span className="ell">{board.lab?.sdks?.slice(0, 3).join(' · ') || board.product || '—'}</span>
   const second = m.flags.attn || m.flags.gone ? (holderLine ?? <span>没人拿锁</span>)
     : m.flags.progress ? <span className="ell">{m.flags.progress}</span>
-    // A board in use shows what it is being used for and, after it, what it is: the note is how same-model slots
-    // tell apart, so it is not dropped just because someone has the lock.
-    : m.purpose ? <><span className="ell" title={m.purpose}>{m.purpose}</span>{board.waiters.length ? <><span>·</span><span style={{ flex: 'none' }}>{board.waiters.length} 人排队</span></> : null}{note && <>{' '}{note}</>}</> : note
+    : m.purpose ? <><span className="ell" title={m.purpose}>{m.purpose}</span>{board.waiters.length ? <><span>·</span><span style={{ flex: 'none' }}>{board.waiters.length} 人排队</span></> : null}</> : null
   return [first, second]
 }
 
@@ -152,7 +147,7 @@ function Row({ board, m, you, watched, open }: { board: Board, m: Model, you: st
       <span className={`dot ${m.tone}`} /><span className="nm" title={upper(board.name)}><ArtIcon board={board} />{m.lock === 'empty' ? `${host} / ${slot}`.toUpperCase() : upper(board.name)}</span>
       <span className="mono sub">{host} · {slot}</span><span>{m.flags.busy && <span className="spin" />}{m.word}{m.flags.pct != null ? ` ${m.flags.pct}%` : ''}</span>
       <span>{m.holder ? <Who id={m.holder} you={you} max={18} /> : <span className="faint">—</span>}</span>
-      <span className="sub">{m.since ? <Ticking fn={() => age(m.since)} /> : ''}</span><span className="sub">{m.flags.attn ?? m.purpose ?? board.notes ?? ''}</span>
+      <span className="sub">{m.since ? <Ticking fn={() => age(m.since)} /> : ''}</span><span className="sub">{m.flags.attn ?? m.purpose ?? ''}</span>
       <span className="ft"><Actions board={board} m={m} watched={watched} open={open} /></span>
     </div>
   )

@@ -14,7 +14,6 @@ import { canRediscover, useBoardActions } from '../actions.tsx'
 import { FlashDialog } from '../flash.tsx'
 import { age, ArtIcon, clock, copyText, hhmm, holder, Icon, model, refreshNow, slotOf, Ticking, upper, useUI, where, Who, type Model } from '../kit.tsx'
 import { ViewPanel, viewsFor } from '../render.tsx'
-import { ModelPicker } from '../../../src/ui/model-picker.tsx'
 import { usePicker } from '../../../src/ui/picker.ts'
 import { LogPanel, type LogQuery } from './logs.tsx'
 
@@ -88,7 +87,7 @@ export function BoardPage({ state, name, dark, full, setFull, watched }: { state
 
 function Rail({ board, m }: { board: Board, m: Model }) {
   const act = useBoardActions(board)
-  const off = !m.own || m.flags.gone || !!act.busy
+  const off = !m.mine || m.flags.gone || !!act.busy
   return <>
     <a className="pill icon" href="#/" title="回到板子" aria-label="回到板子"><Icon name="back" /></a>
     <span className={`dot ${m.tone}`} title={m.word} />
@@ -109,7 +108,7 @@ function BoardSwitch({ state, board }: { state: PageState, board: Board }) {
     .sort((x, y) => Number(y.m.mine) - Number(x.m.mine) || (x.b.slotRef ?? x.b.name).localeCompare(y.b.slotRef ?? y.b.name, 'en', { numeric: true }))
   const p = usePicker({
     items: boards, key: x => x.b.name, current: board.name,
-    text: x => [x.b.name, upper(x.b.name), where(x.b), x.b.product, x.b.notes, x.m.word].join(' '),
+    text: x => [x.b.name, upper(x.b.name), where(x.b), x.b.product, x.m.word].join(' '),
     onPick: x => { location.hash = `#/board/${encodeURIComponent(x.b.name)}` },
   })
   return (
@@ -127,8 +126,7 @@ function BoardSwitch({ state, board }: { state: PageState, board: Board }) {
             <li key={x.b.name} {...p.optionProps(x, i)}>
               <span className={`dot ${x.m.tone}`} />
               <span className="bs-name"><ArtIcon board={x.b} />{upper(x.b.name)}</span>
-              {/* The lock state stays; the note is added beside it, in its own case, and a Latin one is not shouted. */}
-              <span className="bs-sub" title={x.b.notes ?? undefined}>{where(x.b)} · {x.m.word}{x.b.notes ? <span className="bs-note"> · {x.b.notes}</span> : null}</span>
+              <span className="bs-sub">{where(x.b)} · {x.m.word}</span>
               {x.b.name === board.name && <Icon name="check" />}
             </li>
           ))}
@@ -149,10 +147,10 @@ function Side({ state, board, m, watched, openLogs }: { state: PageState, board:
     const onKey = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement).closest('input, textarea, select, .xterm, [role=dialog]') || e.metaKey || e.ctrlKey || e.altKey || act.busy) return
       const k = e.key.toLowerCase()
-      if (m.own && !m.flags.gone && k === 'r') act.reset()
-      else if (m.own && !m.flags.gone && k === 'd') act.fastboot()
-      else if (m.own && !m.flags.gone && k === 'b') bootDialog()
-      else if (m.own && !m.flags.gone && k === 'w' && canFlash) flashDialog()
+      if (m.mine && !m.flags.gone && k === 'r') act.reset()
+      else if (m.mine && !m.flags.gone && k === 'd') act.fastboot()
+      else if (m.mine && !m.flags.gone && k === 'b') bootDialog()
+      else if (m.mine && !m.flags.gone && k === 'w' && canFlash) flashDialog()
       else if (k === 'l' && m.lock === 'free') act.lock()
     }
     window.addEventListener('keydown', onKey)
@@ -170,12 +168,11 @@ function Side({ state, board, m, watched, openLogs }: { state: PageState, board:
   const flashDialog = () => ui.layer(close => <FlashDialog board={board} close={close} onPackage={pkg => void act.flashPackage(pkg)}
     onSdk={sdk => { saveBoot(board.name, { sdk, method: 'download' }); void act.boot(sdk, 'download') }} />, 'wide')
   const renameDialog = () => ui.layer(close => <RenameDialog board={board} close={close} />)
-  const noteDialog = () => ui.layer(close => <NoteDialog board={board} close={close} />)
   const relay = () => ui.layer(close => <RelayDialog board={board} close={close} />, 'wide')
   const extra = viewsFor(state, 'board', { board: board.name })
   const lab = state.labs.find(l => l.id === board.lab?.id)
   // A busy board, or one someone else holds, cannot be renamed: say why on the disabled item.
-  const canRename = (m.lock === 'free' || m.mine) && !m.flags.busy && !m.forced
+  const canRename = (m.lock === 'free' || m.mine) && !m.flags.busy
   const renameWhy = canRename ? undefined
     : m.flags.busy ? `${board.name} 正在${m.flags.busy.label.replace(/中$/, '')}，等它完成`
     : m.holder ? `${holder(m.holder).name} 拿着锁，名字要由 TA 改；或者等它空闲`
@@ -194,8 +191,7 @@ function Side({ state, board, m, watched, openLogs }: { state: PageState, board:
       <div className="menu" onClick={e => e.stopPropagation()}>
         <button className="pill sm icon" aria-label="更多" onClick={() => setMenu(!menu)}><Icon name="more" /></button>
         {menu && <div className="pop" onClick={() => setMenu(false)}>
-          {board.lab?.canRefresh && <button disabled={!m.own} title={m.own ? undefined : '先拿锁'} onClick={act.refresh}><Icon name="rebuild" />重新读取型号</button>}
-          <button onClick={noteDialog}><Icon name="doc" />{board.notes ? '改备注…' : '加备注…'}</button>
+          {board.lab?.canRefresh && <button disabled={!m.mine} title={m.mine ? undefined : '先拿锁'} onClick={act.refresh}><Icon name="rebuild" />重新读取型号</button>}
           <button disabled={!canRename} title={renameWhy} onClick={renameDialog}><Icon name="doc" />给板子改名…</button>
           <button onClick={() => prefs.watch(board.name, !watchedOn)}><Icon name="bell" />{watchedOn ? '不再关注' : '空闲时通知我'}</button>
           <button onClick={() => void copyText(ui, `boardlab lock ${board.name} && boardlab console ${board.name}`, '复制了命令')}><Icon name="copy" />复制 boardlab 命令</button>
@@ -206,24 +202,23 @@ function Side({ state, board, m, watched, openLogs }: { state: PageState, board:
     </div>
     <BoardSwitch state={state} board={board} />
     <div className="bwhere">{where(board)}{board.product ? ` · ${board.product}` : ''}</div>
-    <NoteLine board={board} onEdit={noteDialog} />
     <Flags board={board} m={m} act={act} />
     <LockBox state={state} board={board} m={m} act={act} />
     {m.lock !== 'empty' && <>
       <div className="controls">{tiles.map(([key, icon, label, kbd, go, needsLock]) => {
         // Booting and flashing are both a `boot` run on the board: the run's own label says which tile started it, and both wait for it.
         const starts = key === 'boot' || key === 'flash'
-        const run = act.busy === 'boot' || (!!m.flags.booting && m.own) ? (board.busy?.label === '刷机中' ? 'flash' : 'boot') : null
-        const locked = needsLock && !m.own, spinning = starts ? run === key : act.busy === key
+        const run = act.busy === 'boot' || (!!m.flags.booting && m.mine) ? (board.busy?.label === '刷机中' ? 'flash' : 'boot') : null
+        const locked = needsLock && !m.mine, spinning = starts ? run === key : act.busy === key
         const off = locked || (needsLock && m.flags.gone) || (needsLock && !!act.busy && !(starts && act.busy === 'boot') && act.busy !== key) || (starts && (!!m.flags.booting || act.busy === 'boot'))
         return (
           <button key={key} className={`ctl${spinning ? ' busy' : ''}`} disabled={off || spinning} onClick={go}>
-            <Icon name={icon} /><div><b>{label}{kbd && m.own && <kbd>{kbd}</kbd>}</b><span>{spinning ? '进行中…' : locked ? '先拿锁' : sub[key]}</span></div>
+            <Icon name={icon} /><div><b>{label}{kbd && m.mine && <kbd>{kbd}</kbd>}</b><span>{spinning ? '进行中…' : locked ? '先拿锁' : sub[key]}</span></div>
             {spinning ? <i className="corner"><span className="spin" /></i> : locked ? <i className="corner"><Icon name="lock" /></i> : null}
           </button>
         )
       })}</div>
-      {m.own && last?.method === 'load' && sdks.includes(last.sdk) && !m.flags.booting && <button className="pill sm" style={{ marginTop: 8, width: '100%' }} disabled={!!act.busy} onClick={() => void act.boot(last.sdk, 'load')}><Icon name="rebuild" />再来一次：{last.sdk} · 内存启动</button>}
+      {m.mine && last?.method === 'load' && sdks.includes(last.sdk) && !m.flags.booting && <button className="pill sm" style={{ marginTop: 8, width: '100%' }} disabled={!!act.busy} onClick={() => void act.boot(last.sdk, 'load')}><Icon name="rebuild" />再来一次：{last.sdk} · 内存启动</button>}
     </>}
     {extra.map(view => <div key={view.id} style={{ marginTop: 10 }}><ViewPanel view={view} /></div>)}
     <div className="sect">这块板子</div><Facts board={board} />
@@ -256,11 +251,6 @@ function Flags({ board, m, act }: { board: Board, m: Model, act: ReturnType<type
 function LockBox({ state, board, m, act }: { state: PageState, board: Board, m: Model, act: ReturnType<typeof useBoardActions> }) {
   const [purpose, setPurpose] = useState('')
   const waiters = board.waiters.length ? <div className="waiters"><div className="sub">{board.waiters.length} 人在排队</div>{board.waiters.map((w, i) => <div key={w.holder}><span className="n">{i + 1}</span><Who id={w.holder} you={state.you} max={20} /><span className="sub ell">{w.purpose}</span></div>)}</div> : null
-  if (m.forced) return (
-    <div className="tilebox dark"><div className="lbl"><span className="dot yours" />强制接管中</div>
-      <div className="sub">你现在操作 {holder(m.holder ?? '').name} 用的这块板子，<b>只限一个动作</b>；做完自动交回，它的锁一直是它的。</div>
-      <div className="acts"><button className="pill dark" disabled={!!act.busy} onClick={act.unlock}>{act.busy === 'unlock' ? <span className="spin" /> : <Icon name="unlock" />}现在交回（不必等动作做完）</button></div></div>
-  )
   if (m.lock === 'mine') return (
     <div className="tilebox dark"><div className="lbl"><span className="dot yours" />你持有锁</div><div className="big"><Ticking fn={() => clock(m.since!)} /></div>
       <div className="sub">{m.purpose || '没写目的'} · {hhmm(m.since!)} 拿的</div>{waiters}
@@ -271,8 +261,7 @@ function LockBox({ state, board, m, act }: { state: PageState, board: Board, m: 
       {m.holder && <div className="holder"><Who id={m.holder} you={state.you} full /></div>}{m.purpose && <div className="purpose">{m.purpose}</div>}
       {m.since && <div className="sub small">已用 <Ticking fn={() => age(m.since)} /> · {hhmm(m.since)} 起</div>}{waiters}
       {m.lock === 'busy' && <div className="acts">{m.queued ? <button className="pill" onClick={act.unqueue}><Icon name="x" />不排了（第 {m.queued} 位）</button> : <button className="pill dark" onClick={act.queue}><Icon name="queue" />排队</button>}
-        <button className="pill ghost" onClick={act.steal}>抢锁…</button>
-        <button className="pill danger" disabled={!!act.busy} title="临时人工操作一次：打断它正在做的动作，锁仍是它的" onClick={act.forceTake}><Icon name="warn" />强制解锁</button></div>}</div>
+        <button className="pill ghost" onClick={act.steal}>抢锁…</button></div>}</div>
   )
   if (m.lock === 'empty') return <div className="tilebox"><div className="lbl">{m.flags.busy ? <><span className="spin" />{m.flags.busy.label}</> : '空槽位'}</div>
     <p>{m.flags.busy ? <>{holder(m.flags.busy.by).name} {hhmm(m.flags.busy.since)} 开始{m.flags.busy.line ? <>：<span className="mono">{m.flags.busy.line}</span></> : '，等第一条进展'}</> : '这个槽位现在没有板子。插上板子后，让 boardd 在这个槽位上找一下。'}</p>
@@ -289,7 +278,7 @@ function Facts({ board }: { board: Board }) {
   const { host, slot } = slotOf(board), mb = board.lab?.mediaBoot
   const after = !mb ? null : mb.method === 'reset' ? '从介质启动' : mb.available ? `经 ${mb.method} 从介质启动` : `停在下载模式（${mb.why}）`
   const rows: Array<[string, ReactNode]> = [
-    ['主机', host], ['槽位', slot.toUpperCase()], ['SoC', board.soc?.toUpperCase()], ['型号', <ModelPicker key={board.name} name={board.name} product={board.product} saved={() => void refreshNow().catch(() => {})} />],
+    ['主机', host], ['槽位', slot.toUpperCase()], ['SoC', board.soc?.toUpperCase()], ['型号', <ModelEditor board={board} />],
     ['串口', board.chips.map(c => `${c.die}${c.serialPath ? ` ${c.serialPath}` : ''} · ${c.baud}${c.online ? '' : '（不在线）'}`).join('\n') || null],
     ['下载口', board.chips.map(c => c.downloadUsbPath).filter(Boolean).map(p => `usb:${p}`).join('、') || null],
     ['SDK', board.lab?.sdks?.join('、')], ['复位后', after], ['登记名', board.name],
@@ -297,44 +286,34 @@ function Facts({ board }: { board: Board }) {
   return <dl className="facts">{rows.filter(([, v]) => v).map(([k, v]) => <Fragment key={k}><dt>{k}</dt><dd>{v}</dd></Fragment>)}</dl>
 }
 
-/**
- * What this board is being used for right now, written on the board itself: several slots often carry the same kind of
- * board, and a line here tells them apart without changing a name that everything else knows.
- */
-function NoteLine({ board, onEdit }: { board: Board, onEdit: () => void }) {
-  if (!board.notes) return <button className="noteline add" onClick={onEdit}><Icon name="doc" />加备注：这块板子在做什么</button>
-  return <button className="noteline" onClick={onEdit} title="改备注">
-    <Icon name="doc" /><span>{board.notes}</span>
-  </button>
-}
-
-function NoteDialog({ board, close }: { board: Board, close: () => void }) {
+/** The model, editable where the facts show it: saved on Enter or 保存, remembered for the datalist, empty clears it. */
+function ModelEditor({ board }: { board: Board }) {
   const ui = useUI()
-  const [notes, setNotes] = useState(board.notes ?? '')
+  const [models, setModels] = useState<string[]>([])
+  const [value, setValue] = useState(board.product ?? '')
   const [busy, setBusy] = useState(false)
-  const saved = (board.notes ?? '').trim(), wanted = notes.trim()
-  const save = async (value: string | null) => {
-    if (busy) return
+  const list = `models-${board.name}`
+  useEffect(() => { setValue(board.product ?? '') }, [board.product])
+  useEffect(() => { let live = true; void api.models().then(got => { if (live) setModels(got) }).catch(() => {}); return () => { live = false } }, [])
+  const save = async () => {
+    const product = value.trim() || null
+    if (busy || product === (board.product ?? null)) return
     setBusy(true)
     try {
-      await api.setNotes(board.name, value)
-      close()
-      ui.toast(value ? '备注记下了' : '备注清掉了', upper(board.name))
-      await refreshNow().catch(() => {})
-    } catch (error) { ui.fail('备注没存上', error); setBusy(false) }
+      await api.setModel(board.name, product)
+      ui.toast(product ? `型号：${product}` : `清掉了 ${upper(board.name)} 的型号`, board.name)
+      setModels(await api.models().catch(() => models))
+    } catch (error) { ui.fail('型号没存上', error) } finally { setBusy(false) }
   }
-  return <form onSubmit={event => { event.preventDefault(); if (wanted !== saved) void save(wanted || null); else close() }}>
-    <h2>备注</h2>
-    <p className="lead"><b>{upper(board.name)}</b> · 写这块板子现在在做什么，比如「对照用的板子」「出问题的板子」。只给人看，不改名字。</p>
-    <label className="field">这块板子<textarea className="textarea" rows={3} autoFocus placeholder="比如：对照用的板子" value={notes}
-      onChange={event => setNotes(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) event.currentTarget.form?.requestSubmit() }} /></label>
-    <div className="foot">
-      {saved && <button type="button" className="pill danger-o" disabled={busy} onClick={() => void save(null)}>清除备注</button>}
-      <span className="grow" />
-      <button type="button" className="pill" onClick={close}>取消</button>
-      <button className="pill dark" disabled={busy || wanted === saved}>{busy ? <span className="spin" /> : <Icon name="check" />}保存</button>
-    </div>
-  </form>
+  const unchanged = value.trim() === (board.product ?? '')
+  return (
+    <span className="model-edit">
+      <input className="input" list={list} value={value} placeholder="型号，例如 k3_com260" onChange={e => setValue(e.target.value)}
+        onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); void save() } }} />
+      <datalist id={list}>{models.map(m => <option key={m} value={m} />)}</datalist>
+      <button className="pill sm" disabled={busy || unchanged} title="保存型号（会记下来，下次可以选）" onClick={() => void save()}>{busy ? <span className="spin" /> : <Icon name="check" />}保存</button>
+    </span>
+  )
 }
 
 function RenameDialog({ board, close }: { board: Board, close: () => void }) {
