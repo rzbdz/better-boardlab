@@ -45,10 +45,12 @@ describe.skipIf(!usable)('a module from the public market', () => {
       // `boardlab` is what a module's server side imports; `boardlab/ui` is what its page part imports, which the
       // browser gets from the import map and this child gets from the same build.
       "registerHooks({ resolve(specifier, context, next) { const url = specifier === 'boardlab' ? process.env.SDK : specifier === 'boardlab/ui' ? process.env.UI_SDK : null; return url ? { url, shortCircuit: true, format: 'module' } : next(specifier, context) } })",
+      // A module's own commands, when its manifest names a cli file (the market's own page has none: its commands are
+      // the core's `boardlab market …`).
       'const { loadCommands, describe } = await import(process.env.MARKET_CLI)',
-      'const { group, problem } = await loadCommands(process.env.ENTRY, process.env.MODULE)',
+      'const { group, problem } = process.env.ENTRY === "null" ? { group: null, problem: null } : await loadCommands(process.env.ENTRY, process.env.MODULE)',
       'if (problem) throw new Error(problem)',
-      'const described = describe(group)',
+      'const described = group ? describe(group) : []',
       // The real reader, so a module exported as a factory (`alerts(...)`) loads as boardd loads it.
       'const { importMarketModule } = await import(process.env.MARKETS)',
       'const module = await importMarketModule({ id: process.env.MODULE, entry: process.env.MODULE_ENTRY })',
@@ -62,7 +64,7 @@ describe.skipIf(!usable)('a module from the public market', () => {
       'const status = providers.map(item => lab.plugins().find(plugin => plugin.id === item.id)?.status)',
       'const ui = process.env.UI ? await import(process.env.UI) : null',
       'const views = ui && typeof ui.ui.views === "function" ? ui.ui.views(lab.state("user:a"), {}) : []',
-      'console.log(JSON.stringify({ id: module.id, endpoints: own.length, providers: status, state: stateParts.filter(key => !["boards","labs","modules","plugins","proposals","now","you","yields","history","consoles"].includes(key)), commands: described.map(item => item.name), heading: described[0].group.title, pages: views.map(view => [view.id, view.slot, view.help ?? null]) }))',
+      'console.log(JSON.stringify({ id: module.id, endpoints: own.length, providers: status, state: stateParts.filter(key => !["boards","labs","modules","plugins","proposals","now","you","yields","history","consoles"].includes(key)), commands: described.map(item => item.name), heading: described[0]?.group.title ?? null, pages: views.map(view => [view.id, view.slot, view.help ?? null]) }))',
     ].join('\n'))
     const root = process.cwd()
     // The page part as the browser runs it: the built file, whose own imports of `boardlab/ui` point at the SDK through
@@ -74,7 +76,7 @@ describe.skipIf(!usable)('a module from the public market', () => {
       SDK: pathToFileURL(sdk).href,
       ...(provider ? { PROVIDER: provider.entry, PROVIDER_ID: provider.id } : {}),
       UI_SDK: pathToFileURL(join(process.cwd(), 'dist/sdk.browser.js')).href,
-      ENTRY: offered.cli!,
+      ENTRY: String(offered.cli),
       MODULE: id,
       // A real path: the loader hands it to `import()` itself, and a file URL would be encoded twice.
       MODULE_ENTRY: offered.entry,
@@ -92,7 +94,9 @@ describe.skipIf(!usable)('a module from the public market', () => {
     expect(answer.endpoints).toBeGreaterThan(0)
     // Whatever it injected was loaded and active, not left waiting: a module from a market takes its services from there.
     expect(answer.providers.every((status: string | undefined) => status === 'active')).toBe(true)
-    expect(answer.commands.length).toBe(1)
+    // Its commands as the manifest names them: one for each module that brings any, none for one whose commands are
+    // the core's own (`boardlab market …`).
+    expect(answer.commands.length).toBe(offered.cli ? 1 : 0)
     expect(answer.pages.some(([, slot]: [string, string]) => slot === 'page')).toBe(true)
   }, 60_000)
 
