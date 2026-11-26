@@ -206,7 +206,6 @@
       "system": [],
       "feedback": [],
       "spacemit-dc-ca": [],
-      "nexus-images": [],
       "sftp-images": ["hosts"],
       "human": []
     }

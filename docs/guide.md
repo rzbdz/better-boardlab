@@ -162,7 +162,7 @@ config:
     - { name: soc-a-daily, host: builder@build.example.org, dir: /srv/out/soc-a, glob: "*.zip", soc: soc-a }
 ```
 
-服务器地址、仓库、目录这些只在站点里，模块本身是通用的。boardd 要加载提供这种市场的模块（`nexus-images`、`sftp-images`）。
+服务器地址、仓库、目录这些只在站点里，模块本身是通用的。boardd 要加载提供这种市场的模块（`sftp-images` 随 boardlab 发；`nexus-images` 在公共模块市场 `boardlab-modules-pub` 里，`boardlab market add pub git@github.com:rzbdz/boardlab-modules-pub.git`）。
 
 - **网页**：顶栏的「镜像」列出市场和它的目录树。选一个镜像看大小、时间、sha256，点「刷机…」：boardd 列出后端收这种包、SoC 对得上的板子，你拿着的在前，空闲的会替你拿锁（锁一直是你的）。板子页的「刷机」（W）也能从市场里挑。
 - **找镜像**：网页上「镜像」页和刷机对话框的搜索框一输入就会读整个市场，只留下名字对得上的镜像和通往它们的目录，整棵树展开；没有对得上的目录就不显示。命令行是 `boardlab images <市场> --find <文字> [--soc S]`。没找完时（市场太大、太慢，或有目录读不了）会说明可能有遗漏。
