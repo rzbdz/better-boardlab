@@ -13,7 +13,7 @@ boardlab is the development board lab: the boardd service, the `boardlab` CLI (a
 - `frontends/<name>/`: the web frontends, each a whole page of its own that renders module views; `frontends/frontends.json` lists them and the default. A frontend knows no module's internals and a module no frontend.
 - `externals/<module>`: the external systems a module wraps, as git submodules named after that module: `externals/boardctrl` is the bsp CLI and board-host daemon the `bsp` module drives. Change them in their own repositories, then move the submodule.
 - `architecture.json`: the layering, checked by `core/scripts/check-architecture.mjs` (`pnpm check`, the build and the tests). Change the rules there, not around them.
-- `firmware/`: the firmware boardd loads, registered in `firmware.json` with each file's sha256.
+- `firmware/`: firmware this distribution ships, registered in `firmware.json` with each file's sha256. A vendor's firmware belongs in its module's market, which adds it at start (`lab.addFirmware`); this repository ships none.
 - `skills/boardlab`: the Claude skill for the `boardlab` CLI.
 
 boardlab is standalone. It must not depend on any agent framework, chat host or backend that uses it; those reach boards only through the `boardlab` CLI, the skill, or the client library.
