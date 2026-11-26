@@ -9,6 +9,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { cliName } from './driver.ts'
+import { hostUrl } from './address.ts'
 
 export type SdkStream = 'stdout' | 'stderr'
 /** sdk and catalog run `boardctrl sdk|catalog …`; raw runs any `boardctrl …` command. */
@@ -60,7 +61,7 @@ function readFile(path: string): string | null {
 function reachRemotes(reach: SdkReach): string {
   const remotes: Record<string, unknown> = {}
   for (const host of reach.hosts) {
-    const url = host.url.startsWith('boardctrld+') ? host.url.slice('boardctrld+'.length) : host.url
+    const url = hostUrl(host.url)
     // `ssh://user@host:port` is boardctrld on that machine's loopback port, through ssh: what the board host setup is.
     if (url.startsWith('ssh://')) {
       const target = new URL(url)
