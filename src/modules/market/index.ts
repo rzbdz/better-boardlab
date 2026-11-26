@@ -16,6 +16,7 @@ import { BoardError } from 'boardlab-core/core/errors.ts'
 import type { Module } from 'boardlab-core/core/module.ts'
 import { isHuman } from 'boardlab-core/core/text.ts'
 import { marketsOnDisk, readMarket, readRecords, syncMarket, writeRecords, type MarketModule } from 'boardlab-core/core/module-markets.ts'
+import { readModulesConfig, selected, writeModuleConfig } from './config.ts'
 
 /** A market as the page lists it: a record, and what its copy says now. */
 export interface MarketView {
@@ -30,7 +31,7 @@ export interface MarketView {
 /** A module from any market, as the page searches them: `market/id` tells two markets' modules apart. */
 export interface SearchHit extends MarketModule { ref: string }
 
-export interface MarketState { markets: MarketView[], problems: string[] }
+export interface MarketState { markets: MarketView[], problems: string[], selected: string[], canReload: boolean }
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 
@@ -38,9 +39,11 @@ const ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/
 const GIT_ENV = { ...process.env, LC_ALL: 'C', GIT_TERMINAL_PROMPT: '0' }
 
 /** The markets on disk, each with what its copy says now (the CLI's own read, so the page and the CLI agree). */
-function list(stateDir: string): MarketState {
+function list(stateDir: string, configFile?: string | null, canReload = false): MarketState {
   const { markets, problems } = marketsOnDisk(stateDir)
-  return { markets: markets.map(({ modules, problems: readProblems, ...record }): MarketView => ({ ...record, modules, problems: readProblems })), problems }
+  let chosen: string[] = []
+  try { chosen = selected(readModulesConfig(stateDir, configFile)) } catch { chosen = [] }
+  return { markets: markets.map(({ modules, problems: readProblems, ...record }): MarketView => ({ ...record, modules, problems: readProblems })), problems, selected: chosen, canReload }
 }
 
 export const market: Module<{ list: typeof list }> = {
@@ -54,7 +57,7 @@ export const market: Module<{ list: typeof list }> = {
       {
         method: 'GET', path: '/api/market',
         about: '装了哪些模块市场，各自提供什么模块（id、说明、标签、要什么给什么），以及复制品有什么问题',
-        handle: () => list(stateDir),
+        handle: () => list(stateDir, ctx.configFile, !!lab.reloader),
       },
       {
         method: 'GET', path: '/api/market/search',
@@ -68,6 +71,74 @@ export const market: Module<{ list: typeof list }> = {
             }
           }
           return { hits }
+        },
+      },
+      {
+        method: 'POST', path: '/api/market/add',
+        about: '加一个模块市场（body: {id, url, branch}）：克隆到 boardd 的状态目录，下次加载就能装它的模块',
+        handle: async ({ body, caller }) => {
+          if (!isHuman(caller.holder)) throw new BoardError('forbidden', '加模块市场要人来做：它决定这台机器以后运行哪些代码')
+          const raw = (body ?? {}) as { id?: unknown, url?: unknown, branch?: unknown }
+          const id = typeof raw.id === 'string' ? raw.id.trim() : ''
+          const url = typeof raw.url === 'string' ? raw.url.trim() : ''
+          if (!ID.test(id)) throw new BoardError('invalid', `市场名 ${id || '（没写）'} 不对：只能用字母、数字、点、下划线和短横线`)
+          if (!/^(https?:\/\/|ssh:\/\/|git@|file:\/\/|\/)[^\s]+$/.test(url)) throw new BoardError('invalid', '市场的地址要是一个 git 地址：https://…、ssh://…、git@host:组/仓库.git，或本机的路径')
+          const { records } = readRecords(stateDir)
+          if (records.some(record => record.id === id)) throw new BoardError('conflict', `已经有模块市场 ${id}：拉取它的新版本就好`)
+          const branch = typeof raw.branch === 'string' && raw.branch.trim() ? raw.branch.trim() : null
+          let synced: { dir: string, commit: string }
+          try { synced = await syncMarket(stateDir, id, { url, branch, env: GIT_ENV }) }
+          catch (error) { throw new BoardError('invalid', `克隆不了 ${url}：${(error as Error).message}`) }
+          const { modules, problems: readProblems } = readMarket(id, synced.dir)
+          writeRecords(stateDir, [...records, { id, url, branch, commit: synced.commit }])
+          return { id, url, branch, commit: synced.commit, modules: modules.map(module => module.id), problems: readProblems, message: `加了模块市场 ${id}（${synced.commit.slice(0, 12)}）：${modules.length} 个模块` }
+        },
+      },
+      {
+        method: 'POST', path: '/api/market/install',
+        about: '装一个市场里的模块（body: {id, settings?}）：写进 boardd 的配置并让它重新加载；它的依赖（inject 的服务）也要在配置里',
+        handle: ({ body, caller }) => {
+          if (!isHuman(caller.holder)) throw new BoardError('forbidden', '装模块要人来做：装上的代码在 boardd 里运行')
+          const raw = (body ?? {}) as { id?: unknown, settings?: unknown }
+          const id = typeof raw.id === 'string' ? raw.id.trim() : ''
+          if (!ID.test(id)) throw new BoardError('invalid', `模块名 ${id || '（没写）'} 不对`)
+          const market = marketsOnDisk(stateDir).markets.find(item => item.modules.some(module => module.id === id))
+          if (!market) throw new BoardError('not-found', `没有模块市场提供 ${id}：boardlab module search ${id} 找找`)
+          const offered = market.modules.find(module => module.id === id)!
+          // What it needs has to be loaded too: the module says which services it takes, and whose ids those are is the
+          // configuration's to answer — so this checks that something already selected provides each of them.
+          const builtIn = new Set(['boardctrl', 'local', 'system', 'clients', 'terminal', 'feedback', 'human', 'alerts', 'console-watch', 'sftp-images'])
+          const config = readModulesConfig(stateDir, ctx.configFile)
+          const chosen = new Set(selected(config))
+          const provided = new Set([...offered.provide, ...(offered.inject.filter(name => chosen.has(name) || builtIn.has(name)))])
+          const missing = offered.inject.filter(name => !provided.has(name))
+          const settings = raw.settings && typeof raw.settings === 'object' && !Array.isArray(raw.settings) ? raw.settings as Record<string, unknown> : {}
+          writeModuleConfig(stateDir, ctx.configFile, id, settings)
+          const note = missing.length ? `；它要的 ${missing.join('、')} 还没有模块提供，加载时会等着或起不来` : ''
+          return { installed: id, market: market.id, needs: offered.inject, missing, message: `装了 ${id}（来自 ${market.id}）${note}` }
+        },
+      },
+      {
+        method: 'POST', path: '/api/market/uninstall',
+        about: '卸掉一个装了的模块（body: {id}）：从 boardd 的配置里拿掉，代码留在市场里',
+        handle: ({ body, caller }) => {
+          if (!isHuman(caller.holder)) throw new BoardError('forbidden', '卸模块要人来做')
+          const raw = (body ?? {}) as { id?: unknown }
+          const id = typeof raw.id === 'string' ? raw.id.trim() : ''
+          const config = readModulesConfig(stateDir, ctx.configFile)
+          if (!(id in config.modules)) throw new BoardError('not-found', `${id} 没有装在 boardd 的配置里`)
+          writeModuleConfig(stateDir, ctx.configFile, id, null)
+          return { removed: id, message: `卸了 ${id}：它的设置和代码都还在，要再装回来就再装一次` }
+        },
+      },
+      {
+        method: 'POST', path: '/api/market/reload',
+        about: '让 boardd 按现在的配置重新加载（body: {}）：有 supervisor 时新进程接手新连接，旧进程跑完手上的任务再退',
+        handle: ({ caller }) => {
+          if (!isHuman(caller.holder)) throw new BoardError('forbidden', '让 boardd 重新加载要人来做')
+          if (!lab.reloader) throw new BoardError('invalid', '这个 boardd 不在 supervisor 下跑（比如从源码直接 serve）：手动重启它才能加载新的配置')
+          lab.reloader('配置里的模块变了')
+          return { reloading: true, message: '正在换一个按新配置加载的 boardd：新连接去新的，旧的跑完手上的任务再退' }
         },
       },
       {
@@ -120,6 +191,6 @@ export const market: Module<{ list: typeof list }> = {
         },
       },
     ])
-    return { list }
+    return { list: () => list(stateDir, ctx.configFile, !!lab.reloader) }
   },
 }
