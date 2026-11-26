@@ -146,15 +146,16 @@ printf '%s\n' '#!/bin/sh' ${SERVICE:+": \${BOARDS_STATE_DIR:=$STATE}; export BOA
 
 # boardd's config, made on the first install. Modules a release brings (updates and CLI machines on the page) are added
 # to an existing one once, by the first update that has them: one taken out afterwards stays out. OFFERED (kept in
-# install.env): those offered already.
-OFFER="system clients feedback"
+# install.env): those offered already. `alerts`, `console-watch` and `market` are the notification bus, the console
+# watchers and the module market's own page: a machine that has a market needs the last one to see it.
+OFFER="system clients feedback alerts console-watch market"
 # Modules this distribution adds on top: listed in modules.offered of the release, absent from the public one.
 if [ -f "$PREFIX/releases/$VERSION-$REV/dist/modules.offered" ]; then OFFER="$OFFER $(cat "$PREFIX/releases/$VERSION-$REV/dist/modules.offered")"; fi
 # A module a market brings is the machine's own choice (boardlab market add, then its name in boardd.json): it is left
 # as a person set it, including when a market no longer offers it (boardd says so at start, and does not remove it).
 offer_modules() {
   if [ ! -f "$STATE/boardd.json" ]; then
-    printf '%s\n' '{ "modules": { "boardctrl": {}, "system": {}, "clients": {}, "terminal": { "enabled": true }, "feedback": {} } }' > "$STATE/boardd.json"
+    printf '%s\n' '{ "modules": { "boardctrl": {}, "system": {}, "clients": {}, "terminal": { "enabled": true }, "feedback": {}, "alerts": {}, "console-watch": {}, "market": {} } }' > "$STATE/boardd.json"
     OFFERED=$OFFER; return 0
   fi
   for m in $OFFER; do
