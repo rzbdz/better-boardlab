@@ -73,4 +73,4 @@ boardlab watch console stop <id>
 boardlab watch console remove <id> --yes
 ```
 
-页面上「串口监控」一块能做同样的事，包括一次改目标、开始和停下。
+页面上「串口监控」一页能做同样的事：加监控（含缺行多久算挂）、开始、停下、删掉。
