@@ -15,7 +15,7 @@ import { muxSession } from '../serial-mux/client.ts'
 import { askedIn } from 'boardlab-core/core/relay.ts'
 import { cliEnv } from './cli-env.ts'
 import { boardctrlDebug } from './debug.ts'
-import { hostUrl, isHostUrl } from './address.ts'
+import { hostUrl, isHostUrl, statePath } from './address.ts'
 import { bootMarksOf, logArgs, logRange, newerQuery, OLD_HOST_LINES, oldHostLog, olderHost, type HostLog } from './logs.ts'
 import { openRaw } from './console.ts'
 import { cancellable, EXIT_CANCELLED, runCli, spawnPipe } from './process.ts'
@@ -98,7 +98,7 @@ export function boardctrlLab(options: BoardctrlOptions = {}): BoardctrlBackend {
   const registryUrl = (config: LabConfig) => config.url
   const global = (config: LabConfig, host?: string) => ['--json', '--stateless', ...(direct(config) ? ['--url', boardctrldUrl(config)]
     : host ? ['-r', host] : config.username.trim() ? ['-r', config.username.trim()] : [])]
-  const site = options.stateDir ? join(options.stateDir, 'boardctrl', 'site') : null
+  const site = options.stateDir ? statePath(options.stateDir, 'boardctrl/site') : null
   const env = (config: LabConfig) => cliEnv({ config, site, sshKey: options.sshKey, direct: direct(config), url: registryUrl(config) })
   /** Run a boardctrl command; `signal` stops it as `cancellable` says (`dut`/`job cancel` under the lease of `on`, the board). */
   const boardctrlCli = async <T>(config: LabConfig, args: string[], timeoutMs = TIMEOUT_MS, onStderr?: (line: string) => void, host?: string, signal?: AbortSignal, on?: { readonly device: string, readonly lease: string | null }): Promise<T> => {

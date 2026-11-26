@@ -12,7 +12,7 @@ import { sha256File } from 'boardlab-core/core/files.ts'
 import type { BoardLab as Lab } from 'boardlab-core/core/lab.ts'
 import type { Module } from 'boardlab-core/core/module.ts'
 import { boardctrlLab, FDL_STRATEGIES, type BoardctrlBackend, type BoardctrlBoardChange } from './driver.ts'
-import { hostUrl } from './address.ts'
+import { hostUrl, statePath } from './address.ts'
 import { hostsFor } from '../hosts/ssh.ts'
 import { installHost, uninstallHost } from './provision.ts'
 import { forgetBootMarks } from './logs.ts'
@@ -49,7 +49,7 @@ export function boardctrl(options: { bin?: string, stateDir?: string, sdk?: SdkR
       }
       // The site every host gets (SoC facts, the SDK catalog, hooks, images), kept here: see site.ts.
       // Its images are fetched with the same boardctrl CLI as everything else.
-      const site = options.stateDir ? new Site(join(options.stateDir, 'boardctrl', 'site'), lab.kernel.settings('boardctrl.site'), {
+      const site = options.stateDir ? new Site(statePath(options.stateDir, 'boardctrl/site'), lab.kernel.settings('boardctrl.site', ['bsp.site']), {
         tree: options.tree, sshCommands: hosts ? () => hosts.sshCommands() : undefined, bin: options.bin ?? process.env.BOARDS_BOARDCTRL ?? 'boardctrl',
       }) : null
       // The image markets the site sets up (markets/<id>.yaml): read now and again after every change to the site's files.
