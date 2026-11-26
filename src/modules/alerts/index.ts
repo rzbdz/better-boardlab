@@ -18,6 +18,8 @@
  * Secrets: a Feishu webhook URL is a credential (whoever has it can post to the group). It is kept in boardd's state
  * database, never in the repository, and the API gives it back masked.
  */
+import { request as httpRequest } from 'node:http'
+import { request as httpsRequest } from 'node:https'
 import { BoardError } from 'boardlab-core/core/errors.ts'
 import type { Module } from 'boardlab-core/core/module.ts'
 import type { Caller } from 'boardlab-core/core/api.ts'
@@ -118,11 +120,37 @@ export function feishuPayload(alert: Pick<Alert, 'topic' | 'board' | 'title' | '
 
 const mask = (url: string | null) => !url ? null : url.replace(/^(https?:\/\/[^/]+\/).*?([0-9a-f-]{8})[0-9a-f-]*$/i, '$1…$2…')
 
+/**
+ * Post a payload to a webhook over HTTP/1.1, and answer with what came back.
+ *
+ * `fetch` is not used: a chat service's edge does not always hand `fetch` a response header it accepts (Feishu's
+ * answers through an HTTP/2 node whose hop-by-hop headers undici rejects, as `Invalid header value char`), while the
+ * HTTP/1.1 client reads the same answer. What a person set up must work from boardd's machine, not only from a browser.
+ */
+async function postJson(url: string, payload: unknown, timeoutMs: number): Promise<{ status: number, body: string }> {
+  const target = new URL(url)
+  const client = target.protocol === 'http:' ? httpRequest : httpsRequest
+  const body = JSON.stringify(payload)
+  return new Promise((resolve, reject) => {
+    const request = client({ hostname: target.hostname, port: target.port || undefined, path: `${target.pathname}${target.search}`, method: 'POST', headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) } },
+      response => {
+        let text = ''
+        response.setEncoding('utf8')
+        response.on('data', chunk => { text += chunk })
+        response.on('end', () => resolve({ status: response.statusCode ?? 0, body: text }))
+      })
+    request.setTimeout(timeoutMs, () => request.destroy(new Error(`webhook 在 ${timeoutMs / 1000} 秒内没有回答`)))
+    request.on('error', reject)
+    request.end(body)
+  })
+}
+
 const defaultPost = async (url: string, payload: unknown) => {
-  const answer = await fetch(url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(payload), signal: AbortSignal.timeout(10_000) })
+  const answer = await postJson(url, payload, 10_000)
+  const ok = answer.status >= 200 && answer.status < 300
   let detail: string | null = null
-  try { const body = await answer.json() as { code?: number, msg?: string, StatusCode?: number, StatusMessage?: string }; const code = body.code ?? body.StatusCode; const msg = body.msg ?? body.StatusMessage; if (code) detail = `${code}${msg ? ` ${msg}` : ''}` } catch { detail = answer.ok ? null : `HTTP ${answer.status}` }
-  return { ok: answer.ok && !detail, status: answer.status, detail: detail ?? (answer.ok ? `HTTP ${answer.status}` : `HTTP ${answer.status}`) }
+  try { const body = JSON.parse(answer.body) as { code?: number, msg?: string, StatusCode?: number, StatusMessage?: string }; const code = body.code ?? body.StatusCode; const msg = body.msg ?? body.StatusMessage; if (code) detail = `${code}${msg ? ` ${msg}` : ''}` } catch { detail = ok ? null : `HTTP ${answer.status}` }
+  return { ok: ok && !detail, status: answer.status, detail: detail ?? `HTTP ${answer.status}` }
 }
 
 /** What a channel's post answered: `ok` is the channel's own verdict (an HTTP 200 may still refuse a message). */
@@ -163,7 +191,8 @@ export function alerts(options: AlertOptions = {}): Module<{ raise(alert: { topi
         let url = typeof input.url === 'string' && input.url.trim() ? input.url.trim() : null
         if (kind === 'feishu') {
           if (!url) throw new BoardError('invalid', '飞书渠道要一个 webhook 地址（群机器人给出的 https://open.feishu.cn/open-apis/bot/v2/hook/…）')
-          if (!/^https:\/\/[\w.-]+\/[\w./-]+$/.test(url)) throw new BoardError('invalid', '飞书 webhook 要是一个 https 地址')
+          // https, or http on this machine: a test and a local relay are the two reasons a webhook is not https.
+          if (!/^(https|http):\/\/(127\.0\.0\.1|localhost)(:\d+)?\//.test(url) && !/^https:\/\/[\w.-]+\/[\w./-]+$/.test(url)) throw new BoardError('invalid', '飞书 webhook 要是一个 https 地址')
         }
         const channel: Channel = {
           id, kind, title: typeof input.title === 'string' && input.title.trim() ? input.title.trim() : id,

@@ -5,6 +5,8 @@
  */
 import { describe, expect, it } from 'vitest'
 import { join } from 'node:path'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 import { openDatabase } from 'boardlab-core/core/db.ts'
 import { BoardLab } from 'boardlab-core/core/lab.ts'
 import { alerts, feishuPayload, matches } from '../src/modules/alerts/index.ts'
@@ -25,8 +27,8 @@ async function call(lab: BoardLab, method: 'GET' | 'POST', path: string, body: R
   return found.endpoint.handle({ query: url.searchParams, params: found.params, body, caller: { holder, local: true } } as never)
 }
 
-const labWith = (post: (url: string, payload: unknown) => Promise<{ ok: boolean, detail: string | null }>, name: string) =>
-  new BoardLab({ db: openDatabase(join(dir, `${name}.sqlite`)), modules: [alerts({ post })] })
+const labWith = (post: ((url: string, payload: unknown) => Promise<{ ok: boolean, detail: string | null }>) | undefined, name: string) =>
+  new BoardLab({ db: openDatabase(join(dir, `${name}.sqlite`)), modules: [post ? alerts({ post }) : alerts()] })
 
 describe('the notification bus', () => {
   it('records an alert and posts it to a Feishu channel, with the webhook never read back', async () => {
@@ -77,6 +79,32 @@ describe('the notification bus', () => {
     expect(alert.delivered).toEqual([{ channel: 'page', ok: true, detail: '页面自己通知' }])
     expect(poster4.sent).toHaveLength(0)
     await expect(call(lab, 'POST', '/api/alerts/channels', { id: 'evil', kind: 'feishu', url: 'https://open.feishu.cn/open-apis/bot/v2/hook/z' }, 'claude:task-1')).rejects.toMatchObject({ code: 'forbidden' })
+  })
+
+  it('posts a webhook over HTTP/1.1, and reads its answer, without fetch', async () => {
+    // `fetch` refuses the response headers some chat services answer with (Feishu's edge, as `Invalid header value
+    // char`); the request boardd sends is what a webhook has to accept, whatever proxy answers it.
+    const server = createServer((request, response) => {
+      let body = ''
+      request.on('data', chunk => { body += chunk })
+      request.on('end', () => {
+        seen = { method: request.method ?? '', type: request.headers['content-type'] ?? '', body }
+        response.writeHead(200, { 'content-type': 'application/json' })
+        response.end(JSON.stringify({ code: 19021, msg: 'bot not in group' }))
+      })
+    })
+    let seen: { method: string, type: string, body: string } | null = null
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    try {
+      const port = (server.address() as AddressInfo).port
+      const lab = labWith(undefined, 'alerts-http')
+      await call(lab, 'POST', '/api/alerts/channels', { id: 'lab', kind: 'feishu', url: `http://127.0.0.1:${port}/open-apis/bot/v2/hook/x` })
+      const { alert } = await call(lab, 'POST', '/api/alerts', { topic: 'failed', title: 'board-1 复位失败' })
+      expect(seen).toMatchObject({ method: 'POST', type: 'application/json' })
+      expect(JSON.parse(seen!.body).content.post.zh_cn.title).toContain('board-1 复位失败')
+      // A 200 that carries a refusal is a refused message, not a delivered one.
+      expect(alert.delivered).toEqual([{ channel: 'lab', ok: false, detail: '19021 bot not in group' }])
+    } finally { await new Promise<void>(resolve => server.close(() => resolve())) }
   })
 
   it('reaches the page: the state carries recent alerts, and matches() is the rule', () => {
