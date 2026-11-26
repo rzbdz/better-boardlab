@@ -3,15 +3,12 @@
  * a board, discover, history, settings) by the address's hash. boardd's events keep the state current; changes worth
  * telling go to the operating system when allowed, else to the page's toasts and the bell's list.
  */
-import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { api, onFetched, type PageState } from '../../src/ui/api.ts'
 import { CORE_EVENTS, events } from '../../src/ui/events.ts'
 import type { ModuleUi } from '../../src/ui/contract.ts'
-import { changes, oneLine, onPrefs, prefs, restoreWarning, show, type Note, type Topic } from '../../src/ui/notify.ts'
-import { alerts as readAlerts, isTopic, type Alert } from '../../src/ui/alerts.ts'
-import { openAsks, resolveAsk } from '../../src/ui/asks.ts'
-import { forgetBoard, lastBoard, visitBoard } from '../../src/ui/nav.ts'
+import { changes, onPrefs, prefs, restoreWarning, show, type Note } from '../../src/ui/notify.ts'
 import { setActionState, useBoardActions } from './actions.tsx'
 import { hhmm, holder, Icon, model, setBoards, setRefresher, UIProvider, upper, useUI, where } from './kit.tsx'
 import { marketUis } from '../../src/ui/market-ui.ts'
@@ -24,10 +21,6 @@ import { ImagesPage } from './views/images.tsx'
 import type { Board } from 'boardlab-core/shared/types.ts'
 
 const THEME_KEY = 'boardlab.modern.theme'
-/** The newest bus alert this browser has opened the bell on: a count, not the alerts themselves, so it stays small. */
-const BUS_SEEN = 'boardlab.modern.bus-seen'
-/** The board this browser last had open: what the 板子 tab returns to (src/ui/nav.ts). */
-const NAV_KEY = 'boardlab.modern.board'
 const route = () => { const [path, query = ''] = location.hash.replace(/^#\/?/, '').split('?'); const [page = 'boards', arg = ''] = path!.split('/'); return { page: page || 'boards', arg: decodeURIComponent(arg), query: new URLSearchParams(query) } }
 const go = (hash: string) => { location.hash = hash }
 
@@ -42,9 +35,6 @@ function useTheme(): [Theme, boolean, (t: Theme) => void] {
 }
 
 interface Logged extends Note { at: string, read: boolean }
-
-/** The icon beside a note in the bell's list, by what it is about. */
-const NOTE_ICON: Record<Topic, 'lock' | 'hand' | 'warn' | 'bell'> = { granted: 'lock', attention: 'hand', stolen: 'warn', free: 'bell', failed: 'warn', aging: 'warn' }
 
 function Banner({ board, you, fresh }: { board: Board, you: string, fresh: boolean }) {
   const act = useBoardActions(board), m = model(board, you)
@@ -66,26 +56,11 @@ function Shell() {
   const [full, setFull] = useState(false)
   const [refreshKey, setRefreshKey] = useState(0)
   const [notes, setNotes] = useState<Logged[]>([])
-  // What boardd's notification bus holds: everything anyone should know, whether this page was open or not. It is read
-  // with the state and kept current by the bus's own `alert` event; the bell shows it beside the page's own notices.
-  const [bus, setBus] = useState<Alert[]>([])
-  // The newest alert this page knows of (so one `alert` event is read once), and the newest this person has looked at.
-  const busAt = useRef(0)
-  const [busSeen, setBusSeen] = useState(() => { try { return Number(localStorage.getItem(BUS_SEEN)) || 0 } catch { return 0 } })
-  const newAlerts = bus.filter(alert => alert.id > busSeen).length
   const [watched, setWatched] = useState(prefs.get().watched)
   const [theme, dark, setTheme] = useTheme()
   const last = useRef<PageState | null>(null)
   const seen = useRef(new Set<string>())
   useEffect(() => onPrefs(p => setWatched(p.watched)), [])
-  const readBus = useCallback(async () => {
-    try {
-      const answer = await readAlerts(50)
-      setBus(answer.alerts)
-      busAt.current = answer.alerts[0]?.id ?? 0
-    } catch { /* the page says it cannot reach boardd elsewhere */ }
-  }, [])
-  useEffect(() => { void readBus() }, [readBus])
 
   const version = useRef<string | null>(null)
   const refresh = useCallback(async () => {
@@ -138,51 +113,31 @@ function Shell() {
   useEffect(() => {
     void refresh()
     // The stream keeps itself open (a proxy dropping it, boardd restarting): this page hears each event, and re-reads
-    // the state as soon as it is back, so nothing has to be reloaded by hand. Events come in bursts (a flash's progress
-    // reports each line, a scan its slots): the first one reads at once, and what arrives while that read is in flight
-    // is read once more when it returns, so a burst costs a read or two rather than two per line.
-    let running = false, again = false
-    const soon = async () => {
-      if (running) { again = true; return }
-      running = true
-      try { do { again = false; await refresh() } while (again) } finally { running = false }
-    }
+    // the state as soon as it is back, so nothing has to be reloaded by hand.
+    const soon = (() => {
+      let timer: number | undefined
+      return () => { window.clearTimeout(timer); timer = window.setTimeout(refresh, 150) }
+    })()
     const stop = events().listen({
-      names: [...CORE_EVENTS, 'alert'],
+      names: CORE_EVENTS,
       event: (name, data) => {
-        if (name === 'alert') {
-          // The bus raised something (a failed run, an aging match, a person's request): the bell's list grows now, and
-          // a fresh alert is said the same way a change is — the system's notification when allowed, else the page's.
-          const alert = data as { id?: number, topic?: string, title?: string, board?: string | null }
-          if (typeof alert.id === 'number' && alert.id > busAt.current) {
-            busAt.current = alert.id
-            void readBus()
-            const topic = alert.topic ?? 'attention'
-            if (isTopic(topic)) {
-              const note: Note = { topic, board: alert.board ?? `alert-${alert.id}`, title: alert.title ?? '通知', body: '' }
-              const open = () => go('#/p/alerts')
-              if (!show(note, open) && prefs.get().enabled[topic]) ui.toast(note.title, '', { label: '去看', run: open })
-            }
-          }
-          return
-        }
         if (name === 'lab-ports') {
           const news = data as { host?: string, added?: string[] }
           if (news.host && news.added?.length) ui.toast(`${news.host} 接上了新线`, news.added.join('、'))
           return
         }
         if (name === 'hello') return
-        void soon()
+        soon()
       },
       // The stream is gone (this page cannot tell why, and boardd may be answering): read the state, and only a read
       // that fails marks the page disconnected.
       lost: soon,
       // boardd answers again: the page is connected, and what changed while the stream was out is read now.
-      back: () => { setConnected(true); void soon() },
+      back: () => { setConnected(true); soon() },
     })
     const tick = window.setInterval(refresh, 30_000)
     return () => { stop(); window.clearInterval(tick) }
-  }, [refresh, readBus])
+  }, [refresh])
   useEffect(() => { const on = () => { setWhere(route()); setFull(false); window.scrollTo(0, 0) }; window.addEventListener('hashchange', on); return () => window.removeEventListener('hashchange', on) }, [])
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -201,52 +156,20 @@ function Shell() {
 
   const openNotes = () => {
     setNotes(list => list.map(n => ({ ...n, read: true })))
-    void readBus()
-    // Opened is looked at: the bell goes quiet until something new is raised.
-    const newest = bus[0]?.id ?? busSeen
-    setBusSeen(newest)
-    try { localStorage.setItem(BUS_SEEN, String(newest)) } catch {}
     ui.layer(close => <>
       <header><h2>通知</h2><span className="acts"><button className="pill sm icon" aria-label="关闭" onClick={close}><Icon name="x" /></button></span></header>
-      <div className="list">{bus.length ? bus.map(alert => (
-        <button key={`bus-${alert.id}`} className="note" onClick={() => { close(); go('#/p/alerts') }}>
-          <span className={`ic ${alert.topic}`}><Icon name={NOTE_ICON[alert.topic as Note['topic']] ?? 'bell'} /></span>
-          <div><b>{alert.title}</b><p>{[alert.body, alert.board].filter(Boolean).join(' · ')}</p><time>{hhmm(alert.at)}{alert.delivered.length ? ` · ${alert.delivered.map(item => item.channel).join('、')}` : ''}</time></div>
-        </button>
-      )) : notes.map((n, i) => (
+      <div className="list">{notes.length ? notes.map((n, i) => (
         <button key={i} className={`note${n.read ? '' : ' unread'}`} onClick={() => { close(); if (!n.board.startsWith('page') && !n.board.startsWith('human-')) go(`#/board/${encodeURIComponent(n.board)}`) }}>
-          <span className={`ic ${n.topic}`}><Icon name={NOTE_ICON[n.topic] ?? 'bell'} /></span><div><b>{n.title}</b><p>{n.body}</p><time>{hhmm(n.at)}</time></div>
+          <span className={`ic ${n.topic}`}><Icon name={{ granted: 'lock', attention: 'hand', stolen: 'warn', free: 'bell', failed: 'warn' }[n.topic]} /></span><div><b>{n.title}</b><p>{n.body}</p><time>{hhmm(n.at)}</time></div>
         </button>
-      ))}
-      {!bus.length && !notes.length && <p className="sub" style={{ padding: 16 }}>没有通知。</p>}</div>
+      )) : <p className="sub" style={{ padding: 16 }}>没有通知。</p>}</div>
       <div className="prefs"><NotifyPrefs /></div>
     </>, 'drawer')
   }
 
   const page = where_.page
-  // A board's page is what the next press of the 板子 tab returns to: recorded as it opens, whichever way it was reached.
-  useEffect(() => { if (page === 'board' && where_.arg) visitBoard(NAV_KEY, where_.arg) }, [page, where_.arg])
-  // Pressing 板子 leaves the address alone when it would not change (a hash set to itself fires nothing), so the
-  // decision is made here: from a board, the overview; anywhere else, the board last looked at, when it still exists.
-  const onBoards = (event: ReactMouseEvent) => {
-    if (page === 'board') { event.preventDefault(); go('#/'); return }
-    const name = lastBoard(NAV_KEY)
-    if (!name) return
-    event.preventDefault()
-    if (!state?.boards.some(b => b.name === name)) { forgetBoard(NAV_KEY, name); go('#/'); return }
-    go(`#/board/${encodeURIComponent(name)}`)
-  }
-  // The bell counts what was raised since this person last looked, page notices included.
-  const unread = newAlerts + notes.filter(n => !n.read).length
+  const unread = notes.filter(n => !n.read).length
   const attn = state?.boards.filter(b => b.lab?.attention) ?? []
-  const asks = openAsks(state)
-  const [asking, setAsking] = useState<Set<number>>(() => new Set())
-  const answerAsk = async (id: number, status: 'done' | 'canceled') => {
-    setAsking(was => new Set([...was, id]))
-    try { ui.toast((await resolveAsk(id, status)).message) }
-    catch (error) { ui.fail('没能告诉对方', error) }
-    finally { setAsking(was => { const next = new Set(was); next.delete(id); return next }); void refresh() }
-  }
   for (const b of attn) if (!seen.current.has(b.name)) setTimeout(() => seen.current.add(b.name), 400)
   // Modules' own pages (the terminal, say) get a tab each, before settings.
   const pages = state ? viewsFor(state, 'page') : []
@@ -258,7 +181,7 @@ function Shell() {
   return <>
     <header className={`top${page === 'board' || page === 'p' ? ' wide' : ''}`}><div className="in">
       <a className="brand" href="#/">Boardlab</a>
-      <nav className="nav">{nav.map(([k, l, c]) => <a key={k} href={`#/${k}`} onClick={k === 'boards' ? onBoards : undefined} className={page === k || `${page}/${where_.arg}` === k || (k === 'boards' && page === 'board') ? 'on' : ''}>{l}{c ? <span className="cnt">{c}</span> : null}</a>)}</nav>
+      <nav className="nav">{nav.map(([k, l, c]) => <a key={k} href={`#/${k}`} className={page === k || `${page}/${where_.arg}` === k || (k === 'boards' && page === 'board') ? 'on' : ''}>{l}{c ? <span className="cnt">{c}</span> : null}</a>)}</nav>
       <div className="right">
         {!connected && <span className="conn"><Icon name="warn" />与 boardd 断开，重试中…</span>}
         <button className="bell" aria-label="通知" onClick={openNotes}><Icon name="bell" />{unread ? <b>{unread}</b> : null}</button>
@@ -268,12 +191,9 @@ function Shell() {
     {state && restoreWarning(state.restored) && <div className="banner"><div className="b restored"><Icon name="warn" /><div className="msg"><b>{restoreWarning(state.restored)!.title}</b> <span className="sub">{restoreWarning(state.restored)!.body}</span></div>
       <span className="acts"><button className="pill sm dark" onClick={() => void api.acknowledgeRestore().then(() => refresh()).catch(e => ui.fail('确认失败', e))}>知道了</button></span></div></div>}
     {state && attn.length > 0 && page !== 'board' && <div className="banner">{attn.map(b => <Banner key={b.name} board={b} you={state.you} fresh={!seen.current.has(b.name)} />)}</div>}
-    {asks && asks.open > 0 && !(page === 'p' && where_.arg === 'human') && <div className="banner">{asks.items.slice(0, 2).map(ask => (
-      <div key={ask.id} className="b">
-        <Icon name="hand" /><div className="msg"><b>{ask.title}</b>{ask.body ? ` ${oneLine(ask.body)}` : ''}{asks.open > 2 && ask === asks.items[0] ? <span className="sub"> · 共 {asks.open} 件待处理</span> : null}</div>
-        <span className="acts"><button className="pill sm" onClick={() => go('#/p/human')}>详情</button>
-          <button className="pill sm dark" disabled={asking.has(ask.id)} onClick={() => void answerAsk(ask.id, 'done')}>{asking.has(ask.id) ? <span className="spin" /> : null}我做好了</button></span>
-      </div>))}</div>}
+    {state && ((state as unknown as { human?: { open: number, items: Array<{ title: string }> } }).human?.open ?? 0) > 0 && !(page === 'p' && where_.arg === 'human') && (
+      <div className="banner"><div className="b"><Icon name="hand" /><div className="msg"><b>人工操作请求</b> {(state as unknown as { human?: { items: Array<{ title: string }> } }).human?.items[0]?.title} <span className="sub">· 共 {(state as unknown as { human?: { open: number } }).human!.open} 件待处理</span></div>
+        <span className="acts"><button className="pill sm dark" onClick={() => go('#/p/human')}>去看看</button></span></div></div>)}
     {state && (state.yields ?? []).length > 0 && <div className="banner">{state.yields.map(y => (
       <div key={y.id} className="b"><Icon name="hand" /><div className="msg"><b>{holder(y.holder).name}</b> 想用 <b>{upper(y.board)}</b>（{y.purpose}）· 拿锁的是你</div>
         <span className="acts"><button className="pill sm" onClick={() => void api.answerYield(y.board, 'deny').then(() => refresh()).catch(e => ui.fail('回答失败', e))}>继续用</button>
