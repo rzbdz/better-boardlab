@@ -8,7 +8,6 @@ import { ui as clients } from './modules/clients/ui.ts'
 import { ui as terminal } from './modules/terminal/ui.ts'
 import { ui as system } from './modules/system/ui.ts'
 import { ui as feedback } from './modules/feedback/ui.ts'
-import { ui as spacemitDcCa } from './modules/spacemit-dc-ca/ui.ts'
 import { ui as human } from './modules/human/ui.ts'
 
-export const MODULE_UIS: ModuleUi[] = [local, homeAssistant, scriptSlots, boardctrl, clients, terminal, system, feedback, spacemitDcCa, human]
+export const MODULE_UIS: ModuleUi[] = [local, homeAssistant, scriptSlots, boardctrl, clients, terminal, system, feedback, human]

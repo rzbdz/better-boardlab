@@ -116,6 +116,21 @@
       ],
       "$comment": "the CLI entry and the registries scripts/modules.mjs writes"
     },
+    "module-sdk": {
+      "paths": [
+        "src/sdk.browser.ts"
+      ],
+      "may": [
+        "core",
+        "shared",
+        "ui-contract"
+      ],
+      "typeOnly": [
+        "shared"
+      ],
+      "node": false,
+      "$comment": "what a module's part of the page imports as `boardlab/ui`: the module SDK's values (core/sdk.ts, which reads and draws nothing), the view helpers and the page's call"
+    },
     "ui-contract": {
       "path": "src/ui",
       "may": [
@@ -172,7 +187,6 @@
   "modules": {
     "libraries": {
       "serial-mux": "the serial-mux protocol and daemons",
-      "jump-host": "reaching boards through a jump host: ssh, scp, fastboot there",
       "hosts": "reaching other machines over ssh from boardd, for modules that set them up"
     },
     "dependencies": {
@@ -185,12 +199,6 @@
       "script-slots": [
         "local"
       ],
-      "bmc": [
-        "jump-host"
-      ],
-      "firefly": [
-        "jump-host"
-      ],
       "boardctrl": [
         "hosts",
         "serial-mux"
@@ -199,14 +207,14 @@
         "hosts"
       ],
       "serial-mux": [],
-      "jump-host": [],
       "boardlab": [],
       "terminal": [],
       "hosts": [],
       "system": [],
       "feedback": [],
-      "spacemit-dc-ca": [],
-      "sftp-images": ["hosts"],
+      "sftp-images": [
+        "hosts"
+      ],
       "human": []
     }
   },
