@@ -1,5 +1,5 @@
 {
-  "$comment": "The public GitHub distribution: local and bsp backends only. Internal: never exported.",
+  "$comment": "The public GitHub distribution: local and boardctrl backends only. Internal: never exported.",
   "exclude": [
     "src/modules/bmc",
     "src/modules/firefly",
