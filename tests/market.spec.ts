@@ -1,13 +1,14 @@
 /**
  * The market module: module markets are git repositories, and the page shows the ones this machine has — what each
- * offers, which of those boardd loaded — and can pull their newest versions. Adding a market is the CLI's job.
+ * offers, which of those boardd loaded — and does what a person does with them: add one, install a module, take one out,
+ * pull newer versions, reload boardd. Adding a market is also the CLI's job (`boardlab market add`).
  *
- * A real git repository stands in for a market (a real `git init`), so the chain the page depends on — CLI-added
- * market → boardd's copy → manifest read → page API → update — is the one exercised.
+ * A real git repository stands in for a market (a real `git init`), so the chain the page depends on — a market added →
+ * boardd's copy → manifest read → page API → install into boardd.json → update — is the one exercised.
  */
 import { describe, expect, it } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { openDatabase } from 'boardlab-core/core/db.ts'
 import { BoardLab } from 'boardlab-core/core/lab.ts'
@@ -43,7 +44,7 @@ describe('the module market on the page', () => {
     const lab = labAt('list')
     // The CLI writes the record and clones the market; the page reads the same files, so a market added on the
     // command line shows up without asking boardd again.
-    expect(await call(lab, 'GET', '/api/market')).toEqual({ markets: [], problems: [] })
+    expect(await call(lab, 'GET', '/api/market')).toEqual({ markets: [], problems: [], selected: [], canReload: false })
     const repo = marketRepo('listed')
     const { syncMarket } = await import('boardlab-core/core/module-markets.ts')
     const synced = await syncMarket(dir, 'pub', { url: repo })
@@ -98,5 +99,66 @@ describe('the module market on the page', () => {
     await expect(call(lab, 'POST', '/api/market/remove', { id: 'rm' })).rejects.toMatchObject({ code: 'invalid' })
     expect(await call(lab, 'POST', '/api/market/remove', { id: 'rm', yes: true })).toMatchObject({ removed: 'rm' })
     expect((await call(lab, 'GET', '/api/market') as MarketState).markets).toEqual([])
+  })
+
+  it('adds a market from the page: the clone, the manifest it read, and its own name checked', async () => {
+    const lab = labAt('add')
+    // A person pastes the URL; an agent may not, since what is added decides what this machine runs.
+    const first = marketRepo('added')
+    await expect(call(lab, 'POST', '/api/market/add', { id: 'pub', url: first }, 'claude:task-1')).rejects.toMatchObject({ code: 'forbidden' })
+    await expect(call(lab, 'POST', '/api/market/add', { id: 'no spaces', url: 'https://example.org/x.git' })).rejects.toMatchObject({ code: 'invalid' })
+    await expect(call(lab, 'POST', '/api/market/add', { id: 'pub', url: 'not a url' })).rejects.toMatchObject({ code: 'invalid' })
+    const added = await call(lab, 'POST', '/api/market/add', { id: 'pub', url: first }) as { id: string, commit: string, modules: string[] }
+    expect(added).toMatchObject({ id: 'pub', modules: ['probe'] })
+    expect(added.commit).toMatch(/^[0-9a-f]{40}$/)
+    // It is a market now, in the list the page and the CLI read.
+    expect((await call(lab, 'GET', '/api/market') as MarketState).markets.map(market => market.id)).toEqual(['pub'])
+    // And the same name twice is refused: pulling that one is what a person means.
+    await expect(call(lab, 'POST', '/api/market/add', { id: 'pub', url: marketRepo('added-two') })).rejects.toMatchObject({ code: 'conflict' })
+  })
+
+  it('installs and uninstalls a market module through the configuration, and says what it needs', async () => {
+    const lab = labAt('install')
+    const repo = marketRepo('installed')
+    await call(lab, 'POST', '/api/market/add', { id: 'pub', url: repo })
+    await expect(call(lab, 'POST', '/api/market/install', { id: 'probe' }, 'claude:task-1')).rejects.toMatchObject({ code: 'forbidden' })
+    await expect(call(lab, 'POST', '/api/market/install', { id: 'nope' })).rejects.toMatchObject({ code: 'not-found' })
+    const installed = await call(lab, 'POST', '/api/market/install', { id: 'probe', settings: { key: 'value' } }) as { installed: string, market: string, needs: string[] }
+    expect(installed).toMatchObject({ installed: 'probe', market: 'pub', needs: [] })
+    // The configuration boardd reads is the one that changed: the module, with what was given it, and nothing else.
+    const config = JSON.parse(readFileSync(join(dir, 'boardd.json'), 'utf8')) as { modules: Record<string, unknown> }
+    expect(config.modules).toEqual({ probe: { key: 'value' } })
+    expect((await call(lab, 'GET', '/api/market') as MarketState).selected).toEqual(['probe'])
+    expect(await call(lab, 'POST', '/api/market/uninstall', { id: 'probe' })).toMatchObject({ removed: 'probe' })
+    expect(JSON.parse(readFileSync(join(dir, 'boardd.json'), 'utf8')).modules).toEqual({})
+    await expect(call(lab, 'POST', '/api/market/uninstall', { id: 'probe' })).rejects.toMatchObject({ code: 'not-found' })
+  })
+
+  it('keeps what the configuration had besides modules, and refuses a file that is not one', async () => {
+    const lab = labAt('keep')
+    const repo = marketRepo('kept')
+    await call(lab, 'POST', '/api/market/add', { id: 'pub', url: repo })
+    // Hand-written settings live in the same file (timings, a module added by hand): an install keeps every one.
+    writeFileSync(join(dir, 'boardd.json'), JSON.stringify({ modules: { hand: { a: 1 } }, timing: { syncMs: 30000 }, note: 'mine' }))
+    await call(lab, 'POST', '/api/market/install', { id: 'probe' })
+    const after = JSON.parse(readFileSync(join(dir, 'boardd.json'), 'utf8')) as Record<string, unknown>
+    expect(after).toMatchObject({ timing: { syncMs: 30000 }, note: 'mine', modules: { hand: { a: 1 }, probe: {} } })
+    // A file boardd could not read is not overwritten: the change is refused with what is wrong with it.
+    writeFileSync(join(dir, 'boardd.json'), 'not json')
+    await expect(call(lab, 'POST', '/api/market/install', { id: 'probe' })).rejects.toMatchObject({ code: 'invalid' })
+    expect(readFileSync(join(dir, 'boardd.json'), 'utf8')).toBe('not json')
+  })
+
+  it('reloads only where boardd has a supervisor, and only for a person', async () => {
+    const lab = labAt('reload')
+    // No supervisor in a test: the page says so rather than pretending the install took effect.
+    await expect(call(lab, 'POST', '/api/market/reload', {})).rejects.toMatchObject({ code: 'invalid' })
+    await expect(call(lab, 'POST', '/api/market/reload', {}, 'claude:task-1')).rejects.toMatchObject({ code: 'forbidden' })
+    const asked: string[] = []
+    lab.reloader = why => { asked.push(why) }
+    expect(await call(lab, 'POST', '/api/market/reload', {})).toMatchObject({ reloading: true })
+    expect(asked).toHaveLength(1)
+    // The state says whether the page can offer the button at all.
+    expect((await call(lab, 'GET', '/api/market') as MarketState).canReload).toBe(true)
   })
 })
