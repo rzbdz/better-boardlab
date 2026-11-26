@@ -30,10 +30,10 @@ async function stateWithMarket(): Promise<string> {
 }
 
 /** Every module that left this distribution: the market offers it, and this build has no copy of its source. */
-const MOVED = ['human', 'feedback', 'alerts', 'console-watch', 'market', 'sftp-images']
+const MOVED = ['human', 'feedback', 'alerts', 'console-watch', 'market', 'sftp-images', 'terminal']
 /** Those of them with a page of their own: the rest are configured on another module's page (an image market) or only
  * answer interfaces (a backend). */
-const WITH_PAGE = ['human', 'feedback', 'alerts', 'console-watch', 'market']
+const WITH_PAGE = ['human', 'feedback', 'alerts', 'console-watch', 'market', 'terminal']
 
 describe.skipIf(!usable)('a module from the public market', () => {
   it.each(MOVED)('%s: imports, sets itself up in a lab, and brings the commands its manifest names', async (id) => {
@@ -64,7 +64,8 @@ describe.skipIf(!usable)('a module from the public market', () => {
       'const lab = new BoardLab({ db: openDatabase(process.env.DATABASE), modules: [...providers, module] })',
       // What it adds to the lab, either way: its own interfaces, or something it offers the rest of boardd (an image
       // market kind, a service, a backend).
-      'const own = lab.api.list().filter(item => item.path.startsWith("/api/" + process.env.MODULE + "/") || item.path === "/api/" + process.env.MODULE)',
+      // The interfaces this module registered, whatever path it chose (the terminal's are /api/terminals).
+      'const own = lab.api.list().filter(item => item.module === process.env.MODULE)',
       'const offered = { markets: lab.markets.offered().length, services: lab.plugins().find(plugin => plugin.id === module.id)?.provided?.length ?? 0 }',
       'const stateParts = Object.keys(lab.state("user:a"))',
       'const status = providers.map(item => lab.plugins().find(plugin => plugin.id === item.id)?.status)',

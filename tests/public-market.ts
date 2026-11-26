@@ -21,6 +21,7 @@ export const MARKET_PAGES = [
   { id: 'human', ui: 'human/ui.js' },
   { id: 'feedback', ui: 'feedback/ui.js' },
   { id: 'market', ui: 'market/ui.js' },
+  { id: 'terminal', ui: 'terminal/ui.js' },
 ]
 
 /** The page parts, imported as the browser imports them. */
