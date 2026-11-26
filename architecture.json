@@ -211,7 +211,6 @@
       "terminal": [],
       "hosts": [],
       "system": [],
-      "feedback": [],
       "sftp-images": [
         "hosts"
       ],
