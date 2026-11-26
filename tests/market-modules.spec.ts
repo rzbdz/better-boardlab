@@ -30,7 +30,10 @@ async function stateWithMarket(): Promise<string> {
 }
 
 /** Every module that left this distribution: the market offers it, and this build has no copy of its source. */
-const MOVED = ['human', 'feedback', 'alerts', 'console-watch', 'market']
+const MOVED = ['human', 'feedback', 'alerts', 'console-watch', 'market', 'sftp-images']
+/** Those of them with a page of their own: the rest are configured on another module's page (an image market) or only
+ * answer interfaces (a backend). */
+const WITH_PAGE = ['human', 'feedback', 'alerts', 'console-watch', 'market']
 
 describe.skipIf(!usable)('a module from the public market', () => {
   it.each(MOVED)('%s: imports, sets itself up in a lab, and brings the commands its manifest names', async (id) => {
@@ -59,12 +62,15 @@ describe.skipIf(!usable)('a module from the public market', () => {
       // A module that injects a service takes it from another loaded module: the same market, its provider first.
       'const providers = process.env.PROVIDER ? [await importMarketModule({ id: process.env.PROVIDER_ID, entry: process.env.PROVIDER })] : []',
       'const lab = new BoardLab({ db: openDatabase(process.env.DATABASE), modules: [...providers, module] })',
+      // What it adds to the lab, either way: its own interfaces, or something it offers the rest of boardd (an image
+      // market kind, a service, a backend).
       'const own = lab.api.list().filter(item => item.path.startsWith("/api/" + process.env.MODULE + "/") || item.path === "/api/" + process.env.MODULE)',
+      'const offered = { markets: lab.markets.offered().length, services: lab.plugins().find(plugin => plugin.id === module.id)?.provided?.length ?? 0 }',
       'const stateParts = Object.keys(lab.state("user:a"))',
       'const status = providers.map(item => lab.plugins().find(plugin => plugin.id === item.id)?.status)',
       'const ui = process.env.UI ? await import(process.env.UI) : null',
       'const views = ui && typeof ui.ui.views === "function" ? ui.ui.views(lab.state("user:a"), {}) : []',
-      'console.log(JSON.stringify({ id: module.id, endpoints: own.length, providers: status, state: stateParts.filter(key => !["boards","labs","modules","plugins","proposals","now","you","yields","history","consoles"].includes(key)), commands: described.map(item => item.name), heading: described[0]?.group.title ?? null, pages: views.map(view => [view.id, view.slot, view.help ?? null]) }))',
+      'console.log(JSON.stringify({ id: module.id, endpoints: own.length, offered, providers: status, state: stateParts.filter(key => !["boards","labs","modules","plugins","proposals","now","you","yields","history","consoles"].includes(key)), commands: described.map(item => item.name), heading: described[0]?.group.title ?? null, pages: views.map(view => [view.id, view.slot, view.help ?? null]) }))',
     ].join('\n'))
     const root = process.cwd()
     // The page part as the browser runs it: the built file, whose own imports of `boardlab/ui` point at the SDK through
@@ -91,16 +97,18 @@ describe.skipIf(!usable)('a module from the public market', () => {
     const out = execFileSync(process.execPath, ['--experimental-transform-types', '--no-warnings', script], { env, encoding: 'utf8', cwd: state })
     const answer = JSON.parse(out.trim().split('\n').at(-1)!)
     expect(answer.id).toBe(id)
-    expect(answer.endpoints).toBeGreaterThan(0)
+    // It did what a module does: answered interfaces of its own, or added something the rest of boardd uses.
+    expect(answer.endpoints + answer.offered.markets + answer.offered.services).toBeGreaterThan(0)
     // Whatever it injected was loaded and active, not left waiting: a module from a market takes its services from there.
     expect(answer.providers.every((status: string | undefined) => status === 'active')).toBe(true)
     // Its commands as the manifest names them: one for each module that brings any, none for one whose commands are
     // the core's own (`boardlab market …`).
     expect(answer.commands.length).toBe(offered.cli ? 1 : 0)
-    expect(answer.pages.some(([, slot]: [string, string]) => slot === 'page')).toBe(true)
+    // A module with a page part brings a page; one without has none to draw, and `offered.ui` says which it is.
+    expect(answer.pages.some(([, slot]: [string, string]) => slot === 'page')).toBe(Boolean(offered.ui))
   }, 60_000)
 
-  it.each(MOVED)('%s: brings the page part and help pages its manifest names', async (id) => {
+  it.each(WITH_PAGE)('%s: brings the page part and help pages its manifest names', async (id) => {
     const offered = marketsOf(await stateWithMarket())[0]!.modules.find(item => item.id === id)!
     // The page imports the ui file as it is: it must be browser JavaScript, and it must import the SDK by name (the
     // import map points that at boardd's own build), never a relative path into the market.

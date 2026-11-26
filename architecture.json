@@ -198,8 +198,7 @@
       "clients": [],
       "boardlab": [],
       "terminal": [],
-      "system": [],
-      "sftp-images": []
+      "system": []
     }
   },
   "maxLines": 800
