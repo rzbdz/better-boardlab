@@ -79,9 +79,8 @@ boardlab status
 boardlab remote set https://example.org/boardlab/
 ```
 
-Use `boardlab remote show` to inspect the active endpoint. `boardlab help` lists the commands by group, `boardlab help
-<command>` gives one command's usage, `boardlab help --all` adds a word index of every command and flag, and `boardlab
-help --json` is the same as data. `boardlab install` installs the optional agent skill in the current working directory.
+Use `boardlab remote show` to inspect the active endpoint and `boardlab help` for all commands. `boardlab install`
+installs the optional agent skill in the current working directory.
 
 **RAM boot:** `boardlab boot` loads images into memory; it does not by itself flash storage. Image order and required
 bootloader stages depend on the board and SDK. `boardlab flash` is a separate operation that modifies persistent
