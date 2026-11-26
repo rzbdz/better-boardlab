@@ -216,7 +216,8 @@
         "hosts"
       ],
       "human": [],
-      "market": []
+      "market": [],
+      "alerts": []
     }
   },
   "maxLines": 800
