@@ -217,7 +217,8 @@
       ],
       "human": [],
       "market": [],
-      "alerts": []
+      "alerts": [],
+      "console-watch": ["alerts"]
     }
   },
   "maxLines": 800

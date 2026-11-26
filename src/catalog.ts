@@ -13,5 +13,6 @@ import { entry as sftpImages } from './modules/sftp-images/catalog.ts'
 import { entry as human } from './modules/human/catalog.ts'
 import { entry as market } from './modules/market/catalog.ts'
 import { entry as alerts } from './modules/alerts/catalog.ts'
+import { entry as consoleWatch } from './modules/console-watch/catalog.ts'
 
-export const CATALOG: CatalogEntry[] = [local, homeAssistant, scriptSlots, boardctrl, clients, boardlab, terminal, system, feedback, sftpImages, human, market, alerts]
+export const CATALOG: CatalogEntry[] = [local, homeAssistant, scriptSlots, boardctrl, clients, boardlab, terminal, system, feedback, sftpImages, human, market, alerts, consoleWatch]

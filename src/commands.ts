@@ -8,5 +8,6 @@ import { commands as system } from './modules/system/cli.ts'
 import { commands as feedback } from './modules/feedback/cli.ts'
 import { commands as human } from './modules/human/cli.ts'
 import { commands as alerts } from './modules/alerts/cli.ts'
+import { commands as consoleWatch } from './modules/console-watch/cli.ts'
 
-export const COMMAND_GROUPS: CommandGroup[] = [local, homeAssistant, scriptSlots, boardctrl, system, feedback, human, alerts]
+export const COMMAND_GROUPS: CommandGroup[] = [local, homeAssistant, scriptSlots, boardctrl, system, feedback, human, alerts, consoleWatch]
