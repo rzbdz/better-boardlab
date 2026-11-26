@@ -11,7 +11,7 @@ import { registries } from './modules.mjs'
 /** distributions/<name>.json's rules, and the paths no distribution exports. */
 export function distributionRules(root, name) {
   const spec = JSON.parse(readFileSync(join(root, 'distributions', `${name}.json`), 'utf8'))
-  const exclude = ['distributions', 'scripts/distribution.mjs', 'scripts/export.mjs', 'scripts/derive.mjs', 'internal', ...(spec.exclude ?? [])]
+  const exclude = ['distributions', 'scripts/distribution.mjs', 'scripts/export.mjs', 'scripts/derive.mjs', 'scripts/check-derivable.mjs', 'internal', ...(spec.exclude ?? [])]
   return { spec, excluded: path => exclude.some(item => path === item || path.startsWith(`${item}/`)) }
 }
 
