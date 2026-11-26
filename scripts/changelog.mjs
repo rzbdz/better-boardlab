@@ -74,11 +74,8 @@ export function subjectsSince(from, to = 'HEAD', cwd = root) {
   const args = ['log', '--no-merges', '--reverse', '--pretty=format:%s']
   if (from) args.push(`${from}..${to}`); else args.push('-1', to)
   return git(cwd, ...args).split('\n').map(line => line.trim()).filter(Boolean)
-    // A release's marker commit is not a change: `release: 0.4.27`, the older `boardlab 0.4.6` spelling, and the bare
-    // `0.5.0rc19 — a shorter skill` some release candidates were marked with. A stable version alone is a marker (the
-    // commit names the release); a candidate's version, alone or with a dash, is too. A subject that says how it is a
-    // change (`release: 0.4.2 makes the download retry`, `0.2.65 — a module has boardd's timing`) stays.
-    .filter(subject => !/^(?:(?:boardlab |release: )?\d+\.\d+\.\d+rc\d+(?:$| — )|(?:boardlab |release: )?\d+\.\d+\.\d+$)/.test(subject))
+    // A release's marker commit (`release: 0.4.27`) is not a change; nor is the older `boardlab 0.4.6` spelling.
+    .filter(subject => !/^(?:boardlab |release: )\d+\.\d+\.\d+(?:rc\d+)?$/.test(subject))
 }
 
 /** The markdown for one release: its version and revision, the day, the base, and the subjects. */
