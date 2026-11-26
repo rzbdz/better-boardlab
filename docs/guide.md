@@ -23,7 +23,7 @@ Home Assistant 控制器管不到的板子（例如接在米家插座上、靠�
 
 每个实验室是某个后端模块的一个实例，实例名写在 boardd 的配置里（见「模块和配置」），板子登记成 `<实例名>-<设备名>`。现在有的后端：
 
-- `boardctrl` 模块：boardctrl 管理的板卡主机（[boardctrl](https://github.com/rzbdz/boardctrl)，子模块 `externals/boardctrl`）。boardd 只通过 boardctrl 命令行（`--json --stateless`）操作它们：列表、租约、复位、进下载模式、`stage`、`boot` 都是 `boardctrl dut …` 命令，串口走 `boardctrl dut pipe`（在板卡主机上把 serial-mux 的协议原样转过来，boardd 用自己的 serial-mux 客户端读写）。一个实验室可以直接填 `boardctrld+http://<主机>:8765`，让 boardctrl 走主机的 HTTP API；网络只通 SSH 时填 `boardctrld+ssh://<用户>@<主机>:8765`。也可以经 boardctrl registry 的 rendezvous 找到主机，但 registry 不参与每次登记表读取。拿锁时 boardd 同时持有这块板的 boardctrl 租约（持有人 `boardlab:<你>`），每分钟续一次，锁转给别人时改名，放锁后归还；有人直接在 boardctrl 里租着板子时，卡片上显示「实验室占用」，拿锁会排队，等对方释放后自动交给排第一的人。`boot` 整个交给 `boardctrl dut boot --files`，由 boardctrl 的忙碌保护和日志覆盖整个过程。
+- `boardctrl` 模块：boardctrl 管理的板卡主机（[boardctrl](https://github.com/rzbdz/boardctrl)，子模块 `externals/boardctrl`）。boardd 只通过 boardctrl 命令行（`--json --stateless`）操作它们：列表、租约、复位、进下载模式、`stage`、`boot` 都是 `boardctrl dut …` 命令，串口走 `boardctrl dut pipe`（在板卡主机上把 serial-mux 的协议原样转过来，boardd 用自己的 serial-mux 客户端读写）。一个实验室可以直接填 `bspd+http://<主机>:8765`，让 boardctrl 走主机的 HTTP API；网络只通 SSH 时填 `bspd+ssh://<用户>@<主机>:8765`。也可以经 boardctrl registry 的 rendezvous 找到主机，但 registry 不参与每次登记表读取。拿锁时 boardd 同时持有这块板的 boardctrl 租约（持有人 `boardlab:<你>`），每分钟续一次，锁转给别人时改名，放锁后归还；有人直接在 boardctrl 里租着板子时，卡片上显示「实验室占用」，拿锁会排队，等对方释放后自动交给排第一的人。`boot` 整个交给 `boardctrl dut boot --files`，由 boardctrl 的忙碌保护和日志覆盖整个过程。
 
 在网页「设置」里开启实验室，填后台地址、账号和密码（`boardctrl` 实验室这三项都可以留空）；「只用这些板子」填设备名或带 `*` 的模式（例如 `sub0-* sub1-*`），留空列出全部。
 
@@ -124,10 +124,10 @@ boardlab module search nexus             # 装了的和市场上有的，一起�
 boardlab market update --all             # 拉新版本，列出哪个模块的代码变了
 ```
 
-市场克隆在 boardd 的状态目录里（`markets/<市场>`），boardd 启动时只 `import()` 配置选中的那几个，所以没有 `node_modules` 也能装。所以市场是 **boardd 那台机器**的：连的是别的机器上的 boardd 时，`boardlab market` 在那里跑，列出、拉取和删除的都是那边的市场；那边的 boardd 太旧、不能代跑时，命令会明说要在那台机器上运行，而不是把你本机的状态当成它的。装什么由 `boardd.json` 说：
+市场克隆在 boardd 的状态目录里（`markets/<市场>`），boardd 启动时只 `import()` 配置选中的那几个，所以没有 `node_modules` 也能装。装什么由 `boardd.json` 说：
 
 ```json
-{ "modules": { "boardctrl": {}, "nexus-images": { "url": "https://nexus.example.org", "repository": "images" } } }
+{ "modules": { "boardctrl": {}, "nexus": { "base": "https://nexus.example.org" } } }
 ```
 
 一个市场模块 `import 'boardlab'` 拿到的是 boardd 自己的那套（`BoardError`、`TextReply` 这些），所以它抛的错误和返回的回复，和随 boardlab 发的模块是同一套类。市场更新在**下次启动**生效：boardd 不会在运行中换掉已经装上的代码。两个市场提供同一个 id，或者市场提供了随 boardlab 发的 id，启动会拒绝并说出是哪个。
