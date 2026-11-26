@@ -197,7 +197,7 @@ globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestIni
       { id: 2, at: state.now, topic: 'aging', board: 'boardctrl-k1-musecard', title: 'aging-1：panic', body: 'Kernel panic - not syncing', tags: ['aging-1', 'boardctrl-k1-musecard'], actor: 'console:aging-1', delivered: [{ channel: 'lab', ok: true, detail: 'HTTP 200' }] },
       { id: 1, at: state.now, topic: 'failed', board: 'boardctrl-k3-cm1', title: 'boardctrl-k3-cm1：复位失败', body: 'GPIO 超时', tags: ['boardctrl-k3-cm1'], actor: 'user:dana', delivered: [] },
     ],
-    channels: [{ id: 'lab', kind: 'feishu', title: 'BOARDLAB告警群', enabled: true, url: 'https://open.feishu.cn/…a1b2…', rules: [{ topics: ['failed'], tags: [] }], last: { at: state.now, ok: true, detail: 'HTTP 200' } }],
+    channels: [{ id: 'lab', kind: 'chat', title: '实验室告警群', enabled: true, url: 'https://chat.example.org/hook/…a1b2…', rules: [{ topics: ['failed'], tags: [] }], last: { at: state.now, ok: true, detail: 'HTTP 200' } }],
   })
   // The module markets, and the watchers: the page's tabs read these. The market plugin's own page lists the markets
   // this machine has, and `api/module-markets` is what the page imports a market module's views from (see public-market).

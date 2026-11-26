@@ -29,7 +29,11 @@ export interface Alert {
   delivered: Array<{ channel: string, ok: boolean, detail: string | null }>
 }
 
-/** A place alerts are pushed to: a Feishu group (`feishu`), the page (`browser`). Its URL is masked by boardd. */
+/**
+ * A place alerts are pushed to — a chat group, the page (`browser`) — and the rules that pick which alerts go there.
+ * `kind` is the bus module's word for where (`Api`: which kinds there are is the module's business, not this layer's), and a
+ * webhook address is masked by boardd.
+ */
 export interface AlertChannel {
   id: string
   kind: string

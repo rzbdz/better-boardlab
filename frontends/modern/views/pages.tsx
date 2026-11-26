@@ -308,7 +308,7 @@ export function SettingsPage({ state, theme, onTheme, onIdentity, focus = '' }: 
     { id: 'me', title: '我是谁', group: '你', body: <Identity you={state.you} onSaved={onIdentity} /> },
     { id: 'look', title: '外观', group: '你', body: <Appearance theme={theme} onTheme={onTheme} /> },
     { id: 'notify', title: '浏览器通知', group: '你', body: <section className="panel"><h2><Icon name="bell" />浏览器通知</h2>
-      <p className="lead">这个页面在系统里弹哪些提醒，以及关注哪些板子。收哪些事的推送、推到哪个飞书群，在「通知」页里设：那是 boardd 的事，关掉页面也照推。</p>
+      <p className="lead">这个页面在系统里弹哪些提醒，以及关注哪些板子。收哪些事的推送、推到哪个渠道，在「通知」页里设（装了那个模块才有）：那是 boardd 的事，关掉页面也照推。</p>
       <NotifyPrefs /></section> },
     ...views.map(view => ({ id: `m-${view.id}`, title: view.title ?? view.id, group: view.id === 'version' ? '系统' : '实验室和模块', body: <ViewPanel view={view} /> })),
     ...state.labs.filter(lab => !lab.addedAs).map(lab => ({ id: `lab-${lab.id}`, title: `实验室 ${lab.id}`, group: '实验室和模块', body: <LabSettingsPanel lab={lab} /> })),
