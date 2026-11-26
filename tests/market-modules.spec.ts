@@ -30,7 +30,7 @@ async function stateWithMarket(): Promise<string> {
 }
 
 /** Every module that left this distribution: the market offers it, and this build has no copy of its source. */
-const MOVED = ['human', 'feedback', 'alerts', 'console-watch']
+const MOVED = ['human', 'feedback', 'alerts', 'console-watch', 'market']
 
 describe.skipIf(!usable)('a module from the public market', () => {
   it.each(MOVED)('%s: imports, sets itself up in a lab, and brings the commands its manifest names', async (id) => {

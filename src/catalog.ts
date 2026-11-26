@@ -9,6 +9,5 @@ import { entry as boardlab } from './modules/boardlab/catalog.ts'
 import { entry as terminal } from './modules/terminal/catalog.ts'
 import { entry as system } from './modules/system/catalog.ts'
 import { entry as sftpImages } from './modules/sftp-images/catalog.ts'
-import { entry as market } from './modules/market/catalog.ts'
 
-export const CATALOG: CatalogEntry[] = [local, homeAssistant, scriptSlots, boardctrl, clients, boardlab, terminal, system, sftpImages, market]
+export const CATALOG: CatalogEntry[] = [local, homeAssistant, scriptSlots, boardctrl, clients, boardlab, terminal, system, sftpImages]

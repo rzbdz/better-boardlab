@@ -20,6 +20,7 @@ export const MARKET_PAGES = [
   { id: 'console-watch', ui: 'console-watch/ui.js' },
   { id: 'human', ui: 'human/ui.js' },
   { id: 'feedback', ui: 'feedback/ui.js' },
+  { id: 'market', ui: 'market/ui.js' },
 ]
 
 /** The page parts, imported as the browser imports them. */

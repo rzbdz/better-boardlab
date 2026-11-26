@@ -199,8 +199,7 @@
       "boardlab": [],
       "terminal": [],
       "system": [],
-      "sftp-images": [],
-      "market": []
+      "sftp-images": []
     }
   },
   "maxLines": 800

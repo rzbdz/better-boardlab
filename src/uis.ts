@@ -7,6 +7,5 @@ import { ui as boardctrl } from './modules/boardctrl/ui.ts'
 import { ui as clients } from './modules/clients/ui.ts'
 import { ui as terminal } from './modules/terminal/ui.ts'
 import { ui as system } from './modules/system/ui.ts'
-import { ui as market } from './modules/market/ui.ts'
 
-export const MODULE_UIS: ModuleUi[] = [local, homeAssistant, scriptSlots, boardctrl, clients, terminal, system, market]
+export const MODULE_UIS: ModuleUi[] = [local, homeAssistant, scriptSlots, boardctrl, clients, terminal, system]
