@@ -8,9 +8,8 @@ import { ui as clients } from './modules/clients/ui.ts'
 import { ui as terminal } from './modules/terminal/ui.ts'
 import { ui as system } from './modules/system/ui.ts'
 import { ui as feedback } from './modules/feedback/ui.ts'
-import { ui as human } from './modules/human/ui.ts'
 import { ui as market } from './modules/market/ui.ts'
 import { ui as alerts } from './modules/alerts/ui.ts'
 import { ui as consoleWatch } from './modules/console-watch/ui.ts'
 
-export const MODULE_UIS: ModuleUi[] = [local, homeAssistant, scriptSlots, boardctrl, clients, terminal, system, feedback, human, market, alerts, consoleWatch]
+export const MODULE_UIS: ModuleUi[] = [local, homeAssistant, scriptSlots, boardctrl, clients, terminal, system, feedback, market, alerts, consoleWatch]
