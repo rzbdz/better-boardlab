@@ -1,6 +1,6 @@
 /** Offers the sftp-images module to boardd: image markets over directories on build servers reached by ssh. */
 import type { CatalogEntry } from 'boardlab-core/server/catalog.ts'
-import { hostsFor } from '../hosts/ssh.ts'
+import { hostsFor } from '../../shared/hosts/ssh.ts'
 import { sftpImages } from './index.ts'
 
 export const entry: CatalogEntry = {

@@ -12,7 +12,7 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomBytes } from 'node:crypto'
-import type { Access, Executor, Hosts } from '../hosts/ssh.ts'
+import type { Access, Executor, Hosts } from '../../shared/hosts/ssh.ts'
 import { shipHostTools } from './host-tools.ts'
 import { hostUrl } from './address.ts'
 

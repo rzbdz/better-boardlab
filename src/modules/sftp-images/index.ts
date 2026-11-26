@@ -7,7 +7,7 @@
 import type { ImageMarket, MarketFound, MarketImage } from 'boardlab-core/core/markets.ts'
 import type { Module } from 'boardlab-core/core/module.ts'
 import type { MarketEntry } from 'boardlab-core/shared/types.ts'
-import type { Access, Executor } from '../hosts/ssh.ts'
+import type { Access, Executor } from '../../shared/hosts/ssh.ts'
 
 /** One directory of a build server, as the market's configuration names it. */
 export interface Root { name: string, title: string, host: string, user: string | null, address: string, dir: string, glob: string, soc: string | null }

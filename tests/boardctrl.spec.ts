@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { PassThrough, Duplex } from 'node:stream'
 import { boardctrlLab, type BoardctrlRunner } from '../src/modules/boardctrl/driver.ts'
 import { followJob } from '../src/modules/boardctrl/follow.ts'
-import { encodeMessage, FrameDecoder } from '../src/modules/serial-mux/client.ts'
+import { encodeMessage, FrameDecoder } from '../src/shared/serial-mux/client.ts'
 import type { BoardTarget, LabConfig } from 'boardlab-core/core/backend.ts'
 
 const on = (device: string, lease: string | null = null): BoardTarget => ({ board: `bsp-${device}`, device, lease, die: 'die0', usbPath: null, port: null, gate: null })
