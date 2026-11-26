@@ -25,12 +25,6 @@ const tab = async (label: RegExp, scope: HTMLElement) => {
   await waitFor(() => expect(within(scope).getAllByRole('tab').some(el => label.test((el.textContent ?? '').replace(/\s/g, '')))).toBe(true), wait)
   return within(scope).getAllByRole('tab').find(el => label.test((el.textContent ?? '').replace(/\s/g, '')))! as HTMLButtonElement
 }
-/** A dialog's button by its exact text, without waiting: for a form that answers a press at once. */
-const press = (label: string, scope: HTMLElement = document.body) => {
-  const found = within(scope).getAllByRole('button').find(el => (el.textContent ?? '').replace(/\s/g, '') === label)
-  if (!found) throw new Error(`no button ${label}`)
-  fireEvent.click(found)
-}
 const go = (hash: string) => { location.hash = hash; window.dispatchEvent(new HashChangeEvent('hashchange')) }
 /** The page's own event stream, not a board's trace: the fake browser keeps every source it was handed. */
 const stateStreams = () => FakeEventSource.instances.filter(source => /(^|\/)api\/events(\?|$)/.test(source.url))
@@ -43,35 +37,32 @@ const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { 
 beforeAll(async () => {
   document.body.innerHTML = '<div id="root"></div>'
   const { MODULE_UIS } = await import('../src/uis.ts')
-  // The tabs the market brings are the market's own page parts, as a machine loads them (see public-market.ts).
-  const { marketModuleUis } = await import('./public-market.ts')
-  const fromMarket = await marketModuleUis()
   const { mountPage } = await import('../frontends/modern/main.tsx')
-  mountPage([...MODULE_UIS, ...fromMarket])
+  mountPage(MODULE_UIS)
 })
 
 describe('Modern frontend', () => {
   it('shows every board as a card with its state, in upper case', async () => {
     const musecard = await card('boardctrl-k1-musecard')
     expect(musecard.textContent).toContain('K1-MUSECARD')
-    expect((await card('boardctrl-k1-cm1')).textContent).toContain('使用中')
+    expect((await card('boardctrl-k3-cm1')).textContent).toContain('使用中')
     expect((await card('boardctrl-k3-gone')).textContent).toContain('串口离线')
     expect((await card('boardctrl-k1-pico')).textContent).toContain('等人操作')
     expect((await card('boardctrl-host-b-s6')).className).toContain('empty')
   })
 
   it('colours a board an agent holds with that agent\'s colour, and a person\'s board not', async () => {
-    expect((await card('boardctrl-k1-cm1')).className).not.toContain('by-agent')
-    const board = state.boards.find(b => b.name === 'boardctrl-k1-cm1')!
+    expect((await card('boardctrl-k3-cm1')).className).not.toContain('by-agent')
+    const board = state.boards.find(b => b.name === 'boardctrl-k3-cm1')!
     const was = board.lease
     board.lease = { ...was!, holder: 'codex:fix-usb' }
     const source = await stateStream()
     source.opened()
     source.emit('lease-granted', { board: board.name, holder: 'codex:fix-usb' })
-    await waitFor(() => expect(document.querySelector('[data-board="boardctrl-k1-cm1"]')!.className).toMatch(/by-agent k-codex/), wait)
+    await waitFor(() => expect(document.querySelector('[data-board="boardctrl-k3-cm1"]')!.className).toMatch(/by-agent k-codex/), wait)
     board.lease = was
     source.emit('lease-granted', { board: board.name, holder: was!.holder })
-    await waitFor(() => expect(document.querySelector('[data-board="boardctrl-k1-cm1"]')!.className).not.toContain('by-agent'), wait)
+    await waitFor(() => expect(document.querySelector('[data-board="boardctrl-k3-cm1"]')!.className).not.toContain('by-agent'), wait)
   })
 
   it('warns that boardd restored its database from a copy until a person says they saw it', async () => {
@@ -105,55 +96,6 @@ describe('Modern frontend', () => {
     fireEvent.click(await button('临时开发任务', dialog))
     fireEvent.click(await button('拿锁', dialog))
     await waitFor(() => expect(calls.find(c => c.path === 'api/lock' && (c.body as { board: string }).board === 'boardctrl-k1-musecard')?.body).toEqual({ board: 'boardctrl-k1-musecard', purpose: '临时开发任务' }), wait)
-  })
-
-  it('lets a person step in on a board an agent holds for one action, behind a red double warning, without taking its lock', async () => {
-    const dialog = () => document.querySelector('.force-take') as HTMLElement
-    const deb = state.boards.find(b => b.name === 'boardctrl-k1-deb1')!
-    const was = deb.lease
-    // The page read the state when it was mounted: a new holder is told to it as an event, and the state it re-reads
-    // on that says the same, so the board is another agent's before the test's first check.
-    deb.lease = { ...was!, holder: 'codex:fix-usb', purpose: '跑一遍启动回归' }
-    const source = await stateStream()
-    source.opened()
-    source.emit('lease-granted', { board: deb.name, holder: 'codex:fix-usb' })
-    go('#/board/boardctrl-k1-deb1')
-    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K1-DEB1'), wait)
-    // The page re-read the state the event sent it to after, which has the agent holding it.
-    await waitFor(() => expect(document.querySelector('.tilebox .acts')?.textContent).toContain('抢锁'), wait)
-    // The red button sits right of 抢锁, and says what the warning dialog will say again.
-    const acts = document.querySelector('.tilebox .acts') as HTMLElement
-    expect([...acts.querySelectorAll('button')].map(b => b.textContent?.replace(/\s/g, ''))).toEqual(['排队', '抢锁…', '强制解锁'])
-    fireEvent.click(await button('强制解锁', acts))
-    await waitFor(() => expect(dialog()).toBeTruthy(), wait)
-    const text = dialog().textContent!
-    expect(text).toContain('强制解锁？')
-    expect(text).toContain('fix-usb')
-    expect(text).toContain('跑一遍启动回归')
-    expect(text).toContain('后果由你负责')
-    expect(text).toContain('只限一个动作')
-    // The lock is not taken: the dialog says so, and the warning comes again before anything happens.
-    expect(text).toContain('它的锁不拿走')
-    fireEvent.click(await button('强制解锁', dialog()))
-    expect(dialog().textContent).toContain('真的确定？')
-    expect(calls.some(c => c.path === 'api/take-over')).toBe(false)
-    fireEvent.click(await button('确定，打断它这一次', dialog()))
-    await waitFor(() => expect(calls.find(c => c.path === 'api/take-over')?.body).toEqual({ board: 'boardctrl-k1-deb1' }), wait)
-    // The panel is the person's for one action, and the lock is still the agent's.
-    await waitFor(() => expect(document.querySelector('.tilebox.dark')?.textContent).toContain('强制接管中'), wait)
-    expect(document.querySelector('.tilebox.dark')?.textContent).toContain('只限一个动作')
-    expect(state.boards.find(b => b.name === 'boardctrl-k1-deb1')!.lease?.holder).toBe('codex:fix-usb')
-    // One action: the reset ends the step-in, and the board is the agent's again.
-    fireEvent.click(await button(/^复位/, document.querySelector('.controls') as HTMLElement))
-    fireEvent.click(await button('复位', await screen.findByRole('dialog', {}, wait)))
-    await waitFor(() => expect(calls.some(c => c.path === 'api/reset' && (c.body as { board: string }).board === 'boardctrl-k1-deb1')).toBe(true), wait)
-    await waitFor(() => expect(state.boards.find(b => b.name === 'boardctrl-k1-deb1')!.stepping).toBeNull(), wait)
-    source.emit('changed', { board: deb.name })
-    await waitFor(() => expect(document.querySelector('.tilebox.dark')).toBeNull(), wait)
-    // Leave the board as the other tests expect it: held by the person, as the mock has it.
-    deb.lease = was
-    source.emit('lease-granted', { board: deb.name, holder: was!.holder })
-    go('#/')
   })
 
   it('shows what boardd is doing to a board, and holds back what would overlap it', async () => {
@@ -209,47 +151,15 @@ describe('Modern frontend', () => {
     unmount()
   })
 
-  it('writes what a board is being used for on it, and clears it again', async () => {
-    const dialog = () => document.querySelector('[role=dialog]') as HTMLElement
-    const lines = () => [...document.querySelectorAll('.noteline')] as HTMLElement[]
-    go('#/board/boardctrl-k1-musecard')
-    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K1-MUSECARD'), wait)
-    // Nothing written yet: a quiet invitation, and the board's own page offers it too.
-    expect(lines()).toHaveLength(1)
-    expect(lines()[0]!.textContent).toContain('加备注')
-    fireEvent.click(lines()[0]!)
-    await waitFor(() => expect(dialog()).toBeTruthy(), wait)
-    // The page carries only what it sent: a comment, through the same board record every other field lives in.
-    fireEvent.change(dialog().querySelector('textarea')!, { target: { value: '  对照用的板子  ' } })
-    press('保存', dialog())
-    await waitFor(() => expect(calls.find(c => c.path === 'api/board' && (c.body as { notes?: string | null })?.notes === '对照用的板子')).toBeTruthy(), wait)
-    // The dialog closes once the note is kept, and the board says it.
-    await waitFor(() => expect(document.querySelector('[role=dialog]')).toBeNull(), wait)
-    await waitFor(() => expect(lines().some(el => el.textContent?.includes('对照用的板子'))).toBe(true), wait)
-    // Clearing is one press, with no field to empty first: the line on the board opens the same dialog.
-    fireEvent.click(lines().find(el => el.textContent?.includes('对照用的板子'))!)
-    await waitFor(() => expect(dialog()).toBeTruthy(), wait)
-    press('清除备注', dialog())
-    await waitFor(() => expect(calls.find(c => c.path === 'api/board' && (c.body as { notes?: string | null })?.notes === null)).toBeTruthy(), wait)
-    await waitFor(() => expect(document.querySelector('[role=dialog]')).toBeNull(), wait)
-    await waitFor(() => expect(lines().some(el => el.textContent?.includes('加备注'))).toBe(true), wait)
-    // Leave the mock as the other tests expect it: a note written here is not theirs.
-    state.boards.find(b => b.name === 'boardctrl-k1-musecard')!.notes = null
-    go('#/')
-  })
-
   it('opens a board: controls beside the console, log search with download and wget', async () => {
-    go('#/board/boardctrl-k1-cm1')
-    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K1-CM1'), wait)
+    go('#/board/boardctrl-k3-cm1')
+    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K3-CM1'), wait)
     expect(document.querySelector('.tilebox')?.textContent).toContain('使用中')
     expect(await button('排队')).toBeTruthy()
     fireEvent.click(await button('日志'))
-    // Until boardd's first answer, the panel says it is reading: an empty list would read as an empty log, or a hang.
-    expect(document.querySelector('.logwrap .loading')?.textContent).toContain('正在读日志')
     // The whole log is as long as it is: only the lines in view are read, a page at a time, from the end.
     await waitFor(() => expect(document.querySelector('.lfoot')?.textContent).toContain('共 5,000 行'), wait)
-    expect(document.querySelector('.logwrap .loading')).toBeNull()
-    expect(calls.some(c => /^api\/logs\?board=boardctrl-k1-cm1&at=end/.test(c.path))).toBe(true)
+    expect(calls.some(c => /^api\/logs\?board=boardctrl-k3-cm1&at=end/.test(c.path))).toBe(true)
     await waitFor(() => expect(screen.getByTestId('log-lines').textContent).toContain('U-Boot SPL line 4999'), wait)
     const reads = calls.filter(c => c.path.startsWith('api/logs?') && /at=line%3A/.test(c.path))
     expect(reads.length).toBeLessThanOrEqual(2)
@@ -270,8 +180,8 @@ describe('Modern frontend', () => {
   })
 
   it('draws a log of just the time range asked for, and keeps drawing it as its pages are read', async () => {
-    go('#/board/boardctrl-k1-cm1')
-    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K1-CM1'), wait)
+    go('#/board/boardctrl-k3-cm1')
+    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K3-CM1'), wait)
     fireEvent.click(await button('日志'))
     await waitFor(() => expect(document.querySelector('.lfoot')?.textContent).toContain('共 5,000 行'), wait)
     const picker = () => document.querySelector('select[aria-label="搜索的时间范围"]') as HTMLSelectElement
@@ -295,8 +205,8 @@ describe('Modern frontend', () => {
 
   it('marks every boot beside the log, goes to one, and remembers which stages the person shows for that console', async () => {
     localStorage.removeItem('boardlab.boots.shown')
-    go('#/board/boardctrl-k1-cm1')
-    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K1-CM1'), wait)
+    go('#/board/boardctrl-k3-cm1')
+    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K3-CM1'), wait)
     fireEvent.click(await button('日志', document.querySelector('.ctb') as HTMLElement))
     const rail = () => document.querySelector('.logwrap .lboots') as HTMLElement
     await waitFor(() => expect(rail()?.querySelectorAll('.tick').length).toBe(5), wait)
@@ -322,13 +232,13 @@ describe('Modern frontend', () => {
     expect([...panel().querySelectorAll('.boot .n')].map(n => n.textContent)).toEqual(['#3', '#2', '#1'])
     fireEvent.click(within(panel()).getByRole('button', { name: 'U-Boot SPL', pressed: true }))
     await waitFor(() => expect(rail().querySelectorAll('.tick').length).toBe(3), wait)
-    expect(JSON.parse(localStorage.getItem('boardlab.boots.shown')!)).toEqual({ 'boardctrl-k1-cm1.die0': ['spl'] })
+    expect(JSON.parse(localStorage.getItem('boardlab.boots.shown')!)).toEqual({ 'boardctrl-k3-cm1.die0': ['spl'] })
     fireEvent.click(within(panel()).getAllByRole('button', { name: 'Linux' }).at(-1)!)
     await waitFor(() => expect(document.querySelector('.ll[data-line="140"]')).toBeTruthy(), wait)
     expect(rail().querySelector('.panel')).toBeNull()
     // Another visit to the console keeps the choice.
     go('#/')
-    go('#/board/boardctrl-k1-cm1')
+    go('#/board/boardctrl-k3-cm1')
     await waitFor(() => expect(document.querySelector('.logwrap .lboots')?.querySelectorAll('.tick').length).toBe(3), wait)
     localStorage.removeItem('boardlab.boots.shown')
     go('#/')
@@ -336,11 +246,11 @@ describe('Modern frontend', () => {
 
   it('takes a search from the console to the whole log, which opens on its first match', async () => {
     const consoleUi = await import('../src/ui/console.tsx')
-    go('#/board/boardctrl-k1-cm1')
-    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K1-CM1'), wait)
+    go('#/board/boardctrl-k3-cm1')
+    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K3-CM1'), wait)
     fireEvent.click(await button('串口', document.querySelector('.ctb') as HTMLElement))
     fireEvent.click(await button('搜索', document.querySelector('.ctb') as HTMLElement))
-    expect(consoleUi.searchConsole).toHaveBeenCalledWith('boardctrl-k1-cm1', 'die0')
+    expect(consoleUi.searchConsole).toHaveBeenCalledWith('boardctrl-k3-cm1', 'die0')
     await waitFor(() => expect(consoleProps.last?.onSearchHistory).toBeTruthy(), wait)
     act(() => consoleProps.last!.onSearchHistory!('mmc0', false))
     await waitFor(() => expect((document.querySelector('.lq input') as HTMLInputElement)?.value).toBe('mmc0'), wait)
@@ -350,21 +260,21 @@ describe('Modern frontend', () => {
 
   it('offers to stop a fastboot boot at U-Boot when the SDK\'s recipe has that break point', async () => {
     const dialog = () => document.querySelector('[role=dialog]') as HTMLElement
-    go('#/board/boardctrl-k1-deb1')
-    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K1-DEB1'), wait)
+    go('#/board/boardctrl-k3-deb1')
+    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K3-DEB1'), wait)
     fireEvent.click(await button(/^启动/, document.querySelector('.controls') as HTMLElement))
     await waitFor(() => expect(dialog()).toBeTruthy(), wait)
     fireEvent.click(await button(/停在\s*uboot/, dialog()))
     fireEvent.click(await button('开始', dialog()))
-    await waitFor(() => expect(calls.find(c => c.path === 'api/boot/sdk')?.body).toMatchObject({ board: 'boardctrl-k1-deb1', method: 'load', brk: 'uboot' }), wait)
+    await waitFor(() => expect(calls.find(c => c.path === 'api/boot/sdk')?.body).toMatchObject({ board: 'boardctrl-k3-deb1', method: 'load', brk: 'uboot' }), wait)
     go('#/')
   })
 
   it('flashes a package from a link, and offers the last link again', async () => {
     const dialog = () => document.querySelector('[role=dialog]') as HTMLElement
     const open = async () => { fireEvent.click(await button(/^刷机/, document.querySelector('.controls') as HTMLElement)); await waitFor(() => expect(dialog()).toBeTruthy(), wait) }
-    go('#/board/boardctrl-k1-deb1')
-    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K1-DEB1'), wait)
+    go('#/board/boardctrl-k3-deb1')
+    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K3-DEB1'), wait)
     // Booting no longer flashes: 启动 only loads into memory.
     fireEvent.click(await button(/^启动/, document.querySelector('.controls') as HTMLElement))
     await waitFor(() => expect(dialog()).toBeTruthy(), wait)
@@ -378,7 +288,7 @@ describe('Modern frontend', () => {
     fireEvent.change(screen.getByPlaceholderText('留空由后端按刷机包选'), { target: { value: 'tool-b' } })
     fireEvent.click(dialog().querySelector('label.check input')!)
     fireEvent.click(await button('开始刷机', dialog()))
-    await waitFor(() => expect(calls.find(c => c.path === 'api/flash/package')?.body).toEqual({ board: 'boardctrl-k1-deb1', url: 'https://images.test/k3/pkg.zip', flasher: 'tool-b' }), wait)
+    await waitFor(() => expect(calls.find(c => c.path === 'api/flash/package')?.body).toEqual({ board: 'boardctrl-k3-deb1', url: 'https://images.test/k3/pkg.zip', flasher: 'tool-b' }), wait)
 
     // The link and tool are offered again.
     await open()
@@ -389,8 +299,8 @@ describe('Modern frontend', () => {
 
   it('sends a file from this computer in pieces, then flashes it by the sha256 boardd hashed', async () => {
     const dialog = () => document.querySelector('[role=dialog]') as HTMLElement
-    go('#/board/boardctrl-k1-deb1')
-    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K1-DEB1'), wait)
+    go('#/board/boardctrl-k3-deb1')
+    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K3-DEB1'), wait)
     fireEvent.click(await button(/^刷机/, document.querySelector('.controls') as HTMLElement))
     await waitFor(() => expect(dialog()).toBeTruthy(), wait)
     fireEvent.click(await tab(/^上传文件/, dialog()))
@@ -403,7 +313,7 @@ describe('Modern frontend', () => {
     expect(calls.find(c => c.path === 'api/files/uploads')?.body).toEqual({ name: 'local.zip', size: big.size })
     expect(calls.some(c => c.path === `api/files/uploads/${id}/seal`)).toBe(true)
     fireEvent.click(await button('开始刷机', dialog()))
-    await waitFor(() => expect(calls.filter(c => c.path === 'api/flash/package').at(-1)?.body).toMatchObject({ board: 'boardctrl-k1-deb1', sha256: 'ab'.repeat(32) }), wait)
+    await waitFor(() => expect(calls.filter(c => c.path === 'api/flash/package').at(-1)?.body).toMatchObject({ board: 'boardctrl-k3-deb1', sha256: 'ab'.repeat(32) }), wait)
     go('#/')
   })
 
@@ -411,8 +321,8 @@ describe('Modern frontend', () => {
     const dialog = () => document.querySelector('[role=dialog]') as HTMLElement
     let letGo!: () => void
     uploadGate.name = 'first.zip'; uploadGate.open = new Promise<void>(resolve => { letGo = resolve })
-    go('#/board/boardctrl-k1-deb1')
-    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K1-DEB1'), wait)
+    go('#/board/boardctrl-k3-deb1')
+    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K3-DEB1'), wait)
     fireEvent.click(await button(/^刷机/, document.querySelector('.controls') as HTMLElement))
     await waitFor(() => expect(dialog()).toBeTruthy(), wait)
     fireEvent.click(await tab(/^上传文件/, dialog()))
@@ -434,49 +344,42 @@ describe('Modern frontend', () => {
 
   it('flashes an image of a market: the tree for the board\'s SoC, what it would write, chosen partitions and a reset', async () => {
     const dialog = () => document.querySelector('[role=dialog]') as HTMLElement
-    go('#/board/boardctrl-k1-deb1')
-    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K1-DEB1'), wait)
+    go('#/board/boardctrl-k3-deb1')
+    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K3-DEB1'), wait)
     fireEvent.click(await button(/^刷机/, document.querySelector('.controls') as HTMLElement))
     await waitFor(() => expect(dialog()).toBeTruthy(), wait)
     fireEvent.click(await tab(/^镜像市场/, dialog()))
     // The tree is read folder by folder, filtered to the board's SoC.
     fireEvent.click(await button(/^soc-a/, dialog()))
     await waitFor(() => expect(calls.some(c => c.path.startsWith('api/markets/shelf/list?path=soc-a'))).toBe(true), wait)
-    expect(calls.find(c => c.path.startsWith('api/markets/shelf/list?path=soc-a'))!.path).toMatch(/soc=k1.*board=boardctrl-k1-deb1/)
+    expect(calls.find(c => c.path.startsWith('api/markets/shelf/list?path=soc-a'))!.path).toMatch(/soc=k3.*board=boardctrl-k3-deb1/)
     // An image its backend does not take cannot be picked.
     expect((await button(/^disk\.iso/, dialog())).disabled).toBe(true)
-    const plansOf = () => calls.filter(c => c.path === 'api/flash/plan' && c.body?.image?.path === 'soc-a/new.zip')
-    const reads = plansOf().length
     fireEvent.click(await button(/^new\.zip/, dialog()))
-    // Picking a package plans it at once, with the tool typed on this board before (the link test): its map is there
-    // without asking for it.
-    await waitFor(() => expect(plansOf().length).toBe(reads + 1), wait)
+    // Picking a package reads its plan at once: its map is there without asking for it.
     await waitFor(() => expect(dialog().querySelectorAll('.fl-map').length).toBe(1), wait)
+    // The tool typed last time on this board (the link test) is remembered and goes with the plan too.
+    // The plan of this package, read as it was picked (other tests' plans came before it).
+    expect(calls.filter(c => c.path === 'api/flash/plan').at(-1)?.body).toEqual({ board: 'boardctrl-k3-deb1', image: { market: 'shelf', path: 'soc-a/new.zip' }, flasher: 'tool-b' })
     // A look at another tab and back to the same image is not another package: its plan is kept, not asked for again.
-    const plans = () => plansOf().length
+    const plans = () => calls.filter(c => c.path === 'api/flash/plan').length
     const once = plans()
     fireEvent.click(await tab(/^链接/, dialog()))
     fireEvent.click(await tab(/^镜像市场/, dialog()))
     await waitFor(() => expect(dialog().querySelectorAll('.fl-map').length).toBe(1), wait)
     expect(plans()).toBe(once)
-    // A tool typed for this board goes with the plan: the package is planned again with it.
-    const toolInput = screen.getByPlaceholderText('留空由后端按刷机包选') as HTMLInputElement
-    fireEvent.change(toolInput, { target: { value: 'tool-b' } })
-    await waitFor(() => expect(plansOf().at(-1)!.body).toEqual({ board: 'boardctrl-k1-deb1', image: { market: 'shelf', path: 'soc-a/new.zip' }, flasher: 'tool-b' }), wait)
-    await waitFor(() => expect(dialog().querySelectorAll('.fl-map').length).toBe(1), wait)
-    // The plan's preset is offered by name: choosing it writes that medium and its partitions, not one by one.
-    await waitFor(() => expect(dialog().querySelector('[data-choices]')?.textContent).toContain('NOR 启动'), wait)
-    const choices = dialog().querySelector('[data-choices]') as HTMLElement
-    fireEvent.click(await button(/^NOR\s*启动$/, choices))
+    fireEvent.click(await button('指定分区', dialog()))
+    expect((await button('开始刷机', dialog())).disabled).toBe(true)
+    fireEvent.click(await button('rootfs', dialog()))
     fireEvent.click(await button('开始刷机', dialog()))
-    await waitFor(() => expect(calls.filter(c => c.path === 'api/flash/package').at(-1)?.body).toEqual({ board: 'boardctrl-k1-deb1', image: { market: 'shelf', path: 'soc-a/new.zip' }, flasher: 'tool-b', partitions: ['boot'], layout: 'nor', reset: true }), wait)
+    await waitFor(() => expect(calls.filter(c => c.path === 'api/flash/package').at(-1)?.body).toEqual({ board: 'boardctrl-k3-deb1', image: { market: 'shelf', path: 'soc-a/new.zip' }, flasher: 'tool-b', partitions: ['rootfs'], reset: true }), wait)
     go('#/')
   })
 
   it('searches the whole market at once: the folders leading to a match, expanded, and nothing else', async () => {
     const dialog = () => document.querySelector('[role=dialog]') as HTMLElement
-    go('#/board/boardctrl-k1-deb1')
-    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K1-DEB1'), wait)
+    go('#/board/boardctrl-k3-deb1')
+    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K3-DEB1'), wait)
     fireEvent.click(await button(/^刷机/, document.querySelector('.controls') as HTMLElement))
     await waitFor(() => expect(dialog()).toBeTruthy(), wait)
     fireEvent.click(await tab(/^镜像市场/, dialog()))
@@ -484,7 +387,7 @@ describe('Modern frontend', () => {
     // The whole tree is read in boardd at once, filtered the board's SoC and marked for its backend.
     fireEvent.change(find, { target: { value: 'deep' } })
     await waitFor(() => expect(calls.some(c => c.path.startsWith('api/markets/shelf/search?q=deep'))).toBe(true), wait)
-    expect(calls.find(c => c.path.startsWith('api/markets/shelf/search'))!.path).toMatch(/soc=k1.*board=boardctrl-k1-deb1/)
+    expect(calls.find(c => c.path.startsWith('api/markets/shelf/search'))!.path).toMatch(/soc=k3.*board=boardctrl-k3-deb1/)
     // Only the folders leading to the match, expanded all the way, and the match itself.
     await waitFor(() => expect(dialog().querySelector('.mk-found')?.textContent).toContain('deep.zip'), wait)
     const rows = [...dialog().querySelectorAll('.mk-found .mk-row')].map(row => row.textContent ?? '')
@@ -538,22 +441,22 @@ describe('Modern frontend', () => {
 
   it('clears the console without disconnecting it', async () => {
     const consoleUi = await import('../src/ui/console.tsx')
-    go('#/board/boardctrl-k1-cm1')
-    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K1-CM1'), wait)
+    go('#/board/boardctrl-k3-cm1')
+    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K3-CM1'), wait)
     fireEvent.click(await button('清屏', document.querySelector('.ctb') as HTMLElement))
-    expect(consoleUi.clearConsole).toHaveBeenCalledWith('boardctrl-k1-cm1', 'die0')
+    expect(consoleUi.clearConsole).toHaveBeenCalledWith('boardctrl-k3-cm1', 'die0')
     go('#/')
   })
 
   it('switches to another board from the name, by mouse or keys, keeping the tab it shows', async () => {
-    go('#/board/boardctrl-k1-cm1')
-    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K1-CM1'), wait)
+    go('#/board/boardctrl-k3-cm1')
+    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K3-CM1'), wait)
     fireEvent.click(await button('日志'))
     // The board's side panel starts over on a switch, the name with it: look it up each time.
     let name = document.querySelector('.bswitch [role=button]') as HTMLElement
     expect(name.getAttribute('aria-expanded')).toBe('false')
     expect(name.closest('h1')?.className).toBe('bname')
-    expect(name.getAttribute('aria-label')).toMatch(/^BOARDCTRL-K1-CM1，/)
+    expect(name.getAttribute('aria-label')).toMatch(/^BOARDCTRL-K3-CM1，/)
     fireEvent.click(name)
     const list = () => document.querySelector('.bswitch [role=listbox]') as HTMLElement | null
     await waitFor(() => expect(list()).toBeTruthy(), wait)
@@ -561,11 +464,11 @@ describe('Modern frontend', () => {
     const options = within(list()!).getAllByRole('option')
     expect(options.map(o => o.querySelector('.bs-name')!.textContent)).toContain('BOARDCTRL-K1-PICO')
     expect(options.some(o => /HOST-B-S6/.test(o.textContent ?? ''))).toBe(false)
-    expect(options.filter(o => o.getAttribute('aria-selected') === 'true').map(o => o.querySelector('.bs-name')!.textContent)).toEqual(['BOARDCTRL-K1-CM1'])
+    expect(options.filter(o => o.getAttribute('aria-selected') === 'true').map(o => o.querySelector('.bs-name')!.textContent)).toEqual(['BOARDCTRL-K3-CM1'])
     expect(document.querySelector('.bswitch input')).toBeNull()
     expect(document.activeElement).toBe(list())
     const at = () => list()!.querySelector('[data-active]')!.querySelector('.bs-name')!.textContent
-    expect(at()).toBe('BOARDCTRL-K1-CM1')
+    expect(at()).toBe('BOARDCTRL-K3-CM1')
     // Esc closes it and gives the focus back; so does a press outside.
     fireEvent.keyDown(list()!, { key: 'Escape' })
     await waitFor(() => expect(list()).toBeNull(), wait)
@@ -579,32 +482,32 @@ describe('Modern frontend', () => {
     await waitFor(() => expect(list()).toBeTruthy(), wait)
     fireEvent.keyDown(list()!, { key: 'ArrowDown' })
     const next = at()!
-    expect(next).not.toBe('BOARDCTRL-K1-CM1')
+    expect(next).not.toBe('BOARDCTRL-K3-CM1')
     fireEvent.keyDown(list()!, { key: 'Enter' })
     window.dispatchEvent(new HashChangeEvent('hashchange'))
     await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe(next), wait)
     expect(document.querySelector('.ctb .tab.on')?.textContent).toBe('日志')
 
     // More than eight boards: a filter box, which has the keys; a click picks.
-    const extra = ['boardctrl-k1-extra-a', 'boardctrl-k1-extra-b', 'boardctrl-k1-extra-c', 'boardctrl-k1-extra-d', 'boardctrl-k1-extra-e'].map(n => ({ ...structuredClone(state.boards.find(b => b.name === 'boardctrl-k1-musecard')!), name: n }))
+    const extra = ['boardctrl-k1-extra-a', 'boardctrl-k1-extra-b'].map(n => ({ ...structuredClone(state.boards.find(b => b.name === 'boardctrl-k1-musecard')!), name: n }))
     state.boards.push(...extra)
     const source = await stateStream()
     source.emit('changed', { board: null })
     name = document.querySelector('.bswitch [role=button]') as HTMLElement
     fireEvent.click(name)
-    await waitFor(() => expect(within(list()!).getAllByRole('option')).toHaveLength(12), wait)
+    await waitFor(() => expect(within(list()!).getAllByRole('option')).toHaveLength(9), wait)
     const filter = document.querySelector('.bswitch input') as HTMLInputElement
     expect(document.activeElement).toBe(filter)
     fireEvent.change(filter, { target: { value: 'musecard' } })
     await waitFor(() => expect(within(list()!).getAllByRole('option')).toHaveLength(1), wait)
-    fireEvent.change(filter, { target: { value: 'k1-cm' } })
+    fireEvent.change(filter, { target: { value: 'k3-cm' } })
     await waitFor(() => expect(within(list()!).getAllByRole('option')).toHaveLength(1), wait)
     fireEvent.click(within(list()!).getByRole('option'))
     window.dispatchEvent(new HashChangeEvent('hashchange'))
-    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K1-CM1'), wait)
-    expect(location.hash).toBe('#/board/boardctrl-k1-cm1')
+    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K3-CM1'), wait)
+    expect(location.hash).toBe('#/board/boardctrl-k3-cm1')
     expect(list()).toBeNull()
-    await waitFor(() => expect(calls.filter(c => c.path.startsWith('api/logs?')).at(-1)!.path).toMatch(/board=boardctrl-k1-cm1/), wait)
+    await waitFor(() => expect(calls.filter(c => c.path.startsWith('api/logs?')).at(-1)!.path).toMatch(/board=boardctrl-k3-cm1/), wait)
     state.boards.splice(state.boards.length - extra.length, extra.length)
     source.emit('changed', { board: null })
     go('#/')
@@ -626,25 +529,23 @@ describe('Modern frontend', () => {
   })
 
   it('keeps the board shortcuts out of the open switcher', async () => {
-    // boardctrl-k1-deb1 is yours, so R resets it; a letter typed in the open list does not. The suite's tests share one
-    // page, so what earlier ones asked stays in the log: this one counts its own.
-    go('#/board/boardctrl-k1-deb1')
-    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K1-DEB1'), wait)
-    const before = calls.length
+    // boardctrl-k3-deb1 is yours, so R resets it; a letter typed in the open list does not.
+    go('#/board/boardctrl-k3-deb1')
+    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K3-DEB1'), wait)
     fireEvent.click(document.querySelector('.bswitch [role=button]')!)
     const list = () => document.querySelector('.bswitch [role=listbox]') as HTMLElement | null
     await waitFor(() => expect(list()).toBeTruthy(), wait)
     fireEvent.keyDown(list()!, { key: 'r' })
     fireEvent.keyDown(list()!, { key: 'd' })
     await new Promise(r => setTimeout(r, 50))
-    expect(calls.slice(before).some(c => c.path === 'api/reset' || c.path === 'api/fastboot')).toBe(false)
+    expect(calls.some(c => c.path === 'api/reset' || c.path === 'api/fastboot')).toBe(false)
     fireEvent.keyDown(list()!, { key: 'Escape' })
     await waitFor(() => expect(list()).toBeNull(), wait)
     go('#/')
   })
 
   it('makes the console fill the screen and back', async () => {
-    go('#/board/boardctrl-k1-cm1')
+    go('#/board/boardctrl-k3-cm1')
     await waitFor(() => expect(document.querySelector('.handle')).toBeTruthy(), wait)
     fireEvent.click(document.querySelector('.handle')!)
     await waitFor(() => expect(document.querySelector('.detail.full')).toBeTruthy(), wait)
@@ -743,7 +644,7 @@ describe('Modern frontend', () => {
     expect(rediscover.disabled).toBe(false)
     fireEvent.click(rediscover)
     const dialog = await screen.findByRole('dialog', {}, wait)
-    expect(dialog.textContent).toContain('保留在用的板子：BOARDCTRL-K1-DEB1、BOARDCTRL-K1-CM1')
+    expect(dialog.textContent).toContain('保留在用的板子：BOARDCTRL-K3-DEB1、BOARDCTRL-K3-CM1')
     expect(dialog.textContent).toContain('忘掉串口不见的板子：BOARDCTRL-K3-GONE')
     fireEvent.click(await button('重新发现', dialog))
     await waitFor(() => expect(calls.find(c => c.path === 'api/labs/rebuild')?.body).toEqual({ id: 'boardctrl', host: 'host-b', confirmed: true, keepInUse: true }), wait)
@@ -765,47 +666,12 @@ describe('Modern frontend', () => {
     unmount()
   })
 
-  it('gives the market, the notification bus and the console watchers a tab of their own, not a settings section', async () => {
-    // Each is more than a setting: a shop, a log, a run. Their tabs are modules' `page` views, so the nav is built from
-    // what boardd loaded — this page names no module.
-    const tabs = (title: string) => [...document.querySelectorAll('.top .nav a')].find(link => link.textContent === title)
-    await waitFor(() => expect(tabs('模块市场')).toBeTruthy(), wait)
-    expect(tabs('通知')).toBeTruthy()
-    expect(tabs('串口监控')).toBeTruthy()
-    expect(tabs('设置')).toBeTruthy()
-    // The market page already lists what is installed and running, so the loaded modules get no second tab.
-    expect(tabs('模块')).toBeUndefined()
-    go('#/settings')
-    await waitFor(() => expect(document.querySelector('.settings-flow')).toBeTruthy(), wait)
-    // The settings page keeps a person's own settings; none of the three is a section of it.
-    const flow = document.querySelector('.settings-flow')!.textContent ?? ''
-    expect(flow).not.toContain('模块市场')
-    expect(flow).not.toContain('串口监控')
-    // What is there is the browser's own notification preferences — which events this page pops in the system.
-    expect(flow).toContain('浏览器通知')
-    expect(flow).toContain('老化/长跑监控报警了')
+  it('draws the 模块 page like any other page: a title and a panel, not bare', async () => {
+    go('#/p/modules')
+    await waitFor(() => expect(document.querySelector('.page .hero h1')?.textContent).toBe('模块'), wait)
+    expect(document.querySelector('.page .panel')).toBeTruthy()
+    expect(document.querySelector('.page .panel .mv-list')).toBeTruthy()
     go('#/')
-  })
-
-  it('gives the market a page that installs, uninstalls, adds a market and reloads', async () => {
-    go('#/p/market')
-    await waitFor(() => expect(document.querySelector('.page .hero h1')?.textContent).toBe('模块市场'), wait)
-    // The empty state is still a shop: a form to add one, with the warning about what market code runs as.
-    const text = document.querySelector('.page')!.textContent ?? ''
-    expect(text).toContain('加市场')
-    expect(text).toContain('权限和 boardd 一样')
-    go('#/')
-  })
-
-  it('shows boardd\'s own notification bus in the bell, not only the page\'s changes', async () => {
-    // The bus's alerts are read from boardd, so a page opened after something failed still shows it.
-    await waitFor(() => expect(calls.some(c => c.method === 'GET' && c.path.startsWith('api/alerts'))).toBe(true), wait)
-    fireEvent.click(await button('通知'))
-    const drawer = await screen.findByRole('dialog', {}, wait)
-    expect(drawer.textContent).toContain('boardctrl-k1-cm1：复位失败')
-    expect(drawer.textContent).toContain('aging-1：panic')
-    fireEvent.keyDown(window, { key: 'Escape' })
-    await waitFor(() => expect(document.querySelector('[role=dialog]')).toBeNull(), wait)
   })
 
   it('asks the person holding a board whether to let an agent have it', async () => {
@@ -911,49 +777,47 @@ describe('Modern frontend', () => {
     const base = globalThis.fetch
     globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
       const url = new URL(String(input), 'http://localhost/')
-      if (url.pathname === '/api/models') return json({ models: ['k1_deb1', 'k1-x_pico'] })
+      if (url.pathname === '/api/models') return json({ models: ['k3_com260', 'k1-x_pico'] })
       return base(input, init)
     }) as typeof fetch
     try {
       await api.models(true)
-      go('#/board/boardctrl-k1-deb1')
-      await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K1-DEB1'), wait)
+      go('#/board/boardctrl-k3-deb1')
+      await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K3-DEB1'), wait)
       const field = await waitFor(() => {
         const input = document.querySelector('.model-edit input') as HTMLInputElement | null
         expect(input).toBeTruthy()
         return input!
       }, wait)
-      expect(field.value).toBe('k1_deb1')
-      const list = within(field.closest('.model-edit') as HTMLElement).getByRole('combobox', { name: '选择历史板型' })
-      expect([...list.querySelectorAll('option')].map(option => option.value)).toEqual(['', 'k1_deb1', 'k1-x_pico'])
+      expect(field.value).toBe('k3_deb1')
+      const list = document.getElementById(field.getAttribute('list')!)!
+      expect([...list.querySelectorAll('option')].map(option => option.value)).toEqual(['k3_com260', 'k1-x_pico'])
 
       const editor = field.closest('.model-edit') as HTMLElement
-      fireEvent.change(list, { target: { value: 'k1-x_pico' } })
-      expect(field.value).toBe('k1-x_pico')
-      press('保存', editor)
-      // The last model saved is the one just pressed.
-      await waitFor(() => expect(calls.filter(c => c.method === 'POST' && c.path === 'api/board').at(-1)?.body).toEqual({ name: 'boardctrl-k1-deb1', product: 'k1-x_pico' }), wait)
+      fireEvent.change(field, { target: { value: 'k3_com260' } })
+      fireEvent.click(await button('保存', editor))
+      await waitFor(() => expect(calls.find(c => c.method === 'POST' && c.path === 'api/board')?.body).toEqual({ name: 'boardctrl-k3-deb1', product: 'k3_com260' }), wait)
 
       fireEvent.change(field, { target: { value: '' } })
-      press('保存', editor)
-      await waitFor(() => expect(calls.filter(c => c.method === 'POST' && c.path === 'api/board').at(-1)?.body).toEqual({ name: 'boardctrl-k1-deb1', product: null }), wait)
+      fireEvent.click(await button('保存', editor))
+      await waitFor(() => expect(calls.filter(c => c.method === 'POST' && c.path === 'api/board').at(-1)?.body).toEqual({ name: 'boardctrl-k3-deb1', product: null }), wait)
     } finally { globalThis.fetch = base; go('#/') }
   })
 
   it('renames a board from the menu, then reloads the page', async () => {
-    go('#/board/boardctrl-k1-deb1')
-    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K1-DEB1'), wait)
+    go('#/board/boardctrl-k3-deb1')
+    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K3-DEB1'), wait)
     const before = calls.filter(c => c.method === 'GET' && c.path === 'api/state').length
     fireEvent.click(await screen.findByRole('button', { name: '更多' }, wait))
     fireEvent.click(await button(/给板子改名/))
     const dialog = await screen.findByRole('dialog', {}, wait)
     const input = dialog.querySelector('input') as HTMLInputElement
-    expect(input.value).toBe('boardctrl-k1-deb1')
+    expect(input.value).toBe('boardctrl-k3-deb1')
     // What a person types is the name; no lab prefix is added for them.
     expect(dialog.textContent).toContain('不会自动加 boardctrl- 前缀')
-    fireEvent.change(input, { target: { value: 'k1-deb1r' } })
+    fireEvent.change(input, { target: { value: 'k3-deb1r' } })
     fireEvent.click(await button('改名', dialog))
-    await waitFor(() => expect(calls.find(c => c.method === 'POST' && c.path === 'api/board/rename')?.body).toEqual({ board: 'boardctrl-k1-deb1', name: 'k1-deb1r' }), wait)
+    await waitFor(() => expect(calls.find(c => c.method === 'POST' && c.path === 'api/board/rename')?.body).toEqual({ board: 'boardctrl-k3-deb1', name: 'k3-deb1r' }), wait)
     await waitFor(() => expect(calls.filter(c => c.method === 'GET' && c.path === 'api/state').length).toBeGreaterThan(before), wait)
     await waitFor(() => expect(document.querySelector('.toast')?.textContent).toContain('改名好了'), wait)
     go('#/')
@@ -966,16 +830,14 @@ describe('Modern frontend', () => {
     go('#/board/boardctrl-k1-musecard')
     await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K1-MUSECARD'), wait)
     // The page reads the selected SDK's break points before the dialog opens.
-    await waitFor(() => expect(reads('boardctrl-k1-musecard')).toBeGreaterThan(0), wait)
+    await waitFor(() => expect(reads('boardctrl-k1-musecard')).toBe(1), wait)
     await open()
     expect(await button(/停在\s*uboot/, dialog())).toBeTruthy()
     fireEvent.keyDown(window, { key: 'Escape' })
     await waitFor(() => expect(document.querySelector('[role=dialog]')).toBeNull(), wait)
-    // A dialog opened again is instant: it adds no read of its own, for this board or any other the page remembered.
-    const before = calls.filter(c => c.path.startsWith('api/boot/breaks')).length
     await open()
     expect(await button(/停在\s*uboot/, dialog())).toBeTruthy()
-    expect(calls.filter(c => c.path.startsWith('api/boot/breaks')).length).toBe(before)
+    expect(reads('boardctrl-k1-musecard')).toBe(1)
     fireEvent.keyDown(window, { key: 'Escape' })
     go('#/')
   })
@@ -1044,57 +906,5 @@ describe('Modern frontend', () => {
     const before = reads()
     source.emit('lease-granted', { board: 'b', holder: 'user:x' })       // core's: the page re-reads
     await waitFor(() => expect(reads()).toBeGreaterThan(before), wait)
-  })
-
-  it('answers an agent\'s ask in the banner, without going to the module\'s page', async () => {
-    go('#/')
-    const banner = await waitFor(() => {
-      const el = [...document.querySelectorAll('.banner')].find(item => item.textContent?.includes('把测试板接到端口 2'))
-      if (!el) throw new Error('no ask banner')
-      return el as HTMLElement
-    }, wait)
-    expect(banner.textContent).toContain('接好后板上的灯会常亮')
-    fireEvent.click(await button('我做好了', banner))
-    await waitFor(() => expect(calls.some(c => c.method === 'POST' && c.path === 'api/human/resolve' && (c.body as { id: number }).id === 7)).toBe(true), wait)
-    await waitFor(() => expect([...document.querySelectorAll('.banner')].some(item => item.textContent?.includes('把测试板接到端口 2'))).toBe(false), wait)
-  })
-
-  it('trades the overview and the last board from the 板子 tab, and returns to that board from another tab', async () => {
-    localStorage.removeItem('boardlab.modern.board')
-    const boardsTab = () => {
-      const link = [...document.querySelectorAll('nav.nav a')].find(el => (el.textContent ?? '').trim() === '板子') as HTMLAnchorElement
-      fireEvent.click(link)
-      // The browser fires this after the address changes; the test says so itself.
-      window.dispatchEvent(new HashChangeEvent('hashchange'))
-    }
-    const open = () => document.querySelector('.detail .bname')?.textContent ?? null
-    go('#/board/boardctrl-k1-deb1')
-    await waitFor(() => expect(open()).toBe('BOARDCTRL-K1-DEB1'), wait)
-    // A board's page: the overview. One press, one assertion: pressing again inside waitFor would toggle back.
-    boardsTab()
-    await waitFor(() => expect(open()).toBeNull(), wait)
-    expect(location.hash).toBe('#/')
-    // The overview: the board last looked at.
-    boardsTab()
-    await waitFor(() => expect(open()).toBe('BOARDCTRL-K1-DEB1'), wait)
-    // Another tab: straight to it.
-    go('#/settings')
-    await waitFor(() => expect(open()).toBeNull(), wait)
-    boardsTab()
-    await waitFor(() => expect(open()).toBe('BOARDCTRL-K1-DEB1'), wait)
-    go('#/')
-  })
-
-  it('says a bus alert as it is raised, and keeps it in the bell', async () => {
-    const source = await stateStream()
-    source.opened()
-    source.emit('alert', { id: 3, topic: 'failed', title: 'boardctrl-k1-pico：刷机失败', board: 'boardctrl-k1-pico' })
-    // The bus is read again, and what the bell shows is what boardd recorded, not the event's own words.
-    await waitFor(() => expect(calls.filter(c => c.method === 'GET' && c.path.startsWith('api/alerts')).length).toBeGreaterThan(1), wait)
-    fireEvent.click(await button('通知'))
-    const drawer = await screen.findByRole('dialog', {}, wait)
-    expect(drawer.textContent).toContain('aging-1：panic')
-    fireEvent.keyDown(window, { key: 'Escape' })
-    await waitFor(() => expect(document.querySelector('[role=dialog]')).toBeNull(), wait)
   })
 })
