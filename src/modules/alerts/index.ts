@@ -20,6 +20,7 @@
  */
 import { request as httpRequest } from 'node:http'
 import { request as httpsRequest } from 'node:https'
+import { hostname } from 'node:os'
 import { BoardError } from 'boardlab-core/core/errors.ts'
 import type { Module } from 'boardlab-core/core/module.ts'
 import type { Caller } from 'boardlab-core/core/api.ts'
@@ -75,8 +76,11 @@ export interface Channel {
 export interface AlertOptions {
   /** How many alerts the page state carries. */
   shown?: number
-  /** How the module posts to a webhook; the default is `fetch`. Tests pass their own to see the request. */
+  /** How the module posts to a webhook; the default is over HTTP/1.1 (`postJson`). Tests pass their own to see the request. */
   post?: (url: string, payload: unknown) => Promise<{ ok: boolean, detail: string | null, status?: number }>
+  /** The release a card's footer names, and the machine: a chat group collects alerts from more than one boardd. */
+  release?: { version: string, revision: string }
+  machine?: string
 }
 
 const TABLE = `CREATE TABLE IF NOT EXISTS alerts (
@@ -109,13 +113,66 @@ export function matches(rules: Rule[], topic: Topic, tags: string[]): boolean {
   return rules.some(rule => (rule.topics.length === 0 || rule.topics.includes(topic)) && (rule.tags.length === 0 || rule.tags.some(tag => tags.includes(tag))))
 }
 
-/** The text a chat channel shows, in Feishu's post format (a title and its lines). */
-export function feishuPayload(alert: Pick<Alert, 'topic' | 'board' | 'title' | 'body' | 'at'>, where: { version?: string } = {}) {
-  const lines = [alert.body].filter(Boolean)
-  if (alert.board) lines.push(`板子：${alert.board}`)
-  lines.push(`时间：${alert.at}`)
-  if (where.version) lines.push(`boardlab ${where.version}`)
-  return { msg_type: 'post', content: { post: { zh_cn: { title: `${TOPIC_TEXT[alert.topic]}：${alert.title}`, content: lines.map(line => [{ tag: 'text', text: line }]) } } } }
+/**
+ * How each topic looks in a chat: a Feishu card's header colour, and the word a person reads. Feishu's own template
+ * names (`red`, `orange`, …) are the channel's vocabulary, so they live here, not in an alert.
+ */
+export const TONES: Record<Topic, { colour: string, label: string }> = {
+  failed: { colour: 'red', label: '失败' },
+  attention: { colour: 'orange', label: '等人操作' },
+  aging: { colour: 'blue', label: '老化匹配' },
+  free: { colour: 'green', label: '空闲' },
+  granted: { colour: 'turquoise', label: '轮到了' },
+  stolen: { colour: 'violet', label: '被抢' },
+}
+
+/** A value inside a card's markdown: the characters that would otherwise turn it into formatting. */
+const plain = (text: string): string => text.replace(/([*_~`\[\]])/g, '\\$1')
+
+/** A time as a person reads it in the chat: this boardd's own clock, minutes, no seconds. */
+function when(at: string): string {
+  const date = new Date(at)
+  if (Number.isNaN(date.getTime())) return at
+  const two = (value: number) => String(value).padStart(2, '0')
+  return `${date.getFullYear()}-${two(date.getMonth() + 1)}-${two(date.getDate())} ${two(date.getHours())}:${two(date.getMinutes())}`
+}
+
+/**
+ * The message a chat channel posts: a Feishu **interactive card**, not a line of text.
+ *
+ * A card is what a person can read at a glance in a group: a header in the topic's colour saying what happened, the
+ * board and the time as a short field grid, the alert's own words as markdown, and a footer naming the boardd that
+ * raised it. Feishu's webhook takes the card as `msg_type: 'interactive'` with the card under `card`; its older `post`
+ * shape is a wall of text nobody scans.
+ */
+export function feishuPayload(alert: Pick<Alert, 'topic' | 'board' | 'title' | 'body' | 'at'> & { actor?: string }, where: { version?: string, machine?: string } = {}) {
+  const tone = TONES[alert.topic]
+  const fields: Array<{ is_short: boolean, text: { tag: 'lark_md', content: string } }> = []
+  const field = (label: string, value: string) => fields.push({ is_short: true, text: { tag: 'lark_md', content: `**${label}**\n${plain(value)}` } })
+  if (alert.board) field('板子', alert.board)
+  field('类型', `${tone.label} · ${alert.topic}`)
+  field('时间', when(alert.at))
+  if (alert.actor) field('发起', alert.actor)
+
+  const elements: Array<Record<string, unknown>> = []
+  if (alert.body.trim()) elements.push({ tag: 'div', text: { tag: 'lark_md', content: alert.body.trim() } })
+  if (elements.length) elements.push({ tag: 'hr' })
+  elements.push({ tag: 'div', fields })
+  const footer = [where.machine ? `boardd ${where.machine}` : 'boardd', where.version ? `boardlab ${where.version}` : null].filter(Boolean).join(' · ')
+  elements.push({ tag: 'note', elements: [{ tag: 'plain_text', content: footer }] })
+
+  return {
+    msg_type: 'interactive',
+    card: {
+      config: { wide_screen_mode: true, enable_forward: true },
+      header: {
+        template: tone.colour,
+        title: { tag: 'plain_text', content: alert.title },
+        subtitle: { tag: 'plain_text', content: `${tone.label} · ${alert.topic}` },
+      },
+      elements,
+    },
+  }
 }
 
 const mask = (url: string | null) => !url ? null : url.replace(/^(https?:\/\/[^/]+\/).*?([0-9a-f-]{8})[0-9a-f-]*$/i, '$1…$2…')
@@ -157,6 +214,8 @@ const defaultPost = async (url: string, payload: unknown) => {
 export function alerts(options: AlertOptions = {}): Module<{ raise(alert: { topic: Topic, title: string, body?: string, board?: string | null, tags?: string[], actor?: string }): Promise<Alert>, channels(): Channel[] }> {
   const shown = options.shown ?? 20
   const post = options.post ?? defaultPost
+  // Every card says which boardd raised it: one group may collect alerts from several machines.
+  const where = { version: options.release?.version, machine: options.machine ?? hostname() }
   return {
     id: 'alerts',
     title: '通知',
@@ -218,7 +277,7 @@ export function alerts(options: AlertOptions = {}): Module<{ raise(alert: { topi
           if (channel.kind === 'browser') { out.push({ channel: channel.id, ok: true, detail: '页面自己通知' }); continue }
           if (channel.kind === 'feishu' && channel.url) {
             try {
-              const answer = await post(channel.url, feishuPayload(alert, {}))
+              const answer = await post(channel.url, feishuPayload(alert, where))
               out.push({ channel: channel.id, ok: answer.ok, detail: answer.detail ?? (answer.ok ? '已发送' : '发送失败') })
               saveChannel({ ...channel, last: { at: new Date().toISOString(), ok: answer.ok, detail: out.at(-1)!.detail } })
             } catch (error) {
@@ -306,7 +365,7 @@ export function alerts(options: AlertOptions = {}): Module<{ raise(alert: { topi
             const channel = findChannel(params.id!)
             if ((body as { test?: unknown } | null)?.test === true) {
               if (!channel.url) throw new BoardError('invalid', `${channel.id} 没有地址，发不了测试`)
-              const answer = await post(channel.url, feishuPayload({ topic: 'attention', board: null, title: '测试消息', body: '这条来自 boardlab 的渠道测试：收到就说明配置好了', at: new Date().toISOString() }))
+              const answer = await post(channel.url, feishuPayload({ topic: 'attention', board: null, title: '渠道测试', body: '这条来自 boardlab：收到就说明这个渠道配好了', at: new Date().toISOString() }, where))
               saveChannel({ ...channel, last: { at: new Date().toISOString(), ok: answer.ok, detail: answer.detail ?? `HTTP ${answer.status}` } })
               if (!answer.ok) throw new BoardError('invalid', `飞书拒绝了这条消息：${answer.detail ?? `HTTP ${answer.status}`}（检查 webhook 是否还有效、机器人是否还在群里）`)
               return { ok: true }

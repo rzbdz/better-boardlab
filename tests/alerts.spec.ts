@@ -41,10 +41,10 @@ describe('the notification bus', () => {
     expect(alert.delivered).toEqual([{ channel: 'lab', ok: true, detail: 'HTTP 200' }])
     expect(poster1.sent).toHaveLength(1)
     expect(poster1.sent[0]!.url).toContain('2f3d78b2-f1bd-4443-b5e9-491f342f5f73')
-    // Feishu's post format: a title and one text line per line.
-    expect(poster1.sent[0]!.payload).toMatchObject({ msg_type: 'post' })
-    expect(poster1.sent[0]!.payload.content.post.zh_cn.title).toContain('board-1：复位失败')
-    expect(JSON.stringify(poster1.sent[0]!.payload.content.post.zh_cn.content)).toContain('GPIO 超时')
+    // Feishu's interactive card: a coloured header, the alert's own words, and its fields.
+    expect(poster1.sent[0]!.payload).toMatchObject({ msg_type: 'interactive', card: { header: { template: 'red', title: { tag: 'plain_text', content: 'board-1：复位失败' } } } })
+    expect(JSON.stringify(poster1.sent[0]!.payload.card.elements)).toContain('GPIO 超时')
+    expect(JSON.stringify(poster1.sent[0]!.payload.card.elements)).toContain('board-1')
   })
 
   it('sends only what a channel\'s rule takes: failures to one group, an aging run to another', async () => {
@@ -101,7 +101,7 @@ describe('the notification bus', () => {
       await call(lab, 'POST', '/api/alerts/channels', { id: 'lab', kind: 'feishu', url: `http://127.0.0.1:${port}/open-apis/bot/v2/hook/x` })
       const { alert } = await call(lab, 'POST', '/api/alerts', { topic: 'failed', title: 'board-1 复位失败' })
       expect(seen).toMatchObject({ method: 'POST', type: 'application/json' })
-      expect(JSON.parse(seen!.body).content.post.zh_cn.title).toContain('board-1 复位失败')
+      expect(JSON.parse(seen!.body).card.header.title.content).toBe('board-1 复位失败')
       // A 200 that carries a refusal is a refused message, not a delivered one.
       expect(alert.delivered).toEqual([{ channel: 'lab', ok: false, detail: '19021 bot not in group' }])
     } finally { await new Promise<void>(resolve => server.close(() => resolve())) }
@@ -112,6 +112,24 @@ describe('the notification bus', () => {
     expect(matches([{ topics: ['failed'], tags: [] }], 'attention', [])).toBe(false)
     expect(matches([{ topics: [], tags: ['aging-1'] }], 'aging', ['aging-1'])).toBe(true)
     expect(matches([{ topics: ['aging'], tags: ['aging-1'] }], 'aging', ['aging-2'])).toBe(false)
-    expect(feishuPayload({ topic: 'failed', board: 'b', title: 't', body: 'x', at: 'now' }).content.post.zh_cn.title).toBe('操作失败（复位、刷机、启动、锁…）：t')
+    expect(feishuPayload({ topic: 'failed', board: 'b', title: 't', body: 'x', at: 'now' }).card.header.title.content).toBe('t')
+  })
+
+  it('writes a card a person can read at a glance: colour by topic, fields, and the machine it came from', () => {
+    const failed = feishuPayload({ topic: 'failed', board: 'board-1', title: 'board-1：复位失败', body: 'GPIO 超时\n再试一次没用', at: '2026-11-26T09:05:00.000Z', actor: 'user:dana' }, { version: '0.5.0', machine: 'lab-1' })
+    expect(failed.card.header.template).toBe('red')
+    expect(failed.card.config.wide_screen_mode).toBe(true)
+    const text = JSON.stringify(failed.card.elements)
+    expect(text).toContain('GPIO 超时')
+    expect(text).toContain('board-1')
+    expect(text).toContain('user:dana')
+    expect(text).toContain('lab-1')
+    expect(text).toContain('boardlab 0.5.0')
+    // Every topic has its own colour, and none is the same as another's: a group reads the header before the words.
+    const colours = ['failed', 'attention', 'aging', 'free', 'granted', 'stolen'].map(topic => feishuPayload({ topic: topic as never, board: null, title: 't', body: '', at: 'now' }).card.header.template)
+    expect(new Set(colours).size).toBe(colours.length)
+    // An alert with no body still has its fields; no empty div is left in the card.
+    const bare = feishuPayload({ topic: 'aging', board: null, title: 'aging-1：panic', body: '', at: 'now' })
+    expect(bare.card.elements[0]).toMatchObject({ tag: 'div', fields: expect.any(Array) })
   })
 })
