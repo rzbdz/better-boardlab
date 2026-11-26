@@ -8,7 +8,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../../src/ui/api.ts'
 import { uploadFile, type Uploaded } from '../../src/ui/upload.ts'
-import type { Action, Board, FlashPlan, Market, MarketEntry, MarketSearch } from 'boardlab-core/shared/types.ts'
+import type { Board, FlashPlan, Market, MarketEntry, MarketSearch } from 'boardlab-core/shared/types.ts'
 import type { FlashPackage } from './actions.tsx'
 import { PlanMap, sizeText } from './flashmap.tsx'
 import { Icon, upper, useUI } from './kit.tsx'
@@ -20,62 +20,6 @@ const lastFlash = (board: string): Last | null => { try { return JSON.parse(loca
 const saveFlash = (board: string, value: Last) => { try { localStorage.setItem(LAST, JSON.stringify({ ...JSON.parse(localStorage.getItem(LAST) ?? '{}'), [board]: value })) } catch {} }
 
 const when = (iso: string | null | undefined) => iso ? iso.slice(0, 16).replace('T', ' ') : ''
-
-/** One flash boardd recorded, as the history picker offers it again: what it was, and where and when it happened. */
-export interface FlashRecord {
-  id: number
-  at: string
-  board: string
-  ok: boolean
-  /** The package, as the flash API takes it, when the record carries one (an older one may not). */
-  pkg: FlashPackage | null
-  /** The package's link, for the list: one a person can copy or fill the link tab with. */
-  url: string | null
-  /** Small print beside it: the record kept no link, so only its description says what it was (null otherwise). */
-  why: string | null
-}
-
-const LINK = /^https?:\/\/\S+$/
-
-/**
- * The newest flashes of a link or a market image that boardd recorded, across boards, this board's first; `limit`
- * in all. A file sent to boardd has no link to flash again from another machine and is left out, as is a record from
- * before packages were kept — a link-less row only says 无缓存, which is not worth a slot of the ten.
- */
-export function flashRecords(actions: Action[], board: string, limit = 10): FlashRecord[] {
-  const records: FlashRecord[] = []
-  for (const action of actions) {
-    if (action.kind !== 'flash') continue
-    const pkg = (action.data?.package ?? null) as FlashPackage | null
-    const url = pkg?.url ?? (action.detail ?? '').split('\n')[0]!.match(/https?:\/\/\S+/)?.[0]?.replace(/[，。）)]+$/, '') ?? null
-    if (!url || !LINK.test(url)) continue
-    const why = pkg?.url ? null : '无缓存'
-    records.push({ id: action.id, at: action.at, board: action.board ?? '', ok: action.ok, pkg: pkg ?? { url }, url, why })
-  }
-  return records.sort((a, b) => Number(b.board === board) - Number(a.board === board)).slice(0, limit)
-}
-
-/**
- * A line too long for its row that slides itself, as a shop sign does: two copies of the text move as one, so the end of
- * the first meets the start of the second. On hover it stops where it is and says the whole text in its tooltip.
- */
-function Marquee({ text }: { text: string }) {
-  const ref = useRef<HTMLSpanElement>(null)
-  const [moving, setMoving] = useState(false)
-  useEffect(() => {
-    const el = ref.current
-    if (!el) return
-    const check = () => setMoving(el.scrollWidth > el.clientWidth + 4)
-    check()
-    if (typeof ResizeObserver === 'undefined') return
-    const seen = new ResizeObserver(check)
-    seen.observe(el)
-    return () => seen.disconnect()
-  }, [text])
-  return <span ref={ref} className={`fl-marq${moving ? ' go' : ''}`} title={text}>
-    <span className='in'><span>{text}</span><span aria-hidden='true'>{text}</span></span>
-  </span>
-}
 
 export interface TreeProps {
   market: string
@@ -204,11 +148,6 @@ export function FlashDialog({ board, close, onPackage, onSdk, initial }: { board
   const [flasher, setFlasher] = useState(last?.flasher ?? '')
   const [sdk, setSdk] = useState(sdks[0] ?? '')
   const [filter, setFilter] = useState('')
-  // The newest flashes boardd recorded, read when the history button is opened (null = not read yet).
-  const [history, setHistory] = useState<FlashRecord[] | null>(null)
-  const [historyOpen, setHistoryOpen] = useState(false)
-  const [historyError, setHistoryError] = useState<string | null>(null)
-  const [copied, setCopied] = useState<number | null>(null)
   // A file from this computer: sent to boardd in pieces before anything else, then flashed by its sha256.
   const [file, setFile] = useState<File | null>(null)
   const [sent, setSent] = useState<Uploaded | null>(null)
@@ -234,31 +173,6 @@ export function FlashDialog({ board, close, onPackage, onSdk, initial }: { board
     return () => { live = false }
   }, [canPackage])
 
-  const openHistory = () => {
-    if (historyOpen) { setHistoryOpen(false); return }
-    setHistoryOpen(true); setHistoryError(null)
-    if (history) return            // read once per dialog: a flash made from here closes the dialog anyway
-    void api.history({ kind: 'flash', limit: 100 }).then(got => setHistory(flashRecords(got.actions, board.name)),
-      e => setHistoryError((e as Error).message))
-  }
-  // Picking a record fills the form with what that flash was; a link is one the backend downloads itself, and an
-  // image is a place in a market, chosen where the plan is read (its market is selected with it).
-  // A record goes to the link tab, the board's host downloading that link again; a market image goes back to its
-  // place in the market, so the plan reads the same image the same way.
-  const pickHistory = (record: FlashRecord) => {
-    if (record.pkg?.image) {
-      setSource('market'); setMarket(record.pkg.image.market); setImage(record.pkg.image.path)
-    } else if (record.url) {
-      setSource('link'); setUrl(record.url)
-    }
-    if (record.pkg?.flasher) setFlasher(record.pkg.flasher)
-    setHistoryOpen(false)
-  }
-  const copyLink = (record: FlashRecord) => {
-    if (!record.url) return
-    void navigator.clipboard?.writeText(record.url).then(() => { setCopied(record.id); setTimeout(() => setCopied(now => now === record.id ? null : now), 1200) }, () => {})
-  }
-
   const link = url.trim()
   const pkg = useMemo<FlashPackage | null>(() => source === 'market' && market && image ? { image: { market, path: image } }
     : source === 'link' && /^[a-z][a-z0-9+.-]*:\/\/\S+$/i.test(link) ? { url: link }
@@ -277,26 +191,19 @@ export function FlashDialog({ board, close, onPackage, onSdk, initial }: { board
   // Closing the dialog stops a file still being sent, and a plan still being read on the board host.
   useEffect(() => () => { sendStop.current?.abort(); planStop.current?.abort() }, [])
   // The package the plan shown belongs to, and the partitions chosen from it.
-  // `preset`: the plan's named selection (its medium) chosen instead of partitions one by one; `null` is the package
-  // whole, and a set of names is a choice of partitions.
-  const [preset, setPreset] = useState<string | null>(null)
   const plannedKey = useRef('')
-  const tool = flasher.trim()
-  // What the plan shown is of: the package, and the tool it would be written with (another tool writes other media). A
-  // link is not read until asked for, so it keys nothing.
-  const planOf = pkg?.image ? `image:${pkg.image.market}\0${pkg.image.path}` : pkg?.sha256 ? `file:${pkg.sha256}` : ''
-  const pkgKey = planOf ? `${planOf}\0${tool}` : ''
+  const pkgKey = pkg?.image ? `image:${pkg.image.market}\0${pkg.image.path}` : pkg?.sha256 ? `file:${pkg.sha256}` : ''
   // A package changes: forget its plan and the partitions chosen from it, and read the new one at once, so what it
   // would write (its partitions, its map) is there before anything is chosen.
   useEffect(() => {
-    // No package to plan (another tab, a link still being typed): what was read stays, and comes back with its package.
+    // No package (another tab, a link still being typed): what was read stays, and comes back with its package.
     if (!pkgKey) return
     // The same package again, with its plan read already: nothing to ask the board host for a second time.
     if (pkgKey === plannedKey.current && plan) return
     planStop.current?.abort(); planStop.current = null; plannedKey.current = pkgKey
-    setPlan(null); setPlanError(null); setPlanLine(null); setWhole(true); setChosen(new Set()); setPreset(null)
+    setPlan(null); setPlanError(null); setPlanLine(null); setWhole(true); setChosen(new Set())
     // A picked package is read at once; a link is read when asked (the host downloads it, and a link being typed is
-    // not one yet). The tool goes with the read: typing it re-plans the package, not only the next one.
+    // not one yet).
     if (board.lab?.canPlan) void readPlan()
   }, [pkgKey])
 
@@ -312,19 +219,13 @@ export function FlashDialog({ board, close, onPackage, onSdk, initial }: { board
   }
   const selectable = plan ? plan.media.flatMap(medium => medium.partitions.filter(part => part.selectable && part.image).map(part => part.name)) : []
   const partial = !!plan?.partial && selectable.length > 0
-  // The presets a plan names: a package whose layouts are for different media (a NOR flash and a disk) is chosen by
-  // which one the board boots from, not by reading two layouts' worth of names.
-  const presets = plan?.presets ?? []
-  const which = presets.find(item => item.id === preset) ?? null
-  const ready = source === 'sdk' ? !!sdk : !!pkg && (whole || !!which || chosen.size > 0)
+  const ready = source === 'sdk' ? !!sdk : !!pkg && (whole || chosen.size > 0)
   const start = () => {
     if (source === 'sdk') { close(); return onSdk(sdk) }
     if (!pkg) return
     saveFlash(board.name, { source: source === 'file' ? 'market' : source, market, path: image ?? undefined, url: link || undefined, flasher: flasher.trim() || undefined })
     close()
-    onPackage({ ...pkg, flasher: flasher.trim() || undefined,
-      ...(which ? { partitions: which.partitions, layout: which.layout } : !whole && chosen.size ? { partitions: [...chosen] } : {}),
-      ...(reset ? { reset: true } : {}) })
+    onPackage({ ...pkg, flasher: flasher.trim() || undefined, ...(!whole && chosen.size ? { partitions: [...chosen] } : {}), ...(reset ? { reset: true } : {}) })
   }
   const usable = (markets ?? []).filter(item => !item.error)
   const tabs: Array<[Source, string, string]> = [
@@ -336,29 +237,9 @@ export function FlashDialog({ board, close, onPackage, onSdk, initial }: { board
     <h2>刷机</h2>
     <p className='lead'><b>{upper(board.name)}</b>{board.soc ? ` · ${upper(board.soc)}` : ''} · 写进板子的存储，要几分钟。开始后可以关掉这个窗口，进度在板子上显示。</p>
     {!tabs.length ? <div className='mv-note warn'>这块板子的后端不能刷机：没有可用的 SDK，也不收刷机包。</div> : <>
-      <div className='fl-head'>
-        <div className='seg2 fl-src' role='tablist'>{tabs.map(([key, icon, label]) => (
-          <button key={key} type='button' role='tab' aria-selected={source === key} className={source === key ? 'on' : ''} onClick={() => setSource(key)}><Icon name={icon} />{label}</button>
-        ))}</div>
-        <button type='button' className={`pill sm fl-hist${historyOpen ? ' on' : ''}`} aria-label='最近刷过的' aria-expanded={historyOpen} title='最近刷过的链接（所有板子，10 条）' onClick={openHistory}>
-          <Icon name='clock' />最近
-        </button>
-      </div>
-      {historyOpen && <div className='fl-hist-list'>
-        {historyError ? <p className='sub'><Icon name='warn' />读不了：{historyError}</p>
-          : !history ? <p className='sub'><span className='spin' />读取…</p>
-          : !history.length ? <p className='sub'>还没有刷过链接或镜像</p>
-          : history.map(record => <div key={record.id} className={`fl-hist-row${record.why ? ' cold' : ''}`}>
-            <button type='button' className='grow' title={record.url ?? ''} onClick={() => pickHistory(record)}>
-              <Icon name={record.ok ? 'clock' : 'warn'} />
-              <span className='fl-hist-board'>{record.board === board.name ? <b>{record.board}</b> : record.board}</span>
-              <Marquee text={record.url ?? ''} />
-              {record.why && <span className='sub small'>{record.why}</span>}
-              <span className='sub small'>{when(record.at)}</span>
-            </button>
-            <button type='button' className='pill sm' aria-label='复制链接' title={record.url ?? ''} onClick={() => copyLink(record)}>{copied === record.id ? '已复制' : '复制'}</button>
-          </div>)}
-      </div>}
+      <div className='seg2 fl-src' role='tablist'>{tabs.map(([key, icon, label]) => (
+        <button key={key} type='button' role='tab' aria-selected={source === key} className={source === key ? 'on' : ''} onClick={() => setSource(key)}><Icon name={icon} />{label}</button>
+      ))}</div>
 
       {source === 'market' && (markets === null ? <p className='sub'><span className='spin' /> 读取镜像市场…</p>
         : !markets.length ? <div className='mv-note'>还没有设好的镜像市场，用链接或上传文件。</div>
@@ -396,28 +277,20 @@ export function FlashDialog({ board, close, onPackage, onSdk, initial }: { board
 
       {source !== 'sdk' && <>
         <label className='field'>刷机工具（可选）<input className='input' value={flasher} onChange={e => setFlasher(e.target.value)} placeholder='留空由后端按刷机包选' /></label>
-        {pkg && board.lab?.canPlan && <div className='fl-plan' data-plan>
+        {pkg && board.lab?.canPlan && <div className='fl-plan'>
           {!plan && !planLine && !planError && <button type='button' className='pill sm' onClick={() => void readPlan()}><Icon name='eye' />看看会写什么</button>}
           {planLine && <div className='sub small'><span className='spin' /> {planLine}</div>}
           {plan && <div className='sub small fl-plan-head'>这个包会写这些分区（按介质画出来{partial ? '；选「指定分区」后点分区名只刷它那一片' : ''}）</div>}
           {planError && <div className='mv-note warn'>看不了这个包会写什么：{planError}<button type='button' className='pill sm' style={{ marginLeft: 8 }} onClick={() => void readPlan()}>再试</button></div>}
           {plan && <>
-            <PlanMap plan={plan} chosen={whole ? null : which ? new Set(which.partitions) : chosen} />
+            <PlanMap plan={plan} chosen={whole ? null : chosen} />
             {plan.notes.map(note => <div key={note} className='mv-note'>{note}</div>)}
-            {(presets.length > 0 || partial) && <div className='field'>写哪些
-              <div className='chips' data-choices>
-                <button type='button' className={`chip${whole ? ' on' : ''}`} onClick={() => { setWhole(true); setPreset(null); setChosen(new Set()) }}>整包</button>
-                {presets.map(item => (
-                  <button type='button' key={item.id} className={`chip${preset === item.id ? ' on' : ''}`} aria-pressed={preset === item.id}
-                    title={item.about ?? undefined}
-                    onClick={() => { setWhole(false); setPreset(item.id); setChosen(new Set()) }}>{item.label}</button>
-                ))}
-                {partial && presets.length === 0 && <button type='button' className={`chip${!whole ? ' on' : ''}`} onClick={() => setWhole(false)}>指定分区</button>}
+            {partial && <div className='field'>写哪些
+              <div className='chips'>
+                <button type='button' className={`chip${whole ? ' on' : ''}`} onClick={() => setWhole(true)}>整包</button>
+                <button type='button' className={`chip${!whole ? ' on' : ''}`} onClick={() => setWhole(false)}>指定分区</button>
               </div>
-              {which && <span className='sub small'>{which.about ?? `写 ${which.layout} 上的 ${which.partitions.length} 个分区`}</span>}
-              {/* The partitions one by one, as well as a preset: a package that names presets still lets a person
-                  choose single partitions, and a preset is only the starting point of that choice. */}
-              {!whole && (!which || preset === null) && <div className='chips'>{selectable.map(name => (
+              {!whole && <div className='chips'>{selectable.map(name => (
                 <button type='button' key={name} className={`chip${chosen.has(name) ? ' on' : ''}`} aria-pressed={chosen.has(name)}
                   onClick={() => setChosen(now => { const next = new Set(now); if (next.has(name)) next.delete(name); else next.add(name); return next })}>{name}</button>
               ))}</div>}

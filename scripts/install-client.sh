@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Install (or update) the boardlab CLI and its agent skill on a compile machine (a build server, a laptop), set up to
 # use the central boardd. Compile machines need nothing else: boards, SDK trees and builds are all reached through
-# boardlab, and only boardd's machine runs the boardctrl CLI.
+# boardlab, and only boardd's machine runs the bsp CLI.
 #
 #   scripts/install-client.sh <user@host|local> --remote <url> [--user NAME] [--grant ADMIN@BOARDD_HOST] [--allow-dirty]
 #
@@ -65,9 +65,9 @@ if ! on 'command -v node >/dev/null && [ "$(node -p "process.versions.node.split
 else
   NODE=node
 fi
-# `--disable-warning=ExperimentalWarning` as the entry's own shebang has it: node's SQLite is experimental, and its
-# warning would be the first thing every run prints, before anything a person asked for. Only that class is hidden.
-on "set -e; mkdir -p ~/.local/bin; printf '%s\n' '#!/bin/sh' 'exec $NODE --disable-warning=ExperimentalWarning \"\$HOME/.local/share/boardlab/current/dist/cli.js\" \"\$@\"' > ~/.local/bin/boardlab; chmod +x ~/.local/bin/boardlab; ln -sf boardlab ~/.local/bin/boards"
+# `--no-warnings` as the entry's own shebang has it: node's SQLite is experimental, and its warning would be the
+# first thing every run prints, before anything a person or a program asked for.
+on "set -e; mkdir -p ~/.local/bin; printf '%s\n' '#!/bin/sh' 'exec $NODE --no-warnings \"\$HOME/.local/share/boardlab/current/dist/cli.js\" \"\$@\"' > ~/.local/bin/boardlab; chmod +x ~/.local/bin/boardlab; ln -sf boardlab ~/.local/bin/boards"
 
 if [[ -n $GRANT && $REMOTE == ssh://* ]]; then
   TUNNEL=${REMOTE#ssh://}; TUNNEL=${TUNNEL%%/*}; TUNNEL_USER=${TUNNEL%@*}; TUNNEL_USER=${TUNNEL_USER:-boardlab}

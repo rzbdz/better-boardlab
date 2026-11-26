@@ -13,10 +13,7 @@ function boardDetails(board: Board): string {
   const slot = board.lab && board.slotRef ? `  槽位 ${board.slotRef.split('/').slice(1).join('/')}` : ''
   const media = board.lab?.mediaBoot && board.lab.mediaBoot.method !== 'reset'
     ? `  复位：${board.lab.mediaBoot.available ? `经 ${board.lab.mediaBoot.method} 从介质启动` : '停在下载模式'}` : ''
-  // What someone wrote on the board (`boardlab note`), on the line that names it: how same kinds of boards tell apart.
-  // One line, whatever was typed: the list keeps one line per board.
-  const note = board.notes ? `  「${board.notes.replace(/\s+/g, ' ').trim()}」` : ''
-  return `${board.lab?.empty ? '（只有串口）' : ''}${note}${slot}${media}`
+  return `${board.lab?.empty ? '（只有串口）' : ''}${slot}${media}`
 }
 
 function chipDetails(board: Board, chip: Chip): string {

@@ -76,7 +76,7 @@ export function verifyStagedRelease({ stage, version, revision, core, run = exec
   }
   const temporary = mkdtempSync(join(tmpdir(), 'boardlab-release-check-'))
   try {
-    const env = { ...process.env, HOME: temporary, BOARDS_STATE_DIR: join(temporary, 'state'), NODE_OPTIONS: '--disable-warning=ExperimentalWarning' }
+    const env = { ...process.env, HOME: temporary, BOARDS_STATE_DIR: join(temporary, 'state'), NODE_NO_WARNINGS: '1' }
     delete env.BOARDS_REMOTE
     delete env.BOARDS_HOLDER
     const output = run(process.execPath, [join(stage, 'dist/cli.js'), 'version', '--json'], { encoding: 'utf8', env, timeout: 30_000 })
