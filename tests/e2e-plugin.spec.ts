@@ -29,6 +29,15 @@ const SERVED_LINE = 'pc 0x00001000  sp 0x20001000'
 /** The plugin host's API token (its `server.auth_token` in the site config written below). */
 const HOST_TOKEN = 'plugin-token'
 
+/**
+ * A request to boardd that never rides a connection another test left behind. fetch's global pool is per process, and
+ * under vitest other files' requests share it; an idle socket the CLI's child processes reused and closed makes a POST
+ * fail with `other side closed` (one run in several, only when the files run together). `Connection: close` makes every
+ * request here its own connection, which is what a page's request is not — but what a test's must be to be repeatable.
+ */
+const postOnce = (url: string, body: string, headers: Record<string, string>) =>
+  fetch(url, { method: 'POST', body, headers: { ...headers, connection: 'close' } })
+
 /** The bytes an SSE stream carried, in order: every `data:` frame is base64 of what the provider sent. */
 const decoded = (text: string) => text.split('\n').filter(line => line.startsWith('data: '))
   .map(line => Buffer.from(line.slice(6), 'base64').toString('utf8')).join('')
@@ -299,7 +308,7 @@ describe.skipIf(why)('end to end: a site plugin\'s debug path, through boardd to
       await new Promise(done => setTimeout(done, 250))
     }
     const call = async (path: string, body: Record<string, unknown>) => {
-      const response = await fetch(`${served.url}${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+      const response = await postOnce(`${served.url}${path}`, JSON.stringify(body), { 'content-type': 'application/json' })
       const text = await response.text()
       if (!response.ok) throw new Error(`${path} answered ${response.status}: ${text.slice(0, 300)}`)
       return JSON.parse(text) as Record<string, unknown>
@@ -322,11 +331,8 @@ describe.skipIf(why)('end to end: a site plugin\'s debug path, through boardd to
    * does the same with `x-boards-holder` and the lock's token, so the two can be the same holder throughout.
    */
   const request = async (path: string, body: Record<string, unknown>, holder = HOLDER, token?: string) => {
-    const response = await fetch(`${boardd!.url}${path}`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', 'x-boards-holder': holder },
-      body: JSON.stringify(token ? { ...body, token } : body),
-    })
+    const response = await postOnce(`${boardd!.url}${path}`, JSON.stringify(token ? { ...body, token } : body),
+      { 'content-type': 'application/json', 'x-boards-holder': holder })
     return { response, text: await response.text() }
   }
   const post = async (body: Record<string, unknown>, token?: string) => {
@@ -425,10 +431,8 @@ describe.skipIf(why)('end to end: a site plugin\'s debug path, through boardd to
     await post({ board: BOARD, action: 'start' }, token)
     // The socket the trace pane reads is the console provider's, served by the host: it must exist before the
     // stream opens, or the pipe has nothing to carry (the host starts a non-serial console itself).
-    const st = await (await fetch(`${host!.url}/api/v1/tools/dut_status`, {
-      method: 'POST', headers: { 'content-type': 'application/json', 'x-bsp-token': HOST_TOKEN },
-      body: JSON.stringify({ dut: 'plug-board' }),
-    })).json() as { result?: { console_socket?: string, console_up?: boolean } }
+    const st = await (await postOnce(`${host!.url}/api/v1/tools/dut_status`, JSON.stringify({ dut: 'plug-board' }),
+      { 'content-type': 'application/json', 'x-bsp-token': HOST_TOKEN })).json() as { result?: { console_socket?: string, console_up?: boolean } }
     expect(st.result?.console_up, JSON.stringify(st)).toBe(true)
     expect(existsSync(String(st.result?.console_socket))).toBe(true)
     const reply = await fetch(`${boardd!.url}/api/debug/stream?board=${encodeURIComponent(BOARD)}`, {
