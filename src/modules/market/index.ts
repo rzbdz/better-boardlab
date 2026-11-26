@@ -53,6 +53,18 @@ export const market: Module<{ list: typeof list }> = {
   tags: ['module', 'market', 'own'],
   setup(lab, ctx) {
     const stateDir = ctx.stateDir
+    // A module's API is offered under its own id, and `provide` adds names of its own: either answers a name an `inject`
+    // asks for, so a market module that needs another market module is satisfied by one this configuration selected.
+    const providers = () => {
+      const names = new Set<string>()
+      const config = readModulesConfig(stateDir, ctx.configFile)
+      for (const id of selected(config)) {
+        if (lab.has(id)) names.add(id)
+        const offered = marketsOnDisk(stateDir).markets.flatMap(market => market.modules).find(module => module.id === id)
+        for (const name of offered?.provide ?? []) names.add(name)
+      }
+      return names
+    }
     lab.api.add('market', [
       {
         method: 'GET', path: '/api/market',
@@ -107,10 +119,7 @@ export const market: Module<{ list: typeof list }> = {
           const offered = market.modules.find(module => module.id === id)!
           // What it needs has to be loaded too: the module says which services it takes, and whose ids those are is the
           // configuration's to answer — so this checks that something already selected provides each of them.
-          const builtIn = new Set(['boardctrl', 'local', 'system', 'clients', 'terminal', 'feedback', 'human', 'alerts', 'console-watch', 'sftp-images'])
-          const config = readModulesConfig(stateDir, ctx.configFile)
-          const chosen = new Set(selected(config))
-          const provided = new Set([...offered.provide, ...(offered.inject.filter(name => chosen.has(name) || builtIn.has(name)))])
+          const provided = providers()
           const missing = offered.inject.filter(name => !provided.has(name))
           const settings = raw.settings && typeof raw.settings === 'object' && !Array.isArray(raw.settings) ? raw.settings as Record<string, unknown> : {}
           writeModuleConfig(stateDir, ctx.configFile, id, settings)
