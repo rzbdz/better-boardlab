@@ -1,5 +1,5 @@
 {
-  "$comment": "The public GitHub distribution: the generic modules only. The vendor ones are in a market of their own; internal: never exported.",
+  "$comment": "The public GitHub distribution: the generic modules only. The vendor ones are in a market of their own; internal: never exported. `base` is the commit the derived public branch starts from: from it, every commit is a public commit (scripts/derive.mjs).",
   "exclude": [
     "host-tools",
     "AGENTS.md",
@@ -21,7 +21,7 @@
     "panjunzhong",
     "8443",
     "feishu",
-    "\u98de\u4e66",
+    "飞书",
     "open-apis/bot/v2/hook/[0-9a-fA-F-]{8,}",
     "\\b10\\.(?!0\\.0\\.)\\d+\\.\\d+\\.\\d+\\b",
     "192\\.168\\.(?!1\\.50\\b)",
@@ -33,9 +33,9 @@
     "pico2",
     "CSCE2010",
     "ec-aprom",
-    "\u4ecb\u8d28\u542f\u52a8.*helper",
-    "helper \u4e0d\u5f00\u6e90",
-    "\u79c1\u6709 site",
+    "介质启动.*helper",
+    "helper 不开源",
+    "私有 site",
     "brom",
     "reentry",
     "troy-boards"
@@ -48,5 +48,9 @@
       "^  \\{ name: ",
       "^  // The green |^  // The dark "
     ]
+  },
+  "base": {
+    "commit": "b2fbd47",
+    "why": "Every commit after this one exports as a public commit of its own. Earlier commits carry material that must not leave (a CA certificate, a chat product's name in the shared layer, one vendor's board list), so they have no public form; their public part is in this base's exported tree, which the public branch starts from. scripts/check-derivable.mjs enforces it."
   }
 }
