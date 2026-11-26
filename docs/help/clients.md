@@ -41,4 +41,4 @@ boardlab remote clear                                   # 改回本机
 
 ## 给 agent 用
 
-在 agent 工作的目录里运行 `boardlab install`，会写出教 agent 用命令行的 `SKILL.md`。agent 用自己在那个 agent 里的会话当持有人（`claude:<会话 ID>`、`codex:<会话 ID>`、`copilot:<会话 ID>`），CLI 从环境自动读出，不用设；在 agent 里用 `--as` 换别的名字会被拒绝，锁、队列和历史就不会记到别人头上。
+在 agent 工作的目录里运行 `boardlab install`，会写出教 agent 用命令行的 `SKILL.md`。agent 拿锁时用 `BOARDS_HOLDER=claude:<会话>`，代表的就是这台机器上的这个人。

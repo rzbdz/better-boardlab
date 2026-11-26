@@ -23,7 +23,7 @@ Home Assistant 控制器管不到的板子（例如接在米家插座上、靠�
 
 每个实验室是某个后端模块的一个实例，实例名写在 boardd 的配置里（见「模块和配置」），板子登记成 `<实例名>-<设备名>`。现在有的后端：
 
-- `boardctrl` 模块：boardctrl 管理的板卡主机（[boardctrl](https://github.com/rzbdz/boardctrl)，子模块 `externals/boardctrl`）。boardd 只通过 boardctrl 命令行（`--json --stateless`）操作它们：列表、租约、复位、进下载模式、`stage`、`boot` 都是 `boardctrl dut …` 命令，串口走 `boardctrl dut pipe`（在板卡主机上把 serial-mux 的协议原样转过来，boardd 用自己的 serial-mux 客户端读写）。一个实验室可以直接填 `boardctrld+http://<主机>:8765`，让 boardctrl 走主机的 HTTP API；网络只通 SSH 时填 `boardctrld+ssh://<用户>@<主机>:8765`。也可以经 boardctrl registry 的 rendezvous 找到主机，但 registry 不参与每次登记表读取。拿锁时 boardd 同时持有这块板的 boardctrl 租约（持有人 `boardlab:<你>`），每分钟续一次，锁转给别人时改名，放锁后归还；有人直接在 boardctrl 里租着板子时，卡片上显示「实验室占用」，拿锁会排队，等对方释放后自动交给排第一的人。`boot` 整个交给 `boardctrl dut boot --files`，由 boardctrl 的忙碌保护和日志覆盖整个过程。
+- `boardctrl` 模块：boardctrl 管理的板卡主机（[boardctrl](https://github.com/rzbdz/boardctrl)，子模块 `externals/boardctrl`）。boardd 只通过 boardctrl 命令行（`--json --stateless`）操作它们：列表、租约、复位、进下载模式、`stage`、`boot` 都是 `boardctrl dut …` 命令，串口走 `boardctrl dut pipe`（在板卡主机上把 serial-mux 的协议原样转过来，boardd 用自己的 serial-mux 客户端读写）。一个实验室可以直接填 `bspd+http://<主机>:8765`，让 boardctrl 走主机的 HTTP API；网络只通 SSH 时填 `bspd+ssh://<用户>@<主机>:8765`。也可以经 boardctrl registry 的 rendezvous 找到主机，但 registry 不参与每次登记表读取。拿锁时 boardd 同时持有这块板的 boardctrl 租约（持有人 `boardlab:<你>`），每分钟续一次，锁转给别人时改名，放锁后归还；有人直接在 boardctrl 里租着板子时，卡片上显示「实验室占用」，拿锁会排队，等对方释放后自动交给排第一的人。`boot` 整个交给 `boardctrl dut boot --files`，由 boardctrl 的忙碌保护和日志覆盖整个过程。
 
 在网页「设置」里开启实验室，填后台地址、账号和密码（`boardctrl` 实验室这三项都可以留空）；「只用这些板子」填设备名或带 `*` 的模式（例如 `sub0-* sub1-*`），留空列出全部。
 
@@ -43,7 +43,7 @@ Home Assistant 控制器管不到的板子（例如接在米家插座上、靠�
 | 查看状态、读串口输出、看日志和历史 | 不要 |
 | 串口输入、复位、fastboot、往内存加载固件 | 要 |
 
-- 持有人格式：`user:<名字>`、`claude:<会话 ID>`、`codex:<会话 ID>`、`copilot:<会话 ID>`、`dsh:<对话>`、`workspace:<项目>/<成员>`。agent 的持有人就是它自己的会话：CLI 从环境读出（Claude Code 的 `CLAUDECODE=1` 和 `CLAUDE_CODE_SESSION_ID`、codex 的 `CODEX_SESSION_ID` 或 installation id、copilot 的 `COPILOT_SESSION_ID`），会话 resume 或 compact 后也不变。在 agent 里用 `--as` 写别的名字会被拒绝，并提示该用的名字；人自己的终端里 `--as`、`BOARDS_HOLDER` 不受限制。只读的命令只警告。
+- 持有人格式：`user:<名字>`、`claude:<会话>`、`dsh:<对话>`、`workspace:<项目>/<成员>`。后台启动的 Claude 自动带上 `BOARDS_HOLDER`，不用自己设。
 - 锁没有时间限制，持有到本人放锁或被人抢走为止。
 - 拿锁时返回一个凭证，凭证只以哈希形式保存。agent 操作时要带凭证；人凭自己的持有人名操作，不必携带。持有人再次拿锁会换发新凭证，旧的随即失效。
 - 被占用时可以排队，按先来后到。放锁时，锁自动交给排在第一位的人，并通知他。
@@ -63,7 +63,7 @@ Home Assistant 控制器管不到的板子（例如接在米家插座上、靠�
 
 没人拿锁时串口是放开的，直接用 `smtty` 也能输入。闸门需要支持 `input-gate` 的 serial-mux；遇到旧版，拿锁照样成功，但板子卡片上会显示「闸门未生效」，并记进操作记录，不会悄悄放过。serial-mux 守护进程重启后闸门会丢，boardd 在恢复串口、应用扫描结果和自身启动时会按锁重新设置。
 
-默认页面上的串口打开时停在最新输出，离开这块板子再回来还是停在最新输出：正在读旧输出时不会被新输出拽走，往上翻会出现「滚到最新输出」按钮（可拖动，位置会记住）。每一行开头标着这行被读到的时刻（`[HH:MM:SS]`，不带日期）：串口缓冲里的旧输出用它自己的时间，新到的输出用读到它的时间。日志页第一次打开时盖着一层「正在读日志…」，等 boardd 说是多少行、最后几行是什么才摘掉：在那之前空着的列表分不清是空日志还是卡住。
+默认页面上的串口打开时停在最新输出，离开这块板子再回来还是停在最新输出：正在读旧输出时不会被新输出拽走，往上翻会出现「滚到最新输出」按钮（可拖动，位置会记住）。
 
 ## 内存启动
 
@@ -124,10 +124,10 @@ boardlab module search nexus             # 装了的和市场上有的，一起�
 boardlab market update --all             # 拉新版本，列出哪个模块的代码变了
 ```
 
-市场克隆在 boardd 的状态目录里（`markets/<市场>`），boardd 启动时只 `import()` 配置选中的那几个，所以没有 `node_modules` 也能装。所以市场是 **boardd 那台机器**的：连的是别的机器上的 boardd 时，`boardlab market` 在那里跑，列出、拉取和删除的都是那边的市场；那边的 boardd 太旧、不能代跑时，命令会明说要在那台机器上运行，而不是把你本机的状态当成它的。装什么由 `boardd.json` 说：
+市场克隆在 boardd 的状态目录里（`markets/<市场>`），boardd 启动时只 `import()` 配置选中的那几个，所以没有 `node_modules` 也能装。装什么由 `boardd.json` 说：
 
 ```json
-{ "modules": { "boardctrl": {}, "nexus-images": { "url": "https://nexus.example.org", "repository": "images" } } }
+{ "modules": { "boardctrl": {}, "nexus": { "base": "https://nexus.example.org" } } }
 ```
 
 一个市场模块 `import 'boardlab'` 拿到的是 boardd 自己的那套（`BoardError`、`TextReply` 这些），所以它抛的错误和返回的回复，和随 boardlab 发的模块是同一套类。市场更新在**下次启动**生效：boardd 不会在运行中换掉已经装上的代码。两个市场提供同一个 id，或者市场提供了随 boardlab 发的 id，启动会拒绝并说出是哪个。
@@ -193,7 +193,7 @@ scripts/install-client.sh me@build-server --remote ssh://boardlab@boardd-host --
 
 用 install.sh 装的 boardd 也可以在网页上做这件事：设置 →「客户端配置」→「添加机器」，填机器地址、那边的普通用户（不能是 root）和这台 boardd 的地址，密码可选、只用一次（之后用 boardd 自己的密钥）。boardd 把自己运行的版本传过去，以那个用户装在 `~/.local` 下（那边的 Node 低于 24、架构又相同时，带上 boardd 自己的 Node），让那台机器的 ssh 密钥只能经隧道用户转发到 boardd 的端口，再 `boardlab remote set`、`boardlab status` 检查。boardd 以 root 运行时隧道用户默认是 `boardlab`（没有就建一个不能登录的），否则是 boardd 自己的用户；boardd 改不了那个用户的 `authorized_keys` 时，会给出要在它的机器上运行的命令。列表里每台机器显示装的版本、连不连得上（每半小时看一次，也可以点「检查」）；「更新」用这台 boardd 的版本重装，「删除」让那边不再连过来、收回隧道授权，可以连命令行一起卸掉。boardd 的机器要允许隧道用户 ssh 登录和 TCP 转发（`AllowTcpForwarding`）。
 
-设置存在 `~/.config/boardlab/remote.json`（权限 600；老版本写在 `~/.config/boards/` 的照样读），也可以用环境变量 `BOARDS_REMOTE`（加 `BOARDS_USER`、`BOARDS_PASSWORD`）临时指定；`boardlab remote show` 看当前用的是哪个，`boardlab remote clear` 改回本机。远程时你在 boardd 那边是 `user:<登录名>`（ssh 方式是 `--user` 或本机的 `$USER`）；agent 用自己会话的名字，和本机一样由 CLI 从环境读出。远程拿到的锁凭证存在同一目录的 `tokens.json`。`boardlab boot` 给的本机文件会由 CLI 直接 `scp` 到 boardd 所在机器的一个临时上传路径（`POST /api/files/ticket`），boardd 只收一个很小的 adopt 请求并核对 sha256，同一个文件只传一次，3 天没用的删掉；本机 boardd 用硬链接或复制，同样不经过 HTTP 请求体。网页的「上传文件」走 boardd 自己的分片上传（见[「镜像市场」](#镜像市场)），每片最多 8 MiB，边收边写盘。所以在构建服务器上编完直接 `boardlab boot <板子> fsbl u-boot-opensbi ./Image.itb` 就行。
+设置存在 `~/.config/boardlab/remote.json`（权限 600；老版本写在 `~/.config/boards/` 的照样读），也可以用环境变量 `BOARDS_REMOTE`（加 `BOARDS_USER`、`BOARDS_PASSWORD`）临时指定；`boardlab remote show` 看当前用的是哪个，`boardlab remote clear` 改回本机。远程时你在 boardd 那边是 `user:<登录名>`（ssh 方式是 `--user` 或本机的 `$USER`），agent 照常用 `BOARDS_HOLDER=claude:<会话>`，代表的就是这个人。远程拿到的锁凭证存在同一目录的 `tokens.json`。`boardlab boot` 给的本机文件会由 CLI 直接 `scp` 到 boardd 所在机器的一个临时上传路径（`POST /api/files/ticket`），boardd 只收一个很小的 adopt 请求并核对 sha256，同一个文件只传一次，3 天没用的删掉；本机 boardd 用硬链接或复制，同样不经过 HTTP 请求体。网页的「上传文件」走 boardd 自己的分片上传（见[「镜像市场」](#镜像市场)），每片最多 8 MiB，边收边写盘。所以在构建服务器上编完直接 `boardlab boot <板子> fsbl u-boot-opensbi ./Image.itb` 就行。
 
 ## 放在反向代理后面
 
