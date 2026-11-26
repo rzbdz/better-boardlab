@@ -61,11 +61,11 @@ execFileSync('sh', ['-c', `tar -cf - dist | tar -xf - -C '${stage}'`], { cwd: ro
 const tracked = dirs.concat('LICENSE', 'README.md')
 execFileSync('sh', ['-c', `git ls-files -z -- ${tracked.join(' ')} | tar --null -cf - -T - | tar -xf - -C '${stage}'`], { cwd: root })
 // The bsp tree board hosts are set up from: the files git tracks there, with serial-mux's.
-const bsp = join(root, 'externals/bsp')
+const bsp = join(root, 'externals/boardctrl')
 if (existsSync(join(bsp, 'deploy/bspd-install.sh'))) {
-  mkdirSync(join(stage, 'externals/bsp'), { recursive: true })
-  execFileSync('sh', ['-c', `git ls-files -z --recurse-submodules | tar --null -cf - -T - | tar -xf - -C '${join(stage, 'externals/bsp')}'`], { cwd: bsp })
-  writeFileSync(join(stage, 'externals/bsp/REVISION'), execFileSync('git', ['rev-parse', 'HEAD'], { cwd: bsp, encoding: 'utf8' }))
+  mkdirSync(join(stage, 'externals/boardctrl'), { recursive: true })
+  execFileSync('sh', ['-c', `git ls-files -z --recurse-submodules | tar --null -cf - -T - | tar -xf - -C '${join(stage, 'externals/boardctrl')}'`], { cwd: bsp })
+  writeFileSync(join(stage, 'externals/boardctrl/REVISION'), execFileSync('git', ['rev-parse', 'HEAD'], { cwd: bsp, encoding: 'utf8' }))
 }
 writeFileSync(join(stage, 'VERSION'), `${version}\n`)
 // Modules this distribution has on top of the shared ones (the internal one's CA module), for the installer to load.

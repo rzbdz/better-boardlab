@@ -27,7 +27,7 @@ export function ca(options: { cert: string | null }): Module<CaApi> {
           resolve({ subject: /subject=(.*)/.exec(stdout)?.[1]?.trim() ?? null, notAfter: /notAfter=(.*)/.exec(stdout)?.[1]?.trim() ?? null, error: null })
         })
       })
-      // Board hosts get it when they are installed (the bsp module asks for it here).
+      // Board hosts get it when they are installed (the boardctrl module asks for it here).
       if (cert) lab.kernel.setSetting('ca.cert', cert)
       lab.api.add('spacemit-dc-ca', [
         { method: 'GET', path: '/api/ca', about: '这个发行版带的内部证书（板卡主机装 bspd 时装上它）', handle: async () => ({ cert: !!cert, ...(await about()) }) },

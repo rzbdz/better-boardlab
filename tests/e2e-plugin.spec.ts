@@ -18,7 +18,7 @@ import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
 const ROOT = resolve(__dirname, '..')
-const BSP = join(ROOT, 'externals/bsp')
+const BSP = join(ROOT, 'externals/boardctrl')
 const CLI = join(ROOT, 'dist/cli.js')
 const PYTHON = process.env.BOARDLAB_E2E_PYTHON ?? '/root/workspace/bspvenv/bin/python'
 /** One holder throughout the test: the CLI takes the lock, and a request to boardd acts as the same holder. */
@@ -290,12 +290,12 @@ describe.skipIf(why)('end to end: a site plugin\'s debug path, through boardd to
     const boarddPort = await freePort()
     const stateDir = join(dir, 'boardd')
     mkdirSync(stateDir, { recursive: true })
-    writeFileSync(join(stateDir, 'boardd.json'), JSON.stringify({ modules: { bsp: {} } }, null, 2))
+    writeFileSync(join(stateDir, 'boardd.json'), JSON.stringify({ modules: { boardctrl: {} } }, null, 2))
     // The bsp boardd drives is this checkout's, not whatever `bsp` happens to be on the machine's PATH: a stale
     // install elsewhere has neither the rename nor the providers this test is about.
     const boarddChild = spawn(process.execPath, ['--no-warnings', CLI, 'serve', '--port', String(boarddPort), '--state-dir', stateDir, '--no-ui'], {
       cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'],
-      env: { ...process.env, BOARDS_BSP: join(BSP, 'bin', 'bsp'), PATH: `${join(BSP, 'bin')}:${process.env.PATH}` },
+      env: { ...process.env, BOARDS_BOARDCTRL: join(BSP, 'bin', 'bsp'), PATH: `${join(BSP, 'bin')}:${process.env.PATH}` },
     })
     const served = { url: `http://127.0.0.1:${boarddPort}`, process: boarddChild }
     boardd = served
@@ -313,7 +313,7 @@ describe.skipIf(why)('end to end: a site plugin\'s debug path, through boardd to
       if (!response.ok) throw new Error(`${path} answered ${response.status}: ${text.slice(0, 300)}`)
       return JSON.parse(text) as Record<string, unknown>
     }
-    await call('/api/labs/add', { id: 'plug-host', kind: 'bsp' })
+    await call('/api/labs/add', { id: 'plug-host', kind: 'boardctrl' })
     await call('/api/labs', { id: 'plug-host', enabled: true, url: `bspd+${host.url}`, password: token })
     const tested = await call('/api/labs/test', { id: 'plug-host' }) as { verifyOk?: boolean, verifyMessage?: string }
     expect(tested.verifyOk, tested.verifyMessage).toBe(true)

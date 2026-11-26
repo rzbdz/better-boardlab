@@ -10,7 +10,7 @@ boardlab is the development board lab: the boardd service, the `boardlab` CLI (a
 - `src/boardlab.ts`: the CLI entry (`boardlab serve` runs boardd).
 - `src/ui/`: the layer between modules and frontends: `contract.ts` (views a module offers: elements, operations as actions, jobs with progress, `open`, streams, and `custom`/`extra` for frontend-specific adaptations), `api.ts` (the browser client), `notify.ts` (what to tell a person, and the browser's notifications).
 - `frontends/<name>/`: the web frontends, each a whole page of its own that renders module views; `frontends/frontends.json` lists them and the default. A frontend knows no module's internals and a module no frontend.
-- `externals/<module>`: the external systems a module wraps, as git submodules named after that module: `externals/bsp` is the bsp CLI and board-host daemon the `bsp` module drives. Change them in their own repositories, then move the submodule.
+- `externals/<module>`: the external systems a module wraps, as git submodules named after that module: `externals/boardctrl` is the bsp CLI and board-host daemon the `bsp` module drives. Change them in their own repositories, then move the submodule.
 - `architecture.json`: the layering, checked by `core/scripts/check-architecture.mjs` (`pnpm check`, the build and the tests). Change the rules there, not around them.
 - `firmware/`: the firmware boardd loads, registered in `firmware.json` with each file's sha256.
 - `skills/boardlab`: the Claude skill for the `boardlab` CLI.
@@ -37,7 +37,7 @@ This repository (internal GitLab `main`) is the line we deploy and maintain. The
 - Anything internal-only that a generic module needs (site-specific boot steps, private images, host lists) goes in the bsp site / catalog repository, never in this repository's public files.
 - To bring a change to GitHub, cherry-pick its non-internal commits onto the `github` branch (or export with `node scripts/distribution.mjs github ../better-boardlab-github`), review the staged diff, commit signed with Signed-off-by, and push `github:main`. The export refuses to write files that match `distributions/github.json`'s forbidden patterns; fix the source, not the patterns.
 - Public text (README, docs, skills, code comments, commit messages) is written for users: what the software does and how to use it. No internal decisions, review notes, distribution differences, internal hosts or vendor-private mechanisms.
-- Submodules point at public repositories (`core`, `externals/bsp`).
+- Submodules point at public repositories (`core`, `externals/boardctrl`).
 
 ## Releases
 

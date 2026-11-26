@@ -191,7 +191,7 @@
       "firefly": [
         "jump-host"
       ],
-      "bsp": [
+      "boardctrl": [
         "hosts",
         "serial-mux"
       ],

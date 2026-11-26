@@ -5,7 +5,7 @@ import { entry as homeAssistant } from './modules/home-assistant/catalog.ts'
 import { entry as scriptSlots } from './modules/script-slots/catalog.ts'
 import { entry as bmc } from './modules/bmc/catalog.ts'
 import { entry as firefly } from './modules/firefly/catalog.ts'
-import { entry as bsp } from './modules/bsp/catalog.ts'
+import { entry as boardctrl } from './modules/boardctrl/catalog.ts'
 import { entry as clients } from './modules/clients/catalog.ts'
 import { entry as boardlab } from './modules/boardlab/catalog.ts'
 import { entry as terminal } from './modules/terminal/catalog.ts'
@@ -16,4 +16,4 @@ import { entry as nexusImages } from './modules/nexus-images/catalog.ts'
 import { entry as sftpImages } from './modules/sftp-images/catalog.ts'
 import { entry as human } from './modules/human/catalog.ts'
 
-export const CATALOG: CatalogEntry[] = [local, homeAssistant, scriptSlots, bmc, firefly, bsp, clients, boardlab, terminal, system, feedback, spacemitDcCa, nexusImages, sftpImages, human]
+export const CATALOG: CatalogEntry[] = [local, homeAssistant, scriptSlots, bmc, firefly, boardctrl, clients, boardlab, terminal, system, feedback, spacemitDcCa, nexusImages, sftpImages, human]
