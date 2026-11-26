@@ -1,6 +1,6 @@
 /**
- * The page parts a machine actually loads, for the frontend tests: the public module market's modules whose views the
- * tests are about (the notification bus, the console watchers, the request inbox). A boardd on such a machine answers
+ * The page parts a machine actually loads, for the frontend tests: the public module market's modules that bring views
+ * (the notification bus, the console watchers, the request inbox, the market's own page). A boardd on such a machine answers
  * `api/module-markets` with them, and the page imports each one at load (see `ui/market-ui.ts`).
  *
  * The tests mount them beside this build's own views, so a tab that moved to the market is still the tab a person sees —
