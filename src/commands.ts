@@ -5,7 +5,5 @@ import { commands as homeAssistant } from './modules/home-assistant/cli.ts'
 import { commands as scriptSlots } from './modules/script-slots/cli.ts'
 import { commands as boardctrl } from './modules/boardctrl/cli.ts'
 import { commands as system } from './modules/system/cli.ts'
-import { commands as alerts } from './modules/alerts/cli.ts'
-import { commands as consoleWatch } from './modules/console-watch/cli.ts'
 
-export const COMMAND_GROUPS: CommandGroup[] = [local, homeAssistant, scriptSlots, boardctrl, system, alerts, consoleWatch]
+export const COMMAND_GROUPS: CommandGroup[] = [local, homeAssistant, scriptSlots, boardctrl, system]

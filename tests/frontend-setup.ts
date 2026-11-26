@@ -5,6 +5,7 @@
  */
 import { vi } from 'vitest'
 import { mockState } from './mock-boardd.ts'
+import { marketPagesAnswer } from './public-market.ts'
 
 /** A board whose debug session the fake host has started (and not stopped). */
 const debugRunning = new Map<string, boolean>()
@@ -198,8 +199,10 @@ globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestIni
     ],
     channels: [{ id: 'lab', kind: 'feishu', title: 'BOARDLAB告警群', enabled: true, url: 'https://open.feishu.cn/…a1b2…', rules: [{ topics: ['failed'], tags: [] }], last: { at: state.now, ok: true, detail: 'HTTP 200' } }],
   })
-  // The module markets, and the watchers: the page's tabs read these.
+  // The module markets, and the watchers: the page's tabs read these. The market plugin's own page lists the markets
+  // this machine has, and `api/module-markets` is what the page imports a market module's views from (see public-market).
   if (path === '/api/market') return reply({ markets: [], problems: [], selected: [], canReload: true })
+  if (path === '/api/module-markets') return reply(marketPagesAnswer)
   if (path === '/api/console-watch') return reply({ watchers: [], problems: [] })
   if (path === '/api/lock' && method === 'POST') {
     const board = state.boards.find(b => b.name === body.board)!

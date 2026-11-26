@@ -30,7 +30,7 @@ async function stateWithMarket(): Promise<string> {
 }
 
 /** Every module that left this distribution: the market offers it, and this build has no copy of its source. */
-const MOVED = ['human', 'feedback']
+const MOVED = ['human', 'feedback', 'alerts', 'console-watch']
 
 describe.skipIf(!usable)('a module from the public market', () => {
   it.each(MOVED)('%s: imports, sets itself up in a lab, and brings the commands its manifest names', async (id) => {
@@ -49,29 +49,37 @@ describe.skipIf(!usable)('a module from the public market', () => {
       'const { group, problem } = await loadCommands(process.env.ENTRY, process.env.MODULE)',
       'if (problem) throw new Error(problem)',
       'const described = describe(group)',
-      'const exported = await import(process.env.MODULE_ENTRY)',
-      'const module = Object.values(exported).find(value => value && typeof value === "object" && typeof value.setup === "function")',
+      // The real reader, so a module exported as a factory (`alerts(...)`) loads as boardd loads it.
+      'const { importMarketModule } = await import(process.env.MARKETS)',
+      'const module = await importMarketModule({ id: process.env.MODULE, entry: process.env.MODULE_ENTRY })',
       'const { BoardLab } = await import(process.env.LAB)',
       'const { openDatabase } = await import(process.env.DB)',
-      'const lab = new BoardLab({ db: openDatabase(process.env.DATABASE), modules: [module] })',
+      // A module that injects a service takes it from another loaded module: the same market, its provider first.
+      'const providers = process.env.PROVIDER ? [await importMarketModule({ id: process.env.PROVIDER_ID, entry: process.env.PROVIDER })] : []',
+      'const lab = new BoardLab({ db: openDatabase(process.env.DATABASE), modules: [...providers, module] })',
       'const own = lab.api.list().filter(item => item.path.startsWith("/api/" + process.env.MODULE + "/") || item.path === "/api/" + process.env.MODULE)',
       'const stateParts = Object.keys(lab.state("user:a"))',
+      'const status = providers.map(item => lab.plugins().find(plugin => plugin.id === item.id)?.status)',
       'const ui = process.env.UI ? await import(process.env.UI) : null',
       'const views = ui && typeof ui.ui.views === "function" ? ui.ui.views(lab.state("user:a"), {}) : []',
-      'console.log(JSON.stringify({ id: module.id, endpoints: own.length, state: stateParts.filter(key => !["boards","labs","modules","plugins","proposals","now","you","yields","history","consoles"].includes(key)), commands: described.map(item => item.name), heading: described[0].group.title, pages: views.map(view => [view.id, view.slot, view.help ?? null]) }))',
+      'console.log(JSON.stringify({ id: module.id, endpoints: own.length, providers: status, state: stateParts.filter(key => !["boards","labs","modules","plugins","proposals","now","you","yields","history","consoles"].includes(key)), commands: described.map(item => item.name), heading: described[0].group.title, pages: views.map(view => [view.id, view.slot, view.help ?? null]) }))',
     ].join('\n'))
     const root = process.cwd()
     // The page part as the browser runs it: the built file, whose own imports of `boardlab/ui` point at the SDK through
     // the page's import map — a Node child has no such map, so the test loads it only when it resolves the SDK itself.
     const ui = offered.ui ? pathToFileURL(join(offered.uiDir!, offered.ui.slice(offered.ui.lastIndexOf("/") + 1))).href : null
+    const provider = id === 'console-watch' ? marketsOf(state)[0]!.modules.find(item => item.id === 'alerts') : null
     const env = {
       ...process.env,
       SDK: pathToFileURL(sdk).href,
+      ...(provider ? { PROVIDER: provider.entry, PROVIDER_ID: provider.id } : {}),
       UI_SDK: pathToFileURL(join(process.cwd(), 'dist/sdk.browser.js')).href,
       ENTRY: offered.cli!,
       MODULE: id,
-      MODULE_ENTRY: pathToFileURL(offered.entry).href,
+      // A real path: the loader hands it to `import()` itself, and a file URL would be encoded twice.
+      MODULE_ENTRY: offered.entry,
       MARKET_CLI: pathToFileURL(join(root, 'core/src/cli/market-cli.ts')).href,
+      MARKETS: pathToFileURL(join(root, 'core/src/server/markets.ts')).href,
       LAB: pathToFileURL(join(root, 'core/src/core/lab.ts')).href,
       DB: pathToFileURL(join(root, 'core/src/core/db.ts')).href,
       DATABASE: join(state, 'boards.sqlite'),
@@ -82,6 +90,8 @@ describe.skipIf(!usable)('a module from the public market', () => {
     const answer = JSON.parse(out.trim().split('\n').at(-1)!)
     expect(answer.id).toBe(id)
     expect(answer.endpoints).toBeGreaterThan(0)
+    // Whatever it injected was loaded and active, not left waiting: a module from a market takes its services from there.
+    expect(answer.providers.every((status: string | undefined) => status === 'active')).toBe(true)
     expect(answer.commands.length).toBe(1)
     expect(answer.pages.some(([, slot]: [string, string]) => slot === 'page')).toBe(true)
   }, 60_000)

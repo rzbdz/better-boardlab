@@ -214,11 +214,7 @@
       "sftp-images": [
         "hosts"
       ],
-      "market": [],
-      "alerts": [],
-      "console-watch": [
-        "alerts"
-      ]
+      "market": []
     }
   },
   "maxLines": 800

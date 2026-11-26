@@ -37,8 +37,11 @@ const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { 
 beforeAll(async () => {
   document.body.innerHTML = '<div id="root"></div>'
   const { MODULE_UIS } = await import('../src/uis.ts')
+  // The tabs the market brings are the market's own page parts, as a machine loads them (see public-market.ts).
+  const { marketModuleUis } = await import('./public-market.ts')
+  const fromMarket = await marketModuleUis()
   const { mountPage } = await import('../frontends/modern/main.tsx')
-  mountPage(MODULE_UIS)
+  mountPage([...MODULE_UIS, ...fromMarket])
 })
 
 describe('Modern frontend', () => {
