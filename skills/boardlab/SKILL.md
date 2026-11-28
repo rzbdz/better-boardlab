@@ -38,11 +38,11 @@ description: 通过 boardlab CLI 使用实验室开发板和 SDK：先拿锁，�
 
 ```sh
 boardlab list --json                         # 不知道用哪块板、谁在用时才看
-boardlab lock com260 --for "调试 U-Boot 网络"  # 拿锁；被占用时退出码 3
-boardlab reset com260
-boardlab send com260 'printenv ethaddr' --wait '=> ' --timeout 10s
-boardlab log com260 --lines 200
-boardlab unlock com260                       # 锁没有时间限制，用完一定要放锁，排队的人才能拿到
+boardlab lock <板子> --for "调试 U-Boot 网络"  # 拿锁；被占用时退出码 3
+boardlab reset <板子>
+boardlab send <板子> 'printenv ethaddr' --wait '=> ' --timeout 10s
+boardlab log <板子> --lines 200
+boardlab unlock <板子>                       # 锁没有时间限制，用完一定要放锁，排队的人才能拿到
 ```
 
 - 别人持有锁时只能看（`list`、`show`、`log`、`console`），不能输入或控制。要等就排队，先到先得：
@@ -104,7 +104,7 @@ boardlab unlock com260                       # 锁没有时间限制，用完一
 板子外面的事你做不了：插拔线、把板子接到某个口、按按钮、按住 BOOT 再按 RESET。不要猜着让别人做，也不要假设已经插好了——用 `boardlab ask` 请人，等结果：
 
 ```sh
-boardlab ask "把 K3 板的 USB 线插到 2-1.1" --kind 插拔 \
+boardlab ask "把这块板的 USB 线插到 2-1.1" --kind 插拔 \
   --body "插好后板上串口会打印 ROM: usb download handler；下载口应该出现在 usb:2-1.1" --timeout 10m
 ```
 
@@ -154,6 +154,8 @@ boardlab unlock boardctrl-board-1
 ```
 
 - `boardlab show <board> --json` 里 `lab.sdks` 是这块板能跑的 SDK；不在里面的不要硬启动。
+- **`boot --sdk` 是纯内存启动：板卡主机按 SDK 的配方，把每个阶段用 `fastboot stage` 送进 RAM，再用 `fastboot continue` 启动；NOR/UFS 上存的那些固件（有的板子上是 ESOS、OpenSBI、U-Boot 及其环境）一个都不读，也不受影响。** 所以改了其中任何一个组件的源码，重新构建后用同样的命令再 RAM 启动就能验证，**不需要先烧 NOR**；只有 `flash --sdk` 才写存储。
+- 但“改了源码”和“RAM 启动的是改后的东西”之间隔着**构建产物的打包**：配方 stage 的是某个产物文件（例如 `u-boot-opensbi.itb`），它可能在打包时把别的组件嵌进去（K3 的 ESOS 就是嵌在 `u-boot-opensbi.itb` 里的）。改了源码只重跑它自己的构建目标，打包那个产物没重跑，启动的仍是旧代码。**每个 SDK 的哪个阶段由哪个产物、哪个构建目标重新打包，写在它自己的 skill 里**：`boardlab guidance --sdk <sdk>`，改固件类组件（U-Boot、OpenSBI、ESOS、FSBL）之前先看一眼。
 - SDK 配方拿不到的本机自定义文件（例如自己打的 FIT）才让 CLI 用 scp 送过去：`boardlab boot <board> fsbl u-boot-opensbi ./Image.itb`。URL 或板端已有路径用 `boardlab boot <board> https://…/Image.itb`、`boardlab boot <board> host:/绝对路径`，由板端自己取并计算 sha256，不上传。网页上传是给人用的（分片传，boardd 自己算 sha256）；CLI 一律用 scp。
 - 只在调 U-Boot、edk2 或它们加载的内核时：`boardlab boot <board> --sdk <sdk> --break <名字>` 停在 recipe 的 `breaker:` 那一步（常见 `uboot`、`edk2`；页面启动对话框的「停在哪」列出的就是可用的名字，没有列出来的不要猜）。edk2 的流程停在 UEFI Shell / ACPI 阶段，U-Boot 的停在自己的命令行，之后在串口里自己操作。
 - 启动或刷机卡住了用 `boardlab cancel <board>`：正在跑的这一步会被停下（连同它起的进程），锁还在你手里。被取消的命令以**退出码 4** 结束（3 是被占用或连不上，0 才是成功）：不要把 4 当成功，也不要自动重跑。
@@ -182,8 +184,11 @@ boardlab guidance --list            # 这一层有哪些可问：通用提示、
 boardlab guidance                   # 第一层：站点和 platform 的通用提示（适合每块板子）
 boardlab guidance --soc <soc>       # 第二层：这颗 SoC 的笔记 + 它的资料在哪
 boardlab guidance --sdk <sdk>       # 第三层：这个 SDK 自己的 SKILL.md（构建、启动、刷机怎么做）
-boardlab guidance --dut <board>     # 一次问全：问板子所在主机它的 SoC 和 SDK，自动带上上面三层
+boardlab guidance --dut <board>     # 一次问全：问板子所在主机它的 SoC 和它列出的每个 SDK，自动带上上面三层
 ```
+
+`--dut` 的答案里，板子列出的**每个** SDK 的 skill 都在（一块 K3 板通常列六个）；几个 SDK 的 skill 内容完全
+相同时只出现一次，标题里写着是哪几个 SDK 共用的。
 
 - **碰上问题才问，不是每个任务开头都问**：任务照常跑通，就不用去查这些。卡住时，`boardlab guidance --dut <board>` 一次就能拿到适用这块板的知识，`boardlab show <board> --json` 的 `lab.soc` 和 `lab.sdks` 说明这块板认得的平台和 SDK。
 - **每一层只回答自己那一层**：通用提示是给一屋子板子的；SoC 笔记是这颗芯片的复位方式、串口电平、boot ROM 行为；SDK skill 是这份源码树怎么编译、怎么启动、有哪些变形。上层不重复下层，引用下层。
@@ -221,6 +226,18 @@ boardlab registry hosts                             # 每台主机拿到的目�
 - 登记后板子的 SDK 由它的 SoC 和 boardctrl 的 SDK 目录决定；要改 SoC/SDK 用 `boardlab set <板子> --soc <SoC> [--sdks a,b]`，或网页板子页的「改登记」。`boardlab set --model <型号>` 记型号。
 - 自动发现（boardctrl 的「自动刷机」）会让实验室逐个拉没人用的复位线，会复位板子，只在用户要求时运行；找到的是改动建议，`boardlab proposals apply <id> [--name <板名>]` 才登记。知道这批板子接在哪些排针上时给它 `--set prefer=12,13` 先试那些 GPIO（`12,13`、`GPIO12`、`gpio_13`、`P15` 等写法由后端认）。
 - 发现卡住或用户不想要了：`boardlab lab cancel <实验室>`，不要等（会停在当前这一步，已经登记的留着）。
+
+## 模块和模块市场
+
+boardd 能做什么由它装的模块决定。`boardlab module` 列出装了的模块：每个是什么、要什么（`inject`）、给什么（`provide`）、在不在跑；不在跑的会说为什么（等着哪个服务、或者起不来）。`boardlab module search <文字>` 按名字、说明和标签在**装了的**和**市场里的**模块里一起找。
+
+市场里的模块不是随 boardlab 发的：`boardlab market` 列出这台机器加了哪些市场，`boardlab market show <市场>` 看一个市场提供什么，`boardlab market add <市场> <git 地址>` 加一个。装哪个由 boardd 的配置说（`boardd.json` 的 `modules` 里写模块名和它的设置），**改完要重启 boardd 才生效**；市场更新同理（`boardlab market update --all` 会列出哪个模块的代码变了）。
+
+市场在 **boardd 那台机器**的状态目录里。连的是别的机器上的 boardd 时，`boardlab market` 和 `boardlab module change` 在那边跑，读写那边的市场；那边太旧、不能替你跑时会明说「要在 boardd 那台机器上跑」，那时到那台机器上运行即可。
+
+- 不要为了让某个模块工作去改 boardd 的状态目录或市场复制品里的文件：那是 git 的复制品，`market update` 会盖掉。要改就去改市场仓库。
+- 一个模块在 `boardlab module` 里是「等着」，说明它 `inject` 的服务没人提供：看是哪个模块没装或起不来，别硬重启。
+- 装了什么模块、某个模块为什么不在跑，先看 `boardlab module --json` 再说，不要猜。
 
 ## 全部接口
 
