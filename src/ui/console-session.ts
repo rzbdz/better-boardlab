@@ -53,6 +53,8 @@ const text = (error: unknown) => error instanceof Error ? error.message : String
 const pad = (n: number) => String(n).padStart(2, '0')
 /** A time of day at the start of a line, dimmed so it reads as a stamp and not as the board's own words. */
 const dim = (clock: string) => `\x1b[2m[${clock}]\x1b[22m `
+/** How wide a stamp is on the screen (`[HH:MM:SS] `): what a line drawn over from column 0 must start past. */
+export const STAMP_CELLS = 11
 const nowClock = () => { const at = new Date(); return `${pad(at.getHours())}:${pad(at.getMinutes())}:${pad(at.getSeconds())}` }
 
 export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSession {
@@ -128,8 +130,12 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
     while (at < data.length) {
       if (lineStart) { out += dim(nowClock()); lineStart = false }
       const feed = data.indexOf('\n', at)
-      if (feed < 0) { out += data.slice(at); break }
-      out += data.slice(at, feed + 1)
+      const chunk = data.slice(at, feed < 0 ? data.length : feed + 1)
+      // A carriage return that goes back to the line's start redraws the line (`\r 75%` over a progress bar): the row
+      // keeps the stamp it has, so the text overwrites that line's own start, not the stamp's cells — and the rest of
+      // what it drew is cleared. A bare `\r` on a line that has no stamp yet only moves the cursor, as it always did.
+      out += lineStart ? chunk : chunk.replace(/\r(?!\n)/g, `\r\x1b[${STAMP_CELLS}C\x1b[K`)
+      if (feed < 0) break
       lineStart = true
       at = feed + 1
     }
