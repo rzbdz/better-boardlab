@@ -300,7 +300,8 @@ describe('console session backlog recovery', () => {
     expect(output.join('')).toBe('\x1b[2m[14:39:11]\x1b[22m old\r\n\x1b[2m[14:39:11]\x1b[22m unstamped\r\n')
     output.length = 0
     // Live output: a chunk cut mid-line continues its line, and a carriage return alone does not start one (a progress
-    // bar redraws one line rather than filling the screen).
+    // bar redraws one line rather than filling the screen). The redraw starts past the stamp, so it overwrites the
+    // line's own text instead of eating the stamp's cells, and the rest of what was drawn is cleared.
     vi.setSystemTime(new Date(2026, 10, 30, 10, 11, 13))
     streams[0]!.emit('output', 'U-Boot \r\n')
     vi.setSystemTime(new Date(2026, 10, 30, 10, 11, 14))
@@ -308,7 +309,7 @@ describe('console session backlog recovery', () => {
     streams[0]!.emit('output', '\r\n')
     vi.setSystemTime(new Date(2026, 10, 30, 10, 11, 15))
     streams[0]!.emit('output', ' 50%\r 75%')
-    expect(output.join('')).toBe('\x1b[2m[10:11:13]\x1b[22m U-Boot \r\n\x1b[2m[10:11:14]\x1b[22m SPL 2022.10\r\n\x1b[2m[10:11:15]\x1b[22m  50%\r 75%')
+    expect(output.join('')).toBe('\x1b[2m[10:11:13]\x1b[22m U-Boot \r\n\x1b[2m[10:11:14]\x1b[22m SPL 2022.10\r\n\x1b[2m[10:11:15]\x1b[22m  50%\r\x1b[11C\x1b[K 75%')
     session.dispose()
   })
 
