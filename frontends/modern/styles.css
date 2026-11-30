@@ -389,6 +389,11 @@ body.console-full .detail{height:100vh}
 /* boots: a quiet rail beside the scrollbar, a tick per boot line tinted by its stage; the knob opens the list */
 .logwrap{position:relative;flex:1;min-height:0;display:flex}
 .logwrap .logs{flex:1}
+/* the log's first read: a veil over the list while boardd says how long it is and what its last lines are, so an empty
+   panel reads as loading and not as a log with nothing in it (or a page that hung) */
+.loading{position:absolute;inset:0;z-index:4;display:grid;place-items:center;background:var(--bg);animation:fade .15s}
+.loading .in{display:flex;align-items:center;gap:10px;color:var(--sub);font-size:12.5px}
+.loading .spin{color:var(--blue)}
 .lboots,.bl-boots,.terminal .tboots{--b-rom:167,139,250;--b-spl:96,165,250;--b-firmware:45,212,191;--b-loader:251,146,60;--b-kernel:74,222,128}
 .lboots,.terminal .tboots{position:absolute;top:6px;bottom:6px;right:12px;width:10px;z-index:3;pointer-events:none}
 .terminal .tboots{top:10px;bottom:8px;right:18px}
