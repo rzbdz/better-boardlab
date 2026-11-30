@@ -209,8 +209,11 @@ describe('Modern frontend', () => {
     expect(document.querySelector('.tilebox')?.textContent).toContain('使用中')
     expect(await button('排队')).toBeTruthy()
     fireEvent.click(await button('日志'))
+    // Until boardd's first answer, the panel says it is reading: an empty list would read as an empty log, or a hang.
+    expect(document.querySelector('.logwrap .loading')?.textContent).toContain('正在读日志')
     // The whole log is as long as it is: only the lines in view are read, a page at a time, from the end.
     await waitFor(() => expect(document.querySelector('.lfoot')?.textContent).toContain('共 5,000 行'), wait)
+    expect(document.querySelector('.logwrap .loading')).toBeNull()
     expect(calls.some(c => /^api\/logs\?board=boardctrl-k1-cm1&at=end/.test(c.path))).toBe(true)
     await waitFor(() => expect(screen.getByTestId('log-lines').textContent).toContain('U-Boot SPL line 4999'), wait)
     const reads = calls.filter(c => c.path.startsWith('api/logs?') && /at=line%3A/.test(c.path))
