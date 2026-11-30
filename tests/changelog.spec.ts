@@ -102,8 +102,18 @@ describe('a release changelog', () => {
   it('leaves out a marker subject only when it is a version, not a change that starts the same way', () => {
     git('init', '-q', '-b', 'main')
     const made = commit('release: 0.4.2 makes the download retry')
-    expect(subjectsSince('', 'HEAD', dir)).toContain('release: 0.4.2 makes the download retry')
-    expect(git('rev-parse', 'HEAD')).toBe(made)
+    // A bare stable version, or a candidate's version alone or with a dash, is how releases were marked: not a change.
+    const marker = commit('0.5.0rc19 — a shorter skill that asks the CLI for usage', 'marker')
+    commit('0.5.0rc2', 'bare')
+    commit('boardlab 0.4.6', 'older')
+    expect(subjectsSince(made, 'HEAD', dir)).toEqual([])
+    // A change whose subject starts the same way stays: it says what changed, not only which version it is.
+    const retry = commit('release: 0.4.2 makes the download retry', 'retry')
+    const timing = commit("0.2.65 — a module has boardd's timing", 'timing')
+    expect(subjectsSince(made, 'HEAD', dir)).toEqual(['release: 0.4.2 makes the download retry', "0.2.65 — a module has boardd's timing"])
+    expect(git('rev-parse', 'HEAD')).not.toBe(marker)
+    expect(git('rev-parse', 'HEAD')).toBe(timing)
+    expect(git('rev-parse', 'HEAD~1')).toBe(retry)
   })
 
   it('has no base for a first release, so the last commit is listed', () => {
