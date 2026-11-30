@@ -79,7 +79,8 @@ export function setHiddenMarks(board: string, die: string | undefined, hidden: s
 
 /** How many cells of a row the cheap test reads: every mark the core and a SoC ship starts well within its first words. */
 const PREFIX_CELLS = 24
-/** The cells a time of day takes at the start of a line (`[HH:MM:SS] `), which a console that shows times puts there. */
+/** The cells a time of day takes at the start of a line (`[HH:MM:SS] `), which a console that shows times puts there: the
+ *  one `console-session.ts` writes and this reads past. */
 const STAMP_CELLS = 11
 /** The time a console that shows one puts before a line: `[HH:MM:SS] `. */
 const LINE_STAMP = /^\[\d\d:\d\d:\d\d\] /
