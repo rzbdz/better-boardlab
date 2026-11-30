@@ -135,12 +135,19 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
     }
     return out
   }
-  /** The line as a console that shows times draws it: serial-mux's own stamp as the time it was read, or (a stamp the
-   *  daemon did not write) the time the line is being drawn. */
-  const stamped = (line: string) => {
+  /** The line as a console that shows times draws it: serial-mux's own stamp as the time it was read, or the time of
+   *  the stamped line before it (a stamp the daemon did not write: its clock, not one per line of a boot), or the time
+   *  the backlog is drawn when nothing before it carries one. */
+  const stamped = (line: string, before: string | null) => {
     if (!time) return line
     const stamp = LOG_STAMP.exec(line)
-    return stamp ? dim(stamp[1]!) + line.slice(stamp[0].length) : dim(nowClock()) + line
+    return dim(stamp ? stamp[1]! : before ?? nowClock()) + line.replace(LOG_STAMP, '')
+  }
+  /** The backlog with the time of each line: a line keeps the time of the stamped line before it, so a boot log shows
+   *  the clock of its reads, not the second the page happened to reconnect. */
+  const backfill = (lines: readonly string[], before: string | null) => {
+    let clock = before
+    return lines.map(line => { const stamp = LOG_STAMP.exec(line); if (stamp) clock = stamp[1]!; return stamped(line, clock) })
   }
   /** Text on the screen: the page's notice as it is, a line of the board's with the time it is drawn when the console
    *  shows times. Where the next line starts is kept either way (a notice ends with a line feed). */
@@ -161,15 +168,15 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
     }
     const lines = value
     if (!shown) {
-      // The backlog is drawn at once, each line with the time serial-mux read it.
-      note(lines.map(stamped).join('\r\n') + '\r\n')
+      // The backlog is drawn at once, each line with the time it was read (see `backfill`).
+      note(backfill(lines, null).join('\r\n') + '\r\n')
       shown = true
     } else {
       const last = lastLine()
       const at = last === null ? -1 : lines.findLastIndex(line => line.replace(ANSI_CODES, '').replace(LOG_STAMP, '').trim() === last)
       // If the old tail is absent from this backlog, repeating all of it is worse than asking for a manual refresh.
       const missed = at >= 0 ? lines.slice(at + 1) : []
-      note(`\r\n\x1b[2m[${restarted ? `${RESTART_REASON}，` : ''}串口重新连接${missed.length ? `，补上断开期间的 ${missed.length} 行` : ''}]\x1b[0m\r\n` + (missed.length ? missed.map(stamped).join('\r\n') + '\r\n' : ''))
+      note(`\r\n\x1b[2m[${restarted ? `${RESTART_REASON}，` : ''}串口重新连接${missed.length ? `，补上断开期间的 ${missed.length} 行` : ''}]\x1b[0m\r\n` + (missed.length ? backfill(missed, null).join('\r\n') + '\r\n' : ''))
     }
     tail = lines.slice(-5).map(line => line.replace(LOG_STAMP, '')).join('\n')
     attempts = 0
