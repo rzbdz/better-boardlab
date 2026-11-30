@@ -284,6 +284,41 @@ describe('console session backlog recovery', () => {
     session.dispose()
   })
 
+  it('shows each line with the time it was read: the backlog\'s own stamp, and the clock for output as it arrives', () => {
+    // Local time, the same clock serial-mux reads its dates by.
+    vi.setSystemTime(new Date(2026, 10, 30, 10, 11, 12))
+    const session = createConsoleSession({
+      board: 'a board', die: 'die/0', time: true,
+      onOutput: text => output.push(text),
+      onStatus: (status, reason) => { statuses.push(status); reasons.push(reason) },
+      onError: error => errors.push(error),
+    })
+    // A backlog line's date goes; its time of day stays at the start of the line, and a line serial-mux did not stamp
+    // gets the time it arrived. A stamp is dimmed, so it reads as a stamp and not as the board's own words.
+    streams[0]!.emit('history', ['[2026-11-05 14:39:11] old', 'unstamped'])
+    expect(output.join('')).toBe('\x1b[2m[14:39:11]\x1b[22m old\r\n\x1b[2m[10:11:12]\x1b[22m unstamped\r\n')
+    // Live output: a chunk cut mid-line continues its line, and a carriage return alone does not start one (a progress
+    // bar redraws one line rather than filling the screen).
+    output.length = 0
+    vi.setSystemTime(new Date(2026, 10, 30, 10, 11, 13))
+    streams[0]!.emit('output', 'U-Boot \r\n')
+    vi.setSystemTime(new Date(2026, 10, 30, 10, 11, 14))
+    streams[0]!.emit('output', 'SPL 2022.10')
+    streams[0]!.emit('output', '\r\n')
+    vi.setSystemTime(new Date(2026, 10, 30, 10, 11, 15))
+    streams[0]!.emit('output', ' 50%\r 75%')
+    expect(output.join('')).toBe('\x1b[2m[10:11:13]\x1b[22m U-Boot \r\n\x1b[2m[10:11:14]\x1b[22m SPL 2022.10\r\n\x1b[2m[10:11:15]\x1b[22m  50%\r 75%')
+    session.dispose()
+  })
+
+  it('a console that does not ask shows the stream as it is', () => {
+    const session = open()
+    streams[0]!.emit('history', ['[2026-11-05 14:39:11] old'])
+    streams[0]!.emit('output', 'plain\r\n')
+    expect(output.join('')).toBe('[2026-11-05 14:39:11] old\r\nplain\r\n')
+    session.dispose()
+  })
+
   it('conservatively shows only a reconnect marker if the previous tail has no match', async () => {
     const session = open()
     streams[0]!.emit('history', ['line no longer retained'])

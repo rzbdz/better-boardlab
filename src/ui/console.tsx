@@ -210,7 +210,9 @@ function open(board: string, die: string | undefined, dark: boolean): Live {
   // -1 as the index: more matches than are highlighted.
   finder.onDidChangeResults(({ resultIndex, resultCount }) => live.onResults({ index: resultIndex, count: resultCount }))
   session = createConsoleSession({
-    board, die,
+    // Each line starts with the time it was read (serial-mux's own for the backlog, the clock for what arrives): the
+    // question "when did the board say this" comes up on every log, and the time of day is all a console needs.
+    board, die, time: true,
     onOutput: data => term.write(data),
     onStatus: (status, reason) => { live.status = status; live.reason = reason; live.onStatus(status, reason) },
     onError: error => live.onError(consoleErrorText(error)),
