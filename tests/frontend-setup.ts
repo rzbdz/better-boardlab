@@ -5,6 +5,7 @@
  */
 import { vi } from 'vitest'
 import { mockState } from './mock-boardd.ts'
+import { marketPagesAnswer } from './public-market.ts'
 
 /** A board whose debug session the fake host has started (and not stopped). */
 const debugRunning = new Map<string, boolean>()
@@ -14,12 +15,12 @@ export let state = mockState()
 export function resetMock() { state = mockState(); calls.length = 0; debugRunning.clear(); document.cookie = 'boardlab-frontend=; max-age=0' }
 
 const history = {
-  actions: [{ id: 1, at: state.now, actor: 'user:bob', board: 'boardctrl-k3-cm1', kind: 'reset', detail: null, ok: false, message: 'no sign of download mode' }],
-  leases: [{ id: 'l1', board: 'boardctrl-k3-deb1', holder: 'user:alice', purpose: '临时调试', startedAt: state.now, status: 'held', endedAt: null, endReason: null }],
+  actions: [{ id: 1, at: state.now, actor: 'user:bob', board: 'boardctrl-k1-cm1', kind: 'reset', detail: null, ok: false, message: 'no sign of download mode' }],
+  leases: [{ id: 'l1', board: 'boardctrl-k1-deb1', holder: 'user:alice', purpose: '临时调试', startedAt: state.now, status: 'held', endedAt: null, endReason: null }],
   scans: [],
 }
 
-// The bsp site: one build server with one SDK, one SDK on a source tree, a SoC whose probe image is not there.
+// The boardctrl site: one build server with one SDK, one SDK on a source tree, a SoC whose probe image is not there.
 const doc = (kind: string, id: string, fields: Record<string, string>, layer = 'site') => ({ kind, id, file: `sdk/${kind}/${id}.yaml`, layer, text: `id: ${id}\n`, fields })
 const site = {
   source: 'managed', url: '', branch: 'main', ready: true, revision: 'abc1234', commit: { subject: 'Add SDK vendor-a', at: '2026-11-10T09:00:00Z' }, ahead: 0,
@@ -135,21 +136,25 @@ globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestIni
     const tree: Array<[string, string, string]> = [['soc-a', 'folder', 'soc-a'], ['soc-a/new.zip', 'image', 'new.zip'], ['soc-a/old', 'folder', 'soc-a/old'], ['soc-a/old/deep.zip', 'image', 'deep.zip'], ['soc-b', 'folder', 'soc-b'], ['soc-b/disk.iso', 'image', 'disk.iso']]
     const entries = words === 'nothing' ? [] : tree.filter(([at, kind, name]) => kind === 'image' ? name.includes(words) : tree.some(([below, k2]) => k2 === 'image' && below.startsWith(`${at}/`) && below.split('/').at(-1)!.includes(words)))
       .map(([at, kind, name]) => ({ path: at, name, kind, soc: 'k3', ...(kind === 'image' ? { size: 2 << 20, modified: '2026-11-20T08:00:00Z' } : {}) }))
-    if (url.searchParams.get('board')) for (const entry of entries) if (entry.kind === 'image') (entry as Record<string, unknown>).refused = entry.name.endsWith('zip') ? null : 'boardctrl-k3-deb1 的后端刷不了这种包'
+    if (url.searchParams.get('board')) for (const entry of entries) if (entry.kind === 'image') (entry as Record<string, unknown>).refused = entry.name.endsWith('zip') ? null : 'boardctrl-k1-deb1 的后端刷不了这种包'
     // A market searched by an index that stopped short says so; the shelf answers whole.
     return reply({ market: 'shelf', text: words, entries, folders: 3, by: 'index', partial: false, readAt: state.now })
   }
   if (path === '/api/markets/shelf/targets') return reply([
-    { board: 'boardctrl-k3-deb1', soc: 'k3', mine: true, free: false, why: null },
+    { board: 'boardctrl-k1-deb1', soc: 'k3', mine: true, free: false, why: null },
     { board: 'boardctrl-k1-pico', soc: 'k1', mine: false, free: true, why: null },
-    { board: 'boardctrl-k3-cm1', soc: 'k3', mine: false, free: false, why: 'user:bob 在用' },
+    { board: 'boardctrl-k1-cm1', soc: 'k3', mine: false, free: false, why: 'user:bob 在用' },
   ])
   // What a package would write: streamed like the backend fetching it, then its plan.
   if (path === '/api/flash/plan' && method === 'POST') {
-    const plan = { package: 'new.zip', partial: true, notes: [], media: [{ id: 'disk', label: 'disk · 8 MiB', size: 8 << 20, partitions: [
-      { name: 'boot', offset: 0, size: 2 << 20, image: 'boot.img', payload: 1 << 20, selectable: true },
-      { name: 'rootfs', offset: 2 << 20, size: null, image: 'rootfs.img', payload: 3 << 20, selectable: true },
-    ] }] }
+    // Two layouts, one per medium: the plan offers them by name, as a package carrying a NOR flash's and a disk's
+    // tables does, and choosing one writes that medium alone.
+    const plan = { package: 'new.zip', partial: true, notes: [],
+      presets: [{ id: 'nor', label: 'NOR 启动', about: '只刷 NOR 上那套', layout: 'nor', partitions: ['boot'] }],
+      media: [{ id: 'disk', label: 'disk · 8 MiB', size: 8 << 20, partitions: [
+        { name: 'boot', offset: 0, size: 2 << 20, image: 'boot.img', payload: 1 << 20, selectable: true },
+        { name: 'rootfs', offset: 2 << 20, size: null, image: 'rootfs.img', payload: 3 << 20, selectable: true },
+      ] }] }
     const text = `event: out\ndata: ${JSON.stringify({ text: 'fetching new.zip 100%' })}\n\nevent: exit\ndata: ${JSON.stringify({ ok: true, plan })}\n\n`
     return new Response(text, { headers: { 'content-type': 'text/event-stream' } })
   }
@@ -187,12 +192,40 @@ globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestIni
     }
     return reply({ lines: [text(0), text(1)], matched: 2, truncated: false, source: 'backend' })
   }
+  // A person saying an agent's ask is done: the state stops carrying it as open (the real module answers the asker).
+  if (path === '/api/human/resolve' && method === 'POST') { (state as unknown as { human?: unknown }).human = { open: 0, items: [] }; return reply({ message: `#${(body as { id: number }).id} 做好了` }) }
   // A person acknowledging boardd's database restore: the state stops reporting it.
   if (path === '/api/database/acknowledge' && method === 'POST') { const acknowledged = state.restored ?? null; state.restored = null; return reply({ acknowledged }) }
+  // The notification bus: what boardd recorded, and the channels it pushes to. One failure and one aging match, so a
+  // page that draws it shows the bus's own alerts beside the page's own notices.
+  if (path === '/api/alerts') return reply({
+    alerts: [
+      { id: 2, at: state.now, topic: 'aging', board: 'boardctrl-k1-musecard', title: 'aging-1：panic', body: 'Kernel panic - not syncing', tags: ['aging-1', 'boardctrl-k1-musecard'], actor: 'console:aging-1', delivered: [{ channel: 'lab', ok: true, detail: 'HTTP 200' }] },
+      { id: 1, at: state.now, topic: 'failed', board: 'boardctrl-k1-cm1', title: 'boardctrl-k1-cm1：复位失败', body: 'GPIO 超时', tags: ['boardctrl-k1-cm1'], actor: 'user:dana', delivered: [] },
+    ],
+    channels: [{ id: 'lab', kind: 'chat', title: '实验室告警群', enabled: true, url: 'https://chat.example.org/hook/…a1b2…', rules: [{ topics: ['failed'], tags: [] }], last: { at: state.now, ok: true, detail: 'HTTP 200' } }],
+  })
+  // The module markets, and the watchers: the page's tabs read these. The market plugin's own page lists the markets
+  // this machine has, and `api/module-markets` is what the page imports a market module's views from (see public-market).
+  if (path === '/api/market') return reply({ markets: [], problems: [], selected: [], canReload: true })
+  if (path === '/api/module-markets') return reply(marketPagesAnswer)
+  if (path === '/api/console-watch') return reply({ watchers: [], problems: [] })
   if (path === '/api/lock' && method === 'POST') {
     const board = state.boards.find(b => b.name === body.board)!
     board.lease = { id: 'new', board: board.name, holder: state.you, purpose: body.purpose, startedAt: state.now, status: 'held', endedAt: null, endReason: null }
     return reply({ lease: board.lease, token: 't', gateToken: null, queued: null })
+  }
+  // A person steps in on a board for one operation: the lock stays its holder's, and the page is told who is operating.
+  if (path === '/api/take-over' && method === 'POST') {
+    const board = state.boards.find(b => b.name === body.board)!
+    board.stepping = state.you
+    return reply({ lease: board.lease, token: 'stepped-in' })
+  }
+  // The operation the step-in was for ends: the board is its holder's again, as boardd does.
+  if (path === '/api/reset' && method === 'POST') {
+    const board = state.boards.find(b => b.name === body.board)!
+    board.stepping = null
+    return reply({ ok: true })
   }
   return reply({ ok: true })
 }) as typeof fetch

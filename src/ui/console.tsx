@@ -10,7 +10,7 @@
 import { FitAddon } from '@xterm/addon-fit'
 import { SearchAddon, type ISearchOptions } from '@xterm/addon-search'
 import { Terminal } from '@xterm/xterm'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { BootRail } from './bootrail.tsx'
 import { BootMarksAddon, bootMarks, forgetBootMarks, type BootLine, type BootMark } from './boots.ts'
 import { CONSOLE_WORDS, consoleErrorText, createConsoleSession, type ConsoleSession } from './console-session.ts'
@@ -19,6 +19,7 @@ import type { ConsoleStatus } from './console-session.ts'
 export type { ConsoleStatus } from './console-session.ts'
 export { consoleStatusText } from './console-session.ts'
 
+/** A console of one chip, kept per board while the page is open (see `open`). */
 interface Live {
   el: HTMLDivElement
   status: ConsoleStatus
@@ -143,8 +144,11 @@ function open(board: string, die: string | undefined, dark: boolean): Live {
   // is put back where it should be whenever that answer cannot be trusted.
   let following = true
   /** Whether the viewport can say where in the buffer it is: a pinned scrollbar (a bar not yet measured, or a
-   *  console whose rows all fit) has no position to report, so it can be neither read nor believed. */
-  const usable = () => { const vp = el.querySelector('.xterm-viewport'); return !!vp && vp.scrollHeight > vp.clientHeight + 1 }
+   *  console whose rows all fit) has no position to report, so it can be neither read nor believed. The viewport
+   *  element is found once and asked through it: `querySelector` per write was a walk of the console's DOM on every
+   *  line the board printed. */
+  let viewport: HTMLElement | null = null
+  const usable = () => (viewport ??= el.querySelector('.xterm-viewport')) && viewport.scrollHeight > viewport.clientHeight + 1
   /** Put the view where it belongs after the box or the console's place on the page changed: a scroll area that
    *  cannot show the buffer's height is one xterm never measured on this page (a console put back after another
    *  board or the log tab), so it is measured again — one row down and back is the public way to do that, and it is
@@ -159,6 +163,7 @@ function open(board: string, die: string | undefined, dark: boolean): Live {
       const rows = term.rows
       term.resize(term.cols, rows + 1)
       term.resize(term.cols, rows)
+      viewport = null
     }
     if (toBottom || following) term.scrollToBottom()
   }
@@ -171,6 +176,14 @@ function open(board: string, die: string | undefined, dark: boolean): Live {
   }
   // A correction made from inside a scroll event fires another one: the flag keeps that one from correcting again.
   let fixing = false
+  /** Report where the view is: scrolled away from the newest line and, while away, how many lines arrived below. */
+  const place = (up: boolean) => {
+    const buffer = term.buffer.active
+    const grew = Math.max(0, buffer.baseY - base); base = buffer.baseY
+    tell({ up, unseen: up ? live.away.unseen + (live.away.up ? grew : 0) : 0 })
+  }
+  // A scroll: the person moved the view, or xterm did. Where it is can only be believed from a viewport that can
+  // show the buffer's height (`usable()`).
   const look = () => {
     live.onView.forEach(fn => fn())
     const buffer = term.buffer.active
@@ -181,15 +194,19 @@ function open(board: string, die: string | undefined, dark: boolean): Live {
       fixing = true
       try { term.scrollToBottom() } finally { fixing = false }
     }
-    const up = following ? false : buffer.viewportY < buffer.baseY
-    const grew = Math.max(0, buffer.baseY - base); base = buffer.baseY
-    tell({ up, unseen: up ? live.away.unseen + (live.away.up ? grew : 0) : 0 })
+    place(following ? false : buffer.viewportY < buffer.baseY)
+  }
+  // Output arrived. A following view goes to the newest line — a no-op when it is already there, xterm's scroll
+  // returning at once for no distance — and nothing here reads the page's layout: the viewport's measured height is
+  // asked for when the person scrolls (`look`), not on every write. Readers of the view are told on the next frame
+  // (`live.onView` is debounced by whoever draws), not before this batch of output is parsed.
+  const arrival = () => {
+    if (following) term.scrollToBottom()
+    live.onView.forEach(fn => fn())
+    if (!following) place(true)
   }
   term.onScroll(look)
-  term.onWriteParsed(() => {
-    if (following) term.scrollToBottom()
-    look()
-  })
+  term.onWriteParsed(arrival)
   // -1 as the index: more matches than are highlighted.
   finder.onDidChangeResults(({ resultIndex, resultCount }) => live.onResults({ index: resultIndex, count: resultCount }))
   session = createConsoleSession({
@@ -318,17 +335,28 @@ function SearchBar({ live, className, onHistory }: { live: Live, className: stri
 
 /** The boot rail over the live console: the boot lines its buffer holds, followed as output arrives and scrolls. */
 function ConsoleBoots({ live, board, die, className }: { live: Live, board: string, die?: string, className: string }) {
-  const [, tick] = useState(0)
+  const [revision, redraw] = useState(0)
   useEffect(() => {
-    // Output and scrolling move where the view is; a frame at most per change keeps it light under a flood of output.
-    let frame = 0
-    const later = () => { if (!frame) frame = requestAnimationFrame(() => { frame = 0; tick(n => n + 1) }) }
+    // Output and scrolling move where the view is. A scroll (every line feed while following) and a new boot line are one
+    // redraw per frame, and the rail is a strip of the log: four a second is as often as it can be seen to move.
+    let frame = 0, last = 0
+    const later = () => {
+      if (frame) return
+      frame = requestAnimationFrame(() => {
+        frame = 0
+        const now = Date.now()
+        if (now - last < 250) return
+        last = now
+        redraw(n => n + 1)
+      })
+    }
     const off = live.boots.onChange(later)
     live.onView.add(later)
     return () => { off(); live.onView.delete(later); cancelAnimationFrame(frame) }
   }, [live])
-  // Where each boot line is now: its marker moves as the buffer scrolls and drops its oldest lines.
-  const lines: BootLine[] = live.boots.lines.map(item => ({ line: item.marker.line, id: item.id, text: item.text }))
+  // Where each boot line is now: its marker moves as the buffer scrolls and drops its oldest lines. The rail groups the
+  // list into boots, so it is a new one only when this component redraws, not on every frame of a console writing output.
+  const lines = useMemo<BootLine[]>(() => live.boots.lines.map(item => ({ line: item.marker.line, id: item.id, text: item.text })), [live, revision])
   const view = live.view()
   return <BootRail board={board} die={die} marks={live.marks} lines={lines} first={view.first} count={view.count} current={view.current} go={line => live.scrollTo(line)} className={className} />
 }
