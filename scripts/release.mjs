@@ -43,7 +43,8 @@ const core = checkCoreVersion({ root })
 const derivable = join(root, 'scripts/check-derivable.mjs')
 if (existsSync(derivable)) {
   const { checkDerivable } = await import(pathToFileURL(derivable).href)
-  const derivation = checkDerivable('github')
+  // The tree being released, not the `main` a check defaults to: a release is cut from a commit `main` may not have yet.
+  const derivation = checkDerivable('github', revision)
   if (derivation.blocked) throw new Error(`a release cannot be cut: ${derivation.blocked.commit.slice(0, 7)} ${derivation.blocked.subject} has no public form, so the public branch cannot be derived from ${derivation.base} commit by commit (${derivation.blocked.why.split('\n')[0]})`)
 }
 // Always from a fresh build of this very tree: a release must never carry an older dist/.
