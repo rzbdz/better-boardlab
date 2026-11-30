@@ -293,13 +293,14 @@ describe('console session backlog recovery', () => {
       onStatus: (status, reason) => { statuses.push(status); reasons.push(reason) },
       onError: error => errors.push(error),
     })
-    // A backlog line's date goes; its time of day stays at the start of the line, and a line serial-mux did not stamp
-    // gets the time it arrived. A stamp is dimmed, so it reads as a stamp and not as the board's own words.
+    // A backlog line's date goes; its time of day stays at the start of the line. A line serial-mux did not stamp has
+    // no time of its own, so it shows the time of the stamped line before it (or, above the first stamped line, when
+    // the backlog arrived) rather than each line of a boot claiming it was read at the same second. A stamp is dimmed.
     streams[0]!.emit('history', ['[2026-11-05 14:39:11] old', 'unstamped'])
-    expect(output.join('')).toBe('\x1b[2m[14:39:11]\x1b[22m old\r\n\x1b[2m[10:11:12]\x1b[22m unstamped\r\n')
+    expect(output.join('')).toBe('\x1b[2m[14:39:11]\x1b[22m old\r\n\x1b[2m[14:39:11]\x1b[22m unstamped\r\n')
+    output.length = 0
     // Live output: a chunk cut mid-line continues its line, and a carriage return alone does not start one (a progress
     // bar redraws one line rather than filling the screen).
-    output.length = 0
     vi.setSystemTime(new Date(2026, 10, 30, 10, 11, 13))
     streams[0]!.emit('output', 'U-Boot \r\n')
     vi.setSystemTime(new Date(2026, 10, 30, 10, 11, 14))
