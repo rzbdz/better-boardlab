@@ -268,6 +268,7 @@ body.console-full .detail{flex:1}
 .bswitch li[aria-selected=true] .bs-name{color:var(--blue)}
 .bs-name{font-size:13px;font-weight:600;letter-spacing:.02em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .bs-sub{grid-column:2;font:500 10.5px var(--mono);letter-spacing:.04em;color:var(--sub);text-transform:uppercase;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bs-note{text-transform:none;letter-spacing:0;font-family:var(--font);color:var(--fg);opacity:.75}
 .bswitch li.bs-none{display:block;cursor:default;color:var(--sub);font-size:12.5px}
 @media (hover:none),(max-width:900px){.bswitch-t>svg.i{opacity:1}}
 .bwhere{font:500 11px var(--mono);letter-spacing:.05em;color:var(--sub);text-transform:uppercase;margin:5px 0 12px}
