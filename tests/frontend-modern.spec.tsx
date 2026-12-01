@@ -25,6 +25,12 @@ const tab = async (label: RegExp, scope: HTMLElement) => {
   await waitFor(() => expect(within(scope).getAllByRole('tab').some(el => label.test((el.textContent ?? '').replace(/\s/g, '')))).toBe(true), wait)
   return within(scope).getAllByRole('tab').find(el => label.test((el.textContent ?? '').replace(/\s/g, '')))! as HTMLButtonElement
 }
+/** A dialog's button by its exact text, without waiting: for a form that answers a press at once. */
+const press = (label: string, scope: HTMLElement = document.body) => {
+  const found = within(scope).getAllByRole('button').find(el => (el.textContent ?? '').replace(/\s/g, '') === label)
+  if (!found) throw new Error(`no button ${label}`)
+  fireEvent.click(found)
+}
 const go = (hash: string) => { location.hash = hash; window.dispatchEvent(new HashChangeEvent('hashchange')) }
 /** The page's own event stream, not a board's trace: the fake browser keeps every source it was handed. */
 const stateStreams = () => FakeEventSource.instances.filter(source => /(^|\/)api\/events(\?|$)/.test(source.url))
@@ -201,6 +207,33 @@ describe('Modern frontend', () => {
     act(() => setAsked(board.name, 'confirm', false))
     expect(result.current.busy).toBeNull()
     unmount()
+  })
+
+  it('writes what a board is being used for on it, and clears it again', async () => {
+    const dialog = () => document.querySelector('[role=dialog]') as HTMLElement
+    const lines = () => [...document.querySelectorAll('.noteline')] as HTMLElement[]
+    go('#/board/boardctrl-k1-musecard')
+    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K1-MUSECARD'), wait)
+    // Nothing written yet: a quiet invitation, and the board's own page offers it too.
+    expect(lines()).toHaveLength(1)
+    expect(lines()[0]!.textContent).toContain('加备注')
+    fireEvent.click(lines()[0]!)
+    await waitFor(() => expect(dialog()).toBeTruthy(), wait)
+    // The page carries only what it sent: a comment, through the same board record every other field lives in.
+    fireEvent.change(dialog().querySelector('textarea')!, { target: { value: '  对照用的板子  ' } })
+    press('保存', dialog())
+    await waitFor(() => expect(calls.find(c => c.path === 'api/board' && (c.body as { notes?: string | null })?.notes === '对照用的板子')).toBeTruthy(), wait)
+    // The dialog closes once the note is kept, and the board says it.
+    await waitFor(() => expect(document.querySelector('[role=dialog]')).toBeNull(), wait)
+    await waitFor(() => expect(lines().some(el => el.textContent?.includes('对照用的板子'))).toBe(true), wait)
+    // Clearing is one press, with no field to empty first: the line on the board opens the same dialog.
+    fireEvent.click(lines().find(el => el.textContent?.includes('对照用的板子'))!)
+    await waitFor(() => expect(dialog()).toBeTruthy(), wait)
+    press('清除备注', dialog())
+    await waitFor(() => expect(calls.find(c => c.path === 'api/board' && (c.body as { notes?: string | null })?.notes === null)).toBeTruthy(), wait)
+    await waitFor(() => expect(document.querySelector('[role=dialog]')).toBeNull(), wait)
+    await waitFor(() => expect(lines().some(el => el.textContent?.includes('加备注'))).toBe(true), wait)
+    go('#/')
   })
 
   it('opens a board: controls beside the console, log search with download and wget', async () => {
@@ -901,11 +934,12 @@ describe('Modern frontend', () => {
       const editor = field.closest('.model-edit') as HTMLElement
       fireEvent.change(list, { target: { value: 'k1-x_pico' } })
       expect(field.value).toBe('k1-x_pico')
-      fireEvent.click(await button('保存', editor))
-      await waitFor(() => expect(calls.find(c => c.method === 'POST' && c.path === 'api/board')?.body).toEqual({ name: 'boardctrl-k1-deb1', product: 'k1-x_pico' }), wait)
+      press('保存', editor)
+      // The last model saved is the one just pressed: another test may have written a note on a board before it.
+      await waitFor(() => expect(calls.filter(c => c.method === 'POST' && c.path === 'api/board').at(-1)?.body).toEqual({ name: 'boardctrl-k1-deb1', product: 'k1-x_pico' }), wait)
 
       fireEvent.change(field, { target: { value: '' } })
-      fireEvent.click(await button('保存', editor))
+      press('保存', editor)
       await waitFor(() => expect(calls.filter(c => c.method === 'POST' && c.path === 'api/board').at(-1)?.body).toEqual({ name: 'boardctrl-k1-deb1', product: null }), wait)
     } finally { globalThis.fetch = base; go('#/') }
   })
@@ -936,14 +970,16 @@ describe('Modern frontend', () => {
     go('#/board/boardctrl-k1-musecard')
     await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K1-MUSECARD'), wait)
     // The page reads the selected SDK's break points before the dialog opens.
-    await waitFor(() => expect(reads('boardctrl-k1-musecard')).toBe(1), wait)
+    await waitFor(() => expect(reads('boardctrl-k1-musecard')).toBeGreaterThan(0), wait)
     await open()
     expect(await button(/停在\s*uboot/, dialog())).toBeTruthy()
     fireEvent.keyDown(window, { key: 'Escape' })
     await waitFor(() => expect(document.querySelector('[role=dialog]')).toBeNull(), wait)
+    // A dialog opened again is instant: it adds no read of its own, for this board or any other the page remembered.
+    const before = calls.filter(c => c.path.startsWith('api/boot/breaks')).length
     await open()
     expect(await button(/停在\s*uboot/, dialog())).toBeTruthy()
-    expect(reads('boardctrl-k1-musecard')).toBe(1)
+    expect(calls.filter(c => c.path.startsWith('api/boot/breaks')).length).toBe(before)
     fireEvent.keyDown(window, { key: 'Escape' })
     go('#/')
   })
