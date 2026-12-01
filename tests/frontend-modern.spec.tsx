@@ -233,6 +233,8 @@ describe('Modern frontend', () => {
     await waitFor(() => expect(calls.find(c => c.path === 'api/board' && (c.body as { notes?: string | null })?.notes === null)).toBeTruthy(), wait)
     await waitFor(() => expect(document.querySelector('[role=dialog]')).toBeNull(), wait)
     await waitFor(() => expect(lines().some(el => el.textContent?.includes('加备注'))).toBe(true), wait)
+    // Leave the mock as the other tests expect it: a note written here is not theirs.
+    state.boards.find(b => b.name === 'boardctrl-k1-musecard')!.notes = null
     go('#/')
   })
 
@@ -935,7 +937,7 @@ describe('Modern frontend', () => {
       fireEvent.change(list, { target: { value: 'k1-x_pico' } })
       expect(field.value).toBe('k1-x_pico')
       press('保存', editor)
-      // The last model saved is the one just pressed: another test may have written a note on a board before it.
+      // The last model saved is the one just pressed.
       await waitFor(() => expect(calls.filter(c => c.method === 'POST' && c.path === 'api/board').at(-1)?.body).toEqual({ name: 'boardctrl-k1-deb1', product: 'k1-x_pico' }), wait)
 
       fireEvent.change(field, { target: { value: '' } })
