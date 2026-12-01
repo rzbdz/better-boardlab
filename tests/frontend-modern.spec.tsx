@@ -765,14 +765,6 @@ describe('Modern frontend', () => {
     unmount()
   })
 
-  it('draws the 模块 page like any other page: a title and a panel, not bare', async () => {
-    go('#/p/modules')
-    await waitFor(() => expect(document.querySelector('.page .hero h1')?.textContent).toBe('模块'), wait)
-    expect(document.querySelector('.page .panel')).toBeTruthy()
-    expect(document.querySelector('.page .panel .mv-list')).toBeTruthy()
-    go('#/')
-  })
-
   it('gives the market, the notification bus and the console watchers a tab of their own, not a settings section', async () => {
     // Each is more than a setting: a shop, a log, a run. Their tabs are modules' `page` views, so the nav is built from
     // what boardd loaded — this page names no module.
@@ -781,6 +773,8 @@ describe('Modern frontend', () => {
     expect(tabs('通知')).toBeTruthy()
     expect(tabs('串口监控')).toBeTruthy()
     expect(tabs('设置')).toBeTruthy()
+    // The market page already lists what is installed and running, so the loaded modules get no second tab.
+    expect(tabs('模块')).toBeUndefined()
     go('#/settings')
     await waitFor(() => expect(document.querySelector('.settings-flow')).toBeTruthy(), wait)
     // The settings page keeps a person's own settings; none of the three is a section of it.
