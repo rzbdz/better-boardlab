@@ -127,7 +127,8 @@ function BoardSwitch({ state, board }: { state: PageState, board: Board }) {
             <li key={x.b.name} {...p.optionProps(x, i)}>
               <span className={`dot ${x.m.tone}`} />
               <span className="bs-name"><ArtIcon board={x.b} />{upper(x.b.name)}</span>
-              <span className="bs-sub" title={x.b.notes ?? undefined}>{where(x.b)} · {x.b.notes ? x.b.notes : x.m.word}</span>
+              {/* The lock state stays; the note is added beside it, in its own case, and a Latin one is not shouted. */}
+              <span className="bs-sub" title={x.b.notes ?? undefined}>{where(x.b)} · {x.m.word}{x.b.notes ? <span className="bs-note"> · {x.b.notes}</span> : null}</span>
               {x.b.name === board.name && <Icon name="check" />}
             </li>
           ))}
