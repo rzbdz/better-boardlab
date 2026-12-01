@@ -299,7 +299,7 @@ describe.skipIf(why)('end to end: a site plugin\'s debug path, through boardd to
     writeFileSync(join(stateDir, 'boardd.json'), JSON.stringify({ modules: { boardctrl: {} } }, null, 2))
     // The boardctrl boardd drives is this checkout's, not whatever `bsp` happens to be on the machine's PATH: a stale
     // install elsewhere has neither the rename nor the providers this test is about.
-    const boarddChild = spawn(process.execPath, ['--no-warnings', CLI, 'serve', '--port', String(boarddPort), '--state-dir', stateDir, '--no-ui'], {
+    const boarddChild = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', CLI, 'serve', '--port', String(boarddPort), '--state-dir', stateDir, '--no-ui'], {
       cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'],
       env: { ...process.env, BOARDS_BOARDCTRL: join(BSP, 'bin', 'boardctrl'), PATH: `${join(BSP, 'bin')}:${process.env.PATH}` },
     })
@@ -348,9 +348,9 @@ describe.skipIf(why)('end to end: a site plugin\'s debug path, through boardd to
   }
 
   /** The built CLI, acting as the same holder the page's requests do. */
-  const cli = (args: string[]) => spawnSync(process.execPath, ['--no-warnings', CLI, ...args], {
+  const cli = (args: string[]) => spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', CLI, ...args], {
     cwd: ROOT, encoding: 'utf8', timeout: 120_000,
-    env: { ...process.env, BOARDS_REMOTE: boardd!.url, BOARDS_HOLDER: HOLDER, CLAUDECODE: '', AI_AGENT: '', NODE_NO_WARNINGS: '1' },
+    env: { ...process.env, BOARDS_REMOTE: boardd!.url, BOARDS_HOLDER: HOLDER, CLAUDECODE: '', AI_AGENT: '' },
   })
 
   /** Take the board's lock as the CLI does and hand back the token it keeps, which the requests above then prove. */
