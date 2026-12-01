@@ -25,7 +25,7 @@ export const ACTIONS: Record<string, string> = {
   lock: '拿锁', unlock: '放锁', queue: '排队', unqueue: '退出排队', steal: '抢锁', reset: '复位', fastboot: '进入 fastboot',
   send: '串口输入', stage: '加载镜像', boot: '内存启动', scan: '开始扫描', 'scan-end': '扫描结束', 'scan-cancel': '取消扫描',
   'proposal-apply': '应用建议', 'proposal-reject': '拒绝建议', 'ha-config': '配置 HA', 'ha-test': '验证 HA', 'slots-confirm': '确认槽位',
-  'slots-sync': '同步槽位', 'slot-save': '保存自定义槽位', 'slot-remove': '删除自定义槽位', add: '登记板子', remove: '移除板子', edit: '编辑板子',
+  'slots-sync': '同步槽位', 'slot-save': '保存自定义槽位', 'slot-remove': '删除自定义槽位', add: '登记板子', remove: '移除板子', edit: '编辑板子', note: '改备注',
   'lab-config': '配置实验室', 'lab-test': '验证实验室', 'lab-sync': '实验室板子变动', 'lab-lease': '实验室租约', 'lab-discover': '发现板子',
   'lab-rebuild': '重建主机', 'lab-ports': '接线变化', confirm: '确认人工操作', 'console-input': '串口交互',
   flash: '刷机', sdk: 'SDK 操作', relay: '继电器', refresh: '重新读取', 'lab-slot': '槽位换板',
