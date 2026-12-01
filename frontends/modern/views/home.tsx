@@ -117,7 +117,9 @@ function lines(board: Board, m: Model, you: string): [JSX.Element | null, JSX.El
     : holderLine ?? <span className="ell">{board.lab?.sdks?.slice(0, 3).join(' · ') || board.product || '—'}</span>
   const second = m.flags.attn || m.flags.gone ? (holderLine ?? <span>没人拿锁</span>)
     : m.flags.progress ? <span className="ell">{m.flags.progress}</span>
-    : m.purpose ? <><span className="ell" title={m.purpose}>{m.purpose}</span>{board.waiters.length ? <><span>·</span><span style={{ flex: 'none' }}>{board.waiters.length} 人排队</span></> : null}</> : note
+    // A board in use shows what it is being used for and, after it, what it is: the note is how same-model slots
+    // tell apart, so it is not dropped just because someone has the lock.
+    : m.purpose ? <><span className="ell" title={m.purpose}>{m.purpose}</span>{board.waiters.length ? <><span>·</span><span style={{ flex: 'none' }}>{board.waiters.length} 人排队</span></> : null}{note && <>{' '}{note}</>}</> : note
   return [first, second]
 }
 
