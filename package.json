@@ -26,7 +26,7 @@
     "check": "node scripts/check.mjs",
     "check:core": "node scripts/check.mjs",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
+    "test": "NODE_OPTIONS=--disable-warning=ExperimentalWarning vitest run",
     "frontends": "node scripts/frontends.mjs"
   },
   "devDependencies": {
