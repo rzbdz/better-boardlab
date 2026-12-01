@@ -27,7 +27,7 @@ describe('distribution release identity', () => {
       const system = await new BoardsClient(join(stateDir, 'boardd.sock')).call<{ version: string, revision: string }>('GET', '/api/system/version')
       expect(api).toMatchObject({ version: packageVersion, revision })
       expect(system).toMatchObject({ version: packageVersion, revision })
-      const env: NodeJS.ProcessEnv = { ...process.env, HOME: join(dir, 'home'), XDG_CONFIG_HOME: join(dir, 'config'), BOARDS_STATE_DIR: stateDir, NODE_NO_WARNINGS: '1' }
+      const env: NodeJS.ProcessEnv = { ...process.env, HOME: join(dir, 'home'), XDG_CONFIG_HOME: join(dir, 'config'), BOARDS_STATE_DIR: stateDir, NODE_OPTIONS: '--disable-warning=ExperimentalWarning' }
       for (const name of ['BOARDS_REMOTE', 'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy']) delete env[name]
       const cli = join(import.meta.dirname, '../dist/cli.js')
       const version = JSON.parse((await execute(process.execPath, [cli, 'version', '--json', '--state-dir', stateDir], { env, encoding: 'utf8', timeout: 10_000, killSignal: 'SIGKILL' })).stdout)

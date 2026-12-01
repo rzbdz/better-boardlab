@@ -142,7 +142,7 @@ if [ -n "$TOKEN" ]; then (umask 077; printf '%s\n' "$TOKEN" > "$PREFIX/release-t
 # written over: it may be the one running (sh reads it as it goes).
 cp "$PREFIX/releases/$VERSION-$REV/install.sh" "$PREFIX/install.sh.new" 2>/dev/null && mv -f "$PREFIX/install.sh.new" "$PREFIX/install.sh" || true
 # On a service install, `boardlab` on this machine talks to the service's boardd (its state directory's socket).
-printf '%s\n' '#!/bin/sh' ${SERVICE:+": \${BOARDS_STATE_DIR:=$STATE}; export BOARDS_STATE_DIR"} "exec $NODE $FLAGS \"$PREFIX/current/dist/cli.js\" \"\$@\"" > "$BIN/boardlab"; chmod 755 "$BIN/boardlab"; ln -sf boardlab "$BIN/boards"
+printf '%s\n' '#!/bin/sh' ${SERVICE:+": \${BOARDS_STATE_DIR:=$STATE}; export BOARDS_STATE_DIR"} "exec $NODE $FLAGS --disable-warning=ExperimentalWarning \"$PREFIX/current/dist/cli.js\" \"\$@\"" > "$BIN/boardlab"; chmod 755 "$BIN/boardlab"; ln -sf boardlab "$BIN/boards"
 
 # boardd's config, made on the first install. Modules a release brings (updates and CLI machines on the page) are added
 # to an existing one once, by the first update that has them: one taken out afterwards stays out. OFFERED (kept in
@@ -231,7 +231,7 @@ Wants=network-online.target
 [Service]
 Type=simple
 ExecStart=$NODE $FLAGS $PREFIX/current/dist/cli.js serve --supervisor --port $PORT --state-dir $STATE --config $STATE/boardd.json$HOSTS$ORIGIN
-Environment=NODE_NO_WARNINGS=1
+Environment=NODE_OPTIONS=--disable-warning=ExperimentalWarning
 $CORE_UNIT
 Restart=always
 RestartSec=2
