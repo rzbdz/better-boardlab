@@ -1,6 +1,10 @@
 /**
  * The system module's part of the page: in settings, this boardlab's version, whether a newer release is out (checked
  * every few hours by boardd, or now), updating to it, and where new releases come from.
+ *
+ * The loaded modules have no tab of their own: the market page lists every module with whether it is installed and
+ * running, the settings page gives each one its section, and the API page groups the endpoints by module — a list of
+ * ids and titles would say nothing beyond them.
  */
 import { call } from '../../ui/api.ts'
 import type { PageState } from '../../ui/api.ts'
@@ -18,17 +22,9 @@ const sourceBody = (input: Record<string, unknown>) => ({ source: String(input.s
 
 export const ui: ModuleUi = {
   module: 'system',
-  views(state: PageState): View[] {
+  views(_state: PageState): View[] {
     const v = known
-    // A page of its own: every module this boardlab carries, in the order boardd loads them.
-    const modules: View = {
-      id: 'modules', slot: 'page', title: '模块',
-      body: [
-        text(`这个 boardlab 带了 ${state.modules.length} 个模块：设置里出现的那些各管一件事，锁、队列和名字这样的核心在 boardd 里。`),
-        { kind: 'list', items: state.modules.map(item => ({ key: item.id, title: item.title, description: item.id })) },
-      ],
-    }
-    return [modules, {
+    return [{
       id: 'version', slot: 'settings', title: '版本', help: 'release-source',
       status: v?.newer ? { tone: 'warn', text: `有新版 ${v.latest?.version}` } : v ? { tone: 'ok', text: v.version } : undefined,
       body: [

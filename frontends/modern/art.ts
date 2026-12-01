@@ -20,6 +20,8 @@ export interface BoardArt {
 
 /** One shipped drawing: the file's base name is `name` (`assets/<name>.png`); `match`/`not` are wildcard patterns. */
 const ART: Array<{ name: string, match: string[], not?: string[] }> = [
+  // The green pico/deb1 carrier (26-pin). The K1 boards are a different board that happens to share the words.
+  // The dark K3 Com260 carrier (40-pin).
 ]
 
 const normalize = (text: string) => text.toLowerCase().replace(/[\s_-]+/g, '')
