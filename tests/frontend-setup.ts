@@ -58,7 +58,16 @@ globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestIni
   // Only an SDK that has a recipe can stop early: another backend answers with nothing to stop at.
   if (path === '/api/boot/breaks') return reply(url.searchParams.get('sdk') === 'k1x-2.0' ? { load: ['uboot'], download: [] } : { load: [], download: [] })
   if (path === '/api/history') return reply(history)
-  if (path === '/api/board') return reply({ board: state.boards.find(b => b.name === url.searchParams.get('name')), actions: [], leases: [] })
+  if (path === '/api/board') {
+    // Setting what is written on a board keeps it, so a page that reads the state again shows it.
+    if (method === 'POST') {
+      const board = state.boards.find(b => b.name === body.name)!
+      if ('notes' in body) board.notes = body.notes ?? null
+      if ('product' in body) board.product = body.product
+      return reply({ ok: true })
+    }
+    return reply({ board: state.boards.find(b => b.name === url.searchParams.get('name')), actions: [], leases: [] })
+  }
   if (path === '/api/frontends') return reply({ default: 'modern', current: 'modern', frontends: [{ name: 'modern', title: 'Modern' }, { name: 'troy-mitchell-default', title: 'TroyMitchellDefault' }] })
   if (path === '/api/boardctrl/site') return reply(site)
   // A board's debug path, as its backend reports it; starting the session makes it live until it is stopped, so a
