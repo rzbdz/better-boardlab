@@ -103,7 +103,7 @@ describe.skipIf(!usable)('a module from the public market', () => {
       ...(ui ? { UI: ui } : {}),
     }
     // Node 24 runs the module's and the core's TypeScript as it is, as boardd does.
-    const out = execFileSync(process.execPath, ['--experimental-transform-types', '--no-warnings', script], { env, encoding: 'utf8', cwd: state })
+    const out = execFileSync(process.execPath, ['--experimental-transform-types', '--disable-warning=ExperimentalWarning', script], { env, encoding: 'utf8', cwd: state })
     const answer = JSON.parse(out.trim().split('\n').at(-1)!)
     expect(answer.id).toBe(id)
     // The module loaded, with the SDK it imports and the settings it was given: the boundary this test is about.
