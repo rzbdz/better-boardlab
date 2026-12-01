@@ -255,7 +255,10 @@ function Shell() {
     ...((state?.markets ?? []).length ? [['images', '镜像'] as [string, string]] : []),
     ...pages.map(view => [`p/${view.id}`, view.title ?? view.id] as [string, string]), ['api', 'API'], ['settings', '设置']]
   const me = state ? holder(state.you) : null
-  return <>
+  // A board page fills the window and scrolls only inside itself (its console, its controls); any other page scrolls
+  // in the document as before. The shell is a column either way, so a banner above the board takes its own height
+  // instead of pushing the page past the window.
+  return <div className={`shell${page === 'board' ? ' board' : ''}`}>
     <header className={`top${page === 'board' || page === 'p' ? ' wide' : ''}`}><div className="in">
       <a className="brand" href="#/">Boardlab</a>
       <nav className="nav">{nav.map(([k, l, c]) => <a key={k} href={`#/${k}`} onClick={k === 'boards' ? onBoards : undefined} className={page === k || `${page}/${where_.arg}` === k || (k === 'boards' && page === 'board') ? 'on' : ''}>{l}{c ? <span className="cnt">{c}</span> : null}</a>)}</nav>
@@ -289,7 +292,7 @@ function Shell() {
         : page === 'settings' ? <SettingsPage state={state} theme={theme} onTheme={setTheme} onIdentity={() => void refresh()} focus={where_.arg} />
         : <HomePage state={state} watched={watched} open={name => go(`#/board/${encodeURIComponent(name)}`)} />}
     </main>
-  </>
+  </div>
 }
 
 /** Start the page with the distribution's module UIs. */
