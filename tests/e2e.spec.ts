@@ -118,7 +118,7 @@ async function startBoardd(dir: string, hosts: Array<{ id: string, url: string, 
   const synced = await syncMarket(stateDir, 'pub', { url: market })
   writeRecords(stateDir, [{ id: 'pub', url: market, branch: null, commit: synced.commit }])
   writeFileSync(join(stateDir, 'boardd.json'), JSON.stringify({ modules: { boardctrl: {} } }, null, 2))
-  const child = spawn(process.execPath, ['--no-warnings', CLI, 'serve', '--port', String(port), '--state-dir', stateDir, '--no-ui'], {
+  const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', CLI, 'serve', '--port', String(port), '--state-dir', stateDir, '--no-ui'], {
     cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'],
   })
   let seen = ''
@@ -174,8 +174,8 @@ describe.skipIf(why)('end to end: the CLI through boardd to two real board hosts
 
   /** The built CLI, as a person runs it, talking to this boardd. */
   function cli(args: string[]): { code: number | null, out: string, err: string } {
-    const run = spawnSync(process.execPath, ['--no-warnings', CLI, ...args], {
-      cwd: ROOT, encoding: 'utf8', timeout: 120_000, env: { ...process.env, BOARDS_REMOTE: boardd!.url, NODE_NO_WARNINGS: '1' },
+    const run = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', CLI, ...args], {
+      cwd: ROOT, encoding: 'utf8', timeout: 120_000, env: { ...process.env, BOARDS_REMOTE: boardd!.url, NODE_OPTIONS: '--disable-warning=ExperimentalWarning' },
     })
     return { code: run.status, out: run.stdout ?? '', err: run.stderr ?? '' }
   }
