@@ -109,7 +109,7 @@ function BoardSwitch({ state, board }: { state: PageState, board: Board }) {
     .sort((x, y) => Number(y.m.mine) - Number(x.m.mine) || (x.b.slotRef ?? x.b.name).localeCompare(y.b.slotRef ?? y.b.name, 'en', { numeric: true }))
   const p = usePicker({
     items: boards, key: x => x.b.name, current: board.name,
-    text: x => [x.b.name, upper(x.b.name), where(x.b), x.b.product, x.m.word].join(' '),
+    text: x => [x.b.name, upper(x.b.name), where(x.b), x.b.product, x.b.notes, x.m.word].join(' '),
     onPick: x => { location.hash = `#/board/${encodeURIComponent(x.b.name)}` },
   })
   return (
@@ -127,7 +127,7 @@ function BoardSwitch({ state, board }: { state: PageState, board: Board }) {
             <li key={x.b.name} {...p.optionProps(x, i)}>
               <span className={`dot ${x.m.tone}`} />
               <span className="bs-name"><ArtIcon board={x.b} />{upper(x.b.name)}</span>
-              <span className="bs-sub">{where(x.b)} · {x.m.word}</span>
+              <span className="bs-sub" title={x.b.notes ?? undefined}>{where(x.b)} · {x.b.notes ? x.b.notes : x.m.word}</span>
               {x.b.name === board.name && <Icon name="check" />}
             </li>
           ))}
@@ -169,6 +169,7 @@ function Side({ state, board, m, watched, openLogs }: { state: PageState, board:
   const flashDialog = () => ui.layer(close => <FlashDialog board={board} close={close} onPackage={pkg => void act.flashPackage(pkg)}
     onSdk={sdk => { saveBoot(board.name, { sdk, method: 'download' }); void act.boot(sdk, 'download') }} />, 'wide')
   const renameDialog = () => ui.layer(close => <RenameDialog board={board} close={close} />)
+  const noteDialog = () => ui.layer(close => <NoteDialog board={board} close={close} />)
   const relay = () => ui.layer(close => <RelayDialog board={board} close={close} />, 'wide')
   const extra = viewsFor(state, 'board', { board: board.name })
   const lab = state.labs.find(l => l.id === board.lab?.id)
@@ -193,6 +194,7 @@ function Side({ state, board, m, watched, openLogs }: { state: PageState, board:
         <button className="pill sm icon" aria-label="更多" onClick={() => setMenu(!menu)}><Icon name="more" /></button>
         {menu && <div className="pop" onClick={() => setMenu(false)}>
           {board.lab?.canRefresh && <button disabled={!m.own} title={m.own ? undefined : '先拿锁'} onClick={act.refresh}><Icon name="rebuild" />重新读取型号</button>}
+          <button onClick={noteDialog}><Icon name="doc" />{board.notes ? '改备注…' : '加备注…'}</button>
           <button disabled={!canRename} title={renameWhy} onClick={renameDialog}><Icon name="doc" />给板子改名…</button>
           <button onClick={() => prefs.watch(board.name, !watchedOn)}><Icon name="bell" />{watchedOn ? '不再关注' : '空闲时通知我'}</button>
           <button onClick={() => void copyText(ui, `boardlab lock ${board.name} && boardlab console ${board.name}`, '复制了命令')}><Icon name="copy" />复制 boardlab 命令</button>
@@ -203,6 +205,7 @@ function Side({ state, board, m, watched, openLogs }: { state: PageState, board:
     </div>
     <BoardSwitch state={state} board={board} />
     <div className="bwhere">{where(board)}{board.product ? ` · ${board.product}` : ''}</div>
+    <NoteLine board={board} onEdit={noteDialog} />
     <Flags board={board} m={m} act={act} />
     <LockBox state={state} board={board} m={m} act={act} />
     {m.lock !== 'empty' && <>
@@ -291,6 +294,46 @@ function Facts({ board }: { board: Board }) {
     ['SDK', board.lab?.sdks?.join('、')], ['复位后', after], ['登记名', board.name],
   ]
   return <dl className="facts">{rows.filter(([, v]) => v).map(([k, v]) => <Fragment key={k}><dt>{k}</dt><dd>{v}</dd></Fragment>)}</dl>
+}
+
+/**
+ * What this board is being used for right now, written on the board itself: several slots often carry the same kind of
+ * board, and a line here tells them apart without changing a name that everything else knows.
+ */
+function NoteLine({ board, onEdit }: { board: Board, onEdit: () => void }) {
+  if (!board.notes) return <button className="noteline add" onClick={onEdit}><Icon name="doc" />加备注：这块板子在做什么</button>
+  return <button className="noteline" onClick={onEdit} title="改备注">
+    <Icon name="doc" /><span>{board.notes}</span>
+  </button>
+}
+
+function NoteDialog({ board, close }: { board: Board, close: () => void }) {
+  const ui = useUI()
+  const [notes, setNotes] = useState(board.notes ?? '')
+  const [busy, setBusy] = useState(false)
+  const saved = (board.notes ?? '').trim(), wanted = notes.trim()
+  const save = async (value: string | null) => {
+    if (busy) return
+    setBusy(true)
+    try {
+      await api.setNotes(board.name, value)
+      close()
+      ui.toast(value ? '备注记下了' : '备注清掉了', upper(board.name))
+      await refreshNow().catch(() => {})
+    } catch (error) { ui.fail('备注没存上', error); setBusy(false) }
+  }
+  return <form onSubmit={event => { event.preventDefault(); if (wanted !== saved) void save(wanted || null); else close() }}>
+    <h2>备注</h2>
+    <p className="lead"><b>{upper(board.name)}</b> · 写这块板子现在在做什么，比如「对照用的板子」「出问题的板子」。只给人看，不改名字。</p>
+    <label className="field">这块板子<textarea className="textarea" rows={3} autoFocus placeholder="比如：对照用的板子" value={notes}
+      onChange={event => setNotes(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) event.currentTarget.form?.requestSubmit() }} /></label>
+    <div className="foot">
+      {saved && <button type="button" className="pill danger-o" disabled={busy} onClick={() => void save(null)}>清除备注</button>}
+      <span className="grow" />
+      <button type="button" className="pill" onClick={close}>取消</button>
+      <button className="pill dark" disabled={busy || wanted === saved}>{busy ? <span className="spin" /> : <Icon name="check" />}保存</button>
+    </div>
+  </form>
 }
 
 function RenameDialog({ board, close }: { board: Board, close: () => void }) {

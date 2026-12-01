@@ -139,6 +139,8 @@ export const api = {
     modelsEpoch++; modelsCache = null; modelsRead = null
     return out
   },
+  /** Set a board's note (what it is being used for right now), or clear it with null. */
+  setNotes: (name: string, notes: string | null) => call<{ ok: true }>('POST', 'api/board', { name, notes: notes?.trim() ? notes.trim() : null }),
   history: () => call<History>('GET', 'api/history'),
   lock: (board: string, purpose: string) => call<LockResult>('POST', 'api/lock', { board, purpose }),
   queue: (board: string, purpose: string) => call<LockResult>('POST', 'api/lock', { board, purpose, queue: 'join' }),
