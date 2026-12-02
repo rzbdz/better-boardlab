@@ -71,7 +71,7 @@ export const where = (b: Board) => { const { host, slot } = slotOf(b); return `$
 
 /** A board's drawing for a card's background, when this frontend has one (see art.ts); the card fades it into its tile. */
 export function CardArt({ board }: { board: Board }) {
-  const art = boardArt(board.product)
+  const art = boardArt(board.product, board.soc)
   return art ? <div className="art" style={{ backgroundImage: `url(${art.large})` }} aria-hidden="true" /> : null
 }
 /**
@@ -79,7 +79,7 @@ export function CardArt({ board }: { board: Board }) {
  * model this frontend has no drawing for gets a generic board glyph, so every name keeps the same leading mark.
  */
 export function ArtIcon({ board, className = 'bart' }: { board: Board, className?: string }) {
-  const art = boardArt(board.product)
+  const art = boardArt(board.product, board.soc)
   return art
     ? <span className={className} style={{ backgroundImage: `url(${art.icon})` }} aria-hidden="true" />
     : <svg className={`i ${className === 'bart' ? 'bart bart-generic' : className}`} viewBox="0 0 24 24" aria-hidden="true"><path d="M7 3h10a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" /><path d="M9 7h6M9 10.5h6" /><circle cx="12" cy="16" r="1.6" /></svg>
