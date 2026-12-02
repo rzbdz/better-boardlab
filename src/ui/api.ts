@@ -141,7 +141,11 @@ export const api = {
   },
   /** Set a board's note (what it is being used for right now), or clear it with null. */
   setNotes: (name: string, notes: string | null) => call<{ ok: true }>('POST', 'api/board', { name, notes: notes?.trim() ? notes.trim() : null }),
-  history: () => call<History>('GET', 'api/history'),
+  /** Recent actions and leases; `kind` keeps one kind (a flash's history, say). */
+  history: (options: { limit?: number, kind?: string } = {}) => {
+    const query = new URLSearchParams({ ...(options.limit ? { limit: String(options.limit) } : {}), ...(options.kind ? { kind: options.kind } : {}) })
+    return call<History>('GET', `api/history${query.size ? `?${query}` : ''}`)
+  },
   lock: (board: string, purpose: string) => call<LockResult>('POST', 'api/lock', { board, purpose }),
   queue: (board: string, purpose: string) => call<LockResult>('POST', 'api/lock', { board, purpose, queue: 'join' }),
   unqueue: (board: string) => call('POST', 'api/unqueue', { board }),
