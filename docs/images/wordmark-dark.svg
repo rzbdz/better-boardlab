@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="360" height="72" viewBox="0 0 360 72" role="img" aria-label="boardlab">
+  <!-- The mark: a board with its edge connector, drawn in the page's own line style (dark theme). -->
+  <g fill="none" stroke="#f2f2f3" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="6" y="14" width="44" height="44" rx="7"/>
+    <path d="M15 26h10M15 34h10M15 42h6"/>
+    <rect x="31" y="30" width="12" height="12" rx="2"/>
+    <path d="M50 24v4M50 34v4M50 44v4"/>
+  </g>
+  <text x="66" y="50" font-family="Inter, 'SF Pro Display', 'Segoe UI', system-ui, sans-serif" font-size="40" font-weight="700" letter-spacing="-1.2" fill="#f2f2f3">boardlab</text>
+</svg>
