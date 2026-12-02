@@ -15,7 +15,11 @@ export let state = mockState()
 export function resetMock() { state = mockState(); calls.length = 0; debugRunning.clear(); document.cookie = 'boardlab-frontend=; max-age=0' }
 
 const history = {
-  actions: [{ id: 1, at: state.now, actor: 'user:bob', board: 'boardctrl-k1-cm1', kind: 'reset', detail: null, ok: false, message: 'no sign of download mode' }],
+  actions: [
+    { id: 2, at: state.now, actor: 'user:bob', board: 'boardctrl-k1-cm1', kind: 'flash', detail: '刷机包 https://example.test/other.zip', ok: true, message: null,
+      data: { package: { url: 'https://example.test/other.zip', flasher: 'goflash' } } },
+    { id: 1, at: state.now, actor: 'user:bob', board: 'boardctrl-k1-cm1', kind: 'reset', detail: null, ok: false, message: 'no sign of download mode' },
+  ],
   leases: [{ id: 'l1', board: 'boardctrl-k1-deb1', holder: 'user:alice', purpose: '临时调试', startedAt: state.now, status: 'held', endedAt: null, endReason: null }],
   scans: [],
 }
@@ -57,7 +61,9 @@ globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestIni
   if (path === '/api/state') return reply(state)
   // Only an SDK that has a recipe can stop early: another backend answers with nothing to stop at.
   if (path === '/api/boot/breaks') return reply(url.searchParams.get('sdk') === 'k1x-2.0' ? { load: ['uboot'], download: [] } : { load: [], download: [] })
-  if (path === '/api/history') return reply(history)
+  if (path === '/api/history') return reply(url.searchParams.get('kind') === 'flash'
+    ? { actions: history.actions.filter(action => action.kind === 'flash'), leases: [] }
+    : url.searchParams.get('kind') ? { actions: [], leases: [] } : history)
   if (path === '/api/board') {
     // Setting what is written on a board keeps it, so a page that reads the state again shows it.
     if (method === 'POST') {
