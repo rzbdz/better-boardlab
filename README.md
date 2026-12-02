@@ -6,9 +6,9 @@
 </p>
 
 <p align="center">
-  <b>A new interface for embedded BSP development.</b><br>
-  One control plane for every board in the lab — locks, consoles, boot, flash and SDK builds —<br>
-  shared by people and agents with no collisions and no guesswork.
+  <b>The control plane for a shared hardware lab.</b><br>
+  Every board, console, boot, flash and build behind one state, one API and one command line —<br>
+  for the people who use the boards and the agents that increasingly work beside them.
 </p>
 
 <p align="center">
@@ -34,42 +34,53 @@
   <img src="docs/images/boards.png" alt="The boards page: every board by host, with locks, consoles and drawings" width="100%">
 </p>
 
-Embedded BSP work still runs on a bench full of boards, someone's serial terminal, and a README nobody updates. When
-agents join the bench, "is anyone using board 3?" becomes the first question of every task. **boardlab makes the lab
-itself addressable.** Boards are objects with a lock, a console, a boot history and a flash job; the CLI, the web page
-and the HTTP API are three views of the same state, and an agent is just another first-class client.
+A hardware lab is a small distributed system that nobody designed. Boards sit on benches, docks and remote hosts;
+consoles are somebody's terminal; what runs where lives in a chat thread and a person's memory. Ask two engineers to
+work on it at once and the first question is always "who is using that board?" Ask an agent to work on it and there is
+no answer at all.
+
+boardlab turns the lab into **state**. A board is a record with a slot, a console, a lock, a history and the things it
+can do; a reset, a boot or a flash is a job with progress and a result. That state is served once and read everywhere:
+the same board answers `boardlab list`, draws a card on the page and appears in the OpenAPI document, so a person, a
+script and an agent share one picture of the lab instead of three partial ones.
 
 ## Why boardlab
 
-- **No more bench collisions.** Persistent locks with a waiting queue: a person and an agent can share one board lab
-  and one set of boards without ever resetting a board under someone else's console.
-- **One model, every interface.** The same board, lock and job is a `boardlab` command, a card on the page and a
-  resource in the OpenAPI document. Script it, watch it, or ask an agent to drive it.
-- **Hardware work as a workflow.** Reset, download mode, RAM boot, flash, SDK build, serial log — typed operations with
-  progress, not undocumented shell incantations.
-- **Labs that scale out.** Boards can sit on this machine, behind Home Assistant switches, on a script-driven socket or
-  on a remote board host reached over SSH. Every backend reports its own capabilities; the core knows none of them.
-- **Replaceable frontends.** The bundled page is one frontend among many. Modules describe views, frontends render
-  them, and neither knows the other's internals.
-- **Built for agents.** A `boardlab install` adds a Claude skill that teaches the CLI; the client library and HTTP API
-  are the same surface a person uses.
-
-## What it does
-
-| | |
-| --- | --- |
-| **Boards and slots** | Physical slots addressed independently of the board inside them, with scans, models and per-board notes. |
-| **Locks and queues** | First-come locks, a visible holder, waiting list and an activity history for every board. |
-| **Consoles and logs** | A serial console in the browser or the terminal, plus searchable serial history that survives reboots. |
-| **Boot and flash** | Load FSBL, bootloaders and kernels into RAM, or flash an SDK build or an image package to persistent storage. |
-| **SDK builds** | Build in SDK source trees on configured build servers, then boot or flash the result without leaving boardlab. |
-| **Human requests** | Ask a person to plug a cable or press a button; the request waits, they answer, the caller continues. |
-| **Image markets** | Discover images from configured markets and flash one by link, file or name. |
+- **It is built around the bench, not around a backend.** The kernel knows about boards, locks, queues and jobs. How
+  those boards are actually reached — a local USB port, a relay on Home Assistant, a smart plug, another Linux machine
+  over SSH — is a module's business. Add a new backend and the core, the CLI and the page do not change. The same is
+  true of the *shape* of a lab: one boardd, boardd per host, or a boardd that holds other boardds as backends, all
+  address the same objects the same way.
+- **People and agents share one set of rules.** A lock has a holder, a purpose and a queue; releasing a board is an
+  event somebody can see. A person can hand a physical action to whoever is at the bench ("plug this cable, then say
+  done") and the caller waits for the answer. Agents are first-class clients, not a scripting afterthought: a single
+  `boardlab install` places a Claude skill that teaches the CLI, and the CLI is the same surface a person uses.
+- **Open at every seam.** A distribution is a core plus modules; a module is a directory with a server entry, optional
+  commands and optional views; a market is a git repository of modules; a frontend is a whole page that renders views
+  and knows no module's internals. Nothing here needs a fork to grow — a site can add its own backend, its own page or
+  its own market, and the public parts stay public.
+- **The lab carries the local knowledge.** Serial adapters are bound by their physical USB path, not a serial number
+  that cheap adapters share; a console reconnects by itself after a cable, a reboot or a network hiccup, or when the
+  board's page is opened again; a scan proposes what changed for a person to confirm instead of silently rewriting the
+  inventory. The details that used to live in one person's head live in the lab's state.
 
 <p align="center">
   <img src="docs/images/board.png" alt="A board's page: controls beside its live serial console" width="49%">
   <img src="docs/images/discover.png" alt="The discover page: labs, hosts and slots" width="49%">
 </p>
+
+## What it does
+
+| | |
+| --- | --- |
+| **Boards and slots** | Physical slots addressed independently of the board inside them, with scans, models and notes. |
+| **Locks and queues** | First-come locks with a visible holder, a waiting list, transfers between people, and an activity history. |
+| **Consoles and logs** | A serial console in the browser or the terminal, plus searchable serial history that survives reboots. |
+| **Boot and flash** | Load FSBL, bootloaders and kernels into RAM, or flash an SDK build or an image package to persistent storage. |
+| **SDK builds** | Build in SDK source trees on configured build servers, then boot or flash the result without leaving boardlab. |
+| **Human requests** | Ask a person to plug a cable, seat a board or press a button; the request waits, they answer, the caller continues. |
+| **Image markets** | Discover images from configured markets and flash one by link, file or name. |
+| **Replaceable pages** | The bundled page is one frontend; a deployment can choose another without touching a module. |
 
 ## Quickstart
 
@@ -124,20 +135,24 @@ flag, and `boardlab help --json` renders the same as data. Use `boardlab remote 
 ## Architecture
 
 ```mermaid
-flowchart LR
-  clients["CLI · web frontends · API clients · agents"] --> boardd["boardd<br/>locks · queues · jobs · API"]
-  boardd --> local["Local slots and controllers<br/>Home Assistant · scripts · serial-mux"]
-  boardd --> hosts["Remote board hosts<br/>GPIO · serial · download"]
-  local --> localBoards["Development boards"]
-  hosts --> remoteBoards["Development boards"]
-  hosts -. "optional rendezvous and catalog" .-> registry["registry"]
+flowchart TB
+  clients["CLI · web pages · API clients · agents"] --> hub["boardd<br/>boards · locks · queues · jobs · API"]
+  hub --> local["Local slots<br/>serial-mux · fastboot · scans"]
+  hub --> relays["Relays and scripts<br/>Home Assistant · smart plugs"]
+  hub --> hosts["Board hosts<br/>another Linux machine, over SSH"]
+  hub -. "one image, several hosts" .-> peer["another boardd<br/>held as a backend"]
+  local --> boards["Development boards"]
+  relays --> boards
+  hosts --> boards
+  peer --> boards
 ```
 
-boardd is the sole control plane. Clients connect over HTTP(S) directly or through SSH forwarding. Controller modules
-and remote backends provide board access behind the same commands, so the core and the generic frontends never learn a
-backend's names, modes or text — a second backend is addable without touching them. The optional registry provides
-host rendezvous and SDK/catalog distribution; it does not own boards, locks, queues or web sessions. See
-[Board hosts](docs/help/board-hosts.md) and [Clients](docs/help/clients.md) for the transport boundaries.
+A lab can be one boardd on a workstation, a boardd per board host with a hub that federates them, or anything in
+between: the topology is configuration, not an architecture change. Modules provide the backends; frontends render
+what modules describe; core owns the shared shapes. The optional registry distributes host rendezvous and SDK
+catalogs; it does not own boards, locks, queues or web sessions. See [Board hosts](docs/help/board-hosts.md) and
+[Clients](docs/help/clients.md) for the transport boundaries, and [Design philosophy](docs/philosophy.md) for where a
+new capability belongs.
 
 ## Documentation
 
@@ -179,7 +194,8 @@ defines and enforces the boundaries.
 The kernel, backend contract, gateway, CLI framework and client library belong to
 [boardlab-core](https://github.com/rzbdz/boardlab-core); the board-host tools belong to
 [boardctrl](https://github.com/rzbdz/boardctrl). Both are submodules: change them in their own repositories, then move
-the gitlinks.
+the gitlinks. Modules that are not generic live in a module market — a git repository boardd imports by URL — so a
+vendor's or a site's capabilities ship without forking this repository.
 
 ## Origin and license
 
@@ -188,4 +204,4 @@ rework built around a product-independent core, replaceable distributions, remot
 
 Released under the [MIT License](LICENSE); the original copyright notice is retained.
 
-<p align="center">— built for labs where people and machines share the same bench —</p>
+<p align="center">— the bench is shared; the state should be too —</p>
