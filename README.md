@@ -158,8 +158,8 @@ new capability belongs.
 
 - [Guide](docs/guide.md): slots, locks, scans, remote labs, SDK workflows and reverse proxies.
 - [Design philosophy](docs/philosophy.md): what the core, a distribution and each backend own, and the review checklist.
-- [Clients](docs/help/clients.md) and [board hosts](docs/help/board-hosts.md): client and host configuration.
-- [Human requests](docs/help/human.md) and [SDK instances](docs/help/sdk-instances.md): assisted bench work and SDKs.
+- [Clients](docs/help/clients.md), [board hosts](docs/help/board-hosts.md) and [SDK instances](docs/help/sdk-instances.md):
+  client and host configuration, and assisted bench work.
 - [Security](docs/security.md): deployment boundaries and credential handling.
 - [Releases](docs/releases.md): versioning, build artifacts, publishing and retention.
 - [Contributing](CONTRIBUTING.md) and [vulnerability reporting](SECURITY.md).
