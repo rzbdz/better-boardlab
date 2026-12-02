@@ -35,11 +35,13 @@ boardlab help --json [<命令>] # 同样内容给程序：{groups:[{id,title,com
 
 ## 身份
 
-每条命令以**持有人**身份执行：锁、排队、历史、反馈都记在这个名字下。你是 agent，持有人必须是自己的身份（`claude:<会话>`、`codex:<会话>` 等），**绝不能是 `user:<用户名>`**，也不要用别人的名字。
+每条命令以**持有人**身份执行：锁、排队、历史、反馈都记在这个名字下。你是 agent，持有人就是**运行你的那个会话**：`claude:<会话 ID>`、`codex:<会话 ID>`、`copilot:<会话 ID>`（codex 没给会话 ID 时用它的 installation id）。CLI 从环境里读出它，不用你设。
 
-- Claude Code 自动用 `claude:<会话 ID>`；其他 agent 先 `boardlab status --json` 看 `you`，如果是 `user:<用户名>`，立即 `export BOARDS_HOLDER=<你的工具>:<会话 ID>`。
-- 不用 `--as user:<用户名>`；子 shell、脚本、后台任务里也显式带上 `--as <你的身份>` 或 export。
-- 看到「以 user:… 的身份操作」时停下来改身份。协作项目成员是 `workspace:<项目>/<成员>`，也不要冒用。
+- **不要自己起名字。** 在 agent 里给 `--as` 写别的名字（`agent:c`、`user:<用户名>`、别的会话）CLI 直接拒绝，并告诉你该用的名字。不用 `--as` 时用的就是你的会话。
+- 会话 ID 在 resume、compact 之后不变，所以同一会话一直用同一个名字，拿过的锁还认得出来。
+- `boardlab status --json` 的 `you` 就是你的名字。它若是 `user:<用户名>`，说明 CLI 没认出 agent：停下，把环境带回 agent 里（Claude Code 是 `CLAUDECODE=1` 与 `CLAUDE_CODE_SESSION_ID`），不要接手动板子。
+- 人自己开终端跑 CLI 不受限制：`--as`、`BOARDS_HOLDER` 随便用。协作项目成员是 `workspace:<项目>/<成员>`，agent 也不要冒用。
+- 只读的命令（`status`、`list`、`show`、`log`、`help` 等）在 agent 里用别的名字只警告、不拒绝，方便人在 agent 里看一眼。
 
 ## 锁和串口
 
