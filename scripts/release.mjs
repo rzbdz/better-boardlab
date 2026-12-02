@@ -100,7 +100,18 @@ const sha256 = createHash('sha256').update(readFileSync(join(out, file))).digest
 const previous = previousRelease(root, out, version)
 const given = option('since')
 const since = given ?? previous?.revision ?? ''
-writeFileSync(join(out, 'CHANGELOG.md'), changelog(version, revision, subjectsSince(since, 'HEAD', root), { since: given ?? previous?.version }))
+// The notes are written from the commits by a model when a changelog endpoint is configured (scripts/changelog-llm.mjs);
+// otherwise the subjects themselves, so a release never needs the network to be made.
+let notes = null
+if (process.env.CHANGELOG_LLM_URL && process.env.CHANGELOG_LLM_MODEL && since) {
+  try {
+    notes = execFileSync(process.execPath, [join(root, 'scripts/changelog-llm.mjs'), since, 'HEAD'], { cwd: root, encoding: 'utf8' }).trim()
+  } catch (error) {
+    console.error(`could not write the notes with the model (${String(error.stderr ?? error.message).trim().split('\n').at(-1)}); writing the subjects instead`)
+  }
+}
+if (notes) writeFileSync(join(out, 'CHANGELOG.md'), `# boardlab ${version} (${revision})\n\n${new Date().toISOString().slice(0, 10)}\n\n${notes}\n`)
+else writeFileSync(join(out, 'CHANGELOG.md'), changelog(version, revision, subjectsSince(since, 'HEAD', root), { since: given ?? previous?.version }))
 writeFileSync(join(out, 'release.json'), JSON.stringify(releaseMetadata({ version, revision, file, sha256, core }), null, 2) + '\n')
 writeFileSync(join(out, 'install.sh'), installer, { mode: 0o755 })
 console.log(`release ${version} (${revision}): ${join(out, file)} sha256 ${sha256.slice(0, 16)}…`)
