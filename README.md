@@ -132,6 +132,10 @@ boardlab help                     # every command, by group
 flag, and `boardlab help --json` renders the same as data. Use `boardlab remote show` to inspect the active endpoint.
 `boardlab install` installs the optional agent skill in the current working directory.
 
+Locks, queues and history are kept under the holder's name. An agent's holder is its own session
+(`claude:<session id>`, `codex:<session id>`, `copilot:<session id>`), read from its environment; inside an agent,
+`--as` may not name another session — a human's own shell is unrestricted.
+
 ## Architecture
 
 ```mermaid
