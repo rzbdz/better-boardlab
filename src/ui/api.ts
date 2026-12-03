@@ -79,16 +79,39 @@ export async function call<T>(method: 'GET' | 'POST', path: string, body?: unkno
   return value
 }
 
+/** The waits before a job's stream is opened again after boardd dropped it (a worker being replaced), about 30 s in all. */
+const STREAM_RETRY_MS = [300, 700, 1500, 3000, 6000, 10_000, 10_000]
+
 /**
  * POST to an endpoint that answers with events (a long job): its `out` lines go to `sink` as they come, its `exit`
  * ({ok, message}) is the result, failing with the message when not ok.
+ *
+ * A stream that never opened because boardd is away (a proxy answered 502-504 while a worker is replaced) is requested
+ * again after a wait, as a read is tried again; a refusal that says why is not, nor is a request that failed without an
+ * answer (a job is a write: it may have been taken). A stream that
+ * opened and then dropped before its `exit` is an error with no result — it may have been cut after the work began, and
+ * asking again could do it twice. Following a job through that needs a run id the endpoint resumes (`docs/philosophy.md`,
+ * boundary 17), which a module's job has not been given yet.
  */
 export async function stream(path: string, body: unknown, sink: { line(text: string): void }, signal?: AbortSignal): Promise<{ ok: boolean, message: string }> {
   const user = identity.get()
-  const response = await fetch(path, { method: 'POST', headers: { 'Content-Type': 'application/json', ...(user ? { 'X-Boards-User': user } : {}) }, body: JSON.stringify(body), signal })
-  if (!response.ok || !response.body) throw refusal(response.status, await response.text())
+  const headers = { 'Content-Type': 'application/json', ...(user ? { 'X-Boards-User': user } : {}) }
+  const response = await (async (): Promise<Response & { body: ReadableStream<Uint8Array> }> => {
+    // The body is a string every time: a stream request sent once cannot be a stream sent again otherwise.
+    const text = JSON.stringify(body)
+    for (let attempt = 0; ; attempt++) {
+      // Only an answer says the request did not start: it is tried again when a proxy answered for a boardd that is
+      // away (502-504 with no code of boardd's). A request that failed without an answer may have been taken — a job is
+      // a write, and `call` never sends one again for the same reason.
+      const answer = await fetch(path, { method: 'POST', headers, body: text, signal })
+      if (answer.ok && answer.body) return answer as Response & { body: ReadableStream<Uint8Array> }
+      const said = await answer.text()
+      if (attempt >= STREAM_RETRY_MS.length || !AWAY.has(answer.status) || refusal(answer.status, said).code) throw refusal(answer.status, said)
+      await new Promise(resolve => setTimeout(resolve, STREAM_RETRY_MS[attempt]))
+    }
+  })()
   const reader = response.body.getReader(), decoder = new TextDecoder()
-  let buffer = '', result: { ok: boolean, message: string } | null = null
+  let buffer = ''
   for (;;) {
     const { value, done } = await reader.read()
     if (done) break
@@ -101,12 +124,10 @@ export async function stream(path: string, body: unknown, sink: { line(text: str
       if (!data) continue
       const parsed = JSON.parse(data)
       if (event === 'out') sink.line(String(parsed.text ?? ''))
-      else if (event === 'exit') result = parsed
+      else if (event === 'exit') { if (!parsed.ok) throw new Error(parsed.message); return parsed }
     }
   }
-  if (!result) throw new Error('连接断了，没收到结果')
-  if (!result.ok) throw new Error(result.message)
-  return result
+  throw new Error('连接断了，没收到结果')
 }
 
 // The models people have typed in change only when one is saved; one read serves the page until it is refreshed.

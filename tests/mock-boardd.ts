@@ -38,8 +38,8 @@ export function mockState(you = 'user:alice'): State {
       board('boardctrl-k1-pico', { product: 'k1-x_pico', soc: 'k1', slotRef: 'boardctrl/host-a/s2', lab: inLab('k1-pico', { attention: '请按一下 k1-pico 的 RESET 键，然后点「我已完成」' }) }),
       board('boardctrl-k3-gone', { product: 'k3_deb1', soc: 'k3', slotRef: 'boardctrl/host-b/s1', chips: [chip('boardctrl-k3-gone', false)], lab: inLab('k3-gone', { slotGone: true }) }),
       board('boardctrl-host-b-s6', { slotRef: 'boardctrl/host-b/s6', lab: inLab('host-b-s6', { empty: true, canRefresh: false, mediaBoot: null, sdks: [], canFlashPackage: false }) }),
-      board('boardctrl-host-a-s7', { slotRef: 'boardctrl/host-a/s7', busy: { kind: 'discover', label: '发现中', by: 'user:bob', since: now, line: 'P13：没有串口反应', cancellable: true }, lab: inLab('host-a-s7', { empty: true, canRefresh: false, mediaBoot: null, sdks: [], canFlashPackage: false }) }),
-      board('boardctrl-k1-flash', { product: 'k1-x_deb1', soc: 'k1', slotRef: 'boardctrl/host-a/s3', lease: lease('boardctrl-k1-flash', you, '刷机'), busy: { kind: 'boot', label: '刷机中', by: you, since: now, line: 'flash rootfs', cancellable: true }, lab: inLab('k1-flash') }),
+      board('boardctrl-host-a-s7', { slotRef: 'boardctrl/host-a/s7', busy: { id: 'run-discover-s7', kind: 'discover', label: '发现中', by: 'user:bob', since: now, line: 'P13：没有串口反应', cancellable: true }, lab: inLab('host-a-s7', { empty: true, canRefresh: false, mediaBoot: null, sdks: [], canFlashPackage: false }) }),
+      board('boardctrl-k1-flash', { product: 'k1-x_deb1', soc: 'k1', slotRef: 'boardctrl/host-a/s3', lease: lease('boardctrl-k1-flash', you, '刷机'), busy: { id: 'run-flash-k1', kind: 'boot', label: '刷机中', by: you, since: now, line: 'flash rootfs', cancellable: true }, lab: inLab('k1-flash') }),
       // A board registered by hand with only a debug path: not a lab's, so nothing in `lab` carries one.
       board('desk-k1', { product: 'k1-x_deb1', soc: 'k1', slot: 1, backend: 'local', source: 'scan', lab: null,
         debug: { provider: 'bitbang', title: '两颗 GPIO', kinds: ['halt', 'regs'] } }),
