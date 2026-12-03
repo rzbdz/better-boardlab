@@ -54,6 +54,11 @@ export interface View {
    */
   order?: number
   summary?: string
+  /**
+   * A view that is a resource over the page rather than a tab of its own (a bench tool, a debugger): a frontend that
+   * can float it draws it as a window on every page, and one that cannot draws it as an ordinary tab. Off unless set.
+   */
+  floating?: boolean
   /** Anything else this module wants a frontend that knows it to have (see Extra). */
   extra?: Extra
 }
