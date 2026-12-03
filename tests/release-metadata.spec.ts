@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { dir, useTempDir } from './helpers.ts'
-import { releaseMetadata, releaseVersion, uncommittedInputs, verifyStagedRelease, verifyStablePublication } from '../scripts/release-metadata.mjs'
+import { githubReleaseArgs, releaseMetadata, releaseVersion, uncommittedInputs, verifyStagedRelease, verifyStablePublication } from '../scripts/release-metadata.mjs'
 import { distributionIdentity } from '../src/release.ts'
 
 useTempDir()
@@ -11,6 +11,21 @@ const revision = 'a'.repeat(40)
 const coreRevision = 'b'.repeat(40)
 const sha256 = 'c'.repeat(64)
 const core = { version: '0.2.0', revision: coreRevision, tag: 'v0.2.0' }
+
+describe('publishing on GitHub', () => {
+  const args = (supportsVerifyTag: boolean) => githubReleaseArgs({ tag: 'v0.5.3', files: ['a.tar.gz', 'release.json', 'install.sh'], where: 'own/repo', version: '0.5.3', notesFile: 'CHANGELOG.md', supportsVerifyTag })
+  it('asks for --verify-tag only where the installed gh knows it (gh 2.4 has none, and exits on it)', () => {
+    expect(args(true)).toContain('--verify-tag')
+    expect(args(false)).not.toContain('--verify-tag')
+    // The rest of the command is the same either way: the release, its files, the title, the notes and the target.
+    const withoutFlag = args(false)
+    expect(withoutFlag.slice(0, 5)).toEqual(['release', 'create', 'v0.5.3', 'a.tar.gz', 'release.json'])
+    expect(withoutFlag).toContain('--repo'); expect(withoutFlag).toContain('own/repo')
+    expect(withoutFlag).toContain('boardlab 0.5.3')
+    expect(withoutFlag).toContain('--notes-file'); expect(withoutFlag).toContain('CHANGELOG.md')
+    expect(withoutFlag.slice(-2)).toEqual(['--target', 'main'])
+  })
+})
 
 describe('release metadata', () => {
   it('uses the distribution manifest as the only requested version source', () => {

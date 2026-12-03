@@ -21,7 +21,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { changelog, subjectsSince } from './changelog.mjs'
-import { verifyStablePublication } from './release-metadata.mjs'
+import { githubReleaseArgs, verifyStablePublication } from './release-metadata.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const [how, where, ...rest] = process.argv.slice(2)
@@ -44,6 +44,11 @@ const notesFile = join(out, 'CHANGELOG.md')
 const notes = existsSync(notesFile) ? readFileSync(notesFile, 'utf8') : `# boardlab ${release.version}\n\n${release.revision}\n`
 if (!existsSync(notesFile)) writeFileSync(notesFile, notes)
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim()
+/** Whether the installed gh's `--help` for a command names a flag: gh 2.4 has no `release create --verify-tag`. */
+function ghKnows(args, flag) {
+  try { return execFileSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).includes(flag) }
+  catch (error) { return String(error.stdout ?? '').includes(flag) }
+}
 const own = name => { try { return git(root, 'config', name) } catch { return '' } }
 
 if (how === 'git') {
@@ -86,8 +91,13 @@ release; the signed \`v${release.version}\` source tag identifies the revision i
   } catch (error) {
     console.log(`could not build the changelog from the previous GitHub release (${String(error.stderr ?? error.message).trim().split('\n')[0]}); using the one release.mjs wrote`)
   }
-  execFileSync('gh', ['release', 'create', tag, ...files, '--repo', where, '--title', `boardlab ${release.version}`,
-    '--notes-file', notesFile, '--verify-tag', '--target', option('target', 'main')], { stdio: 'inherit' })
+  // `--verify-tag` is asked for only where the gh in use knows it: gh 2.4 (the Ubuntu package) exits `unknown flag`
+  // afterwards, with nothing published. The tag is verified the same way either way — here, before gh runs, against
+  // the released revision (`verifyStablePublication` above).
+  execFileSync('gh', githubReleaseArgs({
+    tag, files, where, version: release.version, notesFile, target: option('target', 'main'),
+    supportsVerifyTag: ghKnows(['release', 'create', '--help'], '--verify-tag'),
+  }), { stdio: 'inherit' })
   console.log(`published ${tag} on ${where}`)
   // Storage is not free: retain the newest release assets, but never delete source version tags.
   const keep = Math.max(1, Number(option('keep', '3')) || 3)

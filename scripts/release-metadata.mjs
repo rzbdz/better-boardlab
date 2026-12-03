@@ -48,6 +48,17 @@ export function uncommittedInputs({ root, run }) {
 }
 
 /** Stable publication never creates, replaces or deletes a source version tag. */
+/**
+ * The gh flags a release is published with: `--verify-tag` only where the installed gh knows it. gh 2.4 (the Ubuntu
+ * package) has no such flag and exits `unknown flag` after creating nothing, so a release that asked for it never
+ * went out. The tag is verified either way, before gh runs: `verifyStablePublication` checks it against the released
+ * revision and its signature.
+ */
+export function githubReleaseArgs({ tag, files, where, version, notesFile, target = 'main', supportsVerifyTag }) {
+  return ['release', 'create', tag, ...files, '--repo', where, '--title', `boardlab ${version}`,
+    '--notes-file', notesFile, ...(supportsVerifyTag ? ['--verify-tag'] : []), '--target', target]
+}
+
 export function verifyStablePublication({ root, release, git }) {
   if (!VERSION_PATTERN.test(release.version) || release.version.includes('rc')) {
     throw new Error('publish.mjs publishes stable 0.<minor>.<patch> releases only')

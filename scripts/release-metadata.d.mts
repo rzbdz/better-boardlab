@@ -7,6 +7,15 @@ export interface CoreReleaseMetadata {
 }
 
 export declare const SHIPPED: string[]
+export declare function githubReleaseArgs(input: {
+  tag: string
+  files: string[]
+  where: string
+  version: string
+  notesFile: string
+  target?: string
+  supportsVerifyTag: boolean
+}): string[]
 export declare function uncommittedInputs(input: { root: string, run?: (...args: string[]) => string }): string[]
 export declare function releaseVersion(packageVersion: string, requested?: string): string
 export declare function releaseMetadata(input: {
