@@ -27,24 +27,24 @@ export function ApiPage() {
   }, [index, query])
 
   return (
-    <div className="page">
+    <div className="page api-page">
       <section className="hero"><h1>API</h1>
         <p>boardd 的全部接口，按模块分组。程序和爬虫用同内容的 OpenAPI 3.1 文档：<a className="mono" href="api/openapi.json" target="_blank" rel="noreferrer">api/openapi.json</a>（<a href="api" target="_blank" rel="noreferrer">api</a> 是同样的列表）。</p>
       </section>
       <section className="panel">
-        <div className="row-acts" style={{ marginBottom: 10 }}>
+        <div className="api-filter">
           <input className="input" style={{ maxWidth: 360 }} placeholder="筛接口：路径、方法或说明" value={query} onChange={e => setQuery(e.target.value)} />
           {index && <span className="sub small">{index.described.length} 个接口 · {groups.length} 个模块</span>}
         </div>
         {error && <p className="mv-note error">取不到接口列表：{error}</p>}
         {!index && !error && <span className="spin" />}
         {groups.map(group => (
-          <div key={group.id} style={{ marginTop: group.id === groups[0]?.id ? 0 : 18 }}>
+          <div key={group.id} className="sect-group">
             <div className="sect">{group.title}<span className="sub small">{group.items.length}</span></div>
             <div className="mv-list">
               {group.items.map(item => (
                 <div key={`${item.method} ${item.path}`}>
-                  <span className={`tag ${item.method === 'GET' ? '' : 'info'}`}>{item.method}</span>
+                  <span className={`tag api-method ${item.method === 'GET' ? '' : 'info'}`}>{item.method}</span>
                   <div className="mv-li-text"><div className="mv-li-title mono">{item.path}</div><div className="mv-li-desc">{item.about}</div></div>
                 </div>
               ))}

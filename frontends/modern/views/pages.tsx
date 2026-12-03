@@ -49,7 +49,7 @@ function LabPanel({ lab, state, open }: { lab: LabSettings, state: PageState, op
         <div className="acts">{lab.canDiscover && <button className="pill sm danger-o" disabled={running} onClick={discoverAll}><Icon name="search" />发现板子</button>}</div>
       </header>
       <p className="lead">找到的板子马上登记；没能自动登记的列在「待确认」。正在使用的板子不受影响。</p>
-      {lab.discovery && <div className={`flag${running ? ' run' : ''}`} style={{ margin: 0 }}>{running ? <span className="spin" /> : <Icon name="clock" />}<div><b>{running ? '正在发现' : '上次发现'}</b><span>{lab.discovery.line} · {age(lab.discovery.at)}前</span></div>
+      {lab.discovery && <div className={`flag${running ? ' run' : ''}`}>{running ? <span className="spin" /> : <Icon name="clock" />}<div><b>{running ? '正在发现' : '上次发现'}</b><span>{lab.discovery.line} · {age(lab.discovery.at)}前</span></div>
         {running && <button className="pill sm" onClick={cancel}><Icon name="x" />取消发现</button>}</div>}
     </section>
     <div className="panels">{lab.hosts.map(host => <HostPanel key={host} lab={lab} host={host} state={state} boards={boards.filter(b => slotOf(b).host === host)} running={running} open={open} />)}</div>
@@ -120,7 +120,7 @@ export function DiscoverPage({ state, open }: { state: PageState, open: (board: 
       <AddDevicePanel labs={canCompose} />
       <Proposals proposals={state.proposals} />
       {labs.map(lab => <LabPanel key={lab.id} lab={lab} state={state} open={open} />)}
-      {(scans.length > 0 || results.length > 0) && <div className="panels" style={{ marginTop: 12 }}>{[...scans, ...results].map(view => <ViewPanel key={view.id} view={view} />)}</div>}
+      {(scans.length > 0 || results.length > 0) && <div className="panels">{[...scans, ...results].map(view => <ViewPanel key={view.id} view={view} />)}</div>}
       {!labs.length && !scans.length && !state.proposals.length && <div className="empty-state"><p>没有能发现板子的实验室或模块</p></div>}
     </div>
   )
@@ -204,10 +204,10 @@ function Appearance({ theme, onTheme }: { theme: Theme, onTheme: (t: Theme) => v
     <section className="panel"><h2>外观</h2>
       <p className="lead">主题跟随系统，或者固定一种。</p>
       <Seg value={theme} options={[['system', '跟随系统'], ['light', '浅色'], ['dark', '深色']]} onChange={onTheme} />
-      <p className="lead" style={{ marginTop: 14 }}>串口配色：每套都有深色和浅色两版，打开着的串口会立刻换成你选的那套。</p>
+      <p className="lead">串口配色：每套都有深色和浅色两版，打开着的串口会立刻换成你选的那套。</p>
       <div className="seg">{Object.entries(CONSOLE_THEMES).map(([name, scheme]) => <button key={name} className={consoleColor === name ? 'on' : ''} onClick={() => { setConsoleColor(name); rememberConsoleTheme(name) }}>{scheme.title}</button>)}</div>
       {list && list.frontends.length > 1 && <>
-        <p className="lead" style={{ marginTop: 14 }}>界面：boardd 给所有人提供的界面，换一个会刷新页面。</p>
+        <p className="lead">界面：boardd 给所有人提供的界面，换一个会刷新页面。</p>
         <div className="seg">{list.frontends.map(f => <button key={f.name} className={f.name === list.current ? 'on' : ''} onClick={() => f.name !== list.current && void frontends.choose(f.name)}>{f.title}{f.name === list.default ? <em>默认</em> : null}</button>)}</div>
       </>}
     </section>

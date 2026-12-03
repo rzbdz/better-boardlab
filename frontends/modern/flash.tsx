@@ -375,7 +375,7 @@ export function FlashDialog({ board, close, onPackage, onSdk, initial }: { board
           <span className='sub small'>传给 boardd：{sizeText(sending.sent)} / {sizeText(sending.size)}</span>
           <button type='button' className='pill sm' onClick={() => { sendStop.current?.abort(); sendStop.current = null; setSending(null); setFile(null) }}>停止</button></div>}
         {sent && <span className='sub small'><Icon name='check' /> 传好了 · sha256 <span className='mono'>{sent.sha256.slice(0, 12)}…</span>（boardd 留三天；同一个文件不会传第二次）</span>}
-        {sendError && <div className='mv-note warn'>没传上去：{sendError}{file && <button type='button' className='pill sm' style={{ marginLeft: 8 }} onClick={() => void send(file)}>再传</button>}</div>}
+        {sendError && <div className='mv-note warn'>没传上去：{sendError}{file && <button type='button' className='pill sm inline-act' onClick={() => void send(file)}>再传</button>}</div>}
       </div>}
 
       {source === 'sdk' && <label className='field'>SDK<select className='select' value={sdk} onChange={e => setSdk(e.target.value)}>{sdks.map(s => <option key={s}>{s}</option>)}</select>
@@ -387,7 +387,7 @@ export function FlashDialog({ board, close, onPackage, onSdk, initial }: { board
           {!plan && !planLine && !planError && <button type='button' className='pill sm' onClick={() => void readPlan()}><Icon name='eye' />看看会写什么</button>}
           {planLine && <div className='sub small'><span className='spin' /> {planLine}</div>}
           {plan && <div className='sub small fl-plan-head'>这个包会写这些分区（按介质画出来{partial ? '；选「指定分区」后点分区名只刷它那一片' : ''}）</div>}
-          {planError && <div className='mv-note warn'>看不了这个包会写什么：{planError}<button type='button' className='pill sm' style={{ marginLeft: 8 }} onClick={() => void readPlan()}>再试</button></div>}
+          {planError && <div className='mv-note warn'>看不了这个包会写什么：{planError}<button type='button' className='pill sm inline-act' onClick={() => void readPlan()}>再试</button></div>}
           {plan && <>
             <PlanMap plan={plan} chosen={whole ? null : which ? new Set(which.partitions) : chosen} />
             {plan.notes.map(note => <div key={note} className='mv-note'>{note}</div>)}

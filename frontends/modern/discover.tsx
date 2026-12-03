@@ -78,13 +78,13 @@ function MethodList({ lab, host, slot, close }: { lab: LabSettings, host?: strin
   }
   useEffect(ask, [key])
   if (error) return <>
-    <p className="warn" style={{ marginTop: 10 }}>{error}</p>
+    <p className="warn">{error}</p>
     <div className="foot"><button className="pill" onClick={() => ask(true)}>重试</button><button className="pill" onClick={close}>取消</button></div>
   </>
-  if (!methods) return <p className="sub" style={{ marginTop: 12 }}>正在问实验室有哪些发现方式…</p>
+  if (!methods) return <p className="sub">正在问实验室有哪些发现方式…</p>
   const scans = methods.filter(method => !method.compose)
   if (!scans.length) return <>
-    <p className="sub" style={{ marginTop: 12 }}>实验室现在没有可用的发现方式。</p>
+    <p className="sub">实验室现在没有可用的发现方式。</p>
     <div className="foot"><button className="pill" onClick={() => ask(true)}>重试</button><button className="pill" onClick={close}>取消</button></div>
   </>
   return <>
@@ -169,14 +169,14 @@ function MethodForm({ lab, method, host, slot, back, close }: { lab: LabSettings
 
 function Field({ field, value, disabled, onChange }: { field: DiscoveryField, value: string, disabled: boolean, onChange: (value: string) => void }) {
   const note = field.note ? <span className="sub small">{field.note}</span> : null
-  if (field.kind === 'choice') return <label className="field wide" style={{ marginTop: 12 }}><span>{field.label}{field.required ? '' : '（可选）'}</span>
+  if (field.kind === 'choice') return <label className="field wide"><span>{field.label}{field.required ? '' : '（可选）'}</span>
     <select className="select" value={value} onChange={event => onChange(event.target.value)} disabled={disabled}>
       <option value="">{field.options?.length ? '选一个' : '没有可选项'}</option>
       {(field.options ?? []).map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
     </select>
     {note}
   </label>
-  return <label className="field wide" style={{ marginTop: 12 }}><span>{field.label}{field.required ? '' : '（可选）'}</span>
+  return <label className="field wide"><span>{field.label}{field.required ? '' : '（可选）'}</span>
     <input className="input" placeholder={field.placeholder ?? ''} value={value} onChange={event => onChange(event.target.value)} disabled={disabled} />
     {note}
   </label>

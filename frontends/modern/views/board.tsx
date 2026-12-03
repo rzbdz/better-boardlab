@@ -60,7 +60,7 @@ export function BoardPage({ state, name, dark, full, setFull, watched }: { state
     <div className={`detail${full ? ' full' : ''}`}>
       <aside className="side">{full ? <Rail board={board} m={m} /> : <Side key={board.name} state={state} board={board} m={m} watched={watched} openLogs={() => setTab('log')} />}</aside>
       <section className="con">
-        {lab?.discovery?.running && <div className="flag run" style={{ margin: '0 12px 8px' }}><span className="spin" /><div><b>实验室正在发现板子</b><span>{lab.discovery.line}</span></div>
+        {lab?.discovery?.running && <div className="flag run con-flag"><span className="spin" /><div><b>实验室正在发现板子</b><span>{lab.discovery.line}</span></div>
           <button className="pill sm" onClick={() => void api.cancelDiscovery(lab.id).then(out => ui.toast('取消发现', out.message), error => ui.fail('取消发现失败', error))}>取消发现</button></div>}
         <button className="handle" onClick={() => setFull(!full)} title={full ? '还原（F）' : '串口占满全屏（F）'} aria-label={full ? '还原' : '串口占满'}><Icon name={full ? 'chev' : 'back'} /></button>
         <div className="ctb">
@@ -223,9 +223,9 @@ function Side({ state, board, m, watched, openLogs }: { state: PageState, board:
           </button>
         )
       })}</div>
-      {m.own && last?.method === 'load' && sdks.includes(last.sdk) && !m.flags.booting && <button className="pill sm" style={{ marginTop: 8, width: '100%' }} disabled={!!act.busy} onClick={() => void act.boot(last.sdk, 'load')}><Icon name="rebuild" />再来一次：{last.sdk} · 内存启动</button>}
+      {m.own && last?.method === 'load' && sdks.includes(last.sdk) && !m.flags.booting && <button className="pill sm wide" disabled={!!act.busy} onClick={() => void act.boot(last.sdk, 'load')}><Icon name="rebuild" />再来一次：{last.sdk} · 内存启动</button>}
     </>}
-    {extra.map(view => <div key={view.id} style={{ marginTop: 10 }}><ViewPanel view={view} /></div>)}
+    {extra.map(view => <ViewPanel key={view.id} view={view} />)}
     <div className="sect">这块板子</div><Facts board={board} />
     <div className="sect">最近</div>
     {!detail?.actions.length ? <div className="sub small">还没有记录。</div> : <div>{detail.actions.slice(0, 6).map(a => (

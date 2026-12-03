@@ -21,7 +21,7 @@ class ViewBoundary extends Component<{ title: string, children: ReactNode }, { e
   componentDidCatch(error: Error, info: ErrorInfo) { console.error(`视图「${this.props.title}」出错了`, error, info.componentStack) }
   render() {
     if (!this.state.error) return this.props.children
-    return <div className="mv-note error"><b>「{this.props.title}」没能画出来</b><p style={{ margin: '6px 0 0' }}>页面其余部分不受影响。</p><pre style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', margin: '8px 0 0', font: '12px var(--mono)' }}>{this.state.error.message}</pre></div>
+    return <div className="mv-note error view-error"><b>「{this.props.title}」没能画出来</b><p>页面其余部分不受影响。</p><pre>{this.state.error.message}</pre></div>
   }
 }
 
@@ -64,7 +64,7 @@ function useOperation(op: Operation, ctx: Ctx, values: () => Values, onDone?: ()
   }
   const input = () => ({ ...values(), ...Object.fromEntries((op.using ?? []).map(id => [id, ctx.selections[id] ?? ctx.defaults[id] ?? []])) })
   const go = async () => {
-    if (op.kind === 'open') { ui.layer(close => <><h2>{op.title}</h2><div className="mv" style={{ marginTop: 12 }}><OpenBody op={op} ctx={ctx} onDone={close} /></div></>, 'wide'); return }
+    if (op.kind === 'open') { ui.layer(close => <><h2>{op.title}</h2><div className="mv layer-body"><OpenBody op={op} ctx={ctx} onDone={close} /></div></>, 'wide'); return }
     setBusy(true)
     const controller = new AbortController()
     try {
@@ -153,7 +153,7 @@ function Details({ element, ctx }: { element: Extract<Element, { kind: 'details'
       <button className="sub small" style={{ display: 'flex', alignItems: 'center', gap: 4 }} onClick={async () => { setOpen(!open); if (!body) setBody(await element.load()) }}>
         <Icon name="chev" className={open ? 'rot' : ''} />{rich(element.summary)}
       </button>
-      {open && body && <div className="mv" style={{ marginTop: 8 }}><Elements body={body} ctx={ctx} /></div>}
+      {open && body && <div className="details-body"><Elements body={body} ctx={ctx} /></div>}
     </div>
   )
 }
@@ -191,7 +191,7 @@ function One({ element, ctx, onDone }: { element: Element, ctx: Ctx, onDone?: ()
     case 'text': return <VersionText text={element.text} tone={element.tone} />
     case 'facts': return <dl className="mv-facts">{element.items.map(item => <div key={item.label}><dt>{item.label}</dt><dd>{rich(item.value)}</dd></div>)}</dl>
     case 'form': return <Form element={element} ctx={ctx} onDone={onDone} />
-    case 'actions': return <div className="acts" style={{ marginLeft: 0 }}>{element.actions.map(op => <OpButton key={op.id} op={op} ctx={ctx} onDone={onDone} />)}</div>
+    case 'actions': return <div className="acts first">{element.actions.map(op => <OpButton key={op.id} op={op} ctx={ctx} onDone={onDone} />)}</div>
     case 'list': return element.items.length ? (
       <div className="mv-list">{element.items.map(item => (
         <div key={item.key}>
@@ -227,7 +227,7 @@ function One({ element, ctx, onDone }: { element: Element, ctx: Ctx, onDone?: ()
       )
     }
     case 'timeline': return <ol className="mv-timeline">{element.items.map(item => (
-      <li key={item.key} className={item.tone === 'error' ? 'error' : item.tone === 'warn' ? 'warn' : ''}><span className="mono faint" style={{ marginRight: 8 }}>{item.at ? stamp(item.at, false) : ''}</span>{item.tag && <span className="tag" style={{ marginRight: 6 }}>{item.tag}</span>}{rich(item.text)}</li>
+      <li key={item.key} className={item.tone === 'error' ? 'error' : item.tone === 'warn' ? 'warn' : ''}><span className="mono faint tl-at">{item.at ? stamp(item.at, false) : ''}</span>{item.tag && <span className="tag tl-tag">{item.tag}</span>}{rich(item.text)}</li>
     ))}</ol>
     case 'progress': return <div style={{ display: 'grid', gap: 5 }}><span className="sub small">{rich(element.label)}</span>{element.fraction != null && <div className="mv-progress"><i style={{ width: `${Math.round(element.fraction * 100)}%` }} /></div>}</div>
     case 'live': return <Live element={element} />
@@ -367,7 +367,7 @@ export function ViewPanel({ view }: { view: View }) {
   return (
     <section className="panel">
       {view.title && <h2>{view.title}{badge(view.status)}<HelpButtons view={view} /></h2>}
-      <div className="mv" style={{ marginTop: view.title ? 10 : 0 }}><ViewBoundary title={view.title ?? view.id}><Elements body={view.body} ctx={ctx} /></ViewBoundary></div>
+      <div className="mv"><ViewBoundary title={view.title ?? view.id}><Elements body={view.body} ctx={ctx} /></ViewBoundary></div>
     </section>
   )
 }
