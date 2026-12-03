@@ -59,6 +59,13 @@ function Screen({ base, terminal, onStatus, palette = 'console' }: { base: strin
     }
     // No word for 45 s (boardd pings every 20 s): the connection is dead even if the browser has not noticed.
     const alive = () => { window.clearTimeout(quiet); quiet = window.setTimeout(() => dropped(), 45_000) }
+    /**
+     * Whether a screen is already on the terminal as it is now. A page that comes back to the foreground, a window
+     * that opens again and a browser that reports it is online all call `connect`; the stream may well have stayed up
+     * through all of it, and closing it only to reopen it re-sends the whole screen (`ready`, then tmux's redraw) —
+     * which is the "wait a moment every time I come back" a person notices. Only a source that is gone is replaced.
+     */
+    const live = () => !!source && source.readyState === EventSource.OPEN
     const dropped = () => {
       source?.close(); source = null
       if (stopped) return
@@ -67,6 +74,7 @@ function Screen({ base, terminal, onStatus, palette = 'console' }: { base: strin
       retry = window.setTimeout(connect, Math.min(500 * 2 ** attempts++, 8_000))
     }
     function connect() {
+      if (live()) return
       source?.close()
       window.clearTimeout(retry)
       // The size it will be drawn at, before it starts: otherwise the first frame is set at 80x24 and resized a moment
@@ -92,7 +100,7 @@ function Screen({ base, terminal, onStatus, palette = 'console' }: { base: strin
       window.clearTimeout(timer)
       timer = window.setTimeout(() => { const out = pending; pending = ''; chain = chain.then(() => call('POST', `${base}/input`, { id: terminal.id, data: out })).then(() => {}, () => {}) }, 6)
     })
-    const back = () => { if (document.visibilityState === 'visible' && !source) connect() }
+    const back = () => { if (document.visibilityState === 'visible' && !live()) connect() }
     const online = () => connect()
     document.addEventListener('visibilitychange', back)
     window.addEventListener('online', online)

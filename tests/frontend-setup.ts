@@ -250,6 +250,7 @@ globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestIni
 
 export class FakeEventSource {
   static readonly CLOSED = 2
+  static readonly OPEN = 1
   static readonly instances: FakeEventSource[] = []
   readyState = 1
   onopen: ((event: Event) => void) | null = null
