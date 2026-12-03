@@ -387,6 +387,54 @@ describe('Modern frontend', () => {
     go('#/')
   })
 
+  it('offers the ten newest flashes of every board, this board first, and only those that can be flashed again', async () => {
+    const { flashRecords } = await import('../frontends/modern/flash.tsx')
+    const at = '2026-12-02T10:00:00.000Z'
+    const action = (id: number, board: string, data: Record<string, unknown> | null, ok = true) =>
+      ({ id, at, actor: 'user:bob', board, kind: 'flash', detail: '刷机包 旧记录', ok, message: null, data })
+    const records = flashRecords([
+      action(1, 'b', { package: { image: { market: 'shelf', path: 'a/first.zip' } } }),
+      action(2, 'other', { package: { url: 'https://example.test/dir/second.tar.gz', flasher: 'tool-b' } }),
+      action(3, 'b', { package: { sha256: 'ab'.repeat(32) } }, false),
+      action(4, 'b', null),
+      { id: 5, at, actor: 'user:bob', board: 'b', kind: 'reset', detail: null, ok: true, message: null },
+      ...Array.from({ length: 12 }, (_, i) => action(10 + i, 'c', { package: { url: `https://example.test/p${i}.zip` } })),
+    ], 'b')
+    // Ten in all, this board's first in their recorded order; another kind and repeats are not in the way of the ten.
+    expect(records).toHaveLength(10)
+    expect(records.slice(0, 3).map(r => r.id)).toEqual([1, 3, 4])
+    expect(records.every(r => ![5].includes(r.id))).toBe(true)
+    // What a person reads, and what can be picked again.
+    const of = (id: number) => records.find(record => record.id === id)!
+    expect(of(1)).toMatchObject({ label: 'a/first.zip', why: null })
+    // An uploaded file is no longer on this computer; an older record kept no package; a failure is still shown.
+    expect(of(3)).toMatchObject({ label: '文件 abababababab', why: '文件上传的包不在这个电脑上，重新选文件', ok: false })
+    expect(of(4)).toMatchObject({ label: '刷机包 旧记录', why: '这条记录没有留下刷机包', ok: true })
+    expect(records.find(r => r.id === 2)?.label).toBe('second.tar.gz')
+    expect(records.find(r => r.id === 2)?.ok).toBe(true)
+  })
+
+  it('offers the ten newest flashes boardd recorded, across boards, and fills the form from one', async () => {
+    const dialog = () => document.querySelector('[role=dialog]') as HTMLElement
+    go('#/board/boardctrl-k1-deb1')
+    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K1-DEB1'), wait)
+    fireEvent.click(await button(/^刷机/, document.querySelector('.controls') as HTMLElement))
+    await waitFor(() => expect(dialog()).toBeTruthy(), wait)
+    // The dialog could reopen on the link the previous test flashed; the history button lives in the market row.
+    fireEvent.click(await tab(/^镜像市场/, dialog()))
+    await waitFor(() => expect(within(dialog()).getByLabelText('最近刷过的')).toBeTruthy(), wait)
+    fireEvent.click(within(dialog()).getByLabelText('最近刷过的'))
+    // Only flashes, read for this purpose: the reset in the same history is not offered as a package.
+    await waitFor(() => expect(calls.some(c => c.path.startsWith('api/history?') && c.path.includes('kind=flash'))).toBe(true), wait)
+    const entry = await waitFor(() => within(dialog()).getByTitle('other.zip'), wait)
+    fireEvent.click(entry)
+    // The link the history entry names is what the form now holds.
+    fireEvent.click(await tab(/^链接/, dialog()))
+    expect((dialog().querySelector('input[type=url]') as HTMLInputElement).value).toBe('https://example.test/other.zip')
+    fireEvent.click(await button('取消', dialog()))
+    go('#/')
+  })
+
   it('sends a file from this computer in pieces, then flashes it by the sha256 boardd hashed', async () => {
     const dialog = () => document.querySelector('[role=dialog]') as HTMLElement
     go('#/board/boardctrl-k1-deb1')

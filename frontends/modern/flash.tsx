@@ -8,7 +8,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../../src/ui/api.ts'
 import { uploadFile, type Uploaded } from '../../src/ui/upload.ts'
-import type { Board, FlashPlan, Market, MarketEntry, MarketSearch } from 'boardlab-core/shared/types.ts'
+import type { Action, Board, FlashPlan, Market, MarketEntry, MarketSearch } from 'boardlab-core/shared/types.ts'
 import type { FlashPackage } from './actions.tsx'
 import { PlanMap, sizeText } from './flashmap.tsx'
 import { Icon, upper, useUI } from './kit.tsx'
@@ -20,6 +20,37 @@ const lastFlash = (board: string): Last | null => { try { return JSON.parse(loca
 const saveFlash = (board: string, value: Last) => { try { localStorage.setItem(LAST, JSON.stringify({ ...JSON.parse(localStorage.getItem(LAST) ?? '{}'), [board]: value })) } catch {} }
 
 const when = (iso: string | null | undefined) => iso ? iso.slice(0, 16).replace('T', ' ') : ''
+
+/** One flash boardd recorded, as the history picker offers it again: what it was, and where and when it happened. */
+export interface FlashRecord {
+  id: number
+  at: string
+  board: string
+  ok: boolean
+  /** The package, as the flash API takes it, when the record carries one (an older one may not). */
+  pkg: FlashPackage | null
+  /** What a person sees for it: the image's path, the link's file name, or the action's own text. */
+  label: string
+  /** Why it cannot be picked here (an uploaded file is not on this computer), or null when it can. */
+  why: string | null
+}
+
+const fileName = (url: string) => { try { return decodeURIComponent(new URL(url).pathname.split('/').filter(Boolean).pop() ?? url) } catch { return url } }
+
+/**
+ * The newest flashes boardd recorded, across boards, as the picker offers them: this board's first, then the rest, at
+ * most ten in all. A record names its package (a market image, a link, or a file sent to boardd); one without it (an
+ * action recorded before the package was kept) shows its text and cannot be picked.
+ */
+export function flashRecords(actions: Action[], board: string, limit = 10): FlashRecord[] {
+  const records: FlashRecord[] = actions.filter(action => action.kind === 'flash').map(action => {
+    const pkg = (action.data?.package ?? null) as FlashPackage | null
+    const label = pkg?.image ? pkg.image.path : pkg?.url ? fileName(pkg.url) : pkg?.sha256 ? `文件 ${String(pkg.sha256).slice(0, 12)}` : action.detail ?? ''
+    const why = !pkg ? '这条记录没有留下刷机包' : pkg.sha256 ? '文件上传的包不在这个电脑上，重新选文件' : null
+    return { id: action.id, at: action.at, board: action.board ?? '', ok: action.ok, pkg: pkg ?? null, label, why }
+  })
+  return records.sort((a, b) => Number(b.board === board) - Number(a.board === board)).slice(0, limit)
+}
 
 export interface TreeProps {
   market: string
@@ -148,6 +179,10 @@ export function FlashDialog({ board, close, onPackage, onSdk, initial }: { board
   const [flasher, setFlasher] = useState(last?.flasher ?? '')
   const [sdk, setSdk] = useState(sdks[0] ?? '')
   const [filter, setFilter] = useState('')
+  // The newest flashes boardd recorded, read when the history button is opened (null = not read yet).
+  const [history, setHistory] = useState<FlashRecord[] | null>(null)
+  const [historyOpen, setHistoryOpen] = useState(false)
+  const [historyError, setHistoryError] = useState<string | null>(null)
   // A file from this computer: sent to boardd in pieces before anything else, then flashed by its sha256.
   const [file, setFile] = useState<File | null>(null)
   const [sent, setSent] = useState<Uploaded | null>(null)
@@ -172,6 +207,26 @@ export function FlashDialog({ board, close, onPackage, onSdk, initial }: { board
     }, () => { if (live) setMarkets([]) })
     return () => { live = false }
   }, [canPackage])
+
+  const openHistory = () => {
+    if (historyOpen) { setHistoryOpen(false); return }
+    setHistoryOpen(true); setHistoryError(null)
+    if (history) return            // read once per dialog: a flash made from here closes the dialog anyway
+    void api.history({ kind: 'flash', limit: 100 }).then(got => setHistory(flashRecords(got.actions, board.name)),
+      e => setHistoryError((e as Error).message))
+  }
+  // Picking a record fills the form with what that flash was; a link is one the backend downloads itself, and an
+  // image is a place in a market, chosen where the plan is read (its market is selected with it).
+  const pickHistory = (record: FlashRecord) => {
+    if (!record.pkg) return
+    if (record.pkg.image) {
+      setSource('market'); setMarket(record.pkg.image.market); setImage(record.pkg.image.path)
+    } else if (record.pkg.url) {
+      setSource('link'); setUrl(record.pkg.url)
+    }
+    if (record.pkg.flasher) setFlasher(record.pkg.flasher)
+    setHistoryOpen(false)
+  }
 
   const link = url.trim()
   const pkg = useMemo<FlashPackage | null>(() => source === 'market' && market && image ? { image: { market, path: image } }
@@ -261,6 +316,21 @@ export function FlashDialog({ board, close, onPackage, onSdk, initial }: { board
             {usable.length > 1 && <select className='select' value={market} onChange={e => { setMarket(e.target.value); setImage(null) }} aria-label='镜像市场'>{usable.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select>}
             {usable.length === 1 && <span className='tag'>{usable[0]!.title}</span>}
             <label className='find grow'><Icon name='search' /><input value={filter} onChange={e => setFilter(e.target.value)} placeholder='找镜像（整个市场）' aria-label='找镜像' /></label>
+            <div className='menu fl-history'>
+              <button type='button' className={`pill sm${historyOpen ? ' on' : ''}`} aria-label='最近刷过的' aria-expanded={historyOpen} title='最近刷过的（所有板子，10 条）' onClick={openHistory}>
+                <Icon name='clock' />最近
+              </button>
+              {historyOpen && <div className='pop'>
+                {historyError ? <button type='button' disabled><Icon name='warn' />读不了：{historyError}</button>
+                  : !history ? <button type='button' disabled><span className='spin' />读取…</button>
+                  : !history.length ? <button type='button' disabled>还没有刷过</button>
+                  : history.map(record => <button key={record.id} type='button' disabled={!!record.why} title={record.why ?? record.label} onClick={() => pickHistory(record)}>
+                    <Icon name={record.ok ? 'clock' : 'warn'} />
+                    <span className='ell'>{record.board === board.name ? <b>{record.board}</b> : record.board} · {record.label}</span>
+                    <span className='sub small'>{when(record.at)}</span>
+                  </button>)}
+              </div>}
+            </div>
             {board.soc && <span className='sub small'>只看 {upper(board.soc)} 的</span>}
           </div>
           {markets.filter(item => item.error).map(item => <div key={item.id} className='mv-note warn'>{item.title} 用不了：{item.error}</div>)}
