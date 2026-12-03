@@ -291,7 +291,11 @@ describe('Modern frontend', () => {
     go('#/board/boardctrl-k1-flash')
     await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K1-FLASH'), wait)
     expect(document.querySelector('.flag.run')?.textContent).toContain('刷机中：flash rootfs')
-    const reset = (await button(/^复位/, document.querySelector('.controls') as HTMLElement))
+    // The flash spins its own tile, not the boot tile: the run's kind says which, not a label from the backend's text.
+    const ctl = (text: RegExp) => document.querySelector('.controls') as HTMLElement
+    expect((await button(/^刷机/, ctl())).querySelector('.corner')).toBeTruthy()
+    expect((await button(/^启动/, ctl())).querySelector('.corner')).toBeNull()
+    const reset = (await button(/^复位/, ctl()))
     expect(reset.disabled).toBe(true)
     go('#/board/boardctrl-host-a-s7')
     await waitFor(() => expect(document.querySelector('.tilebox')?.textContent).toContain('P13：没有串口反应'), wait)
@@ -309,8 +313,12 @@ describe('Modern frontend', () => {
     }
     expect(doing('boot', '启动中').booting).toBe('启动中…')
     expect(doing('stage', '加载固件中').booting).toBe('加载固件中…')
-    // A boot the lab reports (started elsewhere) counts too.
+    // A package flash is its own run kind: it shows as the board's state, and never spins the boot control.
+    expect(doing('flash', '刷机中')).toMatchObject({ booting: null, progress: '刷机中…', busy: { kind: 'flash' } })
+    // A boot the lab reports (started elsewhere, no run here) counts too; so does one boardd ran that the lab still shows.
     expect(model({ ...flash, busy: null, lab: { ...flash.lab!, progress: 'load 40%' } }, flash.lease!.holder).flags).toMatchObject({ booting: 'load 40%', pct: 40 })
+    // A boot boardd runs and the lab reports at once still spins, with the lab's own line.
+    expect(model({ ...flash, busy: { ...flash.busy!, kind: 'boot', label: '启动中', line: null }, lab: { ...flash.lab!, progress: 'load 40%' } }, flash.lease!.holder).flags).toMatchObject({ booting: 'load 40%', pct: 40 })
   })
 
   it('keeps each pending call of a board apart: a confirm sent while a reset waits ends neither early', async () => {
@@ -790,7 +798,7 @@ describe('Modern frontend', () => {
 
   it('says how the last run ended when it needs a person, and nothing after a success', async () => {
     const pico = state.boards.find(b => b.name === 'boardctrl-k1-pico')!
-    pico.run = { id: 'run-a1b2c3d4', boards: ['boardctrl-k1-pico'], kind: 'boot', label: '刷机中', by: 'user:alice', since: '2026-11-10T09:00:00.000Z', line: 'flash rootfs', status: 'interrupted' as const, message: 'boardd 在它运行时重启了，没能跟到它结束', endedAt: '2026-11-10T09:20:00.000Z' }
+    pico.run = { id: 'run-a1b2c3d4', boards: ['boardctrl-k1-pico'], kind: 'flash', label: '刷机中', by: 'user:alice', since: '2026-11-10T09:00:00.000Z', line: 'flash rootfs', status: 'interrupted' as const, message: 'boardd 在它运行时重启了，没能跟到它结束', endedAt: '2026-11-10T09:20:00.000Z' }
     const source = await stateStream()
     source.emit('changed', { board: pico.name })
     go('#/board/boardctrl-k1-pico')

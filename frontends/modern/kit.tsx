@@ -132,8 +132,9 @@ export function model(b: Board, you: string): Model {
   // What boardd is doing to the board (its own operation, or a lab's job) is one in-between state with its latest line.
   const busy = b.busy ?? null
   const progress = lab?.progress ?? (busy ? `${busy.label}${busy.line ? `：${busy.line}` : '…'}` : null)
-  // Of those, a boot running (boardd's, or one the lab reports): what the boot control spins for.
-  const booting = lab?.progress ?? (busy && (busy.kind === 'boot' || busy.kind === 'stage') ? progress : null)
+  // Of those, a boot running (boardd's, or one the lab reports when boardd has no run of its own): what the boot
+  // control spins for. A flash is its own run kind, so it never spins the boot control.
+  const booting = busy ? busy.kind === 'boot' || busy.kind === 'stage' ? progress : null : lab?.progress ?? null
   const pct = /(\d+)%/.exec(progress ?? '')?.[1]
   const flags = {
     attn: waiting(b.name) ?? lab?.attention ?? null, gone: !!lab?.slotGone, busy, progress, booting, pct: pct != null ? Number(pct) : null,

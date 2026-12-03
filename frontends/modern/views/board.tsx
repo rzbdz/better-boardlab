@@ -241,11 +241,12 @@ function Side({ state, board, m, watched, openLogs }: { state: PageState, board:
     <LockBox state={state} board={board} m={m} act={act} />
     {m.lock !== 'empty' && <>
       <div className="controls">{tiles.map(([key, icon, label, kbd, go, needsLock]) => {
-        // Booting and flashing are both a `boot` run on the board: the run's own label says which tile started it, and both wait for it.
+        // A boot and a flash are separate runs on the board: the run's own kind says which tile started it, and both
+        // wait for it. A boot the lab reports with no run here (started on the host) counts as a boot too.
         const starts = key === 'boot' || key === 'flash'
-        const run = act.busy === 'boot' || (!!m.flags.booting && m.own) ? (board.busy?.label === '刷机中' ? 'flash' : 'boot') : null
-        const locked = needsLock && !m.own, spinning = starts ? run === key : act.busy === key
-        const off = locked || (needsLock && m.flags.gone) || (needsLock && !!act.busy && !(starts && act.busy === 'boot') && act.busy !== key) || (starts && (!!m.flags.booting || act.busy === 'boot'))
+        const running = act.busy === 'boot' || act.busy === 'flash' ? act.busy : !act.busy && m.own && !!m.flags.booting ? 'boot' : null
+        const locked = needsLock && !m.own, spinning = starts ? running === key : act.busy === key
+        const off = locked || (needsLock && m.flags.gone) || (needsLock && !!act.busy && !(starts && running) && act.busy !== key) || (starts && (!!m.flags.booting || running !== null))
         return (
           <button key={key} className={`ctl${spinning ? ' busy' : ''}`} disabled={off || spinning} onClick={go}>
             <Icon name={icon} /><div><b>{label}{kbd && m.own && <kbd>{kbd}</kbd>}</b><span>{spinning ? '进行中…' : locked ? '先拿锁' : sub[key]}</span></div>

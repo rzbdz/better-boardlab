@@ -113,7 +113,7 @@ describe('TroyMitchellDefault health', () => {
 describe('TroyMitchellDefault console', () => {
   it('says on the card how the last run ended when it failed', async () => {
     const pico = state.boards.find(b => b.name === 'boardctrl-k1-pico')!
-    pico.run = { ...{ id: 'run-a1b2c3d4', boards: ['boardctrl-k1-pico'], kind: 'boot', label: '刷机中', by: 'user:alice', since: '2026-11-10T09:00:00.000Z', line: 'flash rootfs', status: 'interrupted' as const, message: 'boardd 在它运行时重启了，没能跟到它结束', endedAt: '2026-11-10T09:20:00.000Z' }, status: 'failed' as const, message: 'fastboot: no device' }
+    pico.run = { ...{ id: 'run-a1b2c3d4', boards: ['boardctrl-k1-pico'], kind: 'flash', label: '刷机中', by: 'user:alice', since: '2026-11-10T09:00:00.000Z', line: 'flash rootfs', status: 'interrupted' as const, message: 'boardd 在它运行时重启了，没能跟到它结束', endedAt: '2026-11-10T09:20:00.000Z' }, status: 'failed' as const, message: 'fastboot: no device' }
     FakeEventSource.instances.filter(item => /(^|\/)api\/events(\?|$)/.test(item.url)).at(-1)!.emit('changed', { board: pico.name })
     await tab('板子')
     await tab('实验室 boardctrl')
