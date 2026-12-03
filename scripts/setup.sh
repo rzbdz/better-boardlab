@@ -243,6 +243,10 @@ KillMode=process
 WantedBy=multi-user.target
 EOF
   systemctl daemon-reload; systemctl enable -q boardd.service
+  # What changed in this release, for the page to show when it first serves it: the notes made beside the tarball.
+  NOTES=$(dirname "$UNPACKED")/CHANGELOG.md
+  [ -f "$NOTES" ] || NOTES="$UNPACKED/CHANGELOG.md"
+  [ -f "$NOTES" ] && cp "$NOTES" "$PREFIX/CHANGELOG.md"
   if [ -n "$SUPERVISED" ]; then
     say "handing over to boardlab $VERSION ($REV) without stopping boardd"
     printf '{"release":"%s","version":"%s","revision":"%s"}\n' "$PREFIX/releases/$VERSION-$REV" "$VERSION" "$REV" > "$STATE/update.json"
