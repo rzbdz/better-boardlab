@@ -79,7 +79,15 @@ export function setHiddenMarks(board: string, die: string | undefined, hidden: s
 
 /** How many cells of a row the cheap test reads: every mark the core and a SoC ship starts well within its first words. */
 const PREFIX_CELLS = 24
+/** The cells a time of day takes at the start of a line (`[HH:MM:SS] `), which a console that shows times puts there. */
+const STAMP_CELLS = 11
+/** The time a console that shows one puts before a line: `[HH:MM:SS] `. */
+const LINE_STAMP = /^\[\d\d:\d\d:\d\d\] /
 
+/** How many cells of `row` a boot mark is matched from: past the time of day when the row starts with one. */
+function skipStamp(row: { translateToString(trimRight?: boolean, startColumn?: number, endColumn?: number): string, isWrapped: boolean }): number {
+  return !row.isWrapped && LINE_STAMP.test(row.translateToString(true, 0, STAMP_CELLS)) ? STAMP_CELLS : 0
+}
 /**
  * The literal characters a pattern must see, in order, before anything it does not pin down: `U-Boot (?:SPL|TPL)
  * \\d{4}` gives `U-Boot S`, which a row that could match holds in its first cells. A pattern that starts with something
@@ -220,10 +228,13 @@ export class BootMarksAddon implements ITerminalAddon {
       // A wrapped row continues the line above it: matched with it.
       if (!row || row.isWrapped) continue
       // A rescan of a long buffer reads only what could match: a mark's pattern starts with these characters (or, for
-      // one that can match anywhere, the row is read whole). A wrapped line is read whole for the test.
-      const lead = row.isWrapped ? '' : row.translateToString(true, 0, PREFIX_CELLS)
+      // one that can match anywhere, the row is read whole). A wrapped line is read whole for the test. A console that
+      // shows the time of each line puts it before the line's own words: a row that starts with `[HH:MM:SS] ` is
+      // matched from after it, so a pattern anchored at the line's start still finds the line.
+      const skip = skipStamp(row)
+      const lead = row.isWrapped ? '' : row.translateToString(true, skip, skip + PREFIX_CELLS)
       if (!this.maybe(lead, row)) continue
-      let text = row.translateToString(true)
+      let text = row.translateToString(true, skip)
       for (let next = y + 1; next < end; next++) { const more = buffer.getLine(next); if (!more?.isWrapped) break; text += more.translateToString(true) }
       if (!this.any(text)) continue
       const which = this.each.find(mark => mark.rx.test(text))
