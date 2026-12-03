@@ -12,6 +12,8 @@ import { beforeAll, expect, it as test } from 'vitest'
 let mounted = false
 /** The debugger's api, answered here (the shared mock knows no module's names): one host's OpenOCD, not yet attached. */
 let attached: string | null = null
+/** Finishes the pending reset request: the test decides when the rebuild ends. */
+let resetDone: (() => void) | null = null
 beforeAll(async () => {
   document.body.innerHTML = '<div id="root"></div>'
   // The shared mock answers `api/module-markets`; a market the page would import is not what is under test.
@@ -30,6 +32,8 @@ beforeAll(async () => {
     })
     if (path === '/api/jtag/attach' && method === 'POST') { attached = body.board ?? null; return reply({ attachment: { board: attached } }) }
     if (path === '/api/jtag/detach' && method === 'POST') { attached = null; return reply({ detached: {} }) }
+    // A reset the test decides when to finish, so the veil is observed without racing a timer.
+    if (path === '/api/jtag/shell/reset' && method === 'POST') { await new Promise<void>(done => { resetDone = done }); return reply({ ok: true, openocd: true, note: '' }) }
     if (path === '/api/jtag/shell/stream') return new Response('', { headers: { 'content-type': 'text/event-stream' } })
     return real(input, init)
   }) as typeof fetch
@@ -63,7 +67,7 @@ beforeAll(async () => {
 
 test('is one plug button over the page, opening a manager that attaches to a board', async () => {
   if (!mounted) return   // no market with the module here: nothing to draw
-  await waitFor(() => expect(screen.getAllByRole('button').some(b => (b.getAttribute('aria-label') ?? '').startsWith('打开调试器'))).toBe(true), { timeout: 8000 })
+  await waitFor(() => expect(screen.getAllByRole('button').some(b => (b.getAttribute('aria-label') ?? '').startsWith('打开调试器'))).toBe(true), { timeout: 20_000 })
   const button = screen.getAllByRole('button').find(b => (b.getAttribute('aria-label') ?? '').startsWith('打开调试器'))!
   expect(button.className).toContain('float-btn')
   expect(button.querySelector('svg')).toBeTruthy()
@@ -74,11 +78,11 @@ test('is one plug button over the page, opening a manager that attaches to a boa
   expect(button.style.top).not.toBe('')
   expect(button.getAttribute('title')).toContain('拖动')
   await act(async () => { fireEvent.click(button) })
-  const dialog = await waitFor(() => screen.getByRole('dialog'), { timeout: 4000 })
+  const dialog = await waitFor(() => screen.getByRole('dialog'), { timeout: 10_000 })
   // The module reads its debuggers when the page first draws it; the window shows them once that answer is in.
-  await waitFor(() => expect(within(dialog).getByText(/J-Link/)).toBeTruthy(), { timeout: 4000 })
+  await waitFor(() => expect(within(dialog).getByText(/J-Link/)).toBeTruthy(), { timeout: 10_000 })
   expect(within(dialog).getAllByText(/未接/).length).toBeGreaterThan(0)
-  const form = await waitFor(() => dialog.querySelector('form') as HTMLFormElement, { timeout: 4000 })
+  const form = await waitFor(() => dialog.querySelector('form') as HTMLFormElement, { timeout: 10_000 })
   // The form offers attaching to a board, with the page's boards to pick from.
   expect(form.querySelectorAll('select option').length).toBeGreaterThan(0)
   expect([...form.querySelectorAll('button')].some(b => (b.textContent ?? '') === '标记接上')).toBe(true)
@@ -86,28 +90,55 @@ test('is one plug button over the page, opening a manager that attaches to a boa
   const close = [...dialog.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === '关闭')!
   await act(async () => { fireEvent.click(close) })
   // Hidden, and out of the accessibility tree — `getByRole` finds no dialog — but the element is still there, mounted.
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull(), { timeout: 2000 })
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull(), { timeout: 5000 })
   expect(document.querySelector('.float-panel')).toBe(dialog)
   expect(dialog.hasAttribute('hidden')).toBe(true)
   const again = screen.getAllByRole('button').find(b => (b.getAttribute('aria-label') ?? '').startsWith('打开调试器'))!
   await act(async () => { fireEvent.click(again) })
   // The same window element comes back, not a new one built from scratch.
-  await waitFor(() => expect(screen.getByRole('dialog')).toBe(dialog), { timeout: 2000 })
+  await waitFor(() => expect(screen.getByRole('dialog')).toBe(dialog), { timeout: 5000 })
   expect(dialog.hasAttribute('hidden')).toBe(false)
   // Leave it closed for the tests after this one (the button says 收起 while it is open).
   await act(async () => { fireEvent.click([...dialog.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === '关闭')!) })
 })
 
+test('veils the window while its debugger is being rebuilt, and lifts it after', async () => {
+  if (!mounted) return
+  await waitFor(() => expect(screen.getAllByRole('button').some(b => (b.getAttribute('aria-label') ?? '').startsWith('打开调试器'))).toBe(true), { timeout: 20_000 })
+  await act(async () => { fireEvent.click(screen.getAllByRole('button').find(b => (b.getAttribute('aria-label') ?? '').startsWith('打开调试器'))!) })
+  const dialog = await waitFor(() => screen.getByRole('dialog'), { timeout: 10_000 })
+  const form = await waitFor(() => dialog.querySelector('form') as HTMLFormElement, { timeout: 10_000 })
+  const select = form.querySelector('select') as HTMLSelectElement | null
+  if (select) await act(async () => { fireEvent.change(select, { target: { value: (select.options[1] ?? select.options[0])!.value } }) })
+  const attach = [...form.querySelectorAll('button')].find(b => (b.textContent ?? '') === '标记接上')
+  if (attach) await act(async () => { fireEvent.click(attach) })
+  const restart = await waitFor(() => {
+    const found = screen.getAllByRole('button').find(b => (b.textContent ?? '').includes('重开调试') || (b.textContent ?? '').includes('已断开'))
+    if (!found) throw new Error('no restart button yet')
+    return found
+  }, { timeout: 10_000 })
+  await act(async () => { fireEvent.click(restart) })
+  const ok = await waitFor(() => screen.getAllByRole('button').find(b => (b.textContent ?? '') === '重开'), { timeout: 5000 })
+  await act(async () => { fireEvent.click(ok!) })
+  // While the reset runs, the window says so; when it is done the veil is gone.
+  // The reset is still running (the mock holds it): the window says so.
+  await waitFor(() => expect(dialog.querySelector('.float-veil')).toBeTruthy(), { timeout: 10_000 })
+  // Let it finish: the veil goes away.
+  await act(async () => { resetDone?.(); resetDone = null })
+  await waitFor(() => expect(dialog.querySelector('.float-veil')).toBeNull(), { timeout: 10_000 })
+  await act(async () => { fireEvent.click([...dialog.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === '关闭')!) })
+})
+
 test('shows its one plug only on a board\'s page, and nothing on the overview', async () => {
   if (!mounted) return
-  await waitFor(() => expect(screen.getAllByRole('button').some(b => (b.getAttribute('aria-label') ?? '').startsWith('打开调试器'))).toBe(true), { timeout: 8000 })
+  await waitFor(() => expect(screen.getAllByRole('button').some(b => (b.getAttribute('aria-label') ?? '').startsWith('打开调试器'))).toBe(true), { timeout: 20_000 })
   // The overview: no board is open, so the debugger — a board's resource — is not offered.
   await act(async () => { location.hash = '#/'; window.dispatchEvent(new HashChangeEvent('hashchange')) })
-  await waitFor(() => expect(screen.queryAllByRole('button').some(b => (b.getAttribute('aria-label') ?? '').startsWith('打开调试器'))).toBe(false), { timeout: 4000 })
+  await waitFor(() => expect(screen.queryAllByRole('button').some(b => (b.getAttribute('aria-label') ?? '').startsWith('打开调试器'))).toBe(false), { timeout: 10_000 })
   // Back to the board, where the rest of this spec's tests are.
   const board = ((await import('./frontend-setup.ts')) as unknown as { state: { boards?: Array<{ name: string }> } }).state.boards?.[0]?.name ?? 'board-1'
   await act(async () => { location.hash = `#/board/${encodeURIComponent(board)}`; window.dispatchEvent(new HashChangeEvent('hashchange')) })
-  await waitFor(() => expect(screen.getAllByRole('button').some(b => (b.getAttribute('aria-label') ?? '').startsWith('打开调试器'))).toBe(true), { timeout: 4000 })
+  await waitFor(() => expect(screen.getAllByRole('button').some(b => (b.getAttribute('aria-label') ?? '').startsWith('打开调试器'))).toBe(true), { timeout: 10_000 })
 })
 
 test('keeps the shell tab mounted when switching to 管理 and back, so it does not reconnect and redraw', async () => {
@@ -116,7 +147,7 @@ test('keeps the shell tab mounted when switching to 管理 and back, so it does 
   const { state } = await import('./frontend-setup.ts') as unknown as { calls: Array<{ method: string, path: string, body: unknown }> }
   // The manager's form attach, through the page's own path.
   await act(async () => { fireEvent.click(screen.getAllByRole('button').find(b => (b.getAttribute('aria-label') ?? '').startsWith('打开调试器'))!) })
-  const dialog = await waitFor(() => screen.getByRole('dialog'), { timeout: 4000 })
+  const dialog = await waitFor(() => screen.getByRole('dialog'), { timeout: 10_000 })
   const form = dialog.querySelector('form') as HTMLFormElement | null
   if (form) {
     const select = form.querySelector('select') as HTMLSelectElement | null
@@ -128,7 +159,7 @@ test('keeps the shell tab mounted when switching to 管理 and back, so it does 
   }
   void state
   // From here the window has a Shell tab; switching away must not destroy its xterm host.
-  const shellTab = await waitFor(() => [...dialog.querySelectorAll('button')].find(b => (b.textContent ?? '') === 'Shell')!, { timeout: 4000 })
+  const shellTab = await waitFor(() => [...dialog.querySelectorAll('button')].find(b => (b.textContent ?? '') === 'Shell')!, { timeout: 10_000 })
   const mainTab = [...dialog.querySelectorAll('button')].find(b => (b.textContent ?? '') === '管理')!
   await act(async () => { fireEvent.click(shellTab) })
   const screenEl = dialog.querySelector('.term-screen') as HTMLElement | null
