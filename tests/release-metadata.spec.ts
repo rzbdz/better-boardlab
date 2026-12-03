@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { dir, useTempDir } from './helpers.ts'
 import { githubReleaseArgs, releaseMetadata, releaseVersion, tagRelease, tagTarget, uncommittedInputs, verifyBranchTargetTag, verifyPublishedTag, verifyStagedRelease, verifyStablePublication } from '../scripts/release-metadata.mjs'
@@ -76,6 +77,35 @@ describe("a release branch's repository", () => {
     expect(() => verifyBranchTargetTag({ tag, where: 'here', release: { revision }, lsRemote: () => `${revision}\trefs/tags/v0.6.0` })).toThrow(/lightweight/)
     expect(() => verifyBranchTargetTag({ tag, where: 'here', release: { revision }, lsRemote: () => [`22`.repeat(20) + '\trefs/tags/v0.6.0', '33'.repeat(20) + '\trefs/tags/v0.6.0^{}'].join('\n') })).toThrow(/not the released revision/)
     expect(() => verifyBranchTargetTag({ tag, where: 'here', release: { revision }, lsRemote: () => { throw Object.assign(new Error('x'), { stderr: 'no route' }) } })).toThrow(/cannot be read/)
+  })
+})
+
+describe('a release branch on a real repository', () => {
+  it('asks the repository itself: no tag, a tag on another revision, and a lightweight tag are all refused', () => {
+    const repo = join(dir, 'src')
+    const origin = join(dir, 'origin.git')
+    const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.test', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8' }).trim()
+    git(dir, 'init', '-q', '--bare', 'origin.git')
+    git(dir, 'init', '-q', 'src')
+    writeFileSync(join(repo, 'one'), 'one\n'); git(repo, 'add', '-A'); git(repo, 'commit', '-qm', 'one')
+    const revision = git(repo, 'rev-parse', 'HEAD')
+    git(repo, 'remote', 'add', 'origin', origin)
+    // Nothing there yet.
+    expect(() => verifyBranchTargetTag({ tag: 'v0.6.0', where: origin, release: { revision } })).toThrow(/not found/)
+    // An annotated tag pushed from the source passes; one signed elsewhere (any annotated tag here) still only counts
+    // when it peels to the released revision.
+    git(repo, 'tag', '-a', '-m', 'release', 'v0.6.0', revision)
+    git(repo, 'push', '-q', 'origin', 'v0.6.0')
+    expect(verifyBranchTargetTag({ tag: 'v0.6.0', where: origin, release: { revision } })).toEqual({ tag: 'v0.6.0', revision })
+    writeFileSync(join(repo, 'two'), 'two\n'); git(repo, 'add', '-A'); git(repo, 'commit', '-qm', 'two')
+    const other = git(repo, 'rev-parse', 'HEAD')
+    git(repo, 'tag', '-a', '-m', 'release', 'v0.7.0', other)
+    git(repo, 'push', '-q', 'origin', 'v0.7.0')
+    expect(() => verifyBranchTargetTag({ tag: 'v0.7.0', where: origin, release: { revision } })).toThrow(/not the released revision/)
+    // A lightweight tag points straight at the commit: it identifies a revision but carries no signature.
+    git(repo, 'tag', 'v0.8.0', revision)
+    git(repo, 'push', '-q', 'origin', 'v0.8.0')
+    expect(() => verifyBranchTargetTag({ tag: 'v0.8.0', where: origin, release: { revision } })).toThrow(/lightweight/)
   })
 })
 

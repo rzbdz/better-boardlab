@@ -50,6 +50,13 @@ export declare function tagRelease(input: {
   revision: string
   git?: (...args: string[]) => string
 }): { tag: string, created: boolean }
+/** The tag as the git repository a release branch goes to has it: there, annotated, peeling to the released revision. */
+export declare function verifyBranchTargetTag(input: {
+  tag: string
+  where: string
+  release: { revision: string }
+  lsRemote?: (...args: string[]) => string
+}): { tag: string, revision: string }
 /** The tag as the repository a release goes to has it: a signed tag object naming the released revision. */
 export declare function verifyPublishedTag(input: {
   tag: string
