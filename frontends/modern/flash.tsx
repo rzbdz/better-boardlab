@@ -29,30 +29,52 @@ export interface FlashRecord {
   ok: boolean
   /** The package, as the flash API takes it, when the record carries one (an older one may not). */
   pkg: FlashPackage | null
-  /** What a person sees for it: the image's path, the link's file name, or the action's own text. */
-  label: string
-  /** Said in small print beside it: the package it names is no longer at hand, or null. It stays clickable. */
+  /** The package's link, for the list: one a person can copy or fill the link tab with. */
+  url: string | null
+  /** Small print beside it: the record kept no link, so only its description says what it was (null otherwise). */
   why: string | null
-  /** A link the record's text names, for one recorded before packages were kept: what picking it fills. */
-  fallbackUrl: string | null
 }
 
-const fileName = (url: string) => { try { return decodeURIComponent(new URL(url).pathname.split('/').filter(Boolean).pop() ?? url) } catch { return url } }
+const LINK = /^https?:\/\/\S+$/
 
 /**
- * The newest flashes boardd recorded, across boards, as the picker offers them: this board's first, then the rest, at
- * most ten in all. A record names its package (a market image, a link, or a file sent to boardd); one without it (an
- * action recorded before the package was kept) shows its text and cannot be picked.
+ * The newest flashes of a link or a market image that boardd recorded, across boards, this board's first; `limit`
+ * in all. A file sent to boardd has no link to flash again from another machine and is left out, as is a record from
+ * before packages were kept — a link-less row only says 无缓存, which is not worth a slot of the ten.
  */
 export function flashRecords(actions: Action[], board: string, limit = 10): FlashRecord[] {
-  const records: FlashRecord[] = actions.filter(action => action.kind === 'flash').map(action => {
+  const records: FlashRecord[] = []
+  for (const action of actions) {
+    if (action.kind !== 'flash') continue
     const pkg = (action.data?.package ?? null) as FlashPackage | null
-    const label = pkg?.image ? pkg.image.path : pkg?.url ? fileName(pkg.url) : pkg?.sha256 ? `文件 ${String(pkg.sha256).slice(0, 12)}` : action.detail ?? ''
-    const why = !pkg ? '没有缓存' : pkg.sha256 ? '文件不在这台电脑上' : null
-    const fallbackUrl = pkg ? null : (action.detail ?? '').match(/https?:\/\/\S+/)?.[0] ?? null
-    return { id: action.id, at: action.at, board: action.board ?? '', ok: action.ok, pkg: pkg ?? null, label, why, fallbackUrl }
-  })
+    const url = pkg?.url ?? (action.detail ?? '').split('\n')[0]!.match(/https?:\/\/\S+/)?.[0]?.replace(/[，。）)]+$/, '') ?? null
+    if (!url || !LINK.test(url)) continue
+    const why = pkg?.url ? null : '无缓存'
+    records.push({ id: action.id, at: action.at, board: action.board ?? '', ok: action.ok, pkg: pkg ?? { url }, url, why })
+  }
   return records.sort((a, b) => Number(b.board === board) - Number(a.board === board)).slice(0, limit)
+}
+
+/**
+ * A line too long for its row that slides itself, as a shop sign does: two copies of the text move as one, so the end of
+ * the first meets the start of the second. On hover it stops where it is and says the whole text in its tooltip.
+ */
+function Marquee({ text }: { text: string }) {
+  const ref = useRef<HTMLSpanElement>(null)
+  const [moving, setMoving] = useState(false)
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    const check = () => setMoving(el.scrollWidth > el.clientWidth + 4)
+    check()
+    if (typeof ResizeObserver === 'undefined') return
+    const seen = new ResizeObserver(check)
+    seen.observe(el)
+    return () => seen.disconnect()
+  }, [text])
+  return <span ref={ref} className={`fl-marq${moving ? ' go' : ''}`} title={text}>
+    <span className='in'><span>{text}</span><span aria-hidden='true'>{text}</span></span>
+  </span>
 }
 
 export interface TreeProps {
@@ -186,6 +208,7 @@ export function FlashDialog({ board, close, onPackage, onSdk, initial }: { board
   const [history, setHistory] = useState<FlashRecord[] | null>(null)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [historyError, setHistoryError] = useState<string | null>(null)
+  const [copied, setCopied] = useState<number | null>(null)
   // A file from this computer: sent to boardd in pieces before anything else, then flashed by its sha256.
   const [file, setFile] = useState<File | null>(null)
   const [sent, setSent] = useState<Uploaded | null>(null)
@@ -220,20 +243,20 @@ export function FlashDialog({ board, close, onPackage, onSdk, initial }: { board
   }
   // Picking a record fills the form with what that flash was; a link is one the backend downloads itself, and an
   // image is a place in a market, chosen where the plan is read (its market is selected with it).
+  // A record goes to the link tab, the board's host downloading that link again; a market image goes back to its
+  // place in the market, so the plan reads the same image the same way.
   const pickHistory = (record: FlashRecord) => {
-    // A record without a package is still worth picking for the link its text names; one with no link at all just
-    // stays open, saying so in small print.
-    if (!record.pkg) {
-      if (!record.fallbackUrl) return
-      setSource('link'); setUrl(record.fallbackUrl); setHistoryOpen(false); return
-    }
-    if (record.pkg.image) {
+    if (record.pkg?.image) {
       setSource('market'); setMarket(record.pkg.image.market); setImage(record.pkg.image.path)
-    } else if (record.pkg.url) {
-      setSource('link'); setUrl(record.pkg.url)
+    } else if (record.url) {
+      setSource('link'); setUrl(record.url)
     }
-    if (record.pkg.flasher) setFlasher(record.pkg.flasher)
+    if (record.pkg?.flasher) setFlasher(record.pkg.flasher)
     setHistoryOpen(false)
+  }
+  const copyLink = (record: FlashRecord) => {
+    if (!record.url) return
+    void navigator.clipboard?.writeText(record.url).then(() => { setCopied(record.id); setTimeout(() => setCopied(now => now === record.id ? null : now), 1200) }, () => {})
   }
 
   const link = url.trim()
@@ -313,9 +336,29 @@ export function FlashDialog({ board, close, onPackage, onSdk, initial }: { board
     <h2>刷机</h2>
     <p className='lead'><b>{upper(board.name)}</b>{board.soc ? ` · ${upper(board.soc)}` : ''} · 写进板子的存储，要几分钟。开始后可以关掉这个窗口，进度在板子上显示。</p>
     {!tabs.length ? <div className='mv-note warn'>这块板子的后端不能刷机：没有可用的 SDK，也不收刷机包。</div> : <>
-      <div className='seg2 fl-src' role='tablist'>{tabs.map(([key, icon, label]) => (
-        <button key={key} type='button' role='tab' aria-selected={source === key} className={source === key ? 'on' : ''} onClick={() => setSource(key)}><Icon name={icon} />{label}</button>
-      ))}</div>
+      <div className='fl-head'>
+        <div className='seg2 fl-src' role='tablist'>{tabs.map(([key, icon, label]) => (
+          <button key={key} type='button' role='tab' aria-selected={source === key} className={source === key ? 'on' : ''} onClick={() => setSource(key)}><Icon name={icon} />{label}</button>
+        ))}</div>
+        <button type='button' className={`pill sm fl-hist${historyOpen ? ' on' : ''}`} aria-label='最近刷过的' aria-expanded={historyOpen} title='最近刷过的链接（所有板子，10 条）' onClick={openHistory}>
+          <Icon name='clock' />最近
+        </button>
+      </div>
+      {historyOpen && <div className='fl-hist-list'>
+        {historyError ? <p className='sub'><Icon name='warn' />读不了：{historyError}</p>
+          : !history ? <p className='sub'><span className='spin' />读取…</p>
+          : !history.length ? <p className='sub'>还没有刷过链接或镜像</p>
+          : history.map(record => <div key={record.id} className={`fl-hist-row${record.why ? ' cold' : ''}`}>
+            <button type='button' className='grow' title={record.url ?? ''} onClick={() => pickHistory(record)}>
+              <Icon name={record.ok ? 'clock' : 'warn'} />
+              <span className='fl-hist-board'>{record.board === board.name ? <b>{record.board}</b> : record.board}</span>
+              <Marquee text={record.url ?? ''} />
+              {record.why && <span className='sub small'>{record.why}</span>}
+              <span className='sub small'>{when(record.at)}</span>
+            </button>
+            <button type='button' className='pill sm' aria-label='复制链接' title={record.url ?? ''} onClick={() => copyLink(record)}>{copied === record.id ? '已复制' : '复制'}</button>
+          </div>)}
+      </div>}
 
       {source === 'market' && (markets === null ? <p className='sub'><span className='spin' /> 读取镜像市场…</p>
         : !markets.length ? <div className='mv-note'>还没有设好的镜像市场，用链接或上传文件。</div>
@@ -324,22 +367,6 @@ export function FlashDialog({ board, close, onPackage, onSdk, initial }: { board
             {usable.length > 1 && <select className='select' value={market} onChange={e => { setMarket(e.target.value); setImage(null) }} aria-label='镜像市场'>{usable.map(item => <option key={item.id} value={item.id}>{item.title}</option>)}</select>}
             {usable.length === 1 && <span className='tag'>{usable[0]!.title}</span>}
             <label className='find grow'><Icon name='search' /><input value={filter} onChange={e => setFilter(e.target.value)} placeholder='找镜像（整个市场）' aria-label='找镜像' /></label>
-            <div className='menu fl-history'>
-              <button type='button' className={`pill sm${historyOpen ? ' on' : ''}`} aria-label='最近刷过的' aria-expanded={historyOpen} title='最近刷过的（所有板子，10 条）' onClick={openHistory}>
-                <Icon name='clock' />最近
-              </button>
-              {historyOpen && <div className='pop'>
-                {historyError ? <button type='button' disabled><Icon name='warn' />读不了：{historyError}</button>
-                  : !history ? <button type='button' disabled><span className='spin' />读取…</button>
-                  : !history.length ? <button type='button' disabled>还没有刷过</button>
-                  : history.map(record => <button key={record.id} type='button' title={record.why ? `${record.label}（${record.why}）` : record.label} onClick={() => pickHistory(record)}>
-                    <Icon name={record.ok ? 'clock' : 'warn'} />
-                    <span className='ell'>{record.board === board.name ? <b>{record.board}</b> : record.board} · {record.label}</span>
-                    {record.why && <span className='sub small'>无缓存</span>}
-                    <span className='sub small'>{when(record.at)}</span>
-                  </button>)}
-              </div>}
-            </div>
             {board.soc && <span className='sub small'>只看 {upper(board.soc)} 的</span>}
           </div>
           {markets.filter(item => item.error).map(item => <div key={item.id} className='mv-note warn'>{item.title} 用不了：{item.error}</div>)}
