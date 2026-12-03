@@ -62,7 +62,9 @@ export interface View {
   done?: boolean
   /**
    * A view that is a resource over the page rather than a tab of its own (a bench tool, a debugger): a frontend that
-   * can float it draws it as a window on every page, and one that cannot draws it as an ordinary tab. Off unless set.
+   * can float it draws it as a window, one that cannot draws it as an ordinary tab. When it floats is the frontend's
+   * to choose: modern draws it while the thing it belongs to is in view (a `board` view's window is drawn on that
+   * board's page only), so a floating view that is not a board's is not reachable there. Off unless set.
    */
   floating?: boolean
   /** Anything else this module wants a frontend that knows it to have (see Extra). */
