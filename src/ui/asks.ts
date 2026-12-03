@@ -20,6 +20,9 @@ export interface Ask {
 
 export interface AskInbox { open: number, items: Ask[] }
 
+/** The module's page (its `page` view): where a frontend sends someone who wants the whole list. */
+export const ASK_PAGE = 'human'
+
 /** The open asks the state carries, or null when the module that files them is not loaded. */
 export function openAsks(state: unknown): AskInbox | null {
   const inbox = (state as { human?: AskInbox } | null)?.human

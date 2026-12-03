@@ -11,8 +11,8 @@ import type { Attention } from 'boardlab-core/shared/types.ts'
 import { CORE_EVENTS, events } from '../../src/ui/events.ts'
 import type { ModuleUi } from '../../src/ui/contract.ts'
 import { changes, oneLine, onPrefs, prefs, restoreWarning, show, type Note, type Topic } from '../../src/ui/notify.ts'
-import { alerts as readAlerts, isTopic, type Alert } from '../../src/ui/alerts.ts'
-import { openAsks, resolveAsk } from '../../src/ui/asks.ts'
+import { alerts as readAlerts, BUS_PAGE, isTopic, type Alert } from '../../src/ui/alerts.ts'
+import { ASK_PAGE, openAsks, resolveAsk } from '../../src/ui/asks.ts'
 import { forgetBoard, lastBoard, visitBoard } from '../../src/ui/nav.ts'
 import { setActionState, useBoardActions } from './actions.tsx'
 import { Celebration } from './celebrate.tsx'
@@ -152,7 +152,7 @@ function Shell() {
           if (asked.has(item.id)) continue
           const note = { topic: 'attention' as const, board: `human-${item.id}`, title: `人工请求：${item.title}`, body: item.body || '做完后在「人工请求」页点「我做好了」' }
           setNotes(list => [{ ...note, at: new Date().toISOString(), read: false }, ...list].slice(0, 100))
-          const open = () => go('#/p/human')
+          const open = () => go(`#/p/${ASK_PAGE}`)
           if (!show(note, open) && prefs.get().enabled[note.topic]) ui.toast(note.title, note.body, { label: '去看', run: open })
         }
       }
@@ -190,7 +190,7 @@ function Shell() {
             const topic = alert.topic ?? 'attention'
             if (isTopic(topic)) {
               const note: Note = { topic, board: alert.board ?? `alert-${alert.id}`, title: alert.title ?? '通知', body: '' }
-              const open = () => go('#/p/alerts')
+              const open = () => go(`#/p/${BUS_PAGE}`)
               if (!show(note, open) && prefs.get().enabled[topic]) ui.toast(note.title, '', { label: '去看', run: open })
             }
           }
@@ -251,7 +251,7 @@ function Shell() {
           <span className={`ic ${n.topic}`}>{n.celebrate ? <span aria-hidden='true'>🎉</span> : <Icon name={NOTE_ICON[n.topic] ?? 'bell'} />}</span><div><b>{n.title}</b><p>{n.body}</p><time>{hhmm(n.at)}</time></div>
         </button>
       ))}{bus.map(alert => (
-        <button key={`bus-${alert.id}`} className="note" onClick={() => { close(); go('#/p/alerts') }}>
+        <button key={`bus-${alert.id}`} className="note" onClick={() => { close(); go(`#/p/${BUS_PAGE}`) }}>
           <span className={`ic ${alert.topic}`}><Icon name={NOTE_ICON[alert.topic as Note['topic']] ?? 'bell'} /></span>
           <div><b>{alert.title}</b><p>{[alert.body, alert.board].filter(Boolean).join(' · ')}</p><time>{hhmm(alert.at)}{alert.delivered.length ? ` · ${alert.delivered.map(item => item.channel).join('、')}` : ''}</time></div>
         </button>
@@ -312,10 +312,10 @@ function Shell() {
     {state && restoreWarning(state.restored) && <div className="banner"><div className="b restored"><Icon name="warn" /><div className="msg"><b>{restoreWarning(state.restored)!.title}</b> <span className="sub">{restoreWarning(state.restored)!.body}</span></div>
       <span className="acts"><button className="pill sm dark" onClick={() => void api.acknowledgeRestore().then(() => refresh()).catch(e => ui.fail('确认失败', e))}>知道了</button></span></div></div>}
     {state && attn.length > 0 && page !== 'board' && <div className="banner">{attn.map(item => <Banner key={item.target} item={item} state={state} fresh={!seen.current.has(item.target)} />)}</div>}
-    {asks && asks.open > 0 && !(page === 'p' && where_.arg === 'human') && <div className="banner">{asks.items.slice(0, 2).map(ask => (
+    {asks && asks.open > 0 && !(page === 'p' && where_.arg === ASK_PAGE) && <div className="banner">{asks.items.slice(0, 2).map(ask => (
       <div key={ask.id} className="b">
         <Icon name="hand" /><div className="msg"><b>{ask.title}</b>{ask.body ? ` ${oneLine(ask.body)}` : ''}{asks.open > 2 && ask === asks.items[0] ? <span className="sub"> · 共 {asks.open} 件待处理</span> : null}</div>
-        <span className="acts"><button className="pill sm" onClick={() => go('#/p/human')}>详情</button>
+        <span className="acts"><button className="pill sm" onClick={() => go(`#/p/${ASK_PAGE}`)}>详情</button>
           <button className="pill sm dark" disabled={asking.has(ask.id)} onClick={() => void answerAsk(ask.id, 'done')}>{asking.has(ask.id) ? <span className="spin" /> : null}我做好了</button></span>
       </div>))}</div>}
     {state && (state.yields ?? []).length > 0 && <div className="banner">{state.yields.map(y => (

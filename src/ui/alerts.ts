@@ -8,6 +8,9 @@
  */
 import { call } from './api.ts'
 
+/** The bus module's page (its `page` view): where a frontend sends someone who wants the whole list. */
+export const BUS_PAGE = 'alerts'
+
 /**
  * What an alert is about, in the page's own words: nothing here is the bus's list, so a topic it does not know is
  * still shown (by its own name). The page's notes (`notify.ts`) use the same topics, covered by `TOPICS` below.
