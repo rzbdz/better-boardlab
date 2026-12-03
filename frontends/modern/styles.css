@@ -845,6 +845,9 @@ label.check input{width:15px;height:15px;accent-color:var(--fg)}
 .float-panel-x{width:26px;height:26px;border:0;border-radius:7px;background:transparent;color:var(--sub);font-size:15px;line-height:1;cursor:pointer}
 .float-panel-x:hover{background:var(--tile-2);color:var(--fg)}
 [hidden].float-panel{display:none!important}
+/* A window being rebuilt (a debugger's reset): its content is covered, so nothing typed lands in the session that is
+   going away, and a spinner says why it is not usable for a moment. */
+.float-veil{position:absolute;inset:40px 0 0;z-index:2;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;background:color-mix(in srgb,var(--elev) 82%,transparent);backdrop-filter:blur(1.5px);font-size:13px;color:var(--fg);border-radius:0 0 14px 14px}
 [hidden].float-panel-body{display:none!important}
 .float-panel-body{flex:1;overflow:auto;padding:12px 14px;min-height:0}
 .float-panel-body.shell-only{overflow:hidden;padding:0}

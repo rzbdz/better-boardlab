@@ -7,7 +7,7 @@
  * It knows no module: what a panel holds is the `fallback` the module gave — the same elements every frontend renders
  * inline — so this file is only the window.
  */
-import { Component, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from 'react'
+import { Component, useEffect, useLayoutEffect, useRef, useState, type ErrorInfo, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type { Element } from '../../src/ui/contract.ts'
 import { Icon } from './kit.tsx'
@@ -38,7 +38,7 @@ function save(id: string, place: Place) { try { localStorage.setItem(KEY(id), JS
  * board — it is a debugger resource that happens to be attached to this board right now. A panel whose content throws
  * shows the error in the window; it never takes the page down with it.
  */
-export function PanelOverlay({ button, open, id, title, body, tools, onClose, wide, bodyClass }: { button: ReactNode, open: boolean, id: string, title: string, body: ReactNode, tools?: ReactNode, onClose: () => void, wide?: boolean, bodyClass?: string }) {
+export function PanelOverlay({ button, open, id, title, body, tools, veil, onClose, wide, bodyClass }: { button: ReactNode, open: boolean, id: string, title: string, body: ReactNode, tools?: ReactNode, veil?: ReactNode, onClose: () => void, wide?: boolean, bodyClass?: string }) {
   return createPortal(
     <PanelBoundary title={title}>
       {button}
@@ -46,7 +46,7 @@ export function PanelOverlay({ button, open, id, title, body, tools, onClose, wi
           holds — a shell's connection and screen — is still there when it is opened again, rather than reconnecting and
           redrawing the whole screen. It is drawn on the first open, not before, so a window nobody asked for does not
           start its streams. */}
-      <FloatingPanel id={id} title={title} body={body} tools={tools} onClose={onClose} wide={wide} bodyClass={bodyClass} open={open} />
+      <FloatingPanel id={id} title={title} body={body} tools={tools} veil={veil} onClose={onClose} wide={wide} bodyClass={bodyClass} open={open} />
     </PanelBoundary>,
     document.body)
 }
@@ -127,11 +127,12 @@ export function PanelButton({ open, onClick, label, icon }: { open: boolean, onC
  * The window itself: a card with a title bar (drag), a body, and a footer (resize handle). Position is kept per
  * `id`, so two panels (two boards, two hosts) open in different places and stay there on reload.
  */
-export function FloatingPanel({ id, title, body, tools, onClose, wide, bodyClass, open = true }: { id: string, title: string, body: ReactNode, tools?: ReactNode, onClose: () => void, wide?: boolean, bodyClass?: string, open?: boolean }) {
+export function FloatingPanel({ id, title, body, tools, veil, onClose, wide, bodyClass, open = true }: { id: string, title: string, body: ReactNode, tools?: ReactNode, veil?: ReactNode, onClose: () => void, wide?: boolean, bodyClass?: string, open?: boolean }) {
   const [place, setPlace] = useState<Place>(() => load(id) ?? { x: Math.max(24, window.innerWidth - (wide ? 900 : 560)), y: 72, w: wide ? 860 : 520, h: wide ? 560 : 460, open: true, min: false })
   // Opened once: from then on it is always drawn and only shown or hidden, so closing it costs its shell nothing.
+  // Before the paint, not after: a window that opened for the first time must not flash its shadow without content.
   const [opened, setOpened] = useState(open)
-  useEffect(() => { if (open) setOpened(true) }, [open])
+  useLayoutEffect(() => { if (open) setOpened(true) }, [open])
   const drag = useRef<{ dx: number, dy: number } | null>(null)
   const grip = useRef<{ x: number, y: number, w: number, h: number } | null>(null)
   useEffect(() => { save(id, place) }, [id, place])
@@ -174,6 +175,9 @@ export function FloatingPanel({ id, title, body, tools, onClose, wide, bodyClass
       </div>
       {/* Minimized hides the body (`hidden`), never unmounts it: a shell in the window keeps its connection and output. */}
       <div className={`float-panel-body${bodyClass ? ` ${bodyClass}` : ''}`} hidden={place.min}>{body}</div>
+      {/* A veil covers the window while the module rebuilds what is inside it (a debugger's reset): no typing reaches
+          a session that is going away. It is above the body and below the title bar. */}
+      {veil && !place.min && veil}
       {!place.min && (
         <>
           <div

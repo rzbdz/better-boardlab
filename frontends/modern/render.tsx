@@ -63,9 +63,13 @@ function useOperation(op: Operation, ctx: Ctx, values: () => Values, onDone?: ()
     setLines(list => [...list.slice(-200), text])
   }
   const input = () => ({ ...values(), ...Object.fromEntries((op.using ?? []).map(id => [id, ctx.selections[id] ?? ctx.defaults[id] ?? []])) })
+  // An operation that rebuilds a panel's session (a debugger's reset) says so in its `extra`: the window covers its
+  // content while it runs, so nothing typed lands in the session that is going away.
+  const veil = typeof op.extra?.panel === 'string' ? op.extra.panel : null
   const go = async () => {
     if (op.kind === 'open') { ui.layer(close => <><h2>{op.title}</h2><div className="mv layer-body"><OpenBody op={op} ctx={ctx} onDone={close} /></div></>, 'wide'); return }
     setBusy(true)
+    if (veil) markPanel(veil, typeof op.extra?.veil === 'string' ? op.extra.veil : `${op.label}…`)
     const controller = new AbortController()
     try {
       let out
@@ -75,7 +79,7 @@ function useOperation(op: Operation, ctx: Ctx, values: () => Values, onDone?: ()
     } catch (error) {
       if (cancelled.current === controller) ui.toast(`${op.label}：已取消`)
       else ui.fail(`${op.label}失败`, error)
-    } finally { if (abort.current === controller) abort.current = null; await refreshNow().catch(() => {}); setBusy(false) }
+    } finally { if (abort.current === controller) abort.current = null; await refreshNow().catch(() => {}); if (veil) markPanel(veil, null); setBusy(false) }
   }
   const cancel = () => { if (!abort.current) return; cancelled.current = abort.current; abort.current.abort(new Error('已取消')) }
   const trigger = () => op.confirm
@@ -319,12 +323,42 @@ export function PanelLayer() {
     </div>
   )
 }
+
+/**
+ * What each panel's window is in the middle of, by panel type, while a module's own action that rebuilds it (a
+ * debugger's reset) runs: the window covers its content with a progress veil, because what is inside is about to be
+ * replaced underneath the person — typing into it, or reading a screen that is going away, is never what they want.
+ */
+const panelWork = { mark: new Map<string, string>(), listeners: new Set<() => void>() }
+export function markPanel(type: string, what: string | null) {
+  if (what) panelWork.mark.set(type, what); else panelWork.mark.delete(type)
+  for (const fn of panelWork.listeners) fn()
+}
+function usePanelWork(type: string): string | undefined {
+  const map = useSyncExternalStore(
+    listener => { panelWork.listeners.add(listener); return () => { panelWork.listeners.delete(listener) } },
+    () => panelWork.mark,
+  )
+  return map.get(type)
+}
 /**
  * A panel's window: the module's content, and — when the module has a live one — its terminal, as the window's own
  * tabs ("content" and "shell"), each filling the window. A module that names tabs (`data.tabs`) gets exactly those.
  */
+/** The veil over a window whose session is being rebuilt: a spinner, what is happening, and no input reaches below. */
+function PanelVeil({ text }: { text: string }) {
+  return (
+    <div className="float-veil" role="status" aria-live="polite">
+      <span className="spin" />
+      <span>{text}</span>
+      <span className="sub small">重建好以后窗口会自己刷新，稍等</span>
+    </div>
+  )
+}
+
 function PanelWindow({ spec }: { spec: PanelSpec }) {
   const [open, setOpen] = useState(false)
+  const working = usePanelWork(spec.type)
   const ui = useUI()
   const tabs = spec.terminal ? [{ id: 'main', label: spec.tabTitle ?? '管理' }, { id: 'shell', label: 'Shell' }] : [{ id: 'main', label: spec.tabTitle ?? '管理' }]
   // With a shell running, the window opens on it: that is what the person came for once the probe is attached. The
@@ -337,6 +371,8 @@ function PanelWindow({ spec }: { spec: PanelSpec }) {
   // Both panels stay mounted, the hidden one only hidden: switching tabs must not tear down the xterm and its stream,
   // which would reconnect and redraw the whole screen (the "wait a moment on every tab change" problem). It also keeps
   // gdb's output flowing into a shell that is not on screen, so coming back shows what happened meanwhile.
+  // Over both panes, and positioned in the window (the window is the nearest positioned ancestor), so a rebuild covers
+  // the whole content — the shell tab too, since that is the session being rebuilt.
   const body = <>
     {tabs.length > 1 && <div className="float-tabs">{tabs.map(item => <button key={item.id} className={`tab${tab === item.id ? ' on' : ''}`} onClick={() => { chosen.current = true; setTab(item.id) }}>{item.label}</button>)}</div>}
     <div className="float-pane" hidden={tab !== 'main'}><Elements body={spec.fallback} ctx={{ selections: {}, setSelection: () => {}, defaults: {} }} /></div>
@@ -351,6 +387,7 @@ function PanelWindow({ spec }: { spec: PanelSpec }) {
     button={<PanelButton open={open} onClick={() => setOpen(value => !value)} label={spec.title} icon={spec.icon} />}
     tools={spec.toolbar?.length ? <Elements body={spec.toolbar} ctx={{ selections: {}, setSelection: () => {}, defaults: {} }} /> : undefined}
     body={<PanelBoundary title={spec.title}>{body}</PanelBoundary>}
+    veil={working ? <PanelVeil text={working} /> : undefined}
     onClose={() => setOpen(false)}
   />
 }
