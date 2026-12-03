@@ -8,11 +8,13 @@
  */
 import { call } from './api.ts'
 
-/** What an alert is about. The list is the bus's (`TOPICS` in the alerts module). */
+/**
+ * What an alert is about, in the page's own words: nothing here is the bus's list, so a topic it does not know is
+ * still shown (by its own name). The page's notes (`notify.ts`) use the same topics, covered by `TOPICS` below.
+ */
 export const TOPICS = ['failed', 'attention', 'aging', 'free', 'granted', 'stolen'] as const
 export type AlertTopic = typeof TOPICS[number]
-/** One word per topic, for a list or a badge. */
-export const TOPIC_TEXT: Record<AlertTopic, string> = {
+export const TOPIC_TEXT: Record<string, string> = {
   failed: '失败', attention: '等人', aging: '老化', free: '空闲', granted: '拿锁', stolen: '被抢',
 }
 

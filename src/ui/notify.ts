@@ -9,13 +9,9 @@
  */
 import type { Attention, Board, DatabaseRestore } from 'boardlab-core/shared/types.ts'
 
-/**
- * What the page can tell someone about in the operating system. The bus's own topics are here too: an `aging` match
- * or a `failed` run is raised by boardd and reaches the page as an event, and the browser's notification is one of the
- * places it may go (`NotificationPrefs` in the settings page turns each of them on and off).
- */
+/** What a page can tell someone about: the topics, with what each is called in a list. Its alerts are the bus's. */
 export type Topic = 'free' | 'granted' | 'stolen' | 'attention' | 'failed' | 'aging'
-export const TOPICS: Record<Topic, string> = {
+export const NOTE_TOPICS: Record<Topic, string> = {
   free: '关注的板子空闲了',
   granted: '排队轮到我、拿到锁',
   stolen: '我的锁被抢',

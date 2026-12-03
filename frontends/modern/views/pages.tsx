@@ -2,7 +2,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { api, frontends, identity, type FilesUsage, type FrontendList, type History, type PageState } from '../../../src/ui/api.ts'
 import { actionTitle } from '../../../src/ui/format.ts'
-import { ask, insecureHelp, onPrefs, permission, prefs, support, TOPICS, type Topic } from '../../../src/ui/notify.ts'
+import { ask, insecureHelp, onPrefs, permission, prefs, support, NOTE_TOPICS, type Topic } from '../../../src/ui/notify.ts'
 import type { Board, LabSettings, Proposal } from 'boardlab-core/shared/types.ts'
 import { age, Confirm, copyText, fmtAt, Icon, model, slotOf, upper, useUI, Who } from '../kit.tsx'
 import { AddDevicePanel, DiscoverBoardDialog, DiscoverLabDialog } from '../discover.tsx'
@@ -243,7 +243,7 @@ export function NotifyPrefs() {
           ? '注：Firefox 用 about:config 里的这个设置；Chrome 和 Edge 用 chrome://flags（两个地址是同一套开关）。改了之后要重启浏览器。'
           : '注：Chrome 和 Edge 用同一个开关（chrome://flags 和 edge://flags 是同一套）；Firefox 在 about:config 里把 security.insecure_origin_as_secure.allowlist 设成这个地址。改了之后要重启浏览器。'}</span>
       </div>}
-      {(Object.keys(TOPICS) as Topic[]).map(t => <div key={t} className="toggle"><span>{TOPICS[t]}</span><button className={`sw${p.enabled[t] ? ' on' : ''}`} aria-label={TOPICS[t]} onClick={() => prefs.topic(t, !p.enabled[t])} /></div>)}
+      {(Object.keys(NOTE_TOPICS) as Topic[]).map(t => <div key={t} className="toggle"><span>{NOTE_TOPICS[t]}</span><button className={`sw${p.enabled[t] ? ' on' : ''}`} aria-label={NOTE_TOPICS[t]} onClick={() => prefs.topic(t, !p.enabled[t])} /></div>)}
       <div className="sub small watched">关注的板子：{p.watched.length ? <span className="chips inline">{p.watched.map(n => <span key={n} className="chip">{upper(n)}<button aria-label="不再关注" onClick={() => prefs.watch(n, false)}><Icon name="x" /></button></span>)}</span> : '还没有。在板子卡片上点铃铛。'}</div>
     </div>
   )
