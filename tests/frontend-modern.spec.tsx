@@ -387,32 +387,30 @@ describe('Modern frontend', () => {
     go('#/')
   })
 
-  it('offers the ten newest flashes of every board, this board first, and only those that can be flashed again', async () => {
+  it('offers the ten newest flashes that named a link, this board first', async () => {
     const { flashRecords } = await import('../frontends/modern/flash.tsx')
     const at = '2026-12-02T10:00:00.000Z'
-    const action = (id: number, board: string, data: Record<string, unknown> | null, ok = true) =>
-      ({ id, at, actor: 'user:bob', board, kind: 'flash', detail: '刷机包 旧记录', ok, message: null, data })
+    const action = (id: number, board: string, data: Record<string, unknown> | null, ok = true, detail = '刷机包') =>
+      ({ id, at, actor: 'user:bob', board, kind: 'flash', detail, ok, message: null, data })
     const records = flashRecords([
       action(1, 'b', { package: { image: { market: 'shelf', path: 'a/first.zip' } } }),
       action(2, 'other', { package: { url: 'https://example.test/dir/second.tar.gz', flasher: 'tool-b' } }),
+      // A file sent to boardd has no link to flash again from here, and an old record is only the link in its text.
       action(3, 'b', { package: { sha256: 'ab'.repeat(32) } }, false),
-      action(4, 'b', null),
-      { id: 5, at, actor: 'user:bob', board: 'b', kind: 'reset', detail: null, ok: true, message: null },
+      action(4, 'b', null, true, '刷机包 https://example.test/old/pkg.zip'),
+      action(5, 'b', null, true, '刷机包 a file'),
+      { id: 6, at, actor: 'user:bob', board: 'b', kind: 'reset', detail: null, ok: true, message: null },
       ...Array.from({ length: 12 }, (_, i) => action(10 + i, 'c', { package: { url: `https://example.test/p${i}.zip` } })),
     ], 'b')
-    // Ten in all, this board's first in their recorded order; another kind and repeats are not in the way of the ten.
+    // Ten in all, this board's first in their recorded order; the file flash and the reset are not in the way.
     expect(records).toHaveLength(10)
-    expect(records.slice(0, 3).map(r => r.id)).toEqual([1, 3, 4])
-    expect(records.every(r => ![5].includes(r.id))).toBe(true)
-    // What a person reads, and what can be picked again.
-    const of = (id: number) => records.find(record => record.id === id)!
-    expect(of(1)).toMatchObject({ label: 'a/first.zip', why: null })
-    // An uploaded file is no longer on this computer; an older record kept no package; a failure is still shown.
-    // Neither is disabled: the row stays clickable and says the package is not cached, so a person can choose.
-    expect(of(3)).toMatchObject({ label: '文件 abababababab', why: '文件不在这台电脑上', ok: false })
-    expect(of(4)).toMatchObject({ label: '刷机包 旧记录', why: '没有缓存', ok: true, fallbackUrl: null })
-    expect(records.find(r => r.id === 2)?.label).toBe('second.tar.gz')
-    expect(records.find(r => r.id === 2)?.ok).toBe(true)
+    expect(records[0]!.id).toBe(4)
+    expect(records[1]!.id).toBe(2)
+    expect(records.map(r => r.id)).not.toContain(3)
+    expect(records.map(r => r.id)).not.toContain(6)
+    // A record that kept its package has it; one from before that is only the link its text named, marked 无缓存.
+    expect(records[0]).toMatchObject({ url: 'https://example.test/old/pkg.zip', why: '无缓存', ok: true })
+    expect(records.find(r => r.id === 2)).toMatchObject({ url: 'https://example.test/dir/second.tar.gz', why: null, ok: true })
   })
 
   it('offers the ten newest flashes boardd recorded, across boards, and fills the form from one', async () => {
@@ -421,13 +419,18 @@ describe('Modern frontend', () => {
     await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K1-DEB1'), wait)
     fireEvent.click(await button(/^刷机/, document.querySelector('.controls') as HTMLElement))
     await waitFor(() => expect(dialog()).toBeTruthy(), wait)
-    // The dialog could reopen on the link the previous test flashed; the history button lives in the market row.
-    fireEvent.click(await tab(/^镜像市场/, dialog()))
-    await waitFor(() => expect(within(dialog()).getByLabelText('最近刷过的')).toBeTruthy(), wait)
-    fireEvent.click(within(dialog()).getByLabelText('最近刷过的'))
+    // The history sits beside the source tabs, whichever tab the dialog opened on.
+    const head = dialog().querySelector('.fl-head') as HTMLElement
+    expect(within(head).getByLabelText('最近刷过的')).toBeTruthy()
+    fireEvent.click(within(head).getByLabelText('最近刷过的'))
     // Only flashes, read for this purpose: the reset in the same history is not offered as a package.
     await waitFor(() => expect(calls.some(c => c.path.startsWith('api/history?') && c.path.includes('kind=flash'))).toBe(true), wait)
-    const entry = await waitFor(() => within(dialog()).getByTitle('other.zip'), wait)
+    const entry = await waitFor(() => within(dialog()).getAllByTitle('https://example.test/other.zip')[0]!, wait)
+    // Every row can be clicked (a record without its package is grey, not disabled), and its link can be copied.
+    const row = entry.parentElement as HTMLElement
+    expect((entry as HTMLButtonElement).disabled).toBe(false)
+    expect(within(row).getByLabelText('复制链接')).toBeTruthy()
+    fireEvent.click(within(row).getByLabelText('复制链接'))
     fireEvent.click(entry)
     // The link the history entry names is what the form now holds.
     fireEvent.click(await tab(/^链接/, dialog()))

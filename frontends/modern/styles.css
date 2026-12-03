@@ -677,12 +677,24 @@ body.console-full .detail{flex:1}
 .fl-src svg.i{width:14px;height:14px}
 .fl-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:8px}
 .fl-row .find{margin-left:0;width:auto;min-width:160px}
-.fl-row{position:relative}
-/* The panel spans the search row, not the little button: the menu must not be its containing block. */
-.fl-row .fl-history{position:static;flex:none}
-.fl-history .pop{left:0;right:0;top:36px;min-width:0;max-height:min(50vh,360px);overflow:auto}
-.fl-history .pop button span.ell{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.fl-history .pop button .sub{flex:none}
+.fl-head{display:flex;align-items:center;gap:8px;margin-bottom:10px}
+.fl-head .fl-src{flex:1;min-width:0;margin-bottom:0}
+.fl-hist{flex:none}
+.fl-hist-list{margin:0 0 10px;padding:4px;border-radius:12px;background:var(--tile);max-height:min(40vh,300px);overflow:auto}
+.fl-hist-row{display:flex;align-items:center;gap:4px;border-radius:8px}
+.fl-hist-row:hover{background:var(--elev)}
+.fl-hist-row.cold{opacity:.55}
+.fl-hist-row>button.grow{display:flex;align-items:center;gap:8px;flex:1;min-width:0;padding:7px 9px;border-radius:8px;text-align:left;font-size:12.5px}
+.fl-hist-board{flex:none;max-width:34%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fl-marq{display:block;flex:1;min-width:0;overflow:hidden;white-space:nowrap}
+.fl-marq .in{display:inline-flex}
+.fl-marq .in>span{padding-right:40px}
+.fl-marq.go .in{animation:fl-marq 22s linear infinite}
+.fl-marq:hover .in{animation-play-state:paused}
+@keyframes fl-marq{from{transform:translateX(0)}to{transform:translateX(-50%)}}
+.fl-hist-row>button.grow .sub{flex:none}
+.fl-hist-row>.pill{margin-right:6px}
+.fl-hist-list .sub{display:flex;align-items:center;gap:6px;padding:6px 9px}
 .fl-row .select{width:auto}
 .mk-tree{max-height:min(46vh,380px);overflow:auto;border-radius:12px;background:var(--tile);padding:4px}
 .mk-row{display:flex;align-items:center;gap:8px;width:100%;min-height:30px;padding:3px 10px;border-radius:8px;text-align:left;font-size:12.5px}
