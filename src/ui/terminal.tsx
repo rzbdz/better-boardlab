@@ -57,13 +57,16 @@ function Screen({ base, terminal, onStatus, palette = 'console' }: { base: strin
         }
       })
     }
-    // No word for 45 s (boardd pings every 20 s): the connection is dead even if the browser has not noticed.
+    // No word for 45 s (boardd pings every 20 s): the connection is dead even if the browser has not noticed. It is
+    // armed as soon as the source opens, not only at `ready`: a stream whose host hangs before its first frame (an ssh
+    // that never lands) would otherwise stay "open" for ever, with the screen blank and no retry.
     const alive = () => { window.clearTimeout(quiet); quiet = window.setTimeout(() => dropped(), 45_000) }
     /**
      * Whether a screen is already on the terminal as it is now. A page that comes back to the foreground, a window
      * that opens again and a browser that reports it is online all call `connect`; the stream may well have stayed up
      * through all of it, and closing it only to reopen it re-sends the whole screen (`ready`, then tmux's redraw) —
-     * which is the "wait a moment every time I come back" a person notices. Only a source that is gone is replaced.
+     * which is the "wait a moment every time I come back" a person notices. Only a source that is gone is replaced;
+     * one that is open but silent is caught by the quiet timer armed at connect.
      */
     const live = () => !!source && source.readyState === EventSource.OPEN
     const dropped = () => {
@@ -83,9 +86,14 @@ function Screen({ base, terminal, onStatus, palette = 'console' }: { base: strin
       if (dims && Number.isFinite(dims.cols) && Number.isFinite(dims.rows)) term.resize(Math.max(dims.cols, 10), Math.max(dims.rows, 2))
       const { rows, cols } = size()
       const stream = source = new EventSource(`${base}/stream?id=${encodeURIComponent(terminal.id)}&rows=${rows}&cols=${cols}`)
-      stream.addEventListener('ready', () => { if (stream !== source) return; attempts = 0; set('live'); alive() })
-      stream.addEventListener('ping', () => { if (stream === source) alive() })
-      stream.addEventListener('output', event => { if (stream !== source) return; alive(); term.write(JSON.parse((event as MessageEvent).data) as string) })
+      // The connect itself is a deadline (a proxy or a hung host may accept and never answer): see `alive`.
+      alive()
+      // `ready` is not enough to reset the backoff: a session that answers and then dies at once (a broken bridge, a
+      // shell that exits on every attach) would then reconnect at the shortest delay for ever. Only a stream that has
+      // delivered something counts as having lived.
+      stream.addEventListener('ready', () => { if (stream !== source) return; set('live'); alive() })
+      stream.addEventListener('ping', () => { if (stream === source) { attempts = 0; alive() } })
+      stream.addEventListener('output', event => { if (stream !== source) return; attempts = 0; alive(); term.write(JSON.parse((event as MessageEvent).data) as string) })
       stream.addEventListener('closed', event => {
         if (stream !== source) return
         term.write(`\r\n\x1b[2m[${JSON.parse((event as MessageEvent).data)}，重新打开…]\x1b[0m\r\n`)
@@ -100,8 +108,14 @@ function Screen({ base, terminal, onStatus, palette = 'console' }: { base: strin
       window.clearTimeout(timer)
       timer = window.setTimeout(() => { const out = pending; pending = ''; chain = chain.then(() => call('POST', `${base}/input`, { id: terminal.id, data: out })).then(() => {}, () => {}) }, 6)
     })
-    const back = () => { if (document.visibilityState === 'visible' && !live()) connect() }
-    const online = () => connect()
+    // Looking back at a live stream keeps it (it is drawn already): the quiet timer is re-armed so a stream that kept
+    // silent through the sleep is dropped. One that has gone is replaced.
+    const back = () => {
+      if (document.visibilityState !== 'visible') return
+      if (live()) alive()
+      else connect()
+    }
+    const online = () => { if (live()) alive(); else connect() }
     document.addEventListener('visibilitychange', back)
     window.addEventListener('online', online)
     const observer = new ResizeObserver(refit)

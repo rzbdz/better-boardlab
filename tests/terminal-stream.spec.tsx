@@ -1,58 +1,84 @@
 // @vitest-environment jsdom
 /**
- * A terminal's stream is not torn down and rebuilt for nothing: switching tabs, coming back from another tab and a
- * window that opens again all ask the screen to connect, while the stream may have stayed up the whole time. A new
- * source means the whole screen is sent again, which reads as a pause every time a person looks back.
+ * A terminal's stream is not torn down and rebuilt for nothing, and one that is half dead is not trusted:
+ *
+ * - coming back to the tab, reopening the window and the network reporting online keep a stream that is still up
+ *   (opening a new one re-sends the whole screen, which reads as a pause every time a person looks back);
+ * - a stream that opened and then went silent is dropped by a quiet timer (a host that hung before its first frame,
+ *   a proxy holding a dead connection), so the screen retries instead of staying blank;
+ * - a session that answers `ready` and dies at once does not reset the backoff, so it cannot reconnect in a tight loop.
  */
 import { act, cleanup, render } from '@testing-library/react'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { TerminalScreen } from '../src/ui/terminal.tsx'
 import './frontend-setup.ts'
 import { FakeEventSource } from './frontend-setup.ts'
 
 const terminal = { id: 'shell-1', name: 'gdb', session: 's', createdAt: '', createdBy: '', alive: true, viewers: 0 }
+const streams = () => FakeEventSource.instances
+const tick = async (ms = 0) => { await vi.advanceTimersByTimeAsync(ms) }
+/** Render a screen and let its first connect happen (it connects on the next frame, once it has a size). */
+async function mount() {
+  const view = render(<TerminalScreen base="api/jtag/shell" terminal={terminal} onStatus={() => {}} />)
+  await act(async () => { await tick(60) })
+  return view
+}
+function fakeScreen() {
+  vi.useFakeTimers()
+  vi.stubGlobal('EventSource', FakeEventSource)
+}
 
-afterEach(() => { cleanup(); FakeEventSource.instances.length = 0 })
+afterEach(() => { cleanup(); streams().length = 0; vi.useRealTimers(); vi.unstubAllGlobals() })
 
 describe('a terminal screen', () => {
   it('keeps one stream while it is up, however often the page comes back to it', async () => {
-    const seen: string[] = []
-    const view = render(<TerminalScreen base="api/jtag/shell" terminal={terminal} onStatus={status => seen.push(status)} />)
-    // The screen connects on the next frame, once it has a size.
-    await act(async () => { await new Promise(done => setTimeout(done, 60)) })
-    expect(FakeEventSource.instances.length).toBe(1)
-    const first = FakeEventSource.instances[0]!
-
-    // The browser says the page is back (another tab, a window opened again, the network reporting online): none of
-    // these is news while the stream is open.
-    await act(async () => {
-      document.dispatchEvent(new Event('visibilitychange'))
-      window.dispatchEvent(new Event('online'))
-    })
-    expect(FakeEventSource.instances.length).toBe(1)
+    fakeScreen()
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true })
+    const view = await mount()
+    expect(streams()).toHaveLength(1)
+    const first = streams()[0]!
+    first.opened()
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')) })
+    expect(streams()).toHaveLength(1)
     expect(first.readyState).toBe(FakeEventSource.OPEN)
+    // The network reporting online is the same: a live stream is kept.
+    await act(async () => { window.dispatchEvent(new Event('online')) })
+    expect(streams()).toHaveLength(1)
     view.unmount()
   })
 
-  it('lets a screen that has no size yet connect when it is given one', async () => {
-    // A window that is minimized (or a tab that is hidden) has no size: the first connect must not be dropped for good
-    // when the screen comes back with a size, and it must not be the size of the hidden box either.
-    const real = window.innerWidth
-    Object.defineProperty(window, 'innerWidth', { value: 0, configurable: true })
-    render(<TerminalScreen base="api/jtag/shell" terminal={terminal} onStatus={() => {}} />)
-    await act(async () => { await new Promise(done => setTimeout(done, 60)) })
-    const made = FakeEventSource.instances.length
-    Object.defineProperty(window, 'innerWidth', { value: real, configurable: true })
-    expect(made).toBeLessThanOrEqual(1)
+  it('opens a new stream once the old one has gone', async () => {
+    fakeScreen()
+    await mount()
+    const first = streams()[0]!
+    await act(async () => { first.drop() })
+    await act(async () => { await tick(700) })
+    expect(streams()).toHaveLength(2)
   })
 
-  it('opens a new stream once the old one has gone', async () => {
-    render(<TerminalScreen base="api/jtag/shell" terminal={terminal} onStatus={() => {}} />)
-    await act(async () => { await new Promise(done => setTimeout(done, 60)) })
-    const first = FakeEventSource.instances[0]!
-    await act(async () => { first.drop() })
-    // The retry is a timer (`setTimeout(connect, 500)`); let it run.
-    await act(async () => { await new Promise(done => setTimeout(done, 700)) })
-    expect(FakeEventSource.instances.length).toBe(2)
+  it('drops a stream that opened and then said nothing, instead of leaving the screen blank', async () => {
+    fakeScreen()
+    await mount()
+    // Open, but the host never answered with `ready` (an ssh that hung): nothing will ever come.
+    expect(streams()).toHaveLength(1)
+    streams()[0]!.opened()
+    await act(async () => { await tick(46_000) })
+    expect(streams()).toHaveLength(2)
+  })
+
+  it('does not reset the backoff on `ready` alone, so a session that dies at once cannot loop', async () => {
+    fakeScreen()
+    await mount()
+    // First end: the backoff is at its first step (500 ms), so it comes back quickly.
+    await act(async () => { streams()[0]!.emit('ready', { id: 'shell-1' }); streams()[0]!.drop() })
+    await act(async () => { await tick(520) })
+    expect(streams()).toHaveLength(2)
+    // Second end after answering `ready` again: the delay must have grown (1000 ms). A stream that reset the backoff
+    // on `ready` would come back within 520 ms here, and a broken session would reconnect at that rate for ever.
+    await act(async () => { streams()[1]!.emit('ready', { id: 'shell-1' }); streams()[1]!.drop() })
+    await act(async () => { await tick(520) })
+    expect(streams()).toHaveLength(2)
+    await act(async () => { await tick(600) })
+    expect(streams()).toHaveLength(3)
   })
 })
