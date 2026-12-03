@@ -59,6 +59,8 @@ interface Live {
   scrollTo(line: number): void
   /** Told when the view moves (scrolled, or output arrived). */
   onView: Set<() => void>
+  /** Draw it in another of the console's schemes (see CONSOLE_THEMES), without touching what it holds. */
+  theme(name: string): void
   dispose(): void
 }
 
@@ -70,6 +72,9 @@ const FOUND: NonNullable<ISearchOptions['decorations']> = {
 const lives = new Map<string, Live>()
 const MAX = 4
 
+import { CONSOLE_THEMES, consoleTheme, onConsoleTheme } from './console-themes.ts'
+export { CONSOLE_THEMES, consoleTheme, savedConsoleTheme, rememberConsoleTheme, onConsoleTheme, type ConsoleTheme } from './console-themes.ts'
+
 function open(board: string, die: string | undefined, dark: boolean): Live {
   const key = `${board}\0${die ?? ''}`
   const known = lives.get(key)
@@ -80,7 +85,7 @@ function open(board: string, die: string | undefined, dark: boolean): Live {
   const term = new Terminal({
     cursorBlink: true, fontSize: 13, lineHeight: 1.25, scrollback: 200_000, allowProposedApi: true,
     fontFamily: '"SF Mono", ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace',
-    theme: { background: '#0b0d12', foreground: '#d7dde8', cursor: '#7aa2ff', selectionBackground: '#2a3a5c', black: '#1b1f27', brightBlack: '#5c6370' },
+    theme: CONSOLE_THEMES[consoleTheme()]!.theme,
   })
   void dark
   const fit = new FitAddon()
@@ -100,6 +105,8 @@ function open(board: string, die: string | undefined, dark: boolean): Live {
   let session!: ConsoleSession
   const live: Live = {
     el, status: 'connecting', reason: null, onStatus: () => {}, onError: text => console.error(`Console input: ${text}`),
+    // xterm takes a whole new theme when asked for one, and redraws what it holds with it.
+    theme(name: string) { term.options.theme = CONSOLE_THEMES[consoleTheme(name)]!.theme },
     // At most once a frame, and only when the cell grid changes: resizing to the same rows and columns is what made
     // a maximised window shake (fit → reflow → resize event → fit …).
     fit() {
@@ -225,6 +232,8 @@ function open(board: string, die: string | undefined, dark: boolean): Live {
 }
 
 window.addEventListener('pagehide', () => { for (const live of [...lives.values()]) live.dispose() })
+// A person picking a scheme redraws every console on the page (a theme picked in another tab arrives as a storage event).
+onConsoleTheme(name => { for (const live of lives.values()) live.theme(name) })
 
 /** Connect a board's console again now (a frontend's 重连 button). Its boot marks are read again with it: a site sync
  * may have changed them while the console was open. */

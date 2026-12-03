@@ -179,7 +179,7 @@ function Side({ state, board, m, watched, openLogs }: { state: PageState, board:
   const renameWhy = canRename ? undefined
     : m.flags.busy ? `${board.name} 正在${m.flags.busy.label.replace(/中$/, '')}，等它完成`
     : m.holder ? `${holder(m.holder).name} 拿着锁，名字要由 TA 改；或者等它空闲`
-    : '实验室占用时不能改名，等它空闲'
+    : '实验室主机上有人在直接操作，不能改名，等它空闲'
 
   const tiles: Array<[string, string, string, string, () => void, boolean]> = [
     ['reset', 'power', '复位', 'R', act.reset, true], ['fastboot', 'zap', '下载模式', 'D', act.fastboot, true], ['boot', 'rocket', '启动', 'B', bootDialog, true],
@@ -267,12 +267,15 @@ function LockBox({ state, board, m, act }: { state: PageState, board: Board, m: 
       <div className="acts"><button className="pill dark" disabled={!!act.busy} onClick={act.unlock}>{act.busy === 'unlock' ? <span className="spin" /> : <Icon name="unlock" />}{board.waiters[0] ? `释放，交给 ${holder(board.waiters[0].holder).name}` : '释放锁'}</button></div></div>
   )
   if (m.lock === 'busy' || m.lock === 'lab') return (
-    <div className="tilebox"><div className="lbl"><span className="dot" />{m.lock === 'lab' ? '实验室占用' : '使用中'}</div>
+    <div className="tilebox"><div className="lbl"><span className="dot" />{m.lock === 'lab' ? '实验室主机上占着' : '使用中'}</div>
       {m.holder && <div className="holder"><Who id={m.holder} you={state.you} full /></div>}{m.purpose && <div className="purpose">{m.purpose}</div>}
+      {m.lock === 'lab' && <div className="sub small">这个人在实验室主机上直接占着这块板子，占用的记录不在 boardd 里，也不经过 registry；boardd 只能读到一个名字。要他放手，或者在这里排队，等他放开后自动拿锁。</div>}
       {m.since && <div className="sub small">已用 <Ticking fn={() => age(m.since)} /> · {hhmm(m.since)} 起</div>}{waiters}
-      {m.lock === 'busy' && <div className="acts">{m.queued ? <button className="pill" onClick={act.unqueue}><Icon name="x" />不排了（第 {m.queued} 位）</button> : <button className="pill dark" onClick={act.queue}><Icon name="queue" />排队</button>}
-        <button className="pill ghost" onClick={act.steal}>抢锁…</button>
-        <button className="pill danger" disabled={!!act.busy} title="临时人工操作一次：打断它正在做的动作，锁仍是它的" onClick={act.forceTake}><Icon name="warn" />强制解锁</button></div>}</div>
+      <div className="acts">{m.lock === 'lab'
+        ? (m.queued ? <button className="pill" onClick={act.unqueue}><Icon name="x" />不排了（第 {m.queued} 位）</button> : <button className="pill dark" onClick={act.queue}><Icon name="queue" />排队，等实验室放开</button>)
+        : <>{m.queued ? <button className="pill" onClick={act.unqueue}><Icon name="x" />不排了（第 {m.queued} 位）</button> : <button className="pill dark" onClick={act.queue}><Icon name="queue" />排队</button>}
+          <button className="pill ghost" onClick={act.steal}>抢锁…</button>
+          <button className="pill danger" disabled={!!act.busy} title="临时人工操作一次：打断它正在做的动作，锁仍是它的" onClick={act.forceTake}><Icon name="warn" />强制解锁</button></>}</div></div>
   )
   if (m.lock === 'empty') return <div className="tilebox"><div className="lbl">{m.flags.busy ? <><span className="spin" />{m.flags.busy.label}</> : '空槽位'}</div>
     <p>{m.flags.busy ? <>{holder(m.flags.busy.by).name} {hhmm(m.flags.busy.since)} 开始{m.flags.busy.line ? <>：<span className="mono">{m.flags.busy.line}</span></> : '，等第一条进展'}</> : '这个槽位现在没有板子。插上板子后，让 boardd 在这个槽位上找一下。'}</p>

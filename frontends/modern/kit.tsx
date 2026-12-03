@@ -135,7 +135,7 @@ export function model(b: Board, you: string): Model {
   }
   const key = lock === 'empty' ? 'empty' : flags.attn ? 'attn' : flags.gone ? 'gone' : lock
   const word = flags.attn ? '等人操作' : forced ? '强制接管中' : busy ? busy.label : lock === 'empty' ? '空槽位' : flags.gone ? '串口离线' : flags.progress ? (mine ? '运行中' : '忙碌中')
-    : b.mode === 'resetting' ? '复位中' : { mine: '你在用', busy: '使用中', lab: '实验室占用', free: '空闲' }[lock]
+    : b.mode === 'resetting' ? '复位中' : { mine: '你在用', busy: '使用中', lab: '实验室主机占用', free: '空闲' }[lock]
   const tone = flags.attn ? 'warn' : flags.gone ? 'bad' : ({ free: 'ok', mine: 'yours', busy: '', lab: '', empty: '' } as const)[lock]
   return { lock, key, word, tone, mine, own, forced, holder: l?.holder ?? lab?.heldBy ?? null, since: l?.startedAt ?? null, purpose: l?.purpose ?? null, queued: q >= 0 ? q + 1 : 0, canConfirm: !!lab?.canConfirm, flags }
 }

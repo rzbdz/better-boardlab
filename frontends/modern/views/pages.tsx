@@ -8,6 +8,7 @@ import { age, Confirm, copyText, fmtAt, Icon, model, slotOf, upper, useUI, Who }
 import { AddDevicePanel, DiscoverBoardDialog, DiscoverLabDialog } from '../discover.tsx'
 import { sizeText } from '../flashmap.tsx'
 import { ViewPanel, viewsFor } from '../render.tsx'
+import { CONSOLE_THEMES, consoleTheme, rememberConsoleTheme } from '../../../src/ui/console-themes.ts'
 import type { View } from '../../../src/ui/contract.ts'
 
 export type Theme = 'system' | 'light' | 'dark'
@@ -197,11 +198,14 @@ function Identity({ you, onSaved }: { you: string, onSaved: () => void }) {
 
 function Appearance({ theme, onTheme }: { theme: Theme, onTheme: (t: Theme) => void }) {
   const [list, setList] = useState<FrontendList | null>(null)
+  const [consoleColor, setConsoleColor] = useState(() => consoleTheme())
   useEffect(() => { void frontends.list().then(setList).catch(() => {}) }, [])
   return (
     <section className="panel"><h2>外观</h2>
       <p className="lead">主题跟随系统，或者固定一种。</p>
       <Seg value={theme} options={[['system', '跟随系统'], ['light', '浅色'], ['dark', '深色']]} onChange={onTheme} />
+      <p className="lead" style={{ marginTop: 14 }}>串口配色：每套都有深色和浅色两版，打开着的串口会立刻换成你选的那套。</p>
+      <div className="seg">{Object.entries(CONSOLE_THEMES).map(([name, scheme]) => <button key={name} className={consoleColor === name ? 'on' : ''} onClick={() => { setConsoleColor(name); rememberConsoleTheme(name) }}>{scheme.title}</button>)}</div>
       {list && list.frontends.length > 1 && <>
         <p className="lead" style={{ marginTop: 14 }}>界面：boardd 给所有人提供的界面，换一个会刷新页面。</p>
         <div className="seg">{list.frontends.map(f => <button key={f.name} className={f.name === list.current ? 'on' : ''} onClick={() => f.name !== list.current && void frontends.choose(f.name)}>{f.title}{f.name === list.default ? <em>默认</em> : null}</button>)}</div>

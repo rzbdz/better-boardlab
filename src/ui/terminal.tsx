@@ -8,6 +8,7 @@ import { FitAddon } from '@xterm/addon-fit'
 import { Terminal as Xterm } from '@xterm/xterm'
 import { useEffect, useRef, useState } from 'react'
 import { call } from './api.ts'
+import { CONSOLE_THEMES, consoleTheme, onConsoleTheme } from './console-themes.ts'
 
 export interface TerminalInfo { id: string, name: string, session: string, createdAt: string, createdBy: string, alive: boolean, viewers: number }
 type Status = 'connecting' | 'live' | 'retry' | 'closed'
@@ -27,11 +28,13 @@ function Screen({ base, terminal, onStatus }: { base: string, terminal: Terminal
     const term = new Xterm({
       cursorBlink: true, fontSize: 13, lineHeight: 1.2, scrollback: 200_000, allowProposedApi: true, macOptionIsMeta: true,
       fontFamily: '"JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace',
-      theme: { background: '#0b0c0e', foreground: '#d6d7da', cursor: '#e5e5e7', selectionBackground: '#3e6ae155' },
+      theme: CONSOLE_THEMES[consoleTheme()]!.theme,
     })
     const fit = new FitAddon()
     term.loadAddon(fit)
     term.open(el)
+    // The terminal page draws in the same colour as the serial console, and follows a change as it is picked.
+    const offTheme = onConsoleTheme(name => { term.options.theme = CONSOLE_THEMES[name]!.theme })
     let source: EventSource | null = null, retry: number | undefined, quiet: number | undefined, attempts = 0, stopped = false, frame = 0
     const set = (status: Status) => onStatus(status)
     const size = () => ({ rows: term.rows, cols: term.cols })
@@ -90,7 +93,7 @@ function Screen({ base, terminal, onStatus }: { base: string, terminal: Terminal
       window.clearTimeout(retry); window.clearTimeout(quiet); window.clearTimeout(timer)
       source?.close(); observer.disconnect()
       document.removeEventListener('visibilitychange', back); window.removeEventListener('online', online)
-      term.dispose()
+      offTheme(); term.dispose()
     }
   }, [base, terminal.id])
   return <div ref={host} className="term-screen" style={{ position: 'relative', overflow: 'hidden' }} />

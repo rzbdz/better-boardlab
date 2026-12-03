@@ -135,6 +135,50 @@ describe('Modern frontend', () => {
     await waitFor(() => expect(document.querySelector('[data-board="boardctrl-k1-cm1"]')!.className).not.toContain('by-agent'), wait)
   })
 
+  it('tells a board held directly on the lab host apart from a lease, and offers to queue for it rather than to take it', async () => {
+    const board = state.boards.find(b => b.name === 'boardctrl-k1-cm1')!
+    const was = board.lab, wasWaiters = board.waiters, wasLease = board.lease
+    board.lease = null
+    board.lab = { ...was!, heldBy: 'carol' }
+    const source = await stateStream()
+    source.opened()
+    source.emit('lease-granted', { board: board.name, holder: 'carol' })
+    go(`#/board/${board.name}`)
+    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K1-CM1'), wait)
+    const box = document.querySelector('.tilebox') as HTMLElement
+    await waitFor(() => expect(box.textContent).toContain('实验室主机上占着'), wait)
+    // It says where the holding is, and that boardd only reads a name for it.
+    expect(box.textContent).toContain('不经过 registry')
+    expect(box.textContent).toContain('carol')
+    // A lease can be stolen or stepped into; this one cannot, so only queueing is offered.
+    const acts = box.querySelector('.acts') as HTMLElement
+    expect([...acts.querySelectorAll('button')].map(b => b.textContent?.replace(/\s/g, ''))).toEqual(['排队，等实验室放开'])
+    fireEvent.click(within(acts).getByRole('button'))
+    const dialog = await screen.findByRole('dialog', {}, wait)
+    fireEvent.click(await button('临时开发任务', dialog))
+    fireEvent.click(await button('排队', dialog))
+    // The mock answers a join with a place in the queue: this board is read as bob's from then on, which is not the
+    // state the other tests expect. Take the place back and put the board's lab view back as it was.
+    await waitFor(() => expect(calls.find(c => c.path === 'api/lock' && (c.body as { queue?: string }).queue === 'join')).toBeTruthy(), wait)
+    board.waiters = wasWaiters
+    board.lease = wasLease
+    board.lab = was
+    go('#/')
+  })
+
+  it('lets a person pick the console\'s colours, a dark and a light of each, and remembers it', async () => {
+    go('#/settings')
+    // The appearance section is the page's own (not a module's): its address is its own id.
+    go('#/settings/look')
+    await waitFor(() => expect(document.querySelector('.settings-flow')?.textContent).toContain('串口配色'), wait)
+    const names = ['默认（深）', 'Monokai 深', 'Monokai 浅', 'Solarized 深', 'Solarized 浅', 'Dracula 深', 'Dracula 浅', 'Gruvbox 深', 'Gruvbox 浅', 'Nord 深', 'Nord 浅', 'One Dark', 'One Light', 'GitHub 浅']
+    const flow = document.querySelector('.settings-flow') as HTMLElement
+    for (const name of names) expect(within(flow).getAllByRole('button').some(b => (b.textContent ?? '').trim() === name), name).toBe(true)
+    fireEvent.click(within(flow).getAllByRole('button').find(b => (b.textContent ?? '').trim() === 'Nord 浅')!)
+    expect(localStorage.getItem('boardlab.consoleTheme')).toBe('nord-light')
+    go('#/')
+  })
+
   it('warns that boardd restored its database from a copy until a person says they saw it', async () => {
     state.restored = { at: '2026-11-19T03:00:00.000Z', backup: '/state/backups/boards-2026-11-18T21-00-00-000Z.sqlite', aside: '/state/boards.sqlite.corrupt-2026-11-19T03-00-00-000Z', reason: 'database disk image is malformed' }
     const source = await stateStream()
