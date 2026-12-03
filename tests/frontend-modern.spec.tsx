@@ -952,6 +952,17 @@ describe('Modern frontend', () => {
     await waitFor(() => expect(document.querySelector('.toast')?.textContent).toContain('结束了：console、debug'), wait)
   })
 
+  it('says what a lease going back stopped from the release\'s own answer too, not only the event', async () => {
+    // boardd answers `/api/unlock` with what the lab stopped; a page that does not hear the event (a dropped stream) still
+    // tells the person their console ended when they let go of the board.
+    go('#/board/boardctrl-k1-deb1')
+    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K1-DEB1'), wait)
+    fireEvent.click(await button(/释放锁/))
+    await waitFor(() => expect(calls.find(c => c.method === 'POST' && c.path === 'api/unlock')?.body).toEqual({ board: 'boardctrl-k1-deb1' }), wait)
+    await waitFor(() => expect(document.querySelector('.toast')?.textContent).toContain('实验室的租约还回去时结束了：console、debug'), wait)
+    go('#/')
+  })
+
   it('gives the market, the notification bus and the console watchers a tab of their own, not a settings section', async () => {
     // Each is more than a setting: a shop, a log, a run. Their tabs are modules' `page` views, so the nav is built from
     // what boardd loaded — this page names no module.

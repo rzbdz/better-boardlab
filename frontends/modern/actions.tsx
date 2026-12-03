@@ -103,13 +103,18 @@ export function useBoardActions(board: Board) {
     }} />),
     unqueue: () => run('unqueue', '退出排队', () => api.unqueue(board.name), `不排 ${name} 了`),
     // The lock goes at once; the lab's own lease follows in the background, and what could not be given back is said
-    // here instead of waiting for the next poll to show it on the card (`lab.leaseError`).
+    // here instead of waiting for the next poll to show it on the card (`lab.leaseError`). What the lease stopped as it
+    // went back comes with the answer too: the event says it, and this says it even if that is heard late.
     unlock: async () => {
       setAsked(board.name, 'unlock', true)
       try {
         const out = await api.unlock(board.name)
         const done = board.waiters[0] ? `释放了 ${name}，锁交给了 ${holder(board.waiters[0].holder).name}` : `释放了 ${name}`
-        ui.toast(done, out.leaseErrors?.length ? `实验室的租约没能还回去（${out.leaseErrors.join('；')}）：boardd 会在下一次同步再试` : undefined)
+        const lines = [
+          out.leaseErrors?.length ? `实验室的租约没能还回去（${out.leaseErrors.join('；')}）：boardd 会在下一次同步再试` : null,
+          out.sessions?.length ? `实验室的租约还回去时结束了：${out.sessions.join('、')}` : null,
+        ].filter(Boolean)
+        ui.toast(done, lines.length ? lines.join(' ') : undefined)
       } catch (error) { ui.fail(`释放 ${name}失败`, error) }
       finally { await refreshNow().catch(() => {}); setAsked(board.name, 'unlock', false) }
     },

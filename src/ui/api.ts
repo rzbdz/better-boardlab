@@ -149,7 +149,7 @@ export const api = {
   lock: (board: string, purpose: string) => call<LockResult>('POST', 'api/lock', { board, purpose }),
   queue: (board: string, purpose: string) => call<LockResult>('POST', 'api/lock', { board, purpose, queue: 'join' }),
   unqueue: (board: string) => call('POST', 'api/unqueue', { board }),
-  unlock: (board: string) => call<{ leaseErrors?: string[] }>('POST', 'api/unlock', { board }),
+  unlock: (board: string) => call<{ leaseErrors?: string[], sessions?: string[] }>('POST', 'api/unlock', { board }),
   steal: (board: string, reason: string) => call<LockResult>('POST', 'api/steal', { board, reason }),
   /** A person takes a board someone else holds, for one operation: boardd gives it back to nobody once that ends. */
   /** Step in on a board for one operation beside whoever holds it: the lock stays theirs, and this ends with that one operation. */

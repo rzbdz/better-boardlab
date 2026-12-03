@@ -233,6 +233,12 @@ globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestIni
     board.lease = { id: 'new', board: board.name, holder: state.you, purpose: body.purpose, startedAt: state.now, status: 'held', endedAt: null, endReason: null }
     return reply({ lease: board.lease, token: 't', gateToken: null, queued: null })
   }
+  // Letting go: the lab's lease went back with the lock, and the host's `dut release` ended these sessions with it.
+  if (path === '/api/unlock' && method === 'POST') {
+    const board = state.boards.find(b => b.name === body.board)!
+    board.lease = null
+    return reply({ sessions: ['console', 'debug'] })
+  }
   // A person steps in on a board for one operation: the lock stays its holder's, and the page is told who is operating.
   if (path === '/api/take-over' && method === 'POST') {
     const board = state.boards.find(b => b.name === body.board)!
