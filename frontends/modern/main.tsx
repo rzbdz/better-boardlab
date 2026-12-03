@@ -187,6 +187,14 @@ function Shell() {
           }
           return
         }
+        if (name === 'sessions-stopped') {
+          // A backend's lease went back with the lock and ended these sessions with it (a console, a debug server):
+          // the person who let go hears what it stopped, instead of finding a dead screen later.
+          const gone = data as { board?: string, sessions?: string[] }
+          if (gone.board && gone.sessions?.length) ui.toast(`释放了 ${gone.board}`, `实验室的租约还回去时结束了：${gone.sessions.join('、')}`)
+          void soon()
+          return
+        }
         if (name === 'lab-ports') {
           const news = data as { host?: string, added?: string[] }
           if (news.host && news.added?.length) ui.toast(`${news.host} 接上了新线`, news.added.join('、'))

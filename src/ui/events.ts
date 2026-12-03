@@ -35,7 +35,7 @@ let shared: Events | null = null
  * The names core itself emits (`CoreEvent` in boardlab-core's shared types), which every page listens for. A module's
  * own names are the module's to pass (`names`), not this layer's to know.
  */
-export const CORE_EVENTS = ['changed', 'lease-stolen', 'lease-granted', 'lab-ports', 'attention'] as const
+export const CORE_EVENTS = ['changed', 'lease-stolen', 'lease-granted', 'lab-ports', 'attention', 'sessions-stopped'] as const
 
 /** The page's one event stream. The path is the page's, so only the first call's path is the stream's. */
 export function events(path = 'api/events'): Events {

@@ -945,6 +945,13 @@ describe('Modern frontend', () => {
     expect(steps.map(step => [step.id, step.done])).toEqual([['warned', true], ['half', false], ['ok', false], ['loud', false], ['discover', false]])
   })
 
+  it('says what a lease going back stopped (a console, a debug server)', async () => {
+    const source = await stateStream()
+    source.opened()
+    source.emit('sessions-stopped', { board: 'boardctrl-k1-deb1', sessions: ['console', 'debug'] })
+    await waitFor(() => expect(document.querySelector('.toast')?.textContent).toContain('结束了：console、debug'), wait)
+  })
+
   it('gives the market, the notification bus and the console watchers a tab of their own, not a settings section', async () => {
     // Each is more than a setting: a shop, a log, a run. Their tabs are modules' `page` views, so the nav is built from
     // what boardd loaded — this page names no module.

@@ -107,6 +107,11 @@ function App() {
           if (news.holder === you.current) show(`轮到你了：已拿到 ${news.board} 的锁`)
           return soon()
         }
+        if (name === 'sessions-stopped') {
+          const gone = parse(data) as { board?: string, sessions?: string[] }
+          if (gone.board && gone.sessions?.length) show(`释放了 ${gone.board}：实验室的租约还回去时结束了 ${gone.sessions.join('、')}`)
+          return soon()
+        }
         if (name === 'attention') {
           const news = parse(data) as { board: string, message?: string | null }
           if (news.message) alertPerson(news.board, news.message)
