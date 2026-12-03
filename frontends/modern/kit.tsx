@@ -2,7 +2,7 @@
  * Modern's building blocks: icons, names, a board's state as the page shows it, and the toasts and layers (dialogs,
  * the drawer) every view uses. Plain React with the page's own CSS (styles.css), no component library.
  */
-import { createContext, useContext, useEffect, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { Board, Busy } from 'boardlab-core/shared/types.ts'
 import { boardArt } from './art.ts'
 import { insecureHelp, show } from '../../src/ui/notify.ts'
@@ -179,8 +179,17 @@ export function UIProvider({ children }: { children: ReactNode }) {
   const [layer, setLayer] = useState<{ render: (close: () => void) => ReactNode, kind: string } | null>(null)
   const [party, setParty] = useState<ReactNode>(null)
   const drop = (id: number) => setToasts(list => list.filter(t => t.id !== id))
+  // A toast's own timer: cleared when the page goes away (or a test's window does), so a timer never fires into a
+  // component that is no longer mounted.
+  const timers = useRef(new Set<number>())
+  useEffect(() => () => { for (const id of timers.current) window.clearTimeout(id); timers.current.clear() }, [])
   const ui: UI = {
-    toast(title, body, action) { const id = ++seq; setToasts(list => [...list.slice(-3), { id, title, body, action }]); window.setTimeout(() => drop(id), action ? 8000 : 4000) },
+    toast(title, body, action) {
+      const id = ++seq
+      setToasts(list => [...list.slice(-3), { id, title, body, action }])
+      const timer = window.setTimeout(() => { timers.current.delete(timer); drop(id) }, action ? 8000 : 4000)
+      timers.current.add(timer)
+    },
     fail(title, error, quiet = false) {
       const body = error instanceof Error ? error.message : String(error)
       // A failure also reaches the operating system, so a person who is not looking at the page still sees it (`quiet`
