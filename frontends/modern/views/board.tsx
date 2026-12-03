@@ -9,7 +9,7 @@ import { clearConsole, reconnectConsole, searchConsole, SerialConsole, STATUS_TE
 import { consoleStatusText } from '../../../src/ui/console-session.ts'
 import { actionTitle, lastRun, PURPOSES } from '../../../src/ui/format.ts'
 import { prefs } from '../../../src/ui/notify.ts'
-import type { Board, BoardChannels, BoardDetail } from 'boardlab-core/shared/types.ts'
+import type { Board, BoardChannels, BoardDetail, BuildMethod } from 'boardlab-core/shared/types.ts'
 import { canRediscover, useBoardActions } from '../actions.tsx'
 import { FlashDialog } from '../flash.tsx'
 import { age, ArtIcon, clock, copyText, hhmm, holder, Icon, model, refreshNow, slotOf, Ticking, upper, useUI, where, Who, type Model } from '../kit.tsx'
@@ -19,29 +19,52 @@ import { usePicker } from '../../../src/ui/picker.ts'
 import { LogPanel, type LogQuery } from './logs.tsx'
 
 const LAST_BOOT = 'boardlab.modern.lastBoot'
-const lastBoot = (board: string): { sdk: string, method: 'load' | 'download' } | null => { try { return JSON.parse(localStorage.getItem(LAST_BOOT) ?? '{}')[board] ?? null } catch { return null } }
-const saveBoot = (board: string, value: { sdk: string, method: 'load' | 'download' }) => { try { localStorage.setItem(LAST_BOOT, JSON.stringify({ ...JSON.parse(localStorage.getItem(LAST_BOOT) ?? '{}'), [board]: value })) } catch {} }
+const lastBoot = (board: string): { sdk: string, method: string } | null => { try { return JSON.parse(localStorage.getItem(LAST_BOOT) ?? '{}')[board] ?? null } catch { return null } }
+const saveBoot = (board: string, value: { sdk: string, method: string }) => { try { localStorage.setItem(LAST_BOOT, JSON.stringify({ ...JSON.parse(localStorage.getItem(LAST_BOOT) ?? '{}'), [board]: value })) } catch {} }
 
-// Break points come from a slow read of the SDK's recipe and do not change while the page lives: one read per board and
-// SDK, shared by the dialog (opening it again is instant) and prefetched as soon as the board's page shows. A read for
-// another board forgets the previous board's, so a dialog never shows what belonged to the board before it.
-const breaksCache = new Map<string, string[]>()
-const breaksReads = new Map<string, Promise<string[]>>()
-let breaksBoard = ''
-const breakKey = (board: string, sdk: string) => `${board}|${sdk}`
-const cachedBreaks = (board: string, sdk: string) => breaksBoard === board ? breaksCache.get(breakKey(board, sdk)) ?? null : null
-function readBreaks(board: string, sdk: string): Promise<string[]> {
-  if (breaksBoard !== board) { breaksBoard = board; breaksCache.clear(); breaksReads.clear() }
-  const key = breakKey(board, sdk), cached = breaksCache.get(key)
+/** The ways a backend starts an SDK, and what a way offers: slow reads of the board's backend that do not change while
+ *  the page lives, so one read per board and SDK, shared by the dialog and prefetched as the board's page shows. */
+type BootOptions = { breaks: string[], variants: Array<{ id: string, title: string, about?: string | null }> }
+const optionsCache = new Map<string, BootOptions>()
+const optionsReads = new Map<string, Promise<BootOptions>>()
+let optionsBoard = ''
+const optionKey = (board: string, sdk: string, method?: string) => `${board}|${sdk}|${method ?? ''}`
+const cachedOptions = (board: string, sdk: string, method?: string) => optionsBoard === board ? optionsCache.get(optionKey(board, sdk, method)) ?? null : null
+function readOptions(board: string, sdk: string, method?: string): Promise<BootOptions> {
+  if (optionsBoard !== board) { optionsBoard = board; optionsCache.clear(); optionsReads.clear() }
+  const key = optionKey(board, sdk, method), cached = optionsCache.get(key)
   if (cached) return Promise.resolve(cached)
-  const reading = breaksReads.get(key)
+  const reading = optionsReads.get(key)
   if (reading) return reading
-  const read = api.bootBreaks(board, sdk).then(got => { const list = got?.load ?? []; if (breaksBoard === board) breaksCache.set(key, list); return list })
-  breaksReads.set(key, read)
-  void read.finally(() => { if (breaksReads.get(key) === read) breaksReads.delete(key) }).catch(() => {})
+  const read = api.bootOptions(board, sdk, method).then(got => {
+    const value = { breaks: got?.breaks ?? [], variants: got?.variants ?? [] }
+    if (optionsBoard === board) optionsCache.set(key, value)
+    return value
+  })
+  optionsReads.set(key, read)
+  void read.finally(() => { if (optionsReads.get(key) === read) optionsReads.delete(key) }).catch(() => {})
   return read
 }
-function prefetchBreaks(board: string, sdk: string) { if (sdk) void readBreaks(board, sdk).catch(() => {}) }
+/** The ways an SDK starts, read once per board and SDK (a backend that reports none gets the contract's two). */
+const methodsCache = new Map<string, BuildMethod[]>()
+const methodsReads = new Map<string, Promise<BuildMethod[]>>()
+let methodsBoard = ''
+const DEFAULT_WAYS: BuildMethod[] = [{ id: 'load', title: '内存启动', ready: true }, { id: 'download', title: '刷机', ready: true, writes: true }]
+function readMethods(board: string, sdk: string): Promise<BuildMethod[]> {
+  if (methodsBoard !== board) { methodsBoard = board; methodsCache.clear(); methodsReads.clear() }
+  const cached = methodsCache.get(sdk)
+  if (cached) return Promise.resolve(cached)
+  const reading = methodsReads.get(sdk)
+  if (reading) return reading
+  const read = api.bootMethods(board, sdk).then(got => {
+    const ways = got?.methods?.length ? got.methods : DEFAULT_WAYS
+    if (methodsBoard === board) methodsCache.set(sdk, ways)
+    return ways
+  })
+  methodsReads.set(sdk, read)
+  void read.finally(() => { if (methodsReads.get(sdk) === read) methodsReads.delete(sdk) }).catch(() => {})
+  return read
+}
 
 export function BoardPage({ state, name, dark, full, setFull, watched }: { state: PageState, name: string, dark: boolean, full: boolean, setFull: (full: boolean) => void, watched: string[] }) {
   const board = state.boards.find(b => b.name === name)
@@ -160,15 +183,22 @@ function Side({ state, board, m, watched, openLogs }: { state: PageState, board:
   })
   useEffect(() => { if (!menu) return; const off = () => setMenu(false); window.addEventListener('click', off); return () => window.removeEventListener('click', off) }, [menu])
   const watchedOn = watched.includes(board.name), last = lastBoot(board.name)
-  // The dialog opens on this SDK, so read its break points now: by the time the person opens it, they are there.
+  // The dialog opens on this SDK, so read how it starts and what that way offers now: by the time a person opens it,
+  // it is there.
   const sdks = board.lab?.sdks ?? []
   const bootSdk = last && sdks.includes(last.sdk) ? last.sdk : sdks[0] ?? ''
-  useEffect(() => { prefetchBreaks(board.name, bootSdk) }, [board.name, bootSdk])
-  const bootDialog = () => ui.layer(close => <BootDialog board={board} close={close} onStart={(sdk, brk) => { saveBoot(board.name, { sdk, method: 'load' }); void act.boot(sdk, 'load', brk) }} />)
+  useEffect(() => { if (bootSdk) void readMethods(board.name, bootSdk).then(list => readOptions(board.name, bootSdk, list.find(item => item.id === last?.method)?.id ?? list[0]?.id)).catch(() => {}) }, [board.name, bootSdk])
+  const bootDialog = () => ui.layer(close => <BootDialog board={board} close={close} onStart={(sdk, method, brk, variant) => { saveBoot(board.name, { sdk, method }); void act.boot(sdk, method, brk, variant) }} />)
   // Flashing is its own action: an image of a market, a link, or an SDK's build, with what it would write shown first.
   const canFlash = !!board.lab?.canFlashPackage || sdks.length > 0
   const flashDialog = () => ui.layer(close => <FlashDialog board={board} close={close} onPackage={pkg => void act.flashPackage(pkg)}
-    onSdk={sdk => { saveBoot(board.name, { sdk, method: 'download' }); void act.boot(sdk, 'download') }} />, 'wide')
+    onSdk={async sdk => {
+      // The way that writes the board is the backend's to name; a backend that names none has `download`.
+      const ways = await readMethods(board.name, sdk)
+      const method = ways.find(item => item.writes)?.id ?? 'download'
+      saveBoot(board.name, { sdk, method })
+      void act.boot(sdk, method)
+    }} />, 'wide')
   const renameDialog = () => ui.layer(close => <RenameDialog board={board} close={close} />)
   const noteDialog = () => ui.layer(close => <NoteDialog board={board} close={close} />)
   const relay = () => ui.layer(close => <RelayDialog board={board} close={close} />, 'wide')
@@ -370,26 +400,60 @@ function RenameDialog({ board, close }: { board: Board, close: () => void }) {
   </form>
 }
 
-function BootDialog({ board, close, onStart }: { board: Board, close: () => void, onStart: (sdk: string, brk?: string) => void }) {
+function BootDialog({ board, close, onStart }: { board: Board, close: () => void, onStart: (sdk: string, method: string, brk?: string, variant?: string) => void }) {
   const sdks = board.lab?.sdks ?? [], last = lastBoot(board.name)
   const [sdk, setSdk] = useState(last?.sdk && sdks.includes(last.sdk) ? last.sdk : sdks[0] ?? '')
-  // Break points of the SDK's recipe (`breaker:` steps): boot U-Boot alone, say.
-  // The state starts from what the page already read (or null, still reading) so opening the dialog again is instant.
-  const [breaks, setBreaks] = useState<string[] | null>(() => sdk ? cachedBreaks(board.name, sdk) : null)
+  // The ways this SDK starts, and what the chosen one offers; the page draws the backend's own ids and titles.
+  const [methods, setMethods] = useState<BuildMethod[] | null>(() => sdk ? methodsCache.get(sdk) ?? null : null)
+  const [method, setMethod] = useState(last?.method ?? '')
+  const [options, setOptions] = useState<BootOptions | null>(() => sdk ? cachedOptions(board.name, sdk, methodsCache.get(sdk)?.find(item => item.id === last?.method)?.id) : null)
   const [brk, setBrk] = useState('')
+  const [variant, setVariant] = useState('')
   useEffect(() => {
-    setBrk('')
-    if (!sdk) { setBreaks([]); return }
-    setBreaks(cachedBreaks(board.name, sdk))
+    setBrk(''); setVariant('')
+    if (!sdk) { setMethods([]); return }
     let live = true
-    void readBreaks(board.name, sdk).then(list => { if (live) setBreaks(list) }).catch(() => { if (live) setBreaks([]) })
+    setMethods(methodsCache.get(sdk) ?? null)
+    void readMethods(board.name, sdk).then(list => {
+      if (!live) return
+      setMethods(list)
+      // The way to start with: the last one used when this SDK has it and it is ready, else the first ready one.
+      // Only loading ways: the one to start with is the last used when it is one of them, else the first ready.
+      const loading = list.some(item => !item.writes) ? list.filter(item => !item.writes) : list
+      if (!loading.some(item => item.id === method && item.ready)) setMethod(loading.find(item => item.ready)?.id ?? loading[0]?.id ?? '')
+    }).catch(() => { if (live) setMethods(DEFAULT_WAYS) })
     return () => { live = false }
   }, [board.name, sdk])
-  const start = () => { close(); onStart(sdk, brk || undefined) }
+  // Only ways that load into memory: writing the board is 刷机's own dialog. A backend whose every way writes shows them.
+  const shown = methods && methods.some(item => !item.writes) ? methods.filter(item => !item.writes) : methods
+  const way = shown?.find(item => item.id === method) ?? null
+  useEffect(() => {
+    if (!sdk || !method) { setOptions(null); return }
+    let live = true
+    setOptions(cachedOptions(board.name, sdk, method))
+    void readOptions(board.name, sdk, method).then(got => { if (live) setOptions(got) }).catch(() => { if (live) setOptions({ breaks: [], variants: [] }) })
+    return () => { live = false }
+  }, [board.name, sdk, method])
+  const start = () => { close(); onStart(sdk, method, brk || undefined, variant || undefined) }
+  const breaks = options?.breaks ?? null, variants = options?.variants ?? []
   return <>
-    <h2>启动</h2><p className="lead"><b>{upper(board.name)}</b> · 用一个 SDK 编好的产物经下载口加载到内存启动，不动存储；复位就没了。要写进存储，用「刷机」。</p>
+    <h2>启动</h2><p className="lead"><b>{upper(board.name)}</b> · 用一个 SDK 编好的产物启动板子；用什么方式、能不能用、写不写存储，都由板子所在的实验室报告。</p>
     {sdks.length ? <label className="field">SDK<select className="select" value={sdk} onChange={e => setSdk(e.target.value)}>{sdks.map(s => <option key={s}>{s}</option>)}</select></label>
       : <div className="mv-note warn">这块板子没有登记可用的 SDK：先在它的登记里选好 SoC 或 SDK。</div>}
+    {sdks.length > 0 && <label className="field">方式
+      {shown === null ? <span className="sub small">读取中…</span> : <div className="chips" data-methods>
+        {shown.map(item => <button key={item.id} className={`chip${method === item.id ? ' on' : ''}`} disabled={!item.ready}
+          title={item.about ?? (item.ready ? item.title : item.why ?? undefined)}
+          onClick={() => setMethod(item.id)}>{item.title}{item.writes ? '（写存储）' : ''}{item.ready ? '' : ' · 不可用'}</button>)}
+      </div>}
+      {way && !way.ready && way.why && <span className="sub small">{way.why}</span>}
+    </label>}
+    {variants.length > 0 && <label className="field">variant
+      <div className="chips">
+        <button className={`chip${variant === '' ? ' on' : ''}`} onClick={() => setVariant('')}>默认</button>
+        {variants.map(item => <button key={item.id} className={`chip${variant === item.id ? ' on' : ''}`} title={item.about ?? undefined} onClick={() => setVariant(item.id)}>{item.title}</button>)}
+      </div>
+    </label>}
     {(breaks === null || breaks.length > 0) && <label className="field">停在哪
       {breaks === null ? <span className="sub small">读取中…</span> : <>
         <div className="chips">
@@ -399,7 +463,7 @@ function BootDialog({ board, close, onStart }: { board: Board, close: () => void
         <span className="sub small">只启动到这一步，之后自己在串口里操作（调 U-Boot 或内核时用）。</span>
       </>}
     </label>}
-    <div className="foot"><button className="pill" onClick={close}>取消</button><button className="pill dark" disabled={!sdk} onClick={start}><Icon name="rocket" />开始</button></div>
+    <div className="foot"><button className="pill" onClick={close}>取消</button><button className="pill dark" disabled={!sdk || !method || !!way && !way.ready} onClick={start}><Icon name="rocket" />开始</button></div>
   </>
 }
 

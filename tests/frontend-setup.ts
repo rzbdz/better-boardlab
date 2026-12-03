@@ -60,8 +60,12 @@ globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestIni
   const path = url.pathname
   // The core state, and each module's part under its id (lab.addState in the module's setup).
   if (path === '/api/state') return reply(state)
-  // Only an SDK that has a recipe can stop early: another backend answers with nothing to stop at.
-  if (path === '/api/boot/breaks') return reply(url.searchParams.get('sdk') === 'k1x-2.0' ? { load: ['uboot'], download: [] } : { load: [], download: [] })
+  // The ways a backend starts an SDK, and what a way offers. Only an SDK with a recipe stops early.
+  if (path === '/api/boot/methods') return reply({ methods: [
+    { id: 'load', title: '内存启动', ready: true }, { id: 'download', title: '刷机', ready: true, writes: true },
+  ] })
+  if (path === '/api/boot/options') return reply({ breaks: url.searchParams.get('sdk') === 'k1x-2.0' && url.searchParams.get('method') !== 'download' ? ['uboot'] : [], variants: [] })
+  if (path === '/api/flash/tools') return reply({ tools: [] })
   // The release this mock boardd runs; a page remembers which one it has been served (tests/frontend-modern.spec.tsx).
   if (path === '/api/system/version') return reply({ version: '0.5.2rc4', revision: 'abc1234def5678', source: null, latest: null, checkedAt: state.now, error: null, updating: false, newer: false,
     notes: '# boardlab 0.5.2rc4 (abc1234)\n\n2026-12-03\n\n- The flash history offers the newest links again\n' })

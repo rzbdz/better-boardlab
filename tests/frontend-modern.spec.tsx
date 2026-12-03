@@ -1185,7 +1185,7 @@ describe('Modern frontend', () => {
 
   it('reopens the boot dialog with the break points it already read', async () => {
     const dialog = () => document.querySelector('[role=dialog]') as HTMLElement
-    const reads = (board: string) => calls.filter(c => c.path.startsWith('api/boot/breaks') && c.path.includes(`board=${board}`)).length
+    const reads = (board: string) => calls.filter(c => c.path.startsWith('api/boot/options') && c.path.includes(`board=${board}`)).length
     const open = async () => { fireEvent.click(await button(/^启动/, document.querySelector('.controls') as HTMLElement)); await waitFor(() => expect(dialog()).toBeTruthy(), wait) }
     go('#/board/boardctrl-k1-musecard')
     await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K1-MUSECARD'), wait)
@@ -1196,10 +1196,10 @@ describe('Modern frontend', () => {
     fireEvent.keyDown(window, { key: 'Escape' })
     await waitFor(() => expect(document.querySelector('[role=dialog]')).toBeNull(), wait)
     // A dialog opened again is instant: it adds no read of its own, for this board or any other the page remembered.
-    const before = calls.filter(c => c.path.startsWith('api/boot/breaks')).length
+    const before = calls.filter(c => c.path.startsWith('api/boot/options')).length
     await open()
     expect(await button(/停在\s*uboot/, dialog())).toBeTruthy()
-    expect(calls.filter(c => c.path.startsWith('api/boot/breaks')).length).toBe(before)
+    expect(calls.filter(c => c.path.startsWith('api/boot/options')).length).toBe(before)
     fireEvent.keyDown(window, { key: 'Escape' })
     go('#/')
   })

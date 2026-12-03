@@ -139,7 +139,7 @@ export function useBoardActions(board: Board) {
     // The ask is boardd's (its `attention` state); the id it answers by goes with the confirmation, so a click after
     // boardd already saw the board arrive answers that ask instead of failing.
     confirm: () => void run('confirm', '确认', () => api.confirm(board.name, confirmRequest(board.name)), `${name} 继续了`),
-    boot: (sdk: string, method: 'load' | 'download', brk?: string) => run('boot', method === 'load' ? '内存启动' : '刷机', () => api.bootSdk(board.name, sdk, method, brk)),
+    boot: (sdk: string, method: string, brk?: string, variant?: string) => run('boot', '内存启动', () => api.bootSdk(board.name, sdk, method, brk, variant)),
     cancel: () => run('cancel', '取消', () => api.cancel(board.name), `${name} 正在停下`),
     flashPackage: (pkg: FlashPackage) => run('boot', '刷机', () => api.flashPackage(board.name, {
       ...(pkg.image ? { image: pkg.image } : pkg.sha256 ? { sha256: pkg.sha256 } : { url: pkg.url }), flasher: pkg.flasher || undefined,

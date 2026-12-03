@@ -2,7 +2,7 @@
  * Browser access to boardd's API, for every frontend and for modules' UI parts. The page acts as the local user, so it
  * never handles lease tokens. Paths are relative, so a page also works behind a reverse proxy under `/boardlab/`.
  */
-import type { Action, BoardChannels, BoardDetail, DiscoveryContext, DiscoveryMethod, FlashPlan, LabPorts, LabSettings, Lease, LockResult, Market, MarketListing, MarketSearch, MarketTarget, Run, SendResult, State } from 'boardlab-core/shared/types.ts'
+import type { Action, BoardChannels, BoardDetail, BuildMethod, DiscoveryContext, DiscoveryMethod, FlashPlan, LabPorts, LabSettings, Lease, LockResult, Market, MarketListing, MarketSearch, MarketTarget, Run, SendResult, State } from 'boardlab-core/shared/types.ts'
 
 /**
  * The page state: the core's own (`State`), and the parts modules add beside it, filed by module id (`lab.addState`
@@ -265,9 +265,14 @@ export const api = {
   /** It says it stops once the current step ends: `message` says so in boardd's words. */
   cancel: (target: string) => call<{ message: string, cancelled: true }>('POST', 'api/cancel', { target }),
   cancelBoard: (board: string) => call<{ message: string }>('POST', 'api/board/cancel', { board }),
-  bootSdk: (board: string, sdk: string, method: 'load' | 'download', brk?: string) => call<{ output: string }>('POST', 'api/boot/sdk', { board, sdk, method, ...(brk ? { brk } : {}) }, undefined, { follow: true }),
-  /** Where an SDK's recipe can stop early (empty when it has none). */
-  bootBreaks: (board: string, sdk: string) => call<{ load: string[], download: string[] }>('GET', `api/boot/breaks?board=${encodeURIComponent(board)}&sdk=${encodeURIComponent(sdk)}`),
+  /** The ways a board's backend starts an SDK, as it reports them: id, title, ready, why not, whether it writes storage. */
+  bootMethods: (board: string, sdk: string) => call<{ methods: BuildMethod[] }>('GET', `api/boot/methods?board=${encodeURIComponent(board)}&sdk=${encodeURIComponent(sdk)}`),
+  /** Start a board from an SDK's build in a way the backend names (`BootMethod.id`), optionally stopping early (`brk`). */
+  bootSdk: (board: string, sdk: string, method: string, brk?: string, variant?: string) => call<{ output: string }>('POST', 'api/boot/sdk', { board, sdk, method, ...(brk ? { brk } : {}), ...(variant ? { variant } : {}) }, undefined, { follow: true }),
+  /** What a way offers: where it can stop early and its variants (both empty when it has none). */
+  bootOptions: (board: string, sdk: string, method?: string) => call<{ breaks: string[], variants: Array<{ id: string, title: string, about?: string | null }> }>('GET', `api/boot/options?board=${encodeURIComponent(board)}&sdk=${encodeURIComponent(sdk)}${method ? `&method=${encodeURIComponent(method)}` : ''}`),
+  /** The tools a board's backend can write a package with (empty: the backend picks one, and a person names none). */
+  flashTools: (board: string) => call<{ tools: Array<{ id: string, title: string, ready?: boolean, why?: string | null }> }>('GET', `api/flash/tools?board=${encodeURIComponent(board)}`),
   /** Flash a package: a `url` the board's backend downloads itself, a file sent to boardd (its `sha256`, see upload.ts), or an image of a market by its place there; only the chosen partitions and/or the chosen layout (a preset's medium) when given, and a reset after when asked. */
   flashPackage: (board: string, input: { url?: string, sha256?: string, image?: { market: string, path: string }, flasher?: string, partitions?: string[], layout?: string, reset?: boolean }) => call<{ output: string }>('POST', 'api/flash/package', { board, ...input }, undefined, { follow: true }),
   /** What a package would write, medium by medium, without touching the board: the backend's progress (fetching the package) goes to `line`. */

@@ -11,6 +11,7 @@ import { openAsks, resolveAsk, type Ask } from '../../src/ui/asks.ts'
 import { forgetBoard, lastBoard, visitBoard } from '../../src/ui/nav.ts'
 import { CORE_EVENTS, events } from '../../src/ui/events.ts'
 import type { ModuleUi } from '../../src/ui/contract.ts'
+import type { BuildMethod } from 'boardlab-core/shared/types.ts'
 import { marketUis } from '../../src/ui/market-ui.ts'
 import { registerModuleUis, ViewPanel, viewsFor } from './render.tsx'
 import { Dialog, TABS, Tabs, who, type Prompt, type Run, type Tab } from './kit.tsx'
@@ -213,7 +214,20 @@ function App() {
 function PromptDialog({ prompt, onClose, onRun, onIdentity }: { prompt: Exclude<Prompt, { kind: 'relay' }>, onClose: () => void, onRun: Run, onIdentity: () => void }) {
   const [text, setText] = useState(prompt.kind === 'identity' ? identity.get() : '')
   const [sdk, setSdk] = useState(prompt.kind === 'sdkboot' ? prompt.board.lab?.sdks[0] ?? '' : '')
-  const [method, setMethod] = useState<'load' | 'download'>('load')
+  // The ways the board's backend starts this SDK, as it reports them; a backend that reports none keeps the two.
+  const [ways, setWays] = useState<BuildMethod[] | null>(null)
+  const [method, setMethod] = useState('')
+  useEffect(() => {
+    if (prompt.kind !== 'sdkboot' || !sdk) return
+    let live = true
+    void api.bootMethods(prompt.board.name, sdk).then(got => {
+      if (!live) return
+      const list = got?.methods?.length ? got.methods : [{ id: 'load', title: '内存启动', ready: true }, { id: 'download', title: '刷机', ready: true }]
+      setWays(list)
+      if (!list.some(item => item.id === method && item.ready)) setMethod(list.find(item => item.ready)?.id ?? list[0]?.id ?? '')
+    }).catch(() => { if (live) setWays([{ id: 'load', title: '内存启动', ready: true }, { id: 'download', title: '刷机', ready: true }]) })
+    return () => { live = false }
+  }, [prompt.kind === 'sdkboot' ? prompt.board.name : '', sdk])
   const [rename, setRename] = useState(false)
   const value = text.trim()
   const submit = async () => {
@@ -227,13 +241,13 @@ function PromptDialog({ prompt, onClose, onRun, onIdentity }: { prompt: Exclude<
       // The boot runs for minutes; the card shows its progress, and the result comes as a notice.
       // Reading the board takes a reset and a minute or two; the card shows when a person is needed.
       case 'refresh': return onRun(`${prompt.board.name}：已重新读取`, async () => { const result = await api.refresh(prompt.board.name, value ? { name: value } : { rename }); return result })
-      case 'sdkboot': return onRun(`${prompt.board.name}：${method === 'download' ? '刷机' : '内存启动'} ${sdk} 完成`, () => api.bootSdk(prompt.board.name, sdk, method))
+      case 'sdkboot': return onRun(`${prompt.board.name}：${ways?.find(item => item.id === method)?.title ?? '启动'} ${sdk} 完成`, () => api.bootSdk(prompt.board.name, sdk, method))
     }
   }
   const valid = prompt.kind === 'confirm' || (prompt.kind === 'sdkboot' ? !!sdk : false) || (prompt.kind === 'refresh' ? value === '' || /^[A-Za-z0-9][A-Za-z0-9_.-]{0,62}$/.test(value) : false) || (prompt.kind === 'identity' ? value === '' || /^[A-Za-z0-9_.@-]{1,40}$/.test(value) : !!value)
   const board = 'board' in prompt ? prompt.board : null
   const title = { lock: `拿 ${board?.name} 的锁`, queue: `排队 ${board?.name}`, steal: `抢 ${board?.name} 的锁`, identity: '我是谁', sdkboot: `用 SDK 启动 ${board?.name}`, refresh: `重新读取 ${board?.name}`, confirm: prompt.kind === 'confirm' ? prompt.title : '' }[prompt.kind]
-  const action = prompt.kind === 'confirm' ? prompt.action : { lock: '拿锁', queue: '排队', steal: '抢锁', identity: '保存', refresh: '重新读取', sdkboot: method === 'download' ? '刷机' : '内存启动' }[prompt.kind]
+  const action = prompt.kind === 'confirm' ? prompt.action : { lock: '拿锁', queue: '排队', steal: '抢锁', identity: '保存', refresh: '重新读取', sdkboot: '开始' }[prompt.kind]
   const danger = prompt.kind === 'steal' || (prompt.kind === 'confirm' && prompt.danger)
   return (
     <Dialog title={title} onClose={onClose} actions={<>
@@ -268,9 +282,8 @@ function PromptDialog({ prompt, onClose, onRun, onIdentity }: { prompt: Exclude<
         {prompt.kind === 'sdkboot' && <>
           <p className="muted">板子所在的主机自己去构建服务器取这个 SDK 编好的产物，按 SDK 的启动流程进下载模式、加载或烧录；进度显示在卡片上。由人复位的板子会在卡片上提示你按 RESET。</p>
           <label>SDK<select value={sdk} onChange={event => setSdk(event.target.value)}>{prompt.board.lab?.sdks.map(item => <option key={item} value={item}>{item}</option>)}</select></label>
-          <label>方式<select value={method} onChange={event => setMethod(event.target.value as 'load' | 'download')}>
-            <option value="load">内存启动（加载命令不主动刷写或改配置；FSBL DDR training 和启动后的系统仍可能写存储）</option>
-            <option value="download">刷机（烧录到板上存储）</option>
+          <label>方式<select value={method} onChange={event => setMethod(event.target.value)}>
+            {(ways ?? []).map(item => <option key={item.id} value={item.id} disabled={item.ready === false}>{item.title}{item.writes ? '（写存储）' : ''}{item.ready === false ? ` · ${item.why ?? '现在不能用'}` : ''}</option>)}
           </select></label>
         </>}
       </form>
