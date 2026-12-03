@@ -2,13 +2,28 @@
  * Modern's renderer for module views (src/ui/contract.ts). Actions spin and toast, jobs show their lines and progress
  * under their button, `open` operations a dialog, confirmations ask first. A view is a panel.
  */
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { Component, useEffect, useRef, useState, useSyncExternalStore, type ErrorInfo, type ReactNode } from 'react'
 import { plain, type Badge, type Element, type Field, type Inline, type ModuleUi, type Operation, type PageState, type Rich, type Values, type View, type ViewContext } from '../../src/ui/contract.ts'
 import { stamp } from '../../src/ui/format.ts'
-import { TerminalPage } from '../../src/ui/terminal.tsx'
+import { TerminalPage, TerminalScreen } from '../../src/ui/terminal.tsx'
+import { isPanel, PanelBoundary, PanelButton, PanelOverlay } from './panel.tsx'
 import { HelpButtons } from './help.tsx'
 import { Confirm, Icon, refreshNow, useUI } from './kit.tsx'
 import { Celebration } from './celebrate.tsx'
+
+/**
+ * A module's view that throws says so in its own panel: a market module is replaced without restarting boardd, and one
+ * bad view must cost only that panel, never the page around it.
+ */
+class ViewBoundary extends Component<{ title: string, children: ReactNode }, { error: Error | null }> {
+  state = { error: null as Error | null }
+  static getDerivedStateFromError(error: Error) { return { error } }
+  componentDidCatch(error: Error, info: ErrorInfo) { console.error(`视图「${this.props.title}」出错了`, error, info.componentStack) }
+  render() {
+    if (!this.state.error) return this.props.children
+    return <div className="mv-note error"><b>「{this.props.title}」没能画出来</b><p style={{ margin: '6px 0 0' }}>页面其余部分不受影响。</p><pre style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-word', margin: '8px 0 0', font: '12px var(--mono)' }}>{this.state.error.message}</pre></div>
+  }
+}
 
 let registered: ModuleUi[] = []
 export function registerModuleUis(uis: ModuleUi[]) { registered = uis }
@@ -220,12 +235,106 @@ function One({ element, ctx, onDone }: { element: Element, ctx: Ctx, onDone?: ()
     case 'group': return element.layout === 'columns'
       ? <div className="mv-cols"><Elements body={element.body} ctx={ctx} onDone={onDone} /></div>
       : <div className="mv-group">{element.title && <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>{element.title}{badge(element.status)}{element.help && <HelpButtons view={{ title: element.title, help: element.help }} ai={false} />}</div>}<Elements body={element.body} ctx={ctx} onDone={onDone} /></div>
-    case 'custom': return element.type === 'terminal.page' ? <TerminalWithToasts api={String((element.data as { api?: string }).api ?? 'api/terminals')} /> : <Elements body={element.fallback} ctx={ctx} onDone={onDone} />
+    case 'custom':
+      if (element.type === 'terminal.page') return <TerminalWithToasts api={String((element.data as { api?: string }).api ?? 'api/terminals')} />
+      // A module's floating panel is a page-level thing, not an element of a board's panel: a body that happens to be
+      // rendered here only registers it, and the page draws it once, in <PanelLayer /> (see main.tsx).
+      if (isPanel(element)) return <PanelSlot element={element} />
+      return <Elements body={element.fallback} ctx={ctx} onDone={onDone} />
   }
 }
 
 export function Elements({ body, ctx, onDone }: { body: Element[], ctx: Ctx, onDone?: () => void }) {
   return <>{body.map((element, index) => <One key={index} element={element} ctx={ctx} onDone={onDone} />)}</>
+}
+
+/**
+ * The panels modules ask the page for: a `custom('<module>.panel')` element registers one while it renders, wherever it
+ * rendered, and the page draws the button and window itself (see `PanelLayer`) — a debugger is a resource over the page,
+ * not a part of the board panel it was declared in.
+ */
+export interface PanelSpec {
+  type: string
+  title: string
+  icon: string
+  /** The board whose page it was declared on, if any: the window offers to attach to it, and follows the page. */
+  board?: string
+  /** A terminal at an api path (the shared gdb shell): the window draws it as its own "shell" tab. */
+  terminal?: { api: string, id: string }
+  /** What the module's own tab is called (`管理` when unset). */
+  tabTitle?: string
+  /** The module's content for the window, kept here (not only in the element) so the panel layer draws it where it is. */
+  fallback: Element[]
+  /** Elements the window shows in its title bar (`data.toolbar`): the module's own buttons, drawn the usual way. */
+  toolbar?: Element[]
+}
+const panelStore = {
+  specs: new Map<string, PanelSpec>(),
+  listeners: new Set<() => void>(),
+  subscribe(listener: () => void) { this.listeners.add(listener); return () => { this.listeners.delete(listener) } },
+  snapshot() { return this.specs },
+  put(spec: PanelSpec) { this.specs.set(spec.type, spec); for (const fn of this.listeners) fn() },
+  drop(type: string) { if (this.specs.delete(type)) for (const fn of this.listeners) fn() },
+}
+/** A panel element, rendered by a module view: invisible where it stands; the page's panel layer draws it. */
+function PanelSlot({ element }: { element: Extract<Element, { kind: 'custom' }> }) {
+  const data = (element.data ?? {}) as { title?: string, icon?: string, board?: string, tabTitle?: string, terminal?: { api: string, id: string }, toolbar?: Element[] }
+  const title = data.title ?? '面板'
+  const icon = data.icon ?? 'plug'
+  useEffect(() => {
+    panelStore.put({ type: element.type, title, icon, board: data.board, tabTitle: data.tabTitle, terminal: data.terminal, toolbar: Array.isArray(data.toolbar) ? data.toolbar : undefined, fallback: element.fallback })
+    return () => panelStore.drop(element.type)
+  }, [element.type, title, icon, data.board, data.tabTitle, data.terminal?.api, data.terminal?.id])
+  return null
+}
+/**
+ * The views a module asks the page to float (`view.floating`): their panel elements register with the panel layer, so
+ * the button is on every page — a debugger is a resource over the page, not a tab and not a board's widget.
+ */
+export function FloatingViews({ state, board }: { state: PageState, board?: string }) {
+  const ctx = { selections: {}, setSelection: () => {}, defaults: {} }
+  return <div hidden>{viewsFor(state, 'page', board ? { board } : {}).filter(view => view.floating).map(view => <Elements key={view.id} body={view.body} ctx={ctx} />)}</div>
+}
+
+/** The page's panel buttons and windows, once, over everything (`main.tsx` renders it inside the shell). */
+export function PanelLayer() {
+  const specs = useSyncExternalStore(panelStore.subscribe.bind(panelStore), panelStore.snapshot.bind(panelStore))
+  return (
+    <div className="panel-stack">
+      {[...specs.values()].map(spec => <PanelWindow key={spec.type} spec={spec} />)}
+    </div>
+  )
+}
+/**
+ * A panel's window: the module's content, and — when the module has a live one — its terminal, as the window's own
+ * tabs ("content" and "shell"), each filling the window. A module that names tabs (`data.tabs`) gets exactly those.
+ */
+function PanelWindow({ spec }: { spec: PanelSpec }) {
+  const [open, setOpen] = useState(false)
+  const ui = useUI()
+  const tabs = spec.terminal ? [{ id: 'main', label: spec.tabTitle ?? '管理' }, { id: 'shell', label: 'Shell' }] : [{ id: 'main', label: spec.tabTitle ?? '管理' }]
+  // With a shell running, the window opens on it: that is what the person came for once the probe is attached.
+  const [tab, setTab] = useState(spec.terminal ? 'shell' : 'main')
+  useEffect(() => { if (!tabs.some(item => item.id === tab)) setTab('main') }, [tabs.length])
+  // Both panels stay mounted, the hidden one only hidden: switching tabs must not tear down the xterm and its stream,
+  // which would reconnect and redraw the whole screen (the "wait a moment on every tab change" problem). It also keeps
+  // gdb's output flowing into a shell that is not on screen, so coming back shows what happened meanwhile.
+  const body = <>
+    {tabs.length > 1 && <div className="float-tabs">{tabs.map(item => <button key={item.id} className={`tab${tab === item.id ? ' on' : ''}`} onClick={() => setTab(item.id)}>{item.label}</button>)}</div>}
+    <div className="float-pane" hidden={tab !== 'main'}><Elements body={spec.fallback} ctx={{ selections: {}, setSelection: () => {}, defaults: {} }} /></div>
+    {spec.terminal && <div className="float-pane float-shell" hidden={tab !== 'shell'}><TerminalScreen palette="debug" base={spec.terminal.api} terminal={{ id: spec.terminal.id, name: spec.title, session: '', createdAt: '', createdBy: '', alive: true, viewers: 0 }} onStatus={() => {}} /><div className="float-shell-cover" /></div>}
+  </>
+  return <PanelOverlay
+    id={spec.type}
+    title={spec.title}
+    open={open}
+    wide={!!spec.terminal}
+    bodyClass={tab === 'shell' && spec.terminal ? 'shell-only' : undefined}
+    button={<PanelButton open={open} onClick={() => setOpen(value => !value)} label={spec.title} icon={spec.icon} />}
+    tools={spec.toolbar?.length ? <Elements body={spec.toolbar} ctx={{ selections: {}, setSelection: () => {}, defaults: {} }} /> : undefined}
+    body={<PanelBoundary title={spec.title}>{body}</PanelBoundary>}
+    onClose={() => setOpen(false)}
+  />
 }
 
 function TerminalWithToasts({ api }: { api: string }) {
@@ -258,7 +367,7 @@ export function ViewPanel({ view }: { view: View }) {
   return (
     <section className="panel">
       {view.title && <h2>{view.title}{badge(view.status)}<HelpButtons view={view} /></h2>}
-      <div className="mv" style={{ marginTop: view.title ? 10 : 0 }}><Elements body={view.body} ctx={ctx} /></div>
+      <div className="mv" style={{ marginTop: view.title ? 10 : 0 }}><ViewBoundary title={view.title ?? view.id}><Elements body={view.body} ctx={ctx} /></ViewBoundary></div>
     </section>
   )
 }

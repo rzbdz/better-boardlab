@@ -5,6 +5,7 @@
  */
 import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import { createRoot } from 'react-dom/client'
+import { Component, type ErrorInfo, type ReactNode } from 'react'
 import { api, onFetched, type PageState } from '../../src/ui/api.ts'
 import { CORE_EVENTS, events } from '../../src/ui/events.ts'
 import type { ModuleUi } from '../../src/ui/contract.ts'
@@ -17,7 +18,7 @@ import { Celebration } from './celebrate.tsx'
 import { isUpdate, rememberRelease, seenRelease } from '../../src/ui/updates.ts'
 import { hhmm, holder, Icon, model, setBoards, setRefresher, UIProvider, upper, useUI, where } from './kit.tsx'
 import { marketUis } from '../../src/ui/market-ui.ts'
-import { registerModuleUis, ViewPage, viewsFor } from './render.tsx'
+import { FloatingViews, PanelLayer, registerModuleUis, ViewPage, viewsFor } from './render.tsx'
 import { BoardPage } from './views/board.tsx'
 import { HomePage } from './views/home.tsx'
 import { canDiscover, DiscoverPage, HistoryPage, NotifyPrefs, SettingsPage, type Theme } from './views/pages.tsx'
@@ -244,6 +245,8 @@ function Shell() {
   const page = where_.page
   // A board's page is what the next press of the 板子 tab returns to: recorded as it opens, whichever way it was reached.
   useEffect(() => { if (page === 'board' && where_.arg) visitBoard(NAV_KEY, where_.arg) }, [page, where_.arg])
+  // Which board's page the person is on, for a module whose floating view attaches to "this board" (a debugger).
+  const boardInView = page === 'board' && where_.arg ? state?.boards.find(board => board.name === where_.arg) : undefined
   // Pressing 板子 leaves the address alone when it would not change (a hash set to itself fires nothing), so the
   // decision is made here: from a board, the overview; anywhere else, the board last looked at, when it still exists.
   const onBoards = (event: ReactMouseEvent) => {
@@ -267,7 +270,8 @@ function Shell() {
   }
   for (const b of attn) if (!seen.current.has(b.name)) setTimeout(() => seen.current.add(b.name), 400)
   // Modules' own pages (the terminal, say) get a tab each, before settings.
-  const pages = state ? viewsFor(state, 'page') : []
+  // A view that asks to float is a resource over every page, not a tab.
+  const pages = state ? viewsFor(state, 'page').filter(view => !view.floating) : []
   const nav: Array<[string, string, number?]> = [['boards', '板子'], ...(state && !canDiscover(state) ? [] : [['discover', '发现', state?.proposals.filter(p => p.status === 'pending').length] as [string, string, number]]), ['history', '历史'],
     // The image markets get a tab once boardd has one set up.
     ...((state?.markets ?? []).length ? [['images', '镜像'] as [string, string]] : []),
@@ -299,6 +303,8 @@ function Shell() {
       <div key={y.id} className="b"><Icon name="hand" /><div className="msg"><b>{holder(y.holder).name}</b> 想用 <b>{upper(y.board)}</b>（{y.purpose}）· 拿锁的是你</div>
         <span className="acts"><button className="pill sm" onClick={() => void api.answerYield(y.board, 'deny').then(() => refresh()).catch(e => ui.fail('回答失败', e))}>继续用</button>
           <button className="pill sm dark" onClick={() => void api.answerYield(y.board, 'yield').then(() => refresh()).catch(e => ui.fail('回答失败', e))}>让出</button></span></div>))}</div>}
+    {state && <FloatingViews state={state} board={boardInView?.name} />}
+    <PanelLayer />
     <main className={connected ? '' : 'stale'}>
       {!state ? <div className="empty-state" style={{ paddingTop: 120 }}>{error ? <><p>连不上 boardd：{error}</p><button className="pill sm dark" onClick={() => void refresh()}>重试</button></> : <span className="spin" />}</div>
         : page === 'board' ? <BoardPage state={state} name={where_.arg} dark={dark} full={full} setFull={setFull} watched={watched} />
@@ -313,11 +319,28 @@ function Shell() {
   </div>
 }
 
-/** Start the page with the distribution's module UIs. */
-export function mountPage(uis: ModuleUi[]) {
+/**
+ * The page's last line of defence: a module's page part is loaded code the frontend does not own, so an error anywhere
+ * below shows what happened, with a way back to the boards, instead of a blank page.
+ */
+class RootBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
+  state = { error: null as Error | null }
+  static getDerivedStateFromError(error: Error) { return { error } }
+  componentDidCatch(error: Error, info: ErrorInfo) { console.error('页面出错了', error, info.componentStack) }
+  render() {
+    if (!this.state.error) return this.props.children
+    return <div className="empty-state" style={{ paddingTop: 120 }}>
+      <p>页面出错了：{this.state.error.message}</p>
+      <button className="pill sm dark" onClick={() => { location.hash = '#/'; this.setState({ error: null }) }}>回到板子</button>
+    </div>
+  }
+}
+
+/** Start the page with the distribution's module UIs. `loadMarket: false` for a test that passes the market's own. */
+export function mountPage(uis: ModuleUi[], options: { loadMarket?: boolean } = {}) {
   registerModuleUis(uis)
   // Modules from a market bring their page parts at load; the page draws them with these once they are in. A part that
   // arrives later needs a re-render, so the page is drawn again (its state is fetched again anyway).
-  void marketUis().then(parts => { if (parts.length) registerModuleUis([...uis, ...parts.map(part => part.ui)]) })
-  createRoot(document.getElementById('root')!).render(<UIProvider><Shell /></UIProvider>)
+  if (options.loadMarket !== false) void marketUis().then(parts => { if (parts.length) registerModuleUis([...uis, ...parts.map(part => part.ui)]) })
+  createRoot(document.getElementById('root')!).render(<RootBoundary><UIProvider><Shell /></UIProvider></RootBoundary>)
 }

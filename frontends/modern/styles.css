@@ -782,3 +782,44 @@ label.check input{width:15px;height:15px;accent-color:var(--fg)}
 .note.party-note .ic{background:color-mix(in srgb,var(--warn,#f6c445) 22%,transparent)}
 .version-tag{font:inherit;font-family:var(--mono,ui-monospace,monospace);padding:0 2px;border-radius:4px;color:inherit;cursor:pointer}
 .version-tag:hover{background:var(--tile)}
+
+/* A module's floating panel: a white, shadowed button that sits where it was put, opening a window that can be dragged,
+   resized and folded away (a module asks with `custom('<module>.panel', …)`). The button and the window know no module;
+   what the window holds is the generic elements the module gave. */
+.float-btn{position:fixed;z-index:55;cursor:grab;display:inline-flex;align-items:center;gap:6px;height:36px;padding:0 13px;border:0;border-radius:999px;background:#fff;color:var(--fg);font:600 12.5px var(--font);cursor:pointer;box-shadow:0 2px 4px rgba(0,0,0,.06),0 10px 30px rgba(0,0,0,.18),inset 0 0 0 1px rgba(0,0,0,.06);transition:transform .12s,box-shadow .15s}
+.float-btn.dragging{cursor:grabbing}
+.float-btn:hover{transform:translateY(-1px);box-shadow:0 2px 4px rgba(0,0,0,.07),0 12px 28px rgba(0,0,0,.18),inset 0 0 0 1px rgba(0,0,0,.08)}
+.float-btn:active{transform:translateY(0)}
+.float-btn[aria-pressed="true"]{box-shadow:0 0 0 2px color-mix(in srgb,var(--fg) 18%,transparent),0 6px 20px rgba(0,0,0,.14)}
+.float-btn svg.i{width:15px;height:15px}
+:root.dark .float-btn{background:#f5f5f7;color:#171a20}
+.float-panel{position:fixed;z-index:60;display:flex;flex-direction:column;overflow:hidden;border-radius:14px;background:var(--elev);box-shadow:0 24px 64px rgba(0,0,0,.28),inset 0 0 0 1px var(--line)}
+.float-panel-head{display:flex;align-items:center;justify-content:space-between;gap:10px;height:40px;padding:0 8px 0 13px;cursor:move;user-select:none;background:var(--tile);border-bottom:1px solid var(--line);flex:none}
+.float-panel-title{display:flex;align-items:center;gap:7px;font-weight:600;font-size:12.5px;color:var(--fg);min-width:0}
+.float-panel-title svg.i{width:15px;height:15px;flex:none}
+.float-panel-acts{display:flex;gap:2px;flex:none;align-items:center}
+.float-panel-tools{display:flex;gap:4px;align-items:center;margin-right:4px}
+.float-panel-tools .pill,.float-panel-tools button{height:26px;font-size:12px}
+.float-panel-x{width:26px;height:26px;border:0;border-radius:7px;background:transparent;color:var(--sub);font-size:15px;line-height:1;cursor:pointer}
+.float-panel-x:hover{background:var(--tile-2);color:var(--fg)}
+[hidden].float-panel-body{display:none!important}
+.float-panel-body{flex:1;overflow:auto;padding:12px 14px;min-height:0}
+.float-panel-body.shell-only{overflow:hidden;padding:0}
+.float-panel-grip{position:absolute;right:0;bottom:0;width:16px;height:16px;cursor:nwse-resize;background:linear-gradient(135deg,transparent 50%,var(--line) 50%,var(--line) 60%,transparent 60%,transparent 70%,var(--line) 70%,var(--line) 80%,transparent 80%)}
+.float-panel-error{padding:4px 2px;color:var(--fg);font-size:12.5px}
+.float-panel-error p{margin:0 0 6px}
+.float-panel-error pre{white-space:pre-wrap;word-break:break-word;background:var(--tile);border-radius:8px;padding:8px 10px;font:12px var(--mono);color:var(--bad)}
+/* The window's body: the module's content, then its terminal (when it has one) as the window's other tab. */
+.float-panel-body{display:flex;flex-direction:column}
+.float-panel-body>.mv-group{margin-bottom:10px}
+/* The window's own tabs: the module's content (manager, state) and the shell, each filling the window. */
+.float-tabs{display:flex;gap:2px;margin:-12px -14px 10px;padding:6px 10px 0;border-bottom:1px solid var(--line);flex:none}
+.float-tabs .tab{height:30px;padding:0 12px;border:0;border-radius:8px 8px 0 0;background:transparent;color:var(--sub);font:600 12.5px var(--font);cursor:pointer}
+.float-tabs .tab.on{background:var(--elev);color:var(--fg);box-shadow:inset 0 0 0 1px var(--line),inset 0 2px 0 var(--fg)}
+/* The window's terminal, as its own inset surface. */
+.float-pane{flex:1;min-height:0;display:flex;flex-direction:column;overflow:auto}
+.float-pane[hidden]{display:none}
+.float-shell{flex:1;min-height:0;display:flex;flex-direction:column;margin:0;border-radius:10px;overflow:hidden;background:#15171c;position:relative}
+/* A slim highlight at the top of the terminal, where the tab row's shadow falls. */
+.float-shell-cover{position:absolute;left:0;right:0;top:0;height:1px;background:rgba(255,255,255,.06);pointer-events:none}
+.float-shell .term-screen{flex:1;min-height:0;background:#15171c}
