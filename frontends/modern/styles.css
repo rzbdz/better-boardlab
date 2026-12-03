@@ -112,7 +112,7 @@ kbd{font:500 10px var(--mono);border:1px solid var(--line);border-bottom-width:2
 .conn{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border-radius:999px;background:color-mix(in srgb,var(--warn) 16%,transparent);color:var(--warn);font-size:12px;font-weight:600}
 main.stale{opacity:.55;filter:saturate(.4)}
 body.console-full .top,body.console-full .banner{display:none}
-body.console-full .detail{height:100vh;height:100dvh}
+body.console-full .detail{flex:1}
 
 /* banner: every board waiting for a person */
 /* Pinned under the top bar: stays in view while the page scrolls, until the board stops waiting. */
@@ -233,8 +233,16 @@ body.console-full .detail{height:100vh;height:100dvh}
 .lrow .ft .sp{display:none}
 .lrow .pill,.lrow .queued{height:28px;font-size:12px}.lrow .pill.icon{width:28px}
 
+/* The page as a column: the top bar, any banners, then the page. On a board page the column is exactly the window,
+   and the page inside it takes what is left — so the document never scrolls; only the console and the controls do,
+   each on its own. */
+.shell{display:flex;flex-direction:column;min-height:100%}
+.shell.board{height:100vh;height:100dvh;min-height:0;overflow:hidden}
+.shell.board>main{flex:1;min-height:0;overflow:hidden;display:flex;flex-direction:column}
+.shell.board>main>.detail{flex:1}
+
 /* board page */
-.detail{display:grid;grid-template-columns:minmax(300px,340px) minmax(0,1fr);grid-template-rows:minmax(0,1fr);height:calc(100vh - 48px)}
+.detail{display:grid;grid-template-columns:minmax(300px,340px) minmax(0,1fr);grid-template-rows:minmax(0,1fr);flex:1;min-height:0;overflow:hidden}
 .detail.full{grid-template-columns:60px minmax(0,1fr)}
 .detail>*{min-height:0}
 .side{overflow:auto;padding:16px 18px 40px;border-right:1px solid var(--line)}
@@ -561,9 +569,12 @@ body.console-full .detail{height:100vh;height:100dvh}
   /* Portrait: the console sits on top at a share of the window's height and the controls fill the rest, so the page
      itself does not scroll. Scrolling the console scrolls the terminal; scrolling the panel stays inside the panel
      (overscroll-behavior keeps either from handing its scroll to the page). */
-  .detail{display:flex;flex-direction:column;height:calc(100vh - 48px);height:calc(100dvh - 48px)}
-  .con{order:-1;height:56vh;height:56dvh;flex:none;min-height:180px}
-  .side{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;border-right:0;border-top:1px solid var(--line);padding-bottom:28px}
+  .detail{display:flex;flex-direction:column;height:auto;min-height:0}
+  /* A share of what the window leaves, never of the window itself, so a banner takes its height from the console and
+     the page still fits. The console is the top pane and scrolls itself; the controls are the bottom pane and scroll
+     inside their own panel. Neither hands its scroll to the page (overscroll-behavior). */
+  .con{order:-1;flex:1 1 56%;min-height:0}
+  .side{flex:1 1 44%;min-height:0;overflow:auto;overscroll-behavior:contain;border-right:0;border-top:1px solid var(--line);padding-bottom:28px}
   .handle{display:none}
   .hrow{grid-template-columns:1fr;gap:2px}.panels{grid-template-columns:1fr}.fw{grid-template-columns:1fr}
 }
