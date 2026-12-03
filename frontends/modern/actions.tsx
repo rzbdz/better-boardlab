@@ -9,10 +9,11 @@ import { PURPOSES } from '../../src/ui/format.ts'
 import type { Board, LabSettings } from 'boardlab-core/shared/types.ts'
 import { Confirm, Icon, holder, refreshNow, setAsked, slotOf, upper, useAsked, useUI, Who } from './kit.tsx'
 import { DiscoverBoardDialog } from './discover.tsx'
+import type { Attention } from 'boardlab-core/shared/types.ts'
 
-let current: { boards: Board[], you: string, rediscover: Set<string>, labs: LabSettings[] } = { boards: [], you: '', rediscover: new Set(), labs: [] }
-/** The page tells the actions the latest state (who you are, every board, which labs can rediscover). */
-export function setActionState(boards: Board[], you: string, rediscover: string[] = [], labs: LabSettings[] = []) { current = { boards, you, rediscover: new Set(rediscover), labs } }
+let current: { boards: Board[], you: string, rediscover: Set<string>, labs: LabSettings[], attention: Attention[] } = { boards: [], you: '', rediscover: new Set(), labs: [], attention: [] }
+/** The page tells the actions the latest state (who you are, every board, which labs can rediscover, what waits for a person). */
+export function setActionState(boards: Board[], you: string, rediscover: string[] = [], labs: LabSettings[] = [], attention: Attention[] = []) { current = { boards, you, rediscover: new Set(rediscover), labs, attention } }
 export const canRediscover = (board: Board) => !!board.lab && current.rediscover.has(board.lab.id)
 
 function PurposeDialog({ board, queue, close, onDone }: { board: Board, queue: boolean, close: () => void, onDone: (purpose: string) => Promise<void> }) {
@@ -69,6 +70,9 @@ function ForceTake({ board, close, onTake }: { board: Board, close: () => void, 
     </div>
   )
 }
+
+/** The backend's id for what waits on a board now (`state.attention`), or null when boardd does not name it. */
+export const confirmRequest = (board: string) => current.attention.find(item => item.target === board)?.request ?? null
 
 export function useBoardActions(board: Board) {
   const ui = useUI()
@@ -130,7 +134,9 @@ export function useBoardActions(board: Board) {
     reset: () => ask('复位', <>复位 <b>{name}</b>，板子会立即重启。{mb && !mb.available && <><br /><span className="warn-t">复位后它会停在下载模式：{mb.why}</span></>}</>, '复位', () => void run('reset', '复位', () => api.reset(board.name))),
     fastboot: () => ask('进下载模式', <>让 <b>{name}</b> 重启进 boot ROM，停在那里等下载文件。</>, '进下载模式', () => void run('fastboot', '进下载模式', () => api.fastboot(board.name))),
     // The lab's id for this ask goes with it: a click after it already saw the board arrive is answered, not an error.
-    confirm: () => void run('confirm', '确认', () => api.confirm(board.name, board.lab?.attentionRequest ?? null), `${name} 继续了`),
+    // The ask is boardd's (its `attention` state); the id it answers by goes with the confirmation, so a click after
+    // boardd already saw the board arrive answers that ask instead of failing.
+    confirm: () => void run('confirm', '确认', () => api.confirm(board.name, confirmRequest(board.name)), `${name} 继续了`),
     boot: (sdk: string, method: 'load' | 'download', brk?: string) => run('boot', method === 'load' ? '内存启动' : '刷机', () => api.bootSdk(board.name, sdk, method, brk)),
     cancel: () => run('cancel', '取消', () => api.cancel(board.name), `${name} 正在停下`),
     flashPackage: (pkg: FlashPackage) => run('boot', '刷机', () => api.flashPackage(board.name, {

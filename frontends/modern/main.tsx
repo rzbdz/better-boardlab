@@ -3,10 +3,11 @@
  * a board, discover, history, settings) by the address's hash. boardd's events keep the state current; changes worth
  * telling go to the operating system when allowed, else to the page's toasts and the bell's list.
  */
-import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Component, type ErrorInfo, type ReactNode } from 'react'
 import { api, onFetched, type PageState } from '../../src/ui/api.ts'
+import type { Attention } from 'boardlab-core/shared/types.ts'
 import { CORE_EVENTS, events } from '../../src/ui/events.ts'
 import type { ModuleUi } from '../../src/ui/contract.ts'
 import { changes, oneLine, onPrefs, prefs, restoreWarning, show, type Note, type Topic } from '../../src/ui/notify.ts'
@@ -16,7 +17,7 @@ import { forgetBoard, lastBoard, visitBoard } from '../../src/ui/nav.ts'
 import { setActionState, useBoardActions } from './actions.tsx'
 import { Celebration } from './celebrate.tsx'
 import { isUpdate, rememberRelease, seenRelease } from '../../src/ui/updates.ts'
-import { hhmm, holder, Icon, model, setBoards, setRefresher, UIProvider, upper, useUI, where } from './kit.tsx'
+import { hhmm, holder, Icon, model, refreshNow, setAttention, setBoards, setRefresher, UIProvider, upper, useUI, where } from './kit.tsx'
 import { marketUis } from '../../src/ui/market-ui.ts'
 import { FloatingViews, PanelLayer, registerModuleUis, ViewPage, viewsFor } from './render.tsx'
 import { BoardPage } from './views/board.tsx'
@@ -24,7 +25,6 @@ import { HomePage } from './views/home.tsx'
 import { canDiscover, DiscoverPage, HistoryPage, NotifyPrefs, SettingsPage, type Theme } from './views/pages.tsx'
 import { ApiPage } from './views/api.tsx'
 import { ImagesPage } from './views/images.tsx'
-import type { Board } from 'boardlab-core/shared/types.ts'
 
 const THEME_KEY = 'boardlab.modern.theme'
 /** The newest bus alert this browser has opened the bell on: a count, not the alerts themselves, so it stays small. */
@@ -49,13 +49,32 @@ interface Logged extends Note { at: string, read: boolean, /** Shown with confet
 /** The icon beside a note in the bell's list, by what it is about. */
 const NOTE_ICON: Record<Topic, 'lock' | 'hand' | 'warn' | 'bell'> = { granted: 'lock', attention: 'hand', stolen: 'warn', free: 'bell', failed: 'warn', aging: 'warn' }
 
-function Banner({ board, you, fresh }: { board: Board, you: string, fresh: boolean }) {
-  const act = useBoardActions(board), m = model(board, you)
+/**
+ * What waits for a person, as boardd reports it (a board's panel button, a lab's search): the page says what the
+ * backend asked, where it is, and answers it. It reads no backend's words for any of it.
+ */
+function Banner({ item, state, fresh }: { item: Attention, state: PageState, fresh: boolean }) {
+  const ui = useUI()
+  const [busy, setBusy] = useState(false)
+  const lab = item.target.startsWith('lab:')
+  const board = lab ? null : item.target
+  // Where a board sits, when boardd lists it (a lab's `<lab>/<host>/<slot>`): the banner says where to go.
+  const at = useMemo(() => {
+    const found = state.boards.find(candidate => candidate.name === item.target)
+    return found ? where(found) : null
+  }, [state, item.target])
+  const confirm = async () => {
+    setBusy(true)
+    try { ui.toast((await api.confirm(item.target, item.request)).message) }
+    catch (error) { ui.fail('没能确认', error) }
+    finally { setBusy(false); void refreshNow().catch(() => {}) }
+  }
   return (
-    <div className={`b${fresh ? ' enter' : ''}`}><Icon name="hand" /><span className="t">{where(board)}</span>
-      <span className="msg ell"><b>{upper(board.name)}</b> {board.lab?.attention}{m.holder ? ` · ${m.mine ? '你' : holder(m.holder).name}在等` : ''}</span>
-      <span className="acts"><button className="pill sm" onClick={() => go(`#/board/${encodeURIComponent(board.name)}`)}>去看看</button>
-        {m.canConfirm && <button className="pill sm dark" disabled={act.has('confirm')} onClick={act.confirm}>{act.has('confirm') && <span className="spin" />}我操作好了</button>}</span>
+    <div className={`b${fresh ? ' enter' : ''}`}><Icon name="hand" /><span className="t">{at ?? (lab ? item.target.slice(4) : upper(item.target))}</span>
+      <span className="msg ell"><b>{lab ? '需要你操作' : upper(item.target)}</b> {item.message}</span>
+      <span className="acts">{board && <button className="pill sm" onClick={() => go(`#/board/${encodeURIComponent(board)}`)}>去看看</button>}
+        {lab && <button className="pill sm" onClick={() => go('#/discover')}>去发现</button>}
+        <button className="pill sm dark" disabled={busy} onClick={() => void confirm()}>{busy && <span className="spin" />}我操作好了</button></span>
     </div>
   )
 }
@@ -118,9 +137,9 @@ function Shell() {
         version.current = served
         greet(v)
       }).catch(() => {})
-      setBoards(next.boards); setActionState(next.boards, next.you, next.labs.filter(l => l.canRediscover).map(l => l.id), next.labs)
+      setBoards(next.boards); setAttention(next.attention ?? []); setActionState(next.boards, next.you, next.labs.filter(l => l.canRediscover).map(l => l.id), next.labs, next.attention ?? [])
       if (last.current) {
-        const told = changes(last.current.boards, next.boards, next.you, prefs.get().watched)
+        const told = changes(last.current.boards, next.boards, next.you, prefs.get().watched, { before: last.current.attention, after: next.attention })
         if (told.length) setNotes(list => [...told.map(n => ({ ...n, at: new Date().toISOString(), read: false })), ...list].slice(0, 100))
         for (const note of told) {
           const open = () => go(`#/board/${encodeURIComponent(note.board)}`)
@@ -135,16 +154,6 @@ function Shell() {
           setNotes(list => [{ ...note, at: new Date().toISOString(), read: false }, ...list].slice(0, 100))
           const open = () => go('#/p/human')
           if (!show(note, open) && prefs.get().enabled[note.topic]) ui.toast(note.title, note.body, { label: '去看', run: open })
-        }
-        // A discovery (usually a person resetting boards one by one) asks for a hand: say it wherever the person is.
-        const lines = new Map(last.current.labs.map(lab => [lab.id, lab.discovery?.line ?? '']))
-        for (const lab of next.labs) {
-          const line = lab.discovery?.line ?? ''
-          if (!lab.discovery?.running || !/^ACTION NEEDED/.test(line) || lines.get(lab.id) === line) continue
-          const note = { topic: 'attention' as const, board: lab.id, title: `${lab.id}：需要你操作`, body: line.replace(/^ACTION NEEDED\s*/, '') }
-          setNotes(list => [{ ...note, at: new Date().toISOString(), read: false }, ...list].slice(0, 100))
-          const open = () => go('#/discover')
-          if (!show(note, open) && prefs.get().enabled[note.topic]) ui.toast(note.title, note.body, { label: '查看', run: open })
         }
       }
       last.current = next
@@ -269,7 +278,7 @@ function Shell() {
   }
   // The bell counts what was raised since this person last looked, page notices included.
   const unread = newAlerts + notes.filter(n => !n.read).length
-  const attn = state?.boards.filter(b => b.lab?.attention) ?? []
+  const attn = state?.attention ?? []
   const asks = openAsks(state)
   const [asking, setAsking] = useState<Set<number>>(() => new Set())
   const answerAsk = async (id: number, status: 'done' | 'canceled') => {
@@ -278,7 +287,7 @@ function Shell() {
     catch (error) { ui.fail('没能告诉对方', error) }
     finally { setAsking(was => { const next = new Set(was); next.delete(id); return next }); void refresh() }
   }
-  for (const b of attn) if (!seen.current.has(b.name)) setTimeout(() => seen.current.add(b.name), 400)
+  for (const item of attn) if (!seen.current.has(item.target)) setTimeout(() => seen.current.add(item.target), 400)
   // Modules' own pages (the terminal, say) get a tab each, before settings.
   // A view that asks to float is a resource over every page, not a tab.
   const pages = state ? viewsFor(state, 'page').filter(view => !view.floating) : []
@@ -302,7 +311,7 @@ function Shell() {
     </div></header>
     {state && restoreWarning(state.restored) && <div className="banner"><div className="b restored"><Icon name="warn" /><div className="msg"><b>{restoreWarning(state.restored)!.title}</b> <span className="sub">{restoreWarning(state.restored)!.body}</span></div>
       <span className="acts"><button className="pill sm dark" onClick={() => void api.acknowledgeRestore().then(() => refresh()).catch(e => ui.fail('确认失败', e))}>知道了</button></span></div></div>}
-    {state && attn.length > 0 && page !== 'board' && <div className="banner">{attn.map(b => <Banner key={b.name} board={b} you={state.you} fresh={!seen.current.has(b.name)} />)}</div>}
+    {state && attn.length > 0 && page !== 'board' && <div className="banner">{attn.map(item => <Banner key={item.target} item={item} state={state} fresh={!seen.current.has(item.target)} />)}</div>}
     {asks && asks.open > 0 && !(page === 'p' && where_.arg === 'human') && <div className="banner">{asks.items.slice(0, 2).map(ask => (
       <div key={ask.id} className="b">
         <Icon name="hand" /><div className="msg"><b>{ask.title}</b>{ask.body ? ` ${oneLine(ask.body)}` : ''}{asks.open > 2 && ask === asks.items[0] ? <span className="sub"> · 共 {asks.open} 件待处理</span> : null}</div>

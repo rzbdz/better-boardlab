@@ -48,6 +48,8 @@ function BoardCard(props: { board: Board, state: PageState, busy: boolean, onPro
   const canFastboot = board.lab ? !vacant : !!slot?.canFastboot
   const labSlot = board.lab && board.slotRef ? board.slotRef.split('/').slice(1).join('/') : null
   const labSettings = board.lab ? state.labs.find(item => item.id === board.lab!.id) : null
+  // What waits for a person on it now, from boardd's own report (the panel in the page shows them all).
+  const attention = (state.attention ?? []).find(item => item.target === board.name) ?? null
   const [discovering, setDiscovering] = useState(false)
   return (
     <article className={`card ${mine ? 'card-mine' : ''} ${online ? 'card-console' : ''} ${vacant ? 'card-vacant' : ''} ${gone ? 'card-gone' : ''}`} data-board={board.name}
@@ -69,9 +71,9 @@ function BoardCard(props: { board: Board, state: PageState, busy: boolean, onPro
       </ul>
 
       {board.lab?.heldBy && !board.lease && <p className="warn">实验室里正被 {board.lab.heldBy} 直接使用，拿锁要排队</p>}
-      {board.lab?.attention && <div className="attention" role="alert">
-        <b>需要人操作：</b>{board.lab.attention}
-        {board.lab.canConfirm && <button className="primary" onClick={() => props.onRun('已告诉实验室', () => api.confirm(board.name, board.lab!.attentionRequest ?? null))}>我已完成</button>}
+      {attention && <div className="attention" role="alert">
+        <b>需要人操作：</b>{attention.message}
+        <button className="primary" onClick={() => props.onRun('已确认', () => api.confirm(board.name, attention.request))}>我已完成</button>
       </div>}
       {board.lab?.progress && <p className="progress-line" aria-live="polite">启动中：{board.lab.progress}</p>}
       {ended && <p className={`${ended.tone === 'bad' ? 'warn' : 'muted'} small last-run`}><b>{ended.title}</b>{ended.text ? `：${ended.text}` : ''}</p>}

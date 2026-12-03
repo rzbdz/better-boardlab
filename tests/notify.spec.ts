@@ -1,6 +1,6 @@
 /** What the page tells a person about, from two successive states: the rules every frontend's notifications follow. */
 import { describe, expect, it } from 'vitest'
-import type { Board, Lease, Waiter } from 'boardlab-core/shared/types.ts'
+import type { Attention, Board, Lease, Waiter } from 'boardlab-core/shared/types.ts'
 import { changes, NOTE_BODY, oneLine, show, prefs } from '../src/ui/notify.ts'
 
 const lease = (holder: string, purpose = '调试'): Lease => ({ id: holder, board: 'b', holder, purpose, startedAt: '2026-11-10T00:00:00Z', status: 'held', endedAt: null, endReason: null })
@@ -32,17 +32,20 @@ describe('notifications', () => {
     expect(changes(before, [board('k3', { lease: lease('user:carol'), waiters: [] })], me, ['k3'])).toEqual([])  // handed on
   })
 
-  it('tell everyone once when a board starts waiting for a person', () => {
-    const waiting = board('k1', { lab: lab('按 RESET，然后点我已完成') as Board['lab'] })
-    expect(changes([board('k1', { lab: lab(null) as Board['lab'] })], [waiting], me, [])).toEqual([
+  it('tells everyone once when a board starts waiting for a person, from boardd\'s own list', () => {
+    // The ask is boardd's (`state.attention`), not a module's field: the same reader serves a board's button and a lab's search.
+    const waiting: Attention[] = [{ target: 'k1', message: '按 RESET，然后点我已完成', request: 'r1' }]
+    expect(changes([board('k1')], [board('k1')], me, [], { before: [], after: waiting })).toEqual([
       { topic: 'attention', board: 'k1', title: 'k1：需要你操作', body: '按 RESET，然后点我已完成' },
     ])
-    expect(changes([waiting], [waiting], me, [])).toEqual([])                                  // still the same request
+    expect(changes([board('k1')], [board('k1')], me, [], { before: waiting, after: waiting })).toEqual([])   // still the same request
+    expect(changes([board('k1')], [board('k1')], me, [], { before: [], after: [{ target: 'lab:lab1', message: '放一块板子', request: null }] }))
+      .toEqual([{ topic: 'attention', board: 'lab:lab1', title: 'lab1：需要你操作', body: '放一块板子' }])
   })
 
   it('never puts a console dump in an operating-system notification: one line, cut, the page has the rest', () => {
     const dump = ['复位失败', ...Array.from({ length: 8 }, () => ''), 'FSOpen: Open \'\\\' Success', 'FS0:\\> ifconfig -l', ...Array.from({ length: 8 }, () => 'FS0:\\> ifconfig -l')].join('\n')
-    const [note] = changes([board('k1', { lab: lab(null) as Board['lab'] })], [board('k1', { lab: lab(dump) as Board['lab'] })], me, [])
+    const [note] = changes([board('k1')], [board('k1')], me, [], { before: [], after: [{ target: 'k1', message: dump, request: null }] })
     expect(note!.body).not.toContain('\n')
     expect(note!.body.startsWith('复位失败')).toBe(true)
     expect(note!.body.length).toBeLessThanOrEqual(NOTE_BODY + 1)

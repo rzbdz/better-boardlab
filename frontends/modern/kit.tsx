@@ -3,7 +3,7 @@
  * the drawer) every view uses. Plain React with the page's own CSS (styles.css), no component library.
  */
 import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
-import type { Board, Busy } from 'boardlab-core/shared/types.ts'
+import type { Attention, Board, Busy } from 'boardlab-core/shared/types.ts'
 import { boardArt } from './art.ts'
 import { insecureHelp, show } from '../../src/ui/notify.ts'
 
@@ -114,6 +114,12 @@ export interface Model {
  * The lock is the main state (free / yours / someone else's / the lab's / an empty slot). Waiting for a person, a lost
  * console and a running job are flags on top of it, so whoever holds the board keeps their lock actions.
  */
+/** What boardd says waits on a board now (`state.attention`), or null. */
+const waiting = (target: string) => (currentAttention ?? []).find(item => item.target === target)?.message ?? null
+let currentAttention: Attention[] | null = null
+/** The page tells the model each state read: what waits for a person, as boardd reports it. */
+export function setAttention(items: Attention[]) { currentAttention = items }
+
 export function model(b: Board, you: string): Model {
   const lab = b.lab, l = b.lease, mine = !!l && l.holder === you, q = b.waiters.findIndex(w => w.holder === you)
   // A person stepping in reads as theirs to operate for one action (the lock stays the holder's), says so, and ends by
@@ -130,7 +136,7 @@ export function model(b: Board, you: string): Model {
   const booting = lab?.progress ?? (busy && (busy.kind === 'boot' || busy.kind === 'stage') ? progress : null)
   const pct = /(\d+)%/.exec(progress ?? '')?.[1]
   const flags = {
-    attn: lab?.attention ?? null, gone: !!lab?.slotGone, busy, progress, booting, pct: pct != null ? Number(pct) : null,
+    attn: waiting(b.name) ?? lab?.attention ?? null, gone: !!lab?.slotGone, busy, progress, booting, pct: pct != null ? Number(pct) : null,
     offline: !lab?.empty && !lab?.slotGone && b.chips.length > 0 && !b.chips.some(c => c.online), error: lab?.leaseError ?? null,
     lapsedAt: lab?.leaseLapsedAt ?? null,
   }
