@@ -49,6 +49,38 @@ export function uncommittedInputs({ root, run }) {
 
 /** Stable publication never creates, replaces or deletes a source version tag. */
 /**
+ * A stable release is made in two phases: the tarball is built from an untagged commit and verified, then a signed
+ * `v<version>` tag goes on that revision, and only then is it published. This is the first phase's answer: where the
+ * tag belongs, now, and whether one of that name already stands somewhere else (never move a release tag).
+ */
+export function tagTarget({ root, version, revision, git }) {
+  if (!VERSION_PATTERN.test(version) || version.includes('rc')) throw new Error('only a stable 0.<minor>.<patch> release is tagged')
+  const run = git ?? ((...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim())
+  const tag = `v${version}`
+  let existing = ''
+  try { existing = run('rev-parse', `refs/tags/${tag}^{commit}`) } catch { existing = '' }
+  if (existing && !REVISION_PATTERN.test(existing)) throw new Error(`tag ${tag} exists but does not peel to a commit (${existing})`)
+  if (existing && existing !== revision) throw new Error(`tag ${tag} already stands at ${existing}, not at the released revision ${revision}: never move a release tag`)
+  return { tag, revision, exists: existing === revision }
+}
+
+/**
+ * The second phase: the tarball made for `version` was verified from `revision`, and a signed tag of that name may now
+ * go on that revision. The installer checks that tag before it installs a release it fetched by version, so a tarball
+ * that is not the one the tag names never takes a machine.
+ */
+export function tagRelease({ root, version, revision, git }) {
+  const raw = git ?? ((...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }))
+  const { tag, exists } = tagTarget({ root, version, revision, git: (...a) => String(raw(...a) ?? '').trim() })
+  if (!exists) {
+    try { raw('tag', '-s', tag, '-m', `boardlab ${version}`, revision) }
+    catch (error) { throw new Error(`could not sign tag ${tag}: ${String(error.stderr ?? error.message).trim()}`) }
+  }
+  raw('verify-tag', tag)
+  return { tag, created: !exists }
+}
+
+/**
  * The gh flags a release is published with: `--verify-tag` only where the installed gh knows it. gh 2.4 (the Ubuntu
  * package) has no such flag and exits `unknown flag` after creating nothing, so a release that asked for it never
  * went out. The tag is verified either way, before gh runs: `verifyStablePublication` checks it against the released
@@ -73,6 +105,37 @@ export function verifyStablePublication({ root, release, git }) {
   }
   run('verify-tag', tag)
   return tag
+}
+
+/**
+ * The release tag as the repository the release goes to has it: it names the released revision and its signature is
+ * valid there. `gh api repos/<where>/git/ref/tags/<tag>` says where a lightweight or annotated tag points, and
+ * `.../git/tags/<sha>` a tag object's signature; an unsigned or misplaced tag is refused before anything is created.
+ */
+export function verifyPublishedTag({ tag, where, release, gh }) {
+  const fail = message => { throw new Error(`tag ${tag} in ${where}: ${message}`) }
+  const api = path => gh('api', path)
+  let ref
+  try { ref = JSON.parse(api(`repos/${where}/git/ref/tags/${tag}`)) } catch (error) {
+    fail(`not found (${String(error.stderr ?? error.message).trim().split('\n')[0] || 'no answer'}); put the signed tag there first (git push <remote> ${tag})`)
+  }
+  if (ref?.object?.type === 'commit') fail(`is a lightweight tag at ${ref.object.sha}: a release tag is a signed annotated one`)
+  if (ref?.object?.type !== 'tag') fail(`is not a tag object (${ref?.object?.type ?? 'none'})`)
+  let object
+  try { object = JSON.parse(api(`repos/${where}/git/tags/${ref.object.sha}`)) } catch (error) {
+    fail(`cannot be read as a tag object (${String(error.stderr ?? error.message).trim().split('\n')[0] || 'no answer'})`)
+  }
+  if (object?.tag !== tag) fail(`is a tag object named ${object?.tag ?? '?'}`)
+  if (object?.object?.type !== 'commit' || object?.object?.sha !== release.revision) {
+    fail(`names ${object?.object?.type ?? '?'} ${object?.object?.sha ?? '?'}, not the released revision ${release.revision}`)
+  }
+  if (!String(object?.verification?.verified).startsWith('true') || !object?.verification?.signature) {
+    fail('is not signed with a key the repository knows (its verification says ' + (object?.verification?.reason ?? 'nothing') + ')')
+  }
+  if (object?.verification?.payload && !String(object.verification.payload).includes(`object ${release.revision}`)) {
+    fail('signed a payload that does not name the released revision')
+  }
+  return { tag, revision: release.revision }
 }
 
 /** Run the packaged CLI without consulting a user's configured boardd. */

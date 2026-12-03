@@ -44,6 +44,9 @@ Both remotes — this lab's own and `github.com/rzbdz/better-boardlab` — carry
 - A formal release is a stable version, `0.<minor>.<patch>`: built with `scripts/release.mjs`, published with
   `scripts/publish.mjs` to the release branch and to GitHub with its changelog, and what every machine updates
   from.
+- A stable release is two phases: `release.mjs` builds and verifies the tarball, then `release.mjs --tag` signs the
+  `v<version>` tag on that same revision, and only then is it pushed and published. Never move or delete a release tag;
+  `publish.mjs` refuses a target repository whose tag is missing, lightweight, unsigned or elsewhere.
 - Between formal releases the work is cut as `0.<minor>.<patch>rc<N>` (for example `0.4.0rc1`). An RC is not a formal
   release: do not publish it as a GitHub release, a signed tag or the release branch. Build the tarball, install it on
   the test deployment, and test it there.

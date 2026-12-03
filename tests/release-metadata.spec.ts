@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { dir, useTempDir } from './helpers.ts'
-import { githubReleaseArgs, releaseMetadata, releaseVersion, uncommittedInputs, verifyStagedRelease, verifyStablePublication } from '../scripts/release-metadata.mjs'
+import { githubReleaseArgs, releaseMetadata, releaseVersion, tagRelease, tagTarget, uncommittedInputs, verifyPublishedTag, verifyStagedRelease, verifyStablePublication } from '../scripts/release-metadata.mjs'
 import { distributionIdentity } from '../src/release.ts'
 
 useTempDir()
@@ -27,6 +27,40 @@ describe('publishing on GitHub', () => {
     // The target is the release's own revision, never a branch: gh would create a missing tag there, and a branch's tip
     // is a lightweight, unsigned tag at whatever it happens to be, not the revision the release was cut from.
     expect(withoutFlag.slice(-2)).toEqual(['--target', revision])
+  })
+})
+
+describe("a stable release's tag", () => {
+  const revision = 'e'.repeat(40)
+  it('is where the tag belongs, and a tag standing elsewhere is never moved', () => {
+    expect(tagTarget({ version: '0.6.0', revision, git: () => { throw new Error('no such tag') } })).toEqual({ tag: 'v0.6.0', revision, exists: false })
+    expect(tagTarget({ version: '0.6.0', revision, git: () => revision })).toEqual({ tag: 'v0.6.0', revision, exists: true })
+    expect(() => tagTarget({ version: '0.6.0', revision, git: () => 'f'.repeat(40) })).toThrow(/never move a release tag/)
+    expect(() => tagTarget({ version: '0.6.0rc2', revision, git: () => '' })).toThrow(/stable/)
+  })
+
+  it('signs the second phase only on the verified revision, and checks the result', () => {
+    const calls: string[][] = []
+    const git = (...args: string[]) => { calls.push(args); if (args[0] === 'rev-parse') throw new Error('absent'); return '' }
+    expect(tagRelease({ version: '0.6.0', revision, git })).toEqual({ tag: 'v0.6.0', created: true })
+    expect(calls).toContainEqual(['tag', '-s', 'v0.6.0', '-m', 'boardlab 0.6.0', revision])
+    expect(calls).toContainEqual(['verify-tag', 'v0.6.0'])
+    const signed = (...args: string[]) => (args[0] === 'rev-parse' ? revision : '')
+    expect(tagRelease({ version: '0.6.0', revision, git: signed })).toEqual({ tag: 'v0.6.0', created: false })
+  })
+
+  it('verifies the tag as the publishing repository has it: signed, and naming the released revision', () => {
+    // `gh api <path>`: the args are what an execFileSync('gh', …) would receive, exactly as publish.mjs passes them.
+    const answer = (ref: unknown, object: unknown) => (...args: string[]) =>
+      JSON.stringify(args.at(-1)!.startsWith('repos/own/repo/git/ref/') ? ref : object)
+    const good = { tag: 'v0.6.0', object: { type: 'tag', sha: 't1' } }
+    const object = { tag: 'v0.6.0', object: { type: 'commit', sha: revision }, verification: { verified: true, reason: 'valid', signature: '-----BEGIN PGP SIGNATURE-----', payload: `object ${revision}\ntype commit` } }
+    expect(verifyPublishedTag({ tag: 'v0.6.0', where: 'own/repo', release: { revision }, gh: answer(good, object) })).toEqual({ tag: 'v0.6.0', revision })
+    expect(() => verifyPublishedTag({ tag: 'v0.6.0', where: 'own/repo', release: { revision }, gh: answer({ object: { type: 'commit', sha: revision } }, object) })).toThrow(/lightweight/)
+    expect(() => verifyPublishedTag({ tag: 'v0.6.0', where: 'own/repo', release: { revision }, gh: answer(good, { ...object, verification: { verified: false, reason: 'unsigned' } }) })).toThrow(/not signed/)
+    expect(() => verifyPublishedTag({ tag: 'v0.6.0', where: 'own/repo', release: { revision }, gh: answer(good, { ...object, object: { type: 'commit', sha: 'f'.repeat(40) } }) })).toThrow(/not the released revision/)
+    const missing = () => { throw Object.assign(new Error('404'), { stderr: 'gh: Not Found (HTTP 404)' }) }
+    expect(() => verifyPublishedTag({ tag: 'v0.6.0', where: 'own/repo', release: { revision }, gh: missing })).toThrow(/not found/)
   })
 })
 

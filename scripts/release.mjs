@@ -4,7 +4,11 @@
  * built CLI and pages need only Node itself), plus the boardctrl tree boardd installs on board hosts, install.sh (the bootstrap
  * that fetches a release) and setup.sh (this release's installer, which install.sh runs).
  *
- *   node scripts/release.mjs [--out release] [--version 0.2.0] [--source <where it is published>] [--since <ref>]
+ *   node scripts/release.mjs [--out release] [--version 0.2.0] [--source <where it is published>] [--since <ref>] [--tag]
+ *
+ * A stable release is cut in two phases: this script builds the tarball from an untagged commit and verifies it, and
+ * only with `--tag` — after that verification passed — does it put the signed `v<version>` tag on that same revision;
+ * `scripts/publish.mjs` then publishes a tag that already names its revision. A release tag is never moved.
  *
  * Writes <out>/boardlab-<version>.tar.gz, <out>/install.sh, <out>/CHANGELOG.md (what changed since the previous release,
  * which publish.mjs puts on the release) and <out>/release.json ({version, revision, file, sha256, core}), which
@@ -17,7 +21,7 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { changelog, previousRelease, subjectsSince } from './changelog.mjs'
 import { checkCoreVersion } from './check-core-version.mjs'
-import { releaseMetadata, releaseVersion, uncommittedInputs, verifyStagedRelease } from './release-metadata.mjs'
+import { releaseMetadata, releaseVersion, tagRelease, tagTarget, uncommittedInputs, verifyStagedRelease } from './release-metadata.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const args = process.argv.slice(2)
@@ -30,12 +34,12 @@ const version = releaseVersion(packageVersion, option('version'))
 const source = option('source') ?? ''
 const git = (...a) => execFileSync('git', a, { cwd: root, encoding: 'utf8' }).trim()
 const revision = git('rev-parse', 'HEAD')
-if (!version.includes('rc')) {
-  const tag = `v${version}`
-  const tagged = git('rev-parse', `${tag}^{commit}`)
-  if (tagged !== revision) throw new Error(`${tag} must identify HEAD ${revision} for a stable release`)
-  execFileSync('git', ['verify-tag', tag], { cwd: root, stdio: 'inherit' })
-}
+// A stable release is two phases: build and verify what the revision makes first (`--tag` after it, once the tarball
+// is known good), then the signed tag on that same revision, then publish. A tag already standing elsewhere is never
+// moved (`tagTarget` says so before anything is built).
+const stable = !version.includes('rc')
+if (stable) tagTarget({ root, version, revision })
+else if (args.includes('--tag')) throw new Error('--tag is for a stable release: an RC is built, installed and tested, never tagged')
 const core = checkCoreVersion({ root })
 // Always from a fresh build of this very tree: a release must never carry an older dist/.
 if (!args.includes('--no-build')) { rmSync(join(root, 'dist'), { recursive: true, force: true }); execFileSync('pnpm', ['run', 'build'], { cwd: root, stdio: 'inherit' }) }
@@ -108,4 +112,9 @@ const whatChanged = notes
 writeFileSync(join(out, 'CHANGELOG.md'), whatChanged)
 writeFileSync(join(out, 'release.json'), JSON.stringify(releaseMetadata({ version, revision, file, sha256, core }), null, 2) + '\n')
 writeFileSync(join(out, 'install.sh'), installer, { mode: 0o755 })
+const tagged = stable && args.includes('--tag') ? tagRelease({ root, version, revision }) : null
 console.log(`release ${version} (${revision}): ${join(out, file)} sha256 ${sha256.slice(0, 16)}…`)
+if (stable) {
+  console.log(tagged ? `tagged ${tagged.tag}${tagged.created ? '' : ' (already there)'}: publish it with scripts/publish.mjs`
+    : `built and verified; put the signed tag on it (scripts/release.mjs --tag) and publish it`)
+}

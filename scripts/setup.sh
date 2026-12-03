@@ -136,6 +136,41 @@ NOW=$(readlink -f "$PREFIX/current" 2>/dev/null || true)
 # stable while `current` still is the RC.
 if [ -n "$NOW" ] && [ "$(cat "$NOW/REVISION" 2>/dev/null)" = "$REV" ] && [ "$(cat "$NOW/VERSION" 2>/dev/null)" = "$VERSION" ] && [ -z "$FORCE" ]; then say "boardlab $VERSION ($REV) is already installed"; exit 0; fi
 say "installing boardlab $VERSION ($REV) in $PREFIX"
+# A stable release's own signed tag, when the source is a git repository this machine can ask: that tag names the
+# revision being installed, and a tag that names another revision, or does not verify, is refused before the install
+# goes anywhere — a release served by mistake, or a tarball swapped for another, never takes a machine. A source with no
+# tag at all is an older release (or an RC, which is never tagged) and says nothing either way. A release directory or a
+# project API keeps no tags, so the tarball's sha256 from release.json is what those sources are held to.
+# own_tag <repository> <version> <revision>
+own_tag() {
+  command -v git >/dev/null 2>&1 || { say "no git here: the release tag of $2 is not checked"; return 0; }
+  tag="v$2"; tmp=$(mktemp -d); asked=""
+  for remote in "$1" "https://$1" "git@$1"; do
+    rm -rf "$tmp"
+    if GIT_TERMINAL_PROMPT=0 git clone -q --bare --no-checkout --filter=blob:none "$remote" "$tmp" 2>/dev/null; then asked=$remote; break; fi
+  done
+  # A git@ or ssh:// target may be the box's GitHub alias rather than its address; an unreachable source is not an
+  # install to refuse (an air-gapped machine installs from a local directory).
+  [ -n "$asked" ] || { rm -rf "$tmp"; say "could not reach $1 to check $tag: not checked"; return 0; }
+  if ! git -C "$tmp" rev-parse -q --verify "refs/tags/$tag" >/dev/null 2>&1; then
+    rm -rf "$tmp"
+    say "$tag is not in $1: this release carries no tag (an RC, or a release from before tags were made)"; return 0
+  fi
+  named=$(git -C "$tmp" rev-parse "refs/tags/$tag^{commit}" 2>/dev/null || true)
+  # A release's signed tag says which revision is the release; what is installed must be that revision's tarball.
+  git -C "$tmp" verify-tag "$tag" >/dev/null 2>&1 || { rm -rf "$tmp"; die "$1's $tag does not verify (unsigned, or signed by a key this machine does not trust): not installing it"; }
+  [ "$named" = "$3" ] || { rm -rf "$tmp"; die "$1's $tag names $named, not this release's revision $3: the release there is not the one in this tarball"; }
+  rm -rf "$tmp"
+  say "release tag $tag names this revision and verifies"
+}
+case $SRC in
+  ""|*.tar.gz|*.tgz) ;;
+  */api/v4/projects/*) say "the release's tag is not checked from a project API" ;;
+  *\#*) remote=${SRC%%#*}; case $remote in git@*) own_tag "${remote#git@}" "$VERSION" "$REV" ;; ssh://*) own_tag "${remote#ssh://}" "$VERSION" "$REV" ;; https://*|http://*) own_tag "${remote#https://}" "$VERSION" "$REV" ;; *) own_tag "$remote" "$VERSION" "$REV" ;; esac ;;
+  https://*|http://*) own_tag "${SRC#*://}" "$VERSION" "$REV" ;;
+  *) own_tag "$SRC" "$VERSION" "$REV" ;;
+esac
+
 mkdir -p "$PREFIX/releases" "$STATE" "$BIN"
 rm -rf "$PREFIX/releases/$VERSION-$REV"; mv "$DIR" "$PREFIX/releases/$VERSION-$REV"
 # Where updates come from: the release this came from (boardd checks it, `boardlab update` installs from it).

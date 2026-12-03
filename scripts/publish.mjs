@@ -21,7 +21,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { changelog, subjectsSince } from './changelog.mjs'
-import { githubReleaseArgs, verifyStablePublication } from './release-metadata.mjs'
+import { githubReleaseArgs, verifyPublishedTag, verifyStablePublication } from './release-metadata.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const [how, where, ...rest] = process.argv.slice(2)
@@ -91,9 +91,10 @@ release; the signed \`v${release.version}\` source tag identifies the revision i
   } catch (error) {
     console.log(`could not build the changelog from the previous GitHub release (${String(error.stderr ?? error.message).trim().split('\n')[0]}); using the one release.mjs wrote`)
   }
-  // `--verify-tag` is asked for only where the gh in use knows it: gh 2.4 (the Ubuntu package) exits `unknown flag`
-  // afterwards, with nothing published. The tag is verified the same way either way — here, before gh runs, against
-  // the released revision (`verifyStablePublication` above).
+  // The tag in the repository the release goes to, not only in this checkout: it must name the released revision and
+  // be signed (`gh api` answers both), or this is not the release that tag marks. Then `--verify-tag` is asked for only
+  // where the gh in use knows it: gh 2.4 (the Ubuntu package) exits `unknown flag` afterwards, with nothing published.
+  verifyPublishedTag({ tag, where, release, gh: (...a) => execFileSync('gh', a, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }) })
   execFileSync('gh', githubReleaseArgs({
     tag, files, where, version: release.version, notesFile, target: option('target', release.revision),
     supportsVerifyTag: ghKnows(['release', 'create', '--help'], '--verify-tag'),

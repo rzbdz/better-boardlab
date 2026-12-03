@@ -16,6 +16,8 @@ useTempDir()
 
 const installer = join(import.meta.dirname, '../scripts/install.sh')
 const setup = join(import.meta.dirname, '../scripts/setup.sh')
+/** The signed-tag test signs with gpg; without one there is nothing to check that a machine would not refuse. */
+const gpgAvailable = (() => { try { execFileSync('gpg', ['--version'], { stdio: 'ignore' }); return true } catch { return false } })()
 
 /** A release tarball holding a CLI that prints its version, with both the bootstrap install.sh and its setup.sh. */
 function release(version: string, revision = 'a'.repeat(40), metadata: { manifest?: boolean, legacyRevision?: boolean } = {}) {
@@ -159,6 +161,56 @@ describe('install.sh', () => {
     expect(done.out).toContain('boardlab 0.9.0 CLI is in')
     expect(readFileSync(join(dir, 'home/.local/share/boardlab/release-source'), 'utf8').trim()).toBe(source)
     expect((await run(['--from', `${bare}#nothere`])).out).toContain('could not fetch branch nothere')
+  })
+
+  it.skipIf(!gpgAvailable)('holds a git source to the release tag it serves: signed, and naming the release\'s revision', async () => {
+    // A git source can carry more than the tarball: a stable release's signed `v<version>` tag. The tarball from the
+    // release branch names the revision the tag must stand at, so a release served by mistake (or a branch moved on)
+    // is refused before anything is installed. Signed with a throw-away key in this test's own GnuPG home.
+    const gnupg = join(dir, 'gnupg')
+    mkdirSync(gnupg, { recursive: true, mode: 0o700 })
+    const gpg = (...args: string[]) => execFileSync('gpg', ['--batch', '--quiet', '--pinentry-mode', 'loopback', '--passphrase', '', ...args], { env: { ...process.env, GNUPGHOME: gnupg }, encoding: 'utf8' })
+    gpg('--quick-gen-key', 'boardlab test <test@boardlab.invalid>', 'ed25519', 'sign', 'never')
+    const fpr = gpg('--with-colons', '--list-secret-keys').split('\n').find(line => line.startsWith('fpr:'))!.split(':')[9]!
+    const env = { ...process.env, GNUPGHOME: gnupg, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' }
+    const git = (cwd: string, ...args: string[]) => execFileSync('git', args, { cwd, env, encoding: 'utf8' }).trim()
+    /** A repository whose release branch serves this release, with the tag at `tagged` ('none': no tag). */
+    const served = async (version: string, tagged: 'signed' | 'elsewhere' | 'unsigned' | 'none') => {
+      const work = join(dir, `signed-${version}`)
+      mkdirSync(work, { recursive: true }); git(work, 'init', '-q', '-b', 'release')
+      writeFileSync(join(work, 'README'), 'the release branch\n'); git(work, 'add', '.'); git(work, '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'base')
+      const base = git(work, 'rev-parse', 'HEAD')                       // what the release says it is cut from
+      const { file, json } = await release(version, base)               // REVISION is this commit
+      writeFileSync(join(work, 'release.json'), json); writeFileSync(join(work, `boardlab-${version}.tar.gz`), readFileSync(file))
+      git(work, 'add', '.'); git(work, '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'release')
+      const tag = `v${version}`
+      if (tagged === 'signed') execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', `user.signingkey=${fpr}`, 'tag', '-s', tag, '-m', `boardlab ${version}`, base], { cwd: work, env })
+      if (tagged === 'elsewhere') execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', `user.signingkey=${fpr}`, 'tag', '-s', tag, '-m', `boardlab ${version}`, 'HEAD'], { cwd: work, env })
+      if (tagged === 'unsigned') git(work, 'tag', '-a', tag, '-m', `boardlab ${version}`, base)
+      const bare = join(dir, `signed-${version}.git`); git(dir, 'clone', '-q', '--bare', work, bare)
+      return { source: `${bare}#release`, tag, base }
+    }
+    const signEnv = { GNUPGHOME: gnupg }
+    const signed = await served('0.9.30', 'signed')
+    const done = await run(['--from', signed.source], signEnv)
+    expect(done.code).toBe(0)
+    expect(done.out).toContain('release tag v0.9.30 names this revision and verifies')
+    expect(done.out).toContain('boardlab 0.9.30 CLI is in')
+    // A source whose release carries no tag (an RC, or a release from before tags): what release.json's sha256 says.
+    const untagged = await served('0.9.31', 'none')
+    expect((await run(['--from', untagged.source], signEnv)).out).toContain('v0.9.31 is not in')
+    expect(readFileSync(join(dir, 'home/.local/share/boardlab/current/VERSION'), 'utf8').trim()).toBe('0.9.31')
+    // A tag of that name standing somewhere else: never this release's.
+    const elsewhere = await served('0.9.32', 'elsewhere')
+    const moved = await run(['--from', elsewhere.source], signEnv)
+    expect(moved.code).not.toBe(0)
+    expect(moved.out).toMatch(/names .*, not this release's revision/)
+    // An unsigned tag: the revision is unverified, so the release does not get in.
+    const unsigned = await served('0.9.33', 'unsigned')
+    const refused = await run(['--from', unsigned.source], signEnv)
+    expect(refused.code).not.toBe(0)
+    expect(refused.out).toContain('does not verify')
+    expect(readFileSync(join(dir, 'home/.local/share/boardlab/current/VERSION'), 'utf8').trim()).toBe('0.9.31')
   })
 
   it('updates an install made by an install.sh from before setup.sh, and from then on through the new one', async () => {
