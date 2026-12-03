@@ -31,8 +31,10 @@ export interface FlashRecord {
   pkg: FlashPackage | null
   /** What a person sees for it: the image's path, the link's file name, or the action's own text. */
   label: string
-  /** Why it cannot be picked here (an uploaded file is not on this computer), or null when it can. */
+  /** Said in small print beside it: the package it names is no longer at hand, or null. It stays clickable. */
   why: string | null
+  /** A link the record's text names, for one recorded before packages were kept: what picking it fills. */
+  fallbackUrl: string | null
 }
 
 const fileName = (url: string) => { try { return decodeURIComponent(new URL(url).pathname.split('/').filter(Boolean).pop() ?? url) } catch { return url } }
@@ -46,8 +48,9 @@ export function flashRecords(actions: Action[], board: string, limit = 10): Flas
   const records: FlashRecord[] = actions.filter(action => action.kind === 'flash').map(action => {
     const pkg = (action.data?.package ?? null) as FlashPackage | null
     const label = pkg?.image ? pkg.image.path : pkg?.url ? fileName(pkg.url) : pkg?.sha256 ? `文件 ${String(pkg.sha256).slice(0, 12)}` : action.detail ?? ''
-    const why = !pkg ? '这条记录没有留下刷机包' : pkg.sha256 ? '文件上传的包不在这个电脑上，重新选文件' : null
-    return { id: action.id, at: action.at, board: action.board ?? '', ok: action.ok, pkg: pkg ?? null, label, why }
+    const why = !pkg ? '没有缓存' : pkg.sha256 ? '文件不在这台电脑上' : null
+    const fallbackUrl = pkg ? null : (action.detail ?? '').match(/https?:\/\/\S+/)?.[0] ?? null
+    return { id: action.id, at: action.at, board: action.board ?? '', ok: action.ok, pkg: pkg ?? null, label, why, fallbackUrl }
   })
   return records.sort((a, b) => Number(b.board === board) - Number(a.board === board)).slice(0, limit)
 }
@@ -218,7 +221,12 @@ export function FlashDialog({ board, close, onPackage, onSdk, initial }: { board
   // Picking a record fills the form with what that flash was; a link is one the backend downloads itself, and an
   // image is a place in a market, chosen where the plan is read (its market is selected with it).
   const pickHistory = (record: FlashRecord) => {
-    if (!record.pkg) return
+    // A record without a package is still worth picking for the link its text names; one with no link at all just
+    // stays open, saying so in small print.
+    if (!record.pkg) {
+      if (!record.fallbackUrl) return
+      setSource('link'); setUrl(record.fallbackUrl); setHistoryOpen(false); return
+    }
     if (record.pkg.image) {
       setSource('market'); setMarket(record.pkg.image.market); setImage(record.pkg.image.path)
     } else if (record.pkg.url) {
@@ -324,9 +332,10 @@ export function FlashDialog({ board, close, onPackage, onSdk, initial }: { board
                 {historyError ? <button type='button' disabled><Icon name='warn' />读不了：{historyError}</button>
                   : !history ? <button type='button' disabled><span className='spin' />读取…</button>
                   : !history.length ? <button type='button' disabled>还没有刷过</button>
-                  : history.map(record => <button key={record.id} type='button' disabled={!!record.why} title={record.why ?? record.label} onClick={() => pickHistory(record)}>
+                  : history.map(record => <button key={record.id} type='button' title={record.why ? `${record.label}（${record.why}）` : record.label} onClick={() => pickHistory(record)}>
                     <Icon name={record.ok ? 'clock' : 'warn'} />
                     <span className='ell'>{record.board === board.name ? <b>{record.board}</b> : record.board} · {record.label}</span>
+                    {record.why && <span className='sub small'>无缓存</span>}
                     <span className='sub small'>{when(record.at)}</span>
                   </button>)}
               </div>}

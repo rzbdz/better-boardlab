@@ -677,8 +677,10 @@ body.console-full .detail{flex:1}
 .fl-src svg.i{width:14px;height:14px}
 .fl-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-bottom:8px}
 .fl-row .find{margin-left:0;width:auto;min-width:160px}
-.fl-history{flex:none}
-.fl-history .pop{min-width:min(420px,80vw);max-height:min(50vh,360px);overflow:auto}
+.fl-row{position:relative}
+/* The panel spans the search row, not the little button: the menu must not be its containing block. */
+.fl-row .fl-history{position:static;flex:none}
+.fl-history .pop{left:0;right:0;top:36px;min-width:0;max-height:min(50vh,360px);overflow:auto}
 .fl-history .pop button span.ell{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fl-history .pop button .sub{flex:none}
 .fl-row .select{width:auto}
