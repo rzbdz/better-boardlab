@@ -41,7 +41,7 @@ const core = checkCoreVersion({ root })
 if (!args.includes('--no-build')) { rmSync(join(root, 'dist'), { recursive: true, force: true }); execFileSync('pnpm', ['run', 'build'], { cwd: root, stdio: 'inherit' }) }
 if (!existsSync(join(root, 'dist/cli.js')) || !existsSync(join(root, 'dist/ui/frontends.json'))) throw new Error('the build made no dist/')
 // The built CLI must start: a bundling problem only shows when it runs.
-try { execFileSync(process.execPath, [join(root, 'dist/cli.js'), 'help'], { stdio: 'pipe', env: { ...process.env, NODE_NO_WARNINGS: '1' } }) }
+try { execFileSync(process.execPath, [join(root, 'dist/cli.js'), 'help'], { stdio: 'pipe', env: { ...process.env, NODE_OPTIONS: '--disable-warning=ExperimentalWarning' } }) }
 catch (error) { throw new Error(`the built CLI does not start: ${String(error.stderr ?? error.message).trim().split('\n').slice(0, 6).join('\n')}`) }
 // Every input, not only what the tarball carries: a dirty manifest, lockfile or module list would otherwise build into
 // a release that names HEAD's version.
