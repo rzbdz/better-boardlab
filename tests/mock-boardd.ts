@@ -40,7 +40,9 @@ export function mockState(you = 'user:alice'): State {
       board('boardctrl-host-b-s6', { slotRef: 'boardctrl/host-b/s6', lab: inLab('host-b-s6', { empty: true, canRefresh: false, mediaBoot: null, sdks: [], canFlashPackage: false }) }),
       board('boardctrl-host-a-s7', { slotRef: 'boardctrl/host-a/s7', busy: { kind: 'discover', label: '发现中', by: 'user:bob', since: now, line: 'P13：没有串口反应', cancellable: true }, lab: inLab('host-a-s7', { empty: true, canRefresh: false, mediaBoot: null, sdks: [], canFlashPackage: false }) }),
       board('boardctrl-k1-flash', { product: 'k1-x_deb1', soc: 'k1', slotRef: 'boardctrl/host-a/s3', lease: lease('boardctrl-k1-flash', you, '刷机'), busy: { kind: 'boot', label: '刷机中', by: you, since: now, line: 'flash rootfs', cancellable: true }, lab: inLab('k1-flash') }),
-      board('desk-k1', { product: 'k1-x_deb1', soc: 'k1', slot: 1, backend: 'local', source: 'scan', lab: null }),
+      // A board registered by hand with only a debug path: not a lab's, so nothing in `lab` carries one.
+      board('desk-k1', { product: 'k1-x_deb1', soc: 'k1', slot: 1, backend: 'local', source: 'scan', lab: null,
+        debug: { provider: 'bitbang', title: '两颗 GPIO', kinds: ['halt', 'regs'] } }),
     ],
     labs: [{
       id: 'boardctrl', kind: 'boardctrl 板卡主机', about: 'boardd 用 boardctrl 命令行操作 boardctrl 管理的板子。', fields: { url: { label: 'boardctrl 主机 registry', placeholder: 'http://registry:8765', required: false } },

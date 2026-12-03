@@ -86,7 +86,9 @@ globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestIni
     const live = debugRunning.get(body?.board as string) ?? false
     const swd = { provider: 'my-swd', title: 'SWD over GPIO', about: '两颗 GPIO 位操作出来的链路。', kinds: ['halt', 'run', 'step', 'regs', 'trace'] }
     if (action === 'path') return reply({ debug: body.board === 'boardctrl-k1-musecard'
-      ? { ...swd, running: live, endpoint: live ? '127.0.0.1:3334' : null } : null })
+      ? { ...swd, running: live, endpoint: live ? '127.0.0.1:3334' : null }
+      : body.board === 'desk-k1'
+        ? { provider: 'bitbang', title: '两颗 GPIO', about: '', kinds: ['halt', 'regs'], running: live, endpoint: null, state: [] } : null })
     if (action === 'start') { debugRunning.set(body.board as string, true); return reply({ debug: { ...swd, running: true, endpoint: '127.0.0.1:3334' } }) }
     if (action === 'stop') { debugRunning.set(body.board as string, false); return reply({ debug: { message: '调试会话已停止' } }) }
     return reply({ debug: { message: `${action} 已完成`, data: [{ label: 'pc', value: '0x08000421' }] } })

@@ -1231,6 +1231,16 @@ describe('Modern frontend', () => {
     go('#/')
   })
 
+  it('shows a debug block on a board registered by hand with only a debug path', async () => {
+    // The block used to come only from a lab's listing: a board registered by hand (a debug path on header pins, no
+    // lab board) showed none, though `boardlab debug` could drive it. `Board.debug` carries it now.
+    go('#/board/desk-k1')
+    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('DESK-K1'), wait)
+    await waitFor(() => expect(document.body.textContent).toContain('调试（两颗 GPIO）'), wait)
+    expect(document.body.textContent).toContain('未启动')
+    go('#/')
+  })
+
   it('reconnects its event stream and reads the state again without the page being reloaded', async () => {
     // A page under a proxy (or left open while boardd is replaced) loses its stream: a browser gives up for good, and
     // the page would stay stale until someone reloaded it. This one opens another and reads the state again.
