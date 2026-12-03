@@ -144,6 +144,20 @@ describe('release metadata', () => {
     expect(distributionIdentity(source)).toEqual({ version: '0.4.6rc1', revision: 'dev' })
   })
 
+  it('sees a stray file inside a shipping submodule, which the superproject alone would miss', () => {
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.test', '-c', 'commit.gpgsign=false', '-c', 'protocol.file.allow=always', ...args], { cwd: dir, encoding: 'utf8' })
+    git('init', '-q', 'sub'); writeFileSync(join(dir, 'sub/a'), 'a\n'); git('-C', 'sub', 'add', '-A'); git('-C', 'sub', 'commit', '-qm', 'a')
+    git('init', '-q', 'super')
+    const root = join(dir, 'super')
+    const inRoot = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.test', '-c', 'commit.gpgsign=false', '-c', 'protocol.file.allow=always', ...args], { cwd: root, encoding: 'utf8' })
+    inRoot('submodule', 'add', '-q', join(dir, 'sub'), 'externals/boardctrl')
+    inRoot('add', '-A'); inRoot('commit', '-qm', 'with the submodule')
+    expect(uncommittedInputs({ root })).toEqual([])
+    // A key or a log left in the submodule's worktree is invisible to the superproject's `git status`.
+    writeFileSync(join(root, 'externals/boardctrl/stray.log'), 'left here\n')
+    expect(uncommittedInputs({ root })).toEqual(['externals/boardctrl: ?? stray.log'])
+  })
+
   it('requires an existing signed stable tag at the released revision', () => {
     const calls: string[][] = []
     const git = (...args: string[]) => {

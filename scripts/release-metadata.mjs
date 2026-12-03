@@ -41,10 +41,24 @@ export const SHIPPED = ['src', 'core', 'frontends', 'scripts', 'externals', 'pac
  * when the tree is clean.
  */
 export function uncommittedInputs({ root, run }) {
-  const git = run ?? ((...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }))
+  // `git -C <root> ...`: some calls below run in a submodule of the root, which `run` (fixed to one directory) cannot.
+  const exec = run ?? ((...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }))
+  const git = (...args) => exec('-C', root, ...args)
   const tracked = git('status', '--porcelain', '--untracked-files=no', '--', '.', ':(exclude)internal', ':(exclude)release')
   const untracked = git('status', '--porcelain', '--untracked-files=all', '--', ...SHIPPED).split('\n').filter(line => line.startsWith('??'))
-  return [...new Set([...tracked.split('\n'), ...untracked].map(line => line.trimEnd()).filter(Boolean))]
+  // A submodule's worktree is its own repository: `git status` in this one reports it modified only when a tracked file
+  // changed there, and says nothing about a file beside them (a key, a log). Ask each submodule that ships too, so
+  // anything not committed in it is not passed off as reviewed.
+  let modules = ''
+  try {
+    modules = execFileSync('git', ['-C', root, 'config', '--file', '.gitmodules', '--get-regexp', '^submodule\\.(.*)\\.path$'],
+      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+  } catch { modules = '' }                // no .gitmodules: nothing to ask
+  const submodules = modules.split('\n').map(line => line.trim().split(/\s+/).at(-1)).filter(Boolean)
+    .filter(path => SHIPPED.includes(path.split('/')[0]))
+  const inside = submodules.flatMap(path => git('-C', path, 'status', '--porcelain', '--untracked-files=all').split('\n')
+    .map(line => line.trimEnd()).filter(Boolean).map(line => `${path}: ${line}`))
+  return [...new Set([...tracked.split('\n'), ...untracked, ...inside].map(line => line.trimEnd()).filter(Boolean))]
 }
 
 /** Stable publication never creates, replaces or deletes a source version tag. */
