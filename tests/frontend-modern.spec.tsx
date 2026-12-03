@@ -304,7 +304,7 @@ describe('Modern frontend', () => {
     const { mockState } = await import('./mock-boardd.ts')
     const flash = mockState().boards.find(b => b.name === 'boardctrl-k1-flash')!
     const doing = (kind: string, label: string) => model({ ...flash, busy: { ...flash.busy!, kind, label, line: null } }, flash.lease!.holder).flags
-    for (const [kind, label] of [['reset', '复位中'], ['fastboot', '进下载模式中'], ['lock', '拿锁中'], ['refresh', '读取中'], ['configure', '修改中']]) {
+    for (const [kind, label] of [['reset', '复位中'], ['download', '进下载模式中'], ['lock', '拿锁中'], ['refresh', '读取中'], ['configure', '修改中']]) {
       expect(doing(kind, label)).toMatchObject({ booting: null, progress: `${label}…`, busy: { kind } })
     }
     expect(doing('boot', '启动中').booting).toBe('启动中…')
@@ -814,7 +814,7 @@ describe('Modern frontend', () => {
     fireEvent.keyDown(list()!, { key: 'r' })
     fireEvent.keyDown(list()!, { key: 'd' })
     await new Promise(r => setTimeout(r, 50))
-    expect(calls.slice(before).some(c => c.path === 'api/reset' || c.path === 'api/fastboot')).toBe(false)
+    expect(calls.slice(before).some(c => c.path === 'api/reset' || c.path === 'api/download')).toBe(false)
     fireEvent.keyDown(list()!, { key: 'Escape' })
     await waitFor(() => expect(list()).toBeNull(), wait)
     go('#/')

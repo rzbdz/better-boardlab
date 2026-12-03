@@ -106,7 +106,7 @@ function BoardCard(props: { board: Board, state: PageState, busy: boolean, onPro
         {!board.lease && board.lab?.heldBy && place < 0 && <button className="primary" disabled={props.busy} onClick={() => props.onPrompt({ kind: 'queue', board })}>排队</button>}
         {mine && <>
           <button disabled={props.busy || !canReset} onClick={() => props.onPrompt({ kind: 'confirm', title: `复位 ${board.name}`, body: '板子会立即重启。', action: '复位', run: () => api.reset(board.name) })}>复位</button>
-          <button disabled={props.busy || !canFastboot} title={slot && !canFastboot ? '这个槽位只能复位' : undefined} onClick={() => props.onPrompt({ kind: 'confirm', title: `${board.name} 进入 fastboot`, body: '板子会重启进入 boot ROM 下载模式。', action: '进入 fastboot', run: () => api.fastboot(board.name) })}>fastboot</button>
+          <button disabled={props.busy || !canFastboot} title={slot && !canFastboot ? '这个槽位只能复位' : undefined} onClick={() => props.onPrompt({ kind: 'confirm', title: `${board.name} 进入下载模式`, body: '板子会重启进入 boot ROM 下载模式。', action: '进入下载模式', run: () => api.download(board.name) })}>下载模式</button>
           {!!board.lab?.sdks.length && <button disabled={props.busy || !!board.lab.progress} onClick={() => props.onPrompt({ kind: 'sdkboot', board })}>用 SDK 启动</button>}
           {board.lab && !vacant && state.labs.find(lab => lab.id === board.lab!.id)?.canRelay && <button disabled={props.busy} onClick={() => props.onPrompt({ kind: 'relay', board })}>继电器</button>}
           {board.lab?.canRefresh && <button disabled={props.busy} title="槽位里换了板子以后用：重新读型号、SoC 和下载口，不用删了重加" onClick={() => props.onPrompt({ kind: 'refresh', board })}>重新读取</button>}

@@ -40,7 +40,7 @@ function PurposeDialog({ board, queue, close, onDone }: { board: Board, queue: b
 export interface FlashPackage { url?: string, sha256?: string, image?: { market: string, path: string }, flasher?: string, partitions?: string[], layout?: string, reset?: boolean }
 
 /** boardd's operations (`Board.busy.kind`) as the buttons that start them. */
-const SERVER: Record<string, string> = { reset: 'reset', fastboot: 'fastboot', boot: 'boot', stage: 'boot', refresh: 'refresh', remove: 'remove', discover: 'discover', rebuild: 'rebuild', lock: 'lock' }
+const SERVER: Record<string, string> = { reset: 'reset', download: 'download', fastboot: 'download', boot: 'boot', stage: 'boot', refresh: 'refresh', remove: 'remove', discover: 'discover', rebuild: 'rebuild', lock: 'lock' }
 
 /**
  * A person stepping in on a board someone else uses: the panel's operations are theirs for one action, and then boardd
@@ -132,7 +132,9 @@ export function useBoardActions(board: Board) {
         .finally(() => { void refreshNow().catch(() => {}); setAsked(board.name, 'force-take', false) })
     }} />),
     reset: () => ask('复位', <>复位 <b>{name}</b>，板子会立即重启。{mb && !mb.available && <><br /><span className="warn-t">复位后它会停在下载模式：{mb.why}</span></>}</>, '复位', () => void run('reset', '复位', () => api.reset(board.name))),
-    fastboot: () => ask('进下载模式', <>让 <b>{name}</b> 重启进 boot ROM，停在那里等下载文件。</>, '进下载模式', () => void run('fastboot', '进下载模式', () => api.fastboot(board.name))),
+    download: () => ask('进下载模式', <>让 <b>{name}</b> 重启进 boot ROM，停在那里等下载文件。</>, '进下载模式', () => void run('download', '进下载模式', () => api.download(board.name))),
+    /** The old action name, for a keyboard or a module view written before it. */
+    fastboot: () => ask('进下载模式', <>让 <b>{name}</b> 重启进 boot ROM，停在那里等下载文件。</>, '进下载模式', () => void run('download', '进下载模式', () => api.download(board.name))),
     // The lab's id for this ask goes with it: a click after it already saw the board arrive is answered, not an error.
     // The ask is boardd's (its `attention` state); the id it answers by goes with the confirmation, so a click after
     // boardd already saw the board arrive answers that ask instead of failing.

@@ -27,7 +27,7 @@ export const who = (holder: string) => holder.startsWith('user:') ? holder.slice
 // The shared table: one place names what an action did, so neither frontend shows a raw id and the two never
 // disagree about a word.
 export { ACTIONS } from '../../src/ui/format.ts'
-export const MODE: Record<Board['mode'], string> = { unknown: '状态未知', normal: '已复位', resetting: '复位中', fastboot: '下载模式' }
+export const MODE: Record<Board['mode'], string> = { unknown: '状态未知', normal: '已复位', resetting: '复位中', download: '下载模式' }
 export const KIND: Record<Proposal['kind'], string> = { 'new-board': '新板', 'replace-board': '换板', 'serial-moved': '串口', 'download-moved': '下载口', 'product-changed': '型号', 'slot-empty': '空槽位' }
 export const STATUS: Record<Scan['status'], string> = { running: '进行中', done: '完成', failed: '失败', cancelled: '已取消' }
 export const LEASE: Record<Lease['status'], string> = { held: '使用中', released: '已释放', stolen: '被抢' }

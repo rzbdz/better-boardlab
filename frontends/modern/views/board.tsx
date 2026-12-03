@@ -94,7 +94,7 @@ function Rail({ board, m }: { board: Board, m: Model }) {
     <span className={`dot ${m.tone}`} title={m.word} />
     <span className="rail-name">{upper(board.name)}</span>
     <button className="pill icon" title="复位（R）" aria-label="复位" disabled={off} onClick={act.reset}><Icon name="power" /></button>
-    <button className="pill icon" title="下载模式（D）" aria-label="下载模式" disabled={off} onClick={act.fastboot}><Icon name="zap" /></button>
+    <button className="pill icon" title="下载模式（D）" aria-label="下载模式" disabled={off} onClick={act.download}><Icon name="zap" /></button>
   </>
 }
 
@@ -150,7 +150,7 @@ function Side({ state, board, m, watched, openLogs }: { state: PageState, board:
       if ((e.target as HTMLElement).closest('input, textarea, select, .xterm, [role=dialog]') || e.metaKey || e.ctrlKey || e.altKey || act.busy) return
       const k = e.key.toLowerCase()
       if (m.own && !m.flags.gone && k === 'r') act.reset()
-      else if (m.own && !m.flags.gone && k === 'd') act.fastboot()
+      else if (m.own && !m.flags.gone && k === 'd') act.download()
       else if (m.own && !m.flags.gone && k === 'b') bootDialog()
       else if (m.own && !m.flags.gone && k === 'w' && canFlash) flashDialog()
       else if (k === 'l' && m.lock === 'free') act.lock()
@@ -182,12 +182,12 @@ function Side({ state, board, m, watched, openLogs }: { state: PageState, board:
     : '实验室主机上有人在直接操作，不能改名，等它空闲'
 
   const tiles: Array<[string, string, string, string, () => void, boolean]> = [
-    ['reset', 'power', '复位', 'R', act.reset, true], ['fastboot', 'zap', '下载模式', 'D', act.fastboot, true], ['boot', 'rocket', '启动', 'B', bootDialog, true],
+    ['reset', 'power', '复位', 'R', act.reset, true], ['download', 'zap', '下载模式', 'D', act.download, true], ['boot', 'rocket', '启动', 'B', bootDialog, true],
     ...(canFlash ? [['flash', 'flash', '刷机', 'W', flashDialog, true] as [string, string, string, string, () => void, boolean]] : []),
     ...(lab?.canRelay ? [['relay', 'plug', '继电器', '', relay, true] as [string, string, string, string, () => void, boolean]] : []),
     ['logs', 'dl', '日志', '', openLogs, false],
   ]
-  const sub: Record<string, string> = { reset: '约 3 秒', fastboot: '停在 boot ROM 等文件', boot: last?.method === 'load' ? `上次：${last.sdk}` : '内存启动，不动存储', flash: board.lab?.canFlashPackage ? '镜像市场、链接或 SDK' : '用 SDK 的产物', relay: '电源、复位、BOOT 键', logs: '搜索、下载、wget' }
+  const sub: Record<string, string> = { reset: '约 3 秒', download: '停在 boot ROM 等文件', boot: last?.method === 'load' ? `上次：${last.sdk}` : '内存启动，不动存储', flash: board.lab?.canFlashPackage ? '镜像市场、链接或 SDK' : '用 SDK 的产物', relay: '电源、复位、BOOT 键', logs: '搜索、下载、wget' }
 
   return <>
     <div className="side-top"><a className="back" href="#/"><Icon name="back" />板子</a>

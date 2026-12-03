@@ -211,7 +211,7 @@ describe('a busy board has a stop button when what runs can be stopped', () => {
     const { model } = await import('../frontends/modern/kit.tsx')
     const flash = state.boards.find(board => board.name === 'boardctrl-k1-flash')!
     const as = (busy: typeof flash.busy, lease = flash.lease, you = flash.lease!.holder) => { const board = { ...flash, busy, lease }; return canStop(board, model(board, you)) }
-    for (const kind of ['boot', 'reset', 'fastboot', 'refresh', 'discover', 'install']) expect(as({ ...flash.busy!, kind, cancellable: true })).toBe(true)
+    for (const kind of ['boot', 'reset', 'download', 'refresh', 'discover', 'install']) expect(as({ ...flash.busy!, kind, cancellable: true })).toBe(true)
     expect(as({ ...flash.busy!, cancellable: false })).toBe(false)
     expect(as({ ...flash.busy!, cancellable: true }, flash.lease, 'user:someone-else')).toBe(false)
     expect(as({ ...flash.busy!, cancellable: true }, null, 'user:someone-else')).toBe(true)

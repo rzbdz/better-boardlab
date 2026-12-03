@@ -7,7 +7,7 @@
  * Browsers only allow notifications on a secure page (https, or localhost through an ssh tunnel): `support()` says
  * whether this page can have them, and why not.
  */
-import type { Board, DatabaseRestore } from 'boardlab-core/shared/types.ts'
+import type { Attention, Board, DatabaseRestore } from 'boardlab-core/shared/types.ts'
 
 /**
  * What the page can tell someone about in the operating system. The bus's own topics are here too: an `aging` match
@@ -57,9 +57,21 @@ const busy = (board: Board) => !!board.lease || !!board.lab?.heldBy
  * What to tell `you` about, going from `before` to `after` (the boards of two successive states). Pure: no browser.
  * `watched`: boards to tell about when they become free.
  */
-export function changes(before: Board[], after: Board[], you: string, watched: string[]): Note[] {
+/**
+ * What changed between two reads of the page state, as notes. `attention` is boardd's own list of what waits for a
+ * person (before and after), so a note for an ask is raised whoever asked — a board's panel button or a lab's search —
+ * and the page reads no module's fields to find one.
+ */
+export function changes(before: Board[], after: Board[], you: string, watched: string[], attention: { before?: Attention[], after?: Attention[] } = {}): Note[] {
   const old = new Map(before.map(board => [board.name, board]))
   const notes: Note[] = []
+  const asked = new Map((attention.before ?? []).map(item => [item.target, item.message]))
+  const asking = new Map((attention.after ?? []).map(item => [item.target, item.message]))
+  for (const [target, message] of asking) {
+    if (asked.get(target) === message) continue
+    const lab = target.startsWith('lab:')
+    notes.push({ topic: 'attention', board: target, title: `${lab ? target.slice(4) : target}：需要你操作`, body: message })
+  }
   for (const board of after) {
     const was = old.get(board.name)
     if (!was) continue
@@ -70,10 +82,6 @@ export function changes(before: Board[], after: Board[], you: string, watched: s
     }
     if (watched.includes(board.name) && busy(was) && !busy(board) && !board.waiters.length) {
       notes.push({ topic: 'free', board: board.name, title: `${board.name} 空闲了`, body: `${was.lease ? `${who(was.lease.holder)} 已放锁` : '实验室那边已释放'}，现在可以拿锁` })
-    }
-    const ask = board.lab?.attention
-    if (ask && ask !== was.lab?.attention) {
-      notes.push({ topic: 'attention', board: board.name, title: `${board.name}：需要你操作`, body: ask })
     }
   }
   for (const note of notes) note.body = oneLine(note.body)

@@ -20,9 +20,9 @@ export const who = (holder: string) => holder.startsWith('user:') ? holder.slice
 /** `/dev/serial/by-path/…-usb-0:6.4.2:1.0-port0` → `USB 6.4.2`. */
 export const shortLink = (link: string) => { const port = link.match(/-usb-\d+:([\d.]+):/)?.[1]; return port ? `USB ${port}` : link.split('/').at(-1)! }
 
-export const MODE: Record<Board['mode'], string> = { unknown: '状态未知', normal: '已复位', resetting: '复位中', fastboot: '下载模式' }
+export const MODE: Record<Board['mode'], string> = { unknown: '状态未知', normal: '已复位', resetting: '复位中', download: '下载模式' }
 export const ACTIONS: Record<string, string> = {
-  lock: '拿锁', unlock: '放锁', queue: '排队', unqueue: '退出排队', steal: '抢锁', reset: '复位', fastboot: '进入下载模式',
+  lock: '拿锁', unlock: '放锁', queue: '排队', unqueue: '退出排队', steal: '抢锁', reset: '复位', download: '进入下载模式', fastboot: '进入下载模式',
   send: '串口输入', stage: '加载镜像', boot: '内存启动', scan: '开始扫描', 'scan-end': '扫描结束', 'scan-cancel': '取消扫描',
   'proposal-apply': '应用建议', 'proposal-reject': '拒绝建议', 'ha-config': '配置 HA', 'ha-test': '验证 HA', 'slots-confirm': '确认槽位',
   'slots-sync': '同步槽位', 'slot-save': '保存自定义槽位', 'slot-remove': '删除自定义槽位', add: '登记板子', remove: '移除板子', edit: '编辑板子', note: '改备注',
