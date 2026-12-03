@@ -322,14 +322,18 @@ function PanelWindow({ spec }: { spec: PanelSpec }) {
   const [open, setOpen] = useState(false)
   const ui = useUI()
   const tabs = spec.terminal ? [{ id: 'main', label: spec.tabTitle ?? '管理' }, { id: 'shell', label: 'Shell' }] : [{ id: 'main', label: spec.tabTitle ?? '管理' }]
-  // With a shell running, the window opens on it: that is what the person came for once the probe is attached.
+  // With a shell running, the window opens on it: that is what the person came for once the probe is attached. The
+  // choice is sticky — a window that gains its shell later (the probe was just marked attached) is taken to it too,
+  // unless the person has picked a tab themselves in this window.
+  const chosen = useRef(false)
   const [tab, setTab] = useState(spec.terminal ? 'shell' : 'main')
   useEffect(() => { if (!tabs.some(item => item.id === tab)) setTab('main') }, [tabs.length])
+  useEffect(() => { if (spec.terminal && !chosen.current) setTab('shell') }, [!!spec.terminal])
   // Both panels stay mounted, the hidden one only hidden: switching tabs must not tear down the xterm and its stream,
   // which would reconnect and redraw the whole screen (the "wait a moment on every tab change" problem). It also keeps
   // gdb's output flowing into a shell that is not on screen, so coming back shows what happened meanwhile.
   const body = <>
-    {tabs.length > 1 && <div className="float-tabs">{tabs.map(item => <button key={item.id} className={`tab${tab === item.id ? ' on' : ''}`} onClick={() => setTab(item.id)}>{item.label}</button>)}</div>}
+    {tabs.length > 1 && <div className="float-tabs">{tabs.map(item => <button key={item.id} className={`tab${tab === item.id ? ' on' : ''}`} onClick={() => { chosen.current = true; setTab(item.id) }}>{item.label}</button>)}</div>}
     <div className="float-pane" hidden={tab !== 'main'}><Elements body={spec.fallback} ctx={{ selections: {}, setSelection: () => {}, defaults: {} }} /></div>
     {spec.terminal && <div className="float-pane float-shell" hidden={tab !== 'shell'}><TerminalScreen palette="debug" base={spec.terminal.api} terminal={{ id: spec.terminal.id, name: spec.title, session: '', createdAt: '', createdBy: '', alive: true, viewers: 0 }} onStatus={() => {}} /><div className="float-shell-cover" /></div>}
   </>
