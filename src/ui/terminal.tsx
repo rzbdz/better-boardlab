@@ -21,20 +21,28 @@ export const terminals = {
   remove: (base: string, id: string) => call('POST', `${base}/remove`, { id }),
 }
 
-function Screen({ base, terminal, onStatus }: { base: string, terminal: TerminalInfo, onStatus: (status: Status) => void }) {
+/**
+ * The debug shell's own colours: a shade warmer than the serial console, so a debugger's window reads as its own surface
+ * rather than as a console that happens to be in a window. It does not follow the console's colour choice — it is not
+ * the serial console.
+ */
+const DEBUG_THEME = { background: '#15171c', foreground: '#e4e6ea', cursor: '#a5b4fc', selectionBackground: '#3e6ae155', black: '#15171c', brightBlack: '#5b6070' }
+
+function Screen({ base, terminal, onStatus, palette = 'console' }: { base: string, terminal: TerminalInfo, onStatus: (status: Status) => void, palette?: 'console' | 'debug' }) {
   const host = useRef<HTMLDivElement>(null)
   useEffect(() => {
     const el = host.current!
     const term = new Xterm({
       cursorBlink: true, fontSize: 13, lineHeight: 1.2, scrollback: 200_000, allowProposedApi: true, macOptionIsMeta: true,
       fontFamily: '"JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace',
-      theme: CONSOLE_THEMES[consoleTheme()]!.theme,
+      theme: palette === 'debug' ? DEBUG_THEME : CONSOLE_THEMES[consoleTheme()]!.theme,
     })
     const fit = new FitAddon()
     term.loadAddon(fit)
     term.open(el)
-    // The terminal page draws in the same colour as the serial console, and follows a change as it is picked.
-    const offTheme = onConsoleTheme(name => { term.options.theme = CONSOLE_THEMES[name]!.theme })
+    // The terminal page draws in the same colour as the serial console, and follows a change as it is picked. The debug
+    // shell keeps its own.
+    const offTheme = palette === 'debug' ? () => {} : onConsoleTheme(name => { term.options.theme = CONSOLE_THEMES[name]!.theme })
     let source: EventSource | null = null, retry: number | undefined, quiet: number | undefined, attempts = 0, stopped = false, frame = 0
     const set = (status: Status) => onStatus(status)
     const size = () => ({ rows: term.rows, cols: term.cols })
@@ -61,6 +69,10 @@ function Screen({ base, terminal, onStatus }: { base: string, terminal: Terminal
     function connect() {
       source?.close()
       window.clearTimeout(retry)
+      // The size it will be drawn at, before it starts: otherwise the first frame is set at 80x24 and resized a moment
+      // later, which a terminal in a window shows as a jump.
+      const dims = el.clientWidth && el.clientHeight ? fit.proposeDimensions() : null
+      if (dims && Number.isFinite(dims.cols) && Number.isFinite(dims.rows)) term.resize(Math.max(dims.cols, 10), Math.max(dims.rows, 2))
       const { rows, cols } = size()
       const stream = source = new EventSource(`${base}/stream?id=${encodeURIComponent(terminal.id)}&rows=${rows}&cols=${cols}`)
       stream.addEventListener('ready', () => { if (stream !== source) return; attempts = 0; set('live'); alive() })
@@ -97,6 +109,14 @@ function Screen({ base, terminal, onStatus }: { base: string, terminal: Terminal
     }
   }, [base, terminal.id])
   return <div ref={host} className="term-screen" style={{ position: 'relative', overflow: 'hidden' }} />
+}
+
+/**
+ * One terminal's screen (see `TerminalPage`), for a frontend that places it itself (a floating window): the same xterm,
+ * stream, input and reconnect, without the list around it.
+ */
+export function TerminalScreen({ base = 'api/terminals', terminal, onStatus, palette }: { base?: string, terminal: TerminalInfo, onStatus: (status: Status) => void, palette?: 'console' | 'debug' }) {
+  return <Screen key={terminal.id} base={base} terminal={terminal} onStatus={onStatus} palette={palette} />
 }
 
 /** The page: the list (new, rename, remove) and the chosen terminal. */
