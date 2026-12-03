@@ -22,9 +22,11 @@ export function rememberRelease(release: Release, storage: Storage = localStorag
 
 /**
  * Whether `now` is a release this browser has not been served: an update worth saying so. The first release a browser
- * ever sees is not one (it simply started on it), and neither is the same revision seen again (a boardd restart).
+ * ever sees is not one (it simply started on it), and neither is the same release seen again (a boardd restart). A
+ * version cut from a commit the browser already served (an RC turned into a stable, or the next RC of the same commit)
+ * is one: the number is what people know the release by.
  */
 export function isUpdate(seen: Release | null, now: Release): boolean {
   if (!seen) return false
-  return seen.revision !== now.revision
+  return seen.revision !== now.revision || seen.version !== now.version
 }

@@ -90,7 +90,7 @@ function Shell() {
   }, [])
   useEffect(() => { void readBus() }, [readBus])
 
-  const version = useRef<string | null>(null)
+  const version = useRef<{ version: string, revision: string } | null>(null)
   // The first look at a release this browser has not served yet: boardlab was updated, and this page is its page. It
   // says so with a celebration; a reload later (a boardd restart on the same release) says nothing.
   const greeted = useRef(false)
@@ -109,11 +109,13 @@ function Shell() {
   const refresh = useCallback(async () => {
     try {
       const next = await api.state()
-      // boardd came back on another version (an update): load the page that goes with it.
+      // boardd came back on another release (an update): load the page that goes with it. Both the version and the
+      // revision decide: an RC cut from the commit this page already serves is another page, not only another commit.
       void fetch('api/system/version').then(r => r.ok ? r.json() : null).then((v: { version?: string, revision?: string, notes?: string | null } | null) => {
-        if (!v?.revision) return
-        if (version.current && version.current !== v.revision) location.reload()
-        version.current = v.revision
+        if (!v?.revision || !v.version) return
+        const served = { version: v.version, revision: v.revision }
+        if (version.current && (version.current.version !== served.version || version.current.revision !== served.revision)) location.reload()
+        version.current = served
         greet(v)
       }).catch(() => {})
       setBoards(next.boards); setActionState(next.boards, next.you, next.labs.filter(l => l.canRediscover).map(l => l.id), next.labs)

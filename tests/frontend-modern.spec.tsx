@@ -62,6 +62,11 @@ describe('Modern frontend', () => {
     expect(isUpdate(seenRelease(at), { version: '0.5.2rc4', revision: 'r1' })).toBe(true)
     rememberRelease({ version: '0.5.2', revision: 'r2' }, at)
     expect(isUpdate(seenRelease(at), { version: '0.5.2', revision: 'r2' })).toBe(false)
+    // The next release cut from the same commit is still another release: an RC that became the stable, or rc2 after
+    // rc1, has a new number even when its revision has not changed. Its page must reload and say so.
+    expect(isUpdate(seenRelease(at), { version: '0.5.3', revision: 'r2' })).toBe(true)
+    rememberRelease({ version: '0.5.3rc1', revision: 'r3' }, at)
+    expect(isUpdate(seenRelease(at), { version: '0.5.3', revision: 'r3' })).toBe(true)
     // A stored value that cannot be read is no memory at all: not an update, not a crash.
     at.setItem('boardlab.seenRelease', '{oops')
     expect(seenRelease(at)).toBeNull()
