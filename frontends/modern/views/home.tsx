@@ -1,11 +1,29 @@
 /** Home: a one-line summary, filters, and the boards as cards, by host (with every slot), or as a dense list. */
 import { useState } from 'react'
 import { api, type PageState } from '../../../src/ui/api.ts'
+import type { View } from '../../../src/ui/contract.ts'
 import { prefs } from '../../../src/ui/notify.ts'
 import type { Board } from 'boardlab-core/shared/types.ts'
 import { age, ArtIcon, CardArt, clock, holder, Icon, model, slotOf, Ticking, upper, useUI, Who, type Model } from '../kit.tsx'
 import { canRediscover, useBoardActions } from '../actions.tsx'
 import { viewsFor } from '../render.tsx'
+
+/**
+ * The settings steps a first-time person is walked through: every settings view that names its place, in that order.
+ * `done` is the view's own answer (`done`, else the ok badge as a fallback for a module that never says). Exported so
+ * the rule — a step is done when its module says so, not when its badge happens to be ok — is tested on its own.
+ */
+export function settingSteps(views: View[], boards: boolean) {
+  const settings: Array<{ id: string, title: string, about: string, href: string, done: boolean, optional?: boolean }> =
+    views.filter(view => view.order !== undefined).sort((a, b) => a.order! - b.order!).map(view => ({
+      id: view.id, title: view.title ?? view.id, about: view.summary ?? '', href: `#/settings/${view.id}`,
+      done: view.done ?? view.status?.tone === 'ok',
+    }))
+  return [
+    ...settings,
+    { id: 'discover', title: '发现板子', about: '在每台主机上按复位线、看串口，认出接着的板子；扫不到的在这里手工登记。', href: '#/discover', done: boards },
+  ]
+}
 
 /**
  * A boardlab with no boards yet: what to set up, in order, each step a link to its place in settings, ticked off as
@@ -15,16 +33,9 @@ export function FirstSteps({ state }: { state: PageState }) {
   const views = new Map(viewsFor(state, 'settings').map(view => [view.id, view]))
   const boards = state.boards.some(b => !b.lab?.empty)
   // The settings steps are the module views a setup needs, in the order those views put themselves in: this page
-  // learns no module's id or words.
-  const settings: Array<{ id: string, title: string, about: string, href: string, done: boolean, optional?: boolean }> =
-    [...views.values()].filter(view => view.order !== undefined).sort((a, b) => a.order! - b.order!).map(view => ({
-      id: view.id, title: view.title ?? view.id, about: view.summary ?? '', href: `#/settings/${view.id}`,
-      done: view.status?.tone === 'ok',
-    }))
-  const steps: Array<{ id: string, title: string, about: string, href: string, done: boolean, optional?: boolean }> = [
-    ...settings,
-    { id: 'discover', title: '发现板子', about: '在每台主机上按复位线、看串口，认出接着的板子；扫不到的在这里手工登记。', href: '#/discover', done: boards },
-  ]
+  // learns no module's id or words. Whether a step is done is the view's own `done` — a badge can be warn for
+  // something set up but needing attention, and only the module that reports it knows the difference.
+  const steps = settingSteps([...views.values()], boards)
   const next = steps.find(step => !step.done && !step.optional)
   return (
     <section className="panel first-steps"><h2><Icon name="rocket" />开始</h2><p className="lead">还没有板子。按顺序设置好，之后都在这里用。</p>

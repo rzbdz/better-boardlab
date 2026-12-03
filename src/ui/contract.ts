@@ -55,6 +55,12 @@ export interface View {
   order?: number
   summary?: string
   /**
+   * Whether what this view sets up is done, for the steps a frontend leads someone through (`order`). A module says
+   * so itself: `status` is how it stands (a badge may be `warn` for something installed but needing attention), and
+   * only the module knows whether that is finished. A frontend reads this and never guesses it from the tone.
+   */
+  done?: boolean
+  /**
    * A view that is a resource over the page rather than a tab of its own (a bench tool, a debugger): a frontend that
    * can float it draws it as a window on every page, and one that cannot draws it as an ordinary tab. Off unless set.
    */

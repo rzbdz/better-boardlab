@@ -927,6 +927,24 @@ describe('Modern frontend', () => {
     unmount()
   })
 
+  it('takes a step as done when its module says so, not when its badge happens to be ok', async () => {
+    // A module reports its own `done`: a view that is set up but carries a warning ("installed, needs attention") is
+    // still a finished step, and a view whose badge says ok for something half set up is not. A step's badge alone
+    // never decides.
+    const { settingSteps } = await import('../frontends/modern/views/home.tsx')
+    const view = (id: string, order: number, extra: Record<string, unknown>) => ({ id, slot: 'settings' as const, title: id, order, summary: '', body: [], ...extra })
+    const steps = settingSteps([
+      view('warned', 10, { status: { tone: 'warn', text: '1 台' }, done: true }),
+      view('half', 20, { status: { tone: 'ok', text: '1 台' }, done: false }),
+      // A view that does not say: its ok badge is the only signal there is, and it is used.
+      view('ok', 30, { status: { tone: 'ok', text: '' } }),
+      view('loud', 40, { status: { tone: 'error', text: '连不上' } }),
+      // A view with no order is not a setup step at all.
+      view('not-a-step', undefined as unknown as number, { done: true }),
+    ] as never[], false)
+    expect(steps.map(step => [step.id, step.done])).toEqual([['warned', true], ['half', false], ['ok', true], ['loud', false], ['discover', false]])
+  })
+
   it('gives the market, the notification bus and the console watchers a tab of their own, not a settings section', async () => {
     // Each is more than a setting: a shop, a log, a run. Their tabs are modules' `page` views, so the nav is built from
     // what boardd loaded — this page names no module.
