@@ -13,7 +13,8 @@ const sha256 = 'c'.repeat(64)
 const core = { version: '0.2.0', revision: coreRevision, tag: 'v0.2.0' }
 
 describe('publishing on GitHub', () => {
-  const args = (supportsVerifyTag: boolean) => githubReleaseArgs({ tag: 'v0.5.3', files: ['a.tar.gz', 'release.json', 'install.sh'], where: 'own/repo', version: '0.5.3', notesFile: 'CHANGELOG.md', supportsVerifyTag })
+  const revision = 'd'.repeat(40)
+  const args = (supportsVerifyTag: boolean) => githubReleaseArgs({ tag: 'v0.5.3', files: ['a.tar.gz', 'release.json', 'install.sh'], where: 'own/repo', version: '0.5.3', notesFile: 'CHANGELOG.md', target: revision, supportsVerifyTag })
   it('asks for --verify-tag only where the installed gh knows it (gh 2.4 has none, and exits on it)', () => {
     expect(args(true)).toContain('--verify-tag')
     expect(args(false)).not.toContain('--verify-tag')
@@ -23,7 +24,9 @@ describe('publishing on GitHub', () => {
     expect(withoutFlag).toContain('--repo'); expect(withoutFlag).toContain('own/repo')
     expect(withoutFlag).toContain('boardlab 0.5.3')
     expect(withoutFlag).toContain('--notes-file'); expect(withoutFlag).toContain('CHANGELOG.md')
-    expect(withoutFlag.slice(-2)).toEqual(['--target', 'main'])
+    // The target is the release's own revision, never a branch: gh would create a missing tag there, and a branch's tip
+    // is a lightweight, unsigned tag at whatever it happens to be, not the revision the release was cut from.
+    expect(withoutFlag.slice(-2)).toEqual(['--target', revision])
   })
 })
 

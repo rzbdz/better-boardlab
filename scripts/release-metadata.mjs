@@ -54,7 +54,7 @@ export function uncommittedInputs({ root, run }) {
  * went out. The tag is verified either way, before gh runs: `verifyStablePublication` checks it against the released
  * revision and its signature.
  */
-export function githubReleaseArgs({ tag, files, where, version, notesFile, target = 'main', supportsVerifyTag }) {
+export function githubReleaseArgs({ tag, files, where, version, notesFile, target, supportsVerifyTag }) {
   return ['release', 'create', tag, ...files, '--repo', where, '--title', `boardlab ${version}`,
     '--notes-file', notesFile, ...(supportsVerifyTag ? ['--verify-tag'] : []), '--target', target]
 }

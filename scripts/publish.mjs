@@ -95,7 +95,7 @@ release; the signed \`v${release.version}\` source tag identifies the revision i
   // afterwards, with nothing published. The tag is verified the same way either way — here, before gh runs, against
   // the released revision (`verifyStablePublication` above).
   execFileSync('gh', githubReleaseArgs({
-    tag, files, where, version: release.version, notesFile, target: option('target', 'main'),
+    tag, files, where, version: release.version, notesFile, target: option('target', release.revision),
     supportsVerifyTag: ghKnows(['release', 'create', '--help'], '--verify-tag'),
   }), { stdio: 'inherit' })
   console.log(`published ${tag} on ${where}`)
