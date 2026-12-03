@@ -86,6 +86,9 @@ export function system(options: { root: string | null, release?: { version: stri
       const fetchRelease = async (from: string, tok: string | null) => JSON.parse(await (/\/api\/v4\/projects\//.test(from)
         ? get(`${from.split('#')[0]}/repository/files/release.json/raw?ref=${encodeURIComponent(from.split('#')[1] ?? 'release')}`, tok ? { 'PRIVATE-TOKEN': tok } : {})
         : get(/^(git\+)?(git@|ssh:\/\/)|\.git(#|$)/.test(from) ? from : `${from.replace(/\/$/, '')}/release.json`))) as { version: string, revision: string }
+      // What changed, as the release says it: CHANGELOG.md is written next to the release (the tarball carries the
+      // notes as its release notes, and the installer keeps them beside VERSION).
+      const releaseNotes = () => (prefix ? read(join(prefix, 'CHANGELOG.md')) : null) ?? (root ? read(join(root, 'CHANGELOG.md')) : null)
       const check = async (force: boolean) => {
         if (!source) return state()
         if (!force && checkedAt && lab.kernel.now() - Date.parse(checkedAt) < ttl) return state()
@@ -101,7 +104,7 @@ export function system(options: { root: string | null, release?: { version: stri
       setTimeout(() => void check(false), 20_000).unref()
       setInterval(() => void check(false), ttl).unref()
       lab.api.add('system', [
-        { method: 'GET', path: '/api/system/version', about: '这个 boardlab 的版本、有没有新版（缓存几个小时；check=1 现在就问）', handle: ({ query }) => check(query.get('check') === '1') },
+        { method: 'GET', path: '/api/system/version', about: '这个 boardlab 的版本、有没有新版（缓存几个小时；check=1 现在就问；notes 是这一版的更新说明）', handle: async ({ query }) => ({ ...(await check(query.get('check') === '1')), notes: releaseNotes() }) },
         { method: 'GET', path: '/api/system/source', about: '新版从哪里来（令牌只显示末尾几位）', handle: () => { const tok = token(); return { source, token: tok ? mask(tok) : null } } },
         {
           method: 'POST', path: '/api/system/source', about: '换新版的来源：source（https 目录、git 仓库#分支或项目 API#分支）、token（私有项目；空则删掉）；check=true 只看那里的版本不保存', handle: async ({ body }) => {

@@ -51,6 +51,20 @@ beforeAll(async () => {
 })
 
 describe('Modern frontend', () => {
+  it('celebrates the release this page was just served, once', async () => {
+    const dialog = () => document.querySelector('.party') as HTMLElement
+    try { localStorage.removeItem('boardlab.modern.version') } catch {}
+    // The page reads the version on its first refresh (mountPage has run: the board cards are already drawn).
+    await waitFor(() => expect(dialog()).toBeTruthy(), wait)
+    expect(dialog().textContent).toContain('boardlab 已更新')
+    expect(dialog().textContent).toContain('这次的更新')
+    fireEvent.click(within(dialog()).getByText('好'))
+    await waitFor(() => expect(document.querySelector('.party')).toBeNull(), wait)
+    expect(localStorage.getItem('boardlab.modern.version')).toBe('abc1234def5678')
+    // And the page is the page: the mock boardd's boards are drawn under the card.
+    expect(document.querySelector('#root')?.textContent).toContain('BOARDCTRL')
+  })
+
   it('shows every board as a card with its state, in upper case', async () => {
     const musecard = await card('boardctrl-k1-musecard')
     expect(musecard.textContent).toContain('K1-MUSECARD')

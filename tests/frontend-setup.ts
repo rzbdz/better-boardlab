@@ -61,6 +61,9 @@ globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestIni
   if (path === '/api/state') return reply(state)
   // Only an SDK that has a recipe can stop early: another backend answers with nothing to stop at.
   if (path === '/api/boot/breaks') return reply(url.searchParams.get('sdk') === 'k1x-2.0' ? { load: ['uboot'], download: [] } : { load: [], download: [] })
+  // The release this mock boardd runs; a page remembers which one it has been served (tests/frontend-modern.spec.tsx).
+  if (path === '/api/system/version') return reply({ version: '0.5.2rc4', revision: 'abc1234def5678', source: null, latest: null, checkedAt: state.now, error: null, updating: false, newer: false,
+    notes: '# boardlab 0.5.2rc4 (abc1234)\n\n2026-12-03\n\n- The flash history offers the newest links again\n' })
   if (path === '/api/history') return reply(url.searchParams.get('kind') === 'flash'
     ? { actions: history.actions.filter(action => action.kind === 'flash'), leases: [] }
     : url.searchParams.get('kind') ? { actions: [], leases: [] } : history)

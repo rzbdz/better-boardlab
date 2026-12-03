@@ -100,8 +100,12 @@ if (process.env.CHANGELOG_LLM_URL && process.env.CHANGELOG_LLM_MODEL && since) {
     console.error(`could not write the notes with the model (${String(error.stderr ?? error.message).trim().split('\n').at(-1)}); writing the subjects instead`)
   }
 }
-if (notes) writeFileSync(join(out, 'CHANGELOG.md'), `# boardlab ${version} (${revision})\n\n${new Date().toISOString().slice(0, 10)}\n\n${notes}\n`)
-else writeFileSync(join(out, 'CHANGELOG.md'), changelog(version, revision, subjectsSince(since, 'HEAD', root), { since: given ?? previous?.version }))
+// What changed, in the release itself (the page reads it: the update celebration's what's new) and beside it (the
+// release's notes). Not in the tarball, which is packed before this; setup.sh lays it beside VERSION.
+const whatChanged = notes
+  ? `# boardlab ${version} (${revision})\n\n${new Date().toISOString().slice(0, 10)}\n\n${notes}\n`
+  : changelog(version, revision, subjectsSince(since, 'HEAD', root), { since: given ?? previous?.version })
+writeFileSync(join(out, 'CHANGELOG.md'), whatChanged)
 writeFileSync(join(out, 'release.json'), JSON.stringify(releaseMetadata({ version, revision, file, sha256, core }), null, 2) + '\n')
 writeFileSync(join(out, 'install.sh'), installer, { mode: 0o755 })
 console.log(`release ${version} (${revision}): ${join(out, file)} sha256 ${sha256.slice(0, 16)}…`)
