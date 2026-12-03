@@ -32,3 +32,36 @@ describe('the page while boardd restarts', () => {
     expect(fetch).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('a write that is a run, when its connection drops', () => {
+  it('is followed by the run id it was sent under, instead of being sent again', async () => {
+    vi.useFakeTimers()
+    const posts: string[] = []
+    let id = ''
+    let reads = 0
+    vi.stubGlobal('fetch', vi.fn(async (path: string, init?: RequestInit) => {
+      if (String(path).startsWith('api/run')) {
+        reads++
+        return json(200, reads === 1
+          ? { id, boards: ['b1'], kind: 'boot', label: '启动中', by: 'user:alice', since: '2026-12-04T00:00:00Z', line: 'step 2 of 3', status: 'running', message: null, endedAt: null }
+          : { id, boards: ['b1'], kind: 'boot', label: '启动中', by: 'user:alice', since: '2026-12-04T00:00:00Z', line: 'step 3 of 3', status: 'succeeded', message: '起来了', endedAt: '2026-12-04T00:01:00Z' })
+      }
+      id = String((init?.headers as Record<string, string>)['x-boards-run'])
+      posts.push(id)
+      throw new TypeError('Failed to fetch')
+    }))
+    const out = call<{ output: string }>('POST', 'api/boot/sdk', { board: 'b1', sdk: 'sdk-a' }, undefined, { follow: true })
+    await vi.advanceTimersByTimeAsync(5_000)
+    await expect(out).resolves.toMatchObject({ output: '起来了' })
+    // Sent once, never again.
+    expect(posts.length).toBe(1)
+    vi.useRealTimers()
+  })
+
+  it('keeps the error when boardd never took it (a read has no run)', async () => {
+    const fetch = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'))
+    vi.stubGlobal('fetch', fetch)
+    await expect(call('POST', 'api/lock', { board: 'b1', purpose: '调试' })).rejects.toThrow('Failed to fetch')
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+})

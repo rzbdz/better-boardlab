@@ -2,7 +2,7 @@
  * Browser access to boardd's API, for every frontend and for modules' UI parts. The page acts as the local user, so it
  * never handles lease tokens. Paths are relative, so a page also works behind a reverse proxy under `/boardlab/`.
  */
-import type { Action, BoardChannels, BoardDetail, DiscoveryContext, DiscoveryMethod, FlashPlan, LabPorts, LabSettings, Lease, LockResult, Market, MarketListing, MarketSearch, MarketTarget, SendResult, State } from 'boardlab-core/shared/types.ts'
+import type { Action, BoardChannels, BoardDetail, DiscoveryContext, DiscoveryMethod, FlashPlan, LabPorts, LabSettings, Lease, LockResult, Market, MarketListing, MarketSearch, MarketTarget, Run, SendResult, State } from 'boardlab-core/shared/types.ts'
 
 /**
  * The page state: the core's own (`State`), and the parts modules add beside it, filed by module id (`lab.addState`
@@ -52,11 +52,17 @@ const AWAY = new Set([502, 503, 504])
 /**
  * `signal` stops a read the page no longer wants (a search the words moved on from): the request is dropped, and its
  * answer, if it comes, is not read.
+ *
+ * A write that may be a run (`follow`: a reset, a flash, a boot) is sent under an id this page chose (`x-boards-run`);
+ * when its connection drops before the answer (boardd's worker restarted), the run goes on there and the page follows it
+ * by that id until it ends, so the person sees its outcome, not a lost connection. A request boardd never took (a read,
+ * or one whose connection dropped before it was handled) has no such run: the error stands, as before.
  */
-export async function call<T>(method: 'GET' | 'POST', path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+export async function call<T>(method: 'GET' | 'POST', path: string, body?: unknown, signal?: AbortSignal, options: { follow?: boolean } = {}): Promise<T> {
   const user = identity.get()
+  const run = options.follow ? newRunId() : null
   const send = () => fetch(path, {
-    method, headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...(user ? { 'X-Boards-User': user } : {}) },
+    method, headers: { ...(body === undefined ? {} : { 'Content-Type': 'application/json' }), ...(user ? { 'X-Boards-User': user } : {}), ...(run ? { 'x-boards-run': run } : {}) },
     body: body === undefined ? undefined : JSON.stringify(body), ...(signal ? { signal } : {}),
   })
   let response: Response
@@ -64,7 +70,16 @@ export async function call<T>(method: 'GET' | 'POST', path: string, body?: unkno
   for (let attempt = 0; ; attempt++) {
     const last = method !== 'GET' || attempt >= READ_RETRY_MS.length
     try { response = await send() }
-    catch (error) { if (last) throw error; await new Promise(resolve => setTimeout(resolve, READ_RETRY_MS[attempt])); continue }
+    catch (error) {
+      // The run may have been taken and keep going: follow it; one boardd never took leaves the error, never resent.
+      if (run && !signal?.aborted) {
+        const ended = await followRun(run, undefined, signal)
+        // The run's own outcome, in the shape both a boot's `output` and a lab's `message` are read from.
+        if (ended) { tellFetched(); return { output: ended.message, message: ended.message, followed: run } as T }
+      }
+      if (last) throw error
+      await new Promise(resolve => setTimeout(resolve, READ_RETRY_MS[attempt])); continue
+    }
     if (last || !AWAY.has(response.status)) break
     // boardd's own answer (a board host that failed is a 502 with its code): an answer, not boardd being away.
     text = await response.text()
@@ -82,20 +97,57 @@ export async function call<T>(method: 'GET' | 'POST', path: string, body?: unkno
 /** The waits before a job's stream is opened again after boardd dropped it (a worker being replaced), about 30 s in all. */
 const STREAM_RETRY_MS = [300, 700, 1500, 3000, 6000, 10_000, 10_000]
 
+/** How often a page follows a run it lost its stream for, and how long it may go without a new line. */
+const FOLLOW_MS = 2000
+const FOLLOW_QUIET_MS = 10 * 60_000
+/** The id a page chooses for the run its next job starts (`x-boards-run`), so a stream that drops can be followed. */
+const newRunId = () => Array.from({ length: 24 }, () => 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_'[Math.floor(Math.random() * 64)]).join('')
+
+/**
+ * Follow run `id` to its end after the connection that started it dropped: its outcome (`ok`, `message`), or null when
+ * there is no run to follow (boardd never took the request, or the endpoint runs nothing through `Kernel.doing`; an
+ * older boardd has no `GET /api/run`). Other errors (boardd refused to answer) stand.
+ */
+async function followRun(id: string, sink: { line(text: string): void } = { line: () => {} }, signal?: AbortSignal): Promise<{ ok: boolean, message: string } | null> {
+  let said: string | null | undefined, heard = Date.now()
+  for (;;) {
+    if (signal?.aborted) return null
+    let run: Run
+    try { run = await call<Run>('GET', `api/run?id=${encodeURIComponent(id)}`, undefined, signal) }
+    catch (error) {
+      // boardd never started it (the connection dropped before the run began): nothing is going on to follow.
+      if (error instanceof ApiError && (error.status === 404 || error.status === 501)) return null
+      throw error
+    }
+    // An answer that is not a run (an older boardd, or a proxy's own page): nothing to follow either.
+    if (typeof run?.status !== 'string') return null
+    if (run.status === 'succeeded') return { ok: true, message: run.message ?? '' }
+    if (run.status === 'cancelled') throw new ApiError(409, run.message ?? '已取消', 'cancelled')
+    if (run.status === 'failed') throw new ApiError(502, run.message ?? '失败了', 'hardware')
+    if (run.status === 'interrupted') throw new ApiError(503, run.message ?? '被打断了', 'interrupted')
+    // The run's latest line, as the stream would have shown it. Its board is busy until it ends, so a page that comes
+    // back to it sees the same run (`Run` on the board), and nothing starts a second one.
+    if (run.line !== null && run.line !== said) { sink.line(run.line); said = run.line; heard = Date.now() }
+    else if (Date.now() - heard > FOLLOW_QUIET_MS) throw new ApiError(504, `这次运行 ${Math.round(FOLLOW_QUIET_MS / 60_000)} 分钟没有新进展了；它在 boardd 里接着跑，不用再等这个页面`, 'timeout')
+    await new Promise(resolve => setTimeout(resolve, FOLLOW_MS))
+  }
+}
+
 /**
  * POST to an endpoint that answers with events (a long job): its `out` lines go to `sink` as they come, its `exit`
  * ({ok, message}) is the result, failing with the message when not ok.
  *
  * A stream that never opened because boardd is away (a proxy answered 502-504 while a worker is replaced) is requested
  * again after a wait, as a read is tried again; a refusal that says why is not, nor is a request that failed without an
- * answer (a job is a write: it may have been taken). A stream that
- * opened and then dropped before its `exit` is an error with no result — it may have been cut after the work began, and
- * asking again could do it twice. Following a job through that needs a run id the endpoint resumes (`docs/philosophy.md`,
- * boundary 17), which a module's job has not been given yet.
+ * answer (a job is a write: it may have been taken). A job is started under an id this page chose (`x-boards-run`), so a
+ * stream that drops after opening is followed by that id (`GET /api/run`) instead of asking again: the run goes on in
+ * boardd, and the page shows its outcome. A job an endpoint does not keep as a run (it runs nothing through
+ * `Kernel.doing`) has no run to follow, and a lost stream is an error with no result, as before.
  */
 export async function stream(path: string, body: unknown, sink: { line(text: string): void }, signal?: AbortSignal): Promise<{ ok: boolean, message: string }> {
   const user = identity.get()
-  const headers = { 'Content-Type': 'application/json', ...(user ? { 'X-Boards-User': user } : {}) }
+  const run = newRunId()
+  const headers = { 'Content-Type': 'application/json', ...(user ? { 'X-Boards-User': user } : {}), 'x-boards-run': run }
   const response = await (async (): Promise<Response & { body: ReadableStream<Uint8Array> }> => {
     // The body is a string every time: a stream request sent once cannot be a stream sent again otherwise.
     const text = JSON.stringify(body)
@@ -103,7 +155,15 @@ export async function stream(path: string, body: unknown, sink: { line(text: str
       // Only an answer says the request did not start: it is tried again when a proxy answered for a boardd that is
       // away (502-504 with no code of boardd's). A request that failed without an answer may have been taken — a job is
       // a write, and `call` never sends one again for the same reason.
-      const answer = await fetch(path, { method: 'POST', headers, body: text, signal })
+      let answer: Response
+      try { answer = await fetch(path, { method: 'POST', headers, body: text, signal }) }
+      catch (error) {
+        if (signal?.aborted) throw error
+        // It may have been taken: follow the run it would have started; one boardd never started leaves the error.
+        const ended = await followRun(run, sink, signal)
+        if (ended) return ended as never
+        throw error
+      }
       if (answer.ok && answer.body) return answer as Response & { body: ReadableStream<Uint8Array> }
       const said = await answer.text()
       if (attempt >= STREAM_RETRY_MS.length || !AWAY.has(answer.status) || refusal(answer.status, said).code) throw refusal(answer.status, said)
@@ -112,21 +172,34 @@ export async function stream(path: string, body: unknown, sink: { line(text: str
   })()
   const reader = response.body.getReader(), decoder = new TextDecoder()
   let buffer = ''
-  for (;;) {
-    const { value, done } = await reader.read()
-    if (done) break
-    buffer += decoder.decode(value, { stream: true })
-    let at: number
-    while ((at = buffer.indexOf('\n\n')) >= 0) {
-      const block = buffer.slice(0, at); buffer = buffer.slice(at + 2)
-      const event = /^event: (.*)$/m.exec(block)?.[1]
-      const data = block.split('\n').filter(line => line.startsWith('data: ')).map(line => line.slice(6)).join('\n')
-      if (!data) continue
-      const parsed = JSON.parse(data)
-      if (event === 'out') sink.line(String(parsed.text ?? ''))
-      else if (event === 'exit') { if (!parsed.ok) throw new Error(parsed.message); return parsed }
+  // A job's own `exit` is its result (a failure included), never a stream to follow: only a stream cut off is.
+  let exited = false
+  try {
+    for (;;) {
+      const { value, done } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      let at: number
+      while ((at = buffer.indexOf('\n\n')) >= 0) {
+        const block = buffer.slice(0, at); buffer = buffer.slice(at + 2)
+        const event = /^event: (.*)$/m.exec(block)?.[1]
+        const data = block.split('\n').filter(line => line.startsWith('data: ')).map(line => line.slice(6)).join('\n')
+        if (!data) continue
+        const parsed = JSON.parse(data)
+        if (event === 'out') sink.line(String(parsed.text ?? ''))
+        else if (event === 'exit') { exited = true; if (!parsed.ok) throw new Error(parsed.message); return parsed }
+      }
     }
+  } catch (error) {
+    // A job that said how it ended, or a stream the page itself stopped (取消, or a page going away), is that: only a
+    // stream cut off is followed.
+    if (exited || signal?.aborted) throw error
+    const ended = await followRun(run, sink, signal)
+    if (ended) return ended
+    throw error
   }
+  const ended = await followRun(run, sink, signal)
+  if (ended) return ended
   throw new Error('连接断了，没收到结果')
 }
 
@@ -181,7 +254,8 @@ export const api = {
   takeOver: (board: string) => call<{ lease: Lease, token: string }>('POST', 'api/take-over', { board }),
   /** The old name of `takeOver`, for pages loaded from a boardd that has not restarted since it was renamed. */
   forceTake: (board: string) => call<{ lease: Lease, token: string }>('POST', 'api/take-over', { board }),
-  reset: (board: string) => call('POST', 'api/reset', { board }),
+  /** A run boardd keeps: a connection cut under it is followed by its run id. */
+  reset: (board: string) => call('POST', 'api/reset', { board }, undefined, { follow: true }),
   channels: (board: string) => call<BoardChannels>('GET', `api/relay?board=${encodeURIComponent(board)}`),
   setChannel: (board: string, channel: string, action: string, ms: number | null) => call<{ message: string }>('POST', 'api/relay', { board, channel, action, ms: ms ?? undefined }),
   confirm: (board: string, request?: string | null) => call<{ message: string }>('POST', 'api/confirm', { board, request: request ?? undefined }),
@@ -191,11 +265,11 @@ export const api = {
   /** It says it stops once the current step ends: `message` says so in boardd's words. */
   cancel: (target: string) => call<{ message: string, cancelled: true }>('POST', 'api/cancel', { target }),
   cancelBoard: (board: string) => call<{ message: string }>('POST', 'api/board/cancel', { board }),
-  bootSdk: (board: string, sdk: string, method: 'load' | 'download', brk?: string) => call<{ output: string }>('POST', 'api/boot/sdk', { board, sdk, method, ...(brk ? { brk } : {}) }),
+  bootSdk: (board: string, sdk: string, method: 'load' | 'download', brk?: string) => call<{ output: string }>('POST', 'api/boot/sdk', { board, sdk, method, ...(brk ? { brk } : {}) }, undefined, { follow: true }),
   /** Where an SDK's recipe can stop early (empty when it has none). */
   bootBreaks: (board: string, sdk: string) => call<{ load: string[], download: string[] }>('GET', `api/boot/breaks?board=${encodeURIComponent(board)}&sdk=${encodeURIComponent(sdk)}`),
   /** Flash a package: a `url` the board's backend downloads itself, a file sent to boardd (its `sha256`, see upload.ts), or an image of a market by its place there; only the chosen partitions and/or the chosen layout (a preset's medium) when given, and a reset after when asked. */
-  flashPackage: (board: string, input: { url?: string, sha256?: string, image?: { market: string, path: string }, flasher?: string, partitions?: string[], layout?: string, reset?: boolean }) => call<{ output: string }>('POST', 'api/flash/package', { board, ...input }),
+  flashPackage: (board: string, input: { url?: string, sha256?: string, image?: { market: string, path: string }, flasher?: string, partitions?: string[], layout?: string, reset?: boolean }) => call<{ output: string }>('POST', 'api/flash/package', { board, ...input }, undefined, { follow: true }),
   /** What a package would write, medium by medium, without touching the board: the backend's progress (fetching the package) goes to `line`. */
   flashPlan: async (board: string, input: { url?: string, sha256?: string, image?: { market: string, path: string }, flasher?: string }, line: (text: string) => void, signal?: AbortSignal): Promise<FlashPlan> => {
     const done = await stream('api/flash/plan', { board, ...input }, { line }, signal) as unknown as { plan?: FlashPlan }
@@ -226,7 +300,7 @@ export const api = {
   /** The boards an image could be flashed onto: yours first, then free ones, then the rest with why not. */
   marketTargets: (market: string, path: string) => call<MarketTarget[]>('GET', `api/markets/${encodeURIComponent(market)}/targets?path=${encodeURIComponent(path)}`),
   /** Restart a board into its boot ROM's download mode. */
-  download: (board: string) => call('POST', 'api/download', { board }),
+  download: (board: string) => call('POST', 'api/download', { board }, undefined, { follow: true }),
   /** Keystrokes for the online console, sent as they are. */
   // People on the page type without the lock (agents use the CLI and need it).
   input: (board: string, die: string | undefined, data: string) => call('POST', 'api/console/input', { board, die, data, human: true }),
@@ -239,7 +313,7 @@ export const api = {
   configureLab: (input: { id: string, enabled: boolean, url: string, username: string, password?: string, jump: string, devices: string, fields?: Record<string, string | null> }) => call<LabSettings>('POST', 'api/labs', { ...input, password: input.password || undefined }),
   testLab: (id: string) => call<LabSettings>('POST', 'api/labs/test', { id }),
   refresh: (board: string, options: { name?: string, rename?: boolean }) => call<{ board: string, message: string }>('POST', 'api/boards/refresh', { board, ...options }),
-  rebuildLab: (id: string, host: string, keepInUse = false) => call<{ message: string }>('POST', 'api/labs/rebuild', { id, host, confirmed: true, keepInUse }),
+  rebuildLab: (id: string, host: string, keepInUse = false) => call<{ message: string }>('POST', 'api/labs/rebuild', { id, host, confirmed: true, keepInUse }, undefined, { follow: true }),
   discoverMethods: (id: string, context: DiscoveryContext = {}) => {
     const query = new URLSearchParams({ id })
     if (context.host) query.set('host', context.host)
