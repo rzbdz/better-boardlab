@@ -243,6 +243,10 @@ KillMode=process
 WantedBy=multi-user.target
 EOF
   systemctl daemon-reload; systemctl enable -q boardd.service
+  # What changed in this release, for the page to show when it first serves it: the notes made beside the tarball.
+  NOTES=$(dirname "$UNPACKED")/CHANGELOG.md
+  [ -f "$NOTES" ] || NOTES="$UNPACKED/CHANGELOG.md"
+  [ -f "$NOTES" ] && cp "$NOTES" "$PREFIX/CHANGELOG.md"
   if [ -n "$SUPERVISED" ]; then
     say "handing over to boardlab $VERSION ($REV) without stopping boardd"
     printf '{"release":"%s","version":"%s","revision":"%s"}\n' "$PREFIX/releases/$VERSION-$REV" "$VERSION" "$REV" > "$STATE/update.json"
@@ -258,11 +262,7 @@ EOF
     fi
   fi
   [ -z "$SUPERVISED" ] && systemctl restart boardd.service
-  # What changed in this release, for the page to show when it is first served: the notes made beside the tarball.
-NOTES=$(dirname "$UNPACKED")/CHANGELOG.md
-[ -f "$NOTES" ] || NOTES="$UNPACKED/CHANGELOG.md"
-[ -f "$NOTES" ] && { mkdir -p "$PREFIX"; cp "$NOTES" "$PREFIX/CHANGELOG.md"; }
-# A handover keeps the supervisor, so a changed unit (node, its flags, core dumps, the port) waits for its next start.
+  # A handover keeps the supervisor, so a changed unit (node, its flags, core dumps, the port) waits for its next start.
   if [ -n "$SUPERVISED" ] && [ "$UNIT_BEFORE" != "$(grep -v '^Description=' /etc/systemd/system/boardd.service)" ]; then
     say "the boardd unit changed; it takes effect at the next 'systemctl restart boardd' (do it while no board is locked)"
   fi
