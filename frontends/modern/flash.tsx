@@ -55,28 +55,6 @@ export function flashRecords(actions: Action[], board: string, limit = 10): Flas
   return records.sort((a, b) => Number(b.board === board) - Number(a.board === board)).slice(0, limit)
 }
 
-/**
- * A line too long for its row that slides itself, as a shop sign does: two copies of the text move as one, so the end of
- * the first meets the start of the second. On hover it stops where it is and says the whole text in its tooltip.
- */
-function Marquee({ text }: { text: string }) {
-  const ref = useRef<HTMLSpanElement>(null)
-  const [moving, setMoving] = useState(false)
-  useEffect(() => {
-    const el = ref.current
-    if (!el) return
-    const check = () => setMoving(el.scrollWidth > el.clientWidth + 4)
-    check()
-    if (typeof ResizeObserver === 'undefined') return
-    const seen = new ResizeObserver(check)
-    seen.observe(el)
-    return () => seen.disconnect()
-  }, [text])
-  return <span ref={ref} className={`fl-marq${moving ? ' go' : ''}`} title={text}>
-    <span className='in'><span>{text}</span><span aria-hidden='true'>{text}</span></span>
-  </span>
-}
-
 export interface TreeProps {
   market: string
   /** Only this SoC's entries (and those filed under none); null for all. */
@@ -234,6 +212,12 @@ export function FlashDialog({ board, close, onPackage, onSdk, initial }: { board
     return () => { live = false }
   }, [canPackage])
 
+  const endRef = useRef<HTMLInputElement | null>(null)
+  useEffect(() => {
+    const node = endRef.current
+    if (node) node.scrollLeft = node.scrollWidth
+  }, [source, url])
+
   const openHistory = () => {
     if (historyOpen) { setHistoryOpen(false); return }
     setHistoryOpen(true); setHistoryError(null)
@@ -352,7 +336,7 @@ export function FlashDialog({ board, close, onPackage, onSdk, initial }: { board
             <button type='button' className='grow' title={record.url ?? ''} onClick={() => pickHistory(record)}>
               <Icon name={record.ok ? 'clock' : 'warn'} />
               <span className='fl-hist-board'>{record.board === board.name ? <b>{record.board}</b> : record.board}</span>
-              <Marquee text={record.url ?? ''} />
+              <span className='fl-hist-url'>{record.url}</span>
               {record.why && <span className='sub small'>{record.why}</span>}
               <span className='sub small'>{when(record.at)}</span>
             </button>
@@ -376,7 +360,10 @@ export function FlashDialog({ board, close, onPackage, onSdk, initial }: { board
             board={board.name} />}
         </>)}
 
-      {source === 'link' && <label className='field'>链接<input className='input' type='url' value={url} onChange={e => setUrl(e.target.value)} placeholder='https://…/package.zip' />
+      {/* What a person reads at rest is the end of the link, the package's name: the box is scrolled there, and the
+          link coming from history or the last time lands with its caret at the end too. */}
+      {source === 'link' && <label className='field'>链接<input className='input' type='url' value={url} onChange={e => setUrl(e.target.value)} placeholder='https://…/package.zip'
+        ref={endRef} onFocus={e => { const end = e.currentTarget.value.length; e.currentTarget.setSelectionRange(end, end) }} />
         <span className='sub small'>板子所在的主机自己下载{board.lab?.packages?.schemes.length ? `（${board.lab.packages.schemes.join('、')}）` : ''}。</span></label>}
 
       {source === 'file' && <div className='field'>文件
