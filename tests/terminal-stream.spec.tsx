@@ -28,7 +28,11 @@ function fakeScreen() {
   vi.stubGlobal('EventSource', FakeEventSource)
 }
 
-afterEach(() => { cleanup(); streams().length = 0; vi.useRealTimers(); vi.unstubAllGlobals() })
+afterEach(() => {
+  cleanup(); streams().length = 0; vi.useRealTimers(); vi.unstubAllGlobals()
+  // The tests pin the tab as visible; a later suite must not inherit a property that is not jsdom's own.
+  delete (document as unknown as Record<string, unknown>).visibilityState
+})
 
 describe('a terminal screen', () => {
   it('keeps one stream while it is up, however often the page comes back to it', async () => {
