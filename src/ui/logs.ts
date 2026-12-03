@@ -83,7 +83,7 @@ export const logs = {
   },
 }
 
-/** `YYYY-MM-DD HH:MM:SS` of a Date, in local time, as serial-mux stamps its lines. */
+/** `YYYY-MM-DD HH:MM:SS` of a Date, in local time, as a console backend stamps its lines. */
 export function stamp(date: Date): string {
   const p = (n: number) => String(n).padStart(2, '0')
   return `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())} ${p(date.getHours())}:${p(date.getMinutes())}:${p(date.getSeconds())}`

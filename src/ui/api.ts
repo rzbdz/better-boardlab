@@ -227,8 +227,6 @@ export const api = {
   marketTargets: (market: string, path: string) => call<MarketTarget[]>('GET', `api/markets/${encodeURIComponent(market)}/targets?path=${encodeURIComponent(path)}`),
   /** Restart a board into its boot ROM's download mode. */
   download: (board: string) => call('POST', 'api/download', { board }),
-  /** `download`'s old path and name, for a page written before it. */
-  fastboot: (board: string) => call('POST', 'api/fastboot', { board }),
   /** Keystrokes for the online console, sent as they are. */
   // People on the page type without the lock (agents use the CLI and need it).
   input: (board: string, die: string | undefined, data: string) => call('POST', 'api/console/input', { board, die, data, human: true }),

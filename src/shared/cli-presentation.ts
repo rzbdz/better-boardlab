@@ -18,7 +18,7 @@ function boardDetails(board: Board): string {
 
 function chipDetails(board: Board, chip: Chip): string {
   if (board.lab) return `串口 ${chip.serialPath ?? '-'}（实验室那边${chip.online ? '在线' : '没有连上'}）  下载口 ${chip.downloadUsbPath ?? '-'}`
-  return `串口 ${chip.serialPath ?? '-'}${chip.alias ? `（serial-mux ${chip.alias}${chip.online ? '' : '，未绑定设备'}）` : ''}  下载口 ${chip.downloadUsbPath ?? '-'}${chip.usbId ? ` (${chip.usbId})` : ''}`
+  return `串口 ${chip.serialPath ?? '-'}${chip.alias ? `（${chip.alias}${chip.online ? '' : '，未绑定设备'}）` : ''}  下载口 ${chip.downloadUsbPath ?? '-'}${chip.usbId ? ` (${chip.usbId})` : ''}`
 }
 
 export const presentation: CliPresentation = {

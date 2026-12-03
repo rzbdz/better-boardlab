@@ -11,7 +11,7 @@ export interface ConsoleSessionOptions {
   onStatus: (status: ConsoleStatus, reason: string | null) => void
   onError: (error: unknown) => void
   /**
-   * Show each line with the time it was read, as `[HH:MM:SS] ` at its start: the backlog's own time where serial-mux
+   * Show each line with the time it was read, as `[HH:MM:SS] ` at its start: the backlog's own time where the backend
    * stamped the line, and the time it arrives for output that just came in. Off, the console shows the raw stream.
    */
   time?: boolean
@@ -69,7 +69,7 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
   let marked: string | null = null
   // The boardd process the last stream came from (its `hello`): another one on reconnect means boardd restarted.
   let boot: string | null = null, restarted = false
-  // How the backend prefixes a line with the time it was read, as its hello says (serial-mux's, say): the time is shown
+  // How the backend prefixes a line with the time it was read, as its hello says (a console's own stamp, say): the time is shown
   // at the line's start and the prefix is not drawn. No backend stamp, no reading of one.
   let LOG_STAMP: RegExp | null = null
   let retry: ReturnType<typeof setTimeout> | undefined
@@ -143,7 +143,7 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
     }
     return out
   }
-  /** The line as a console that shows times draws it: serial-mux's own stamp as the time it was read, or the time of
+  /** The line as a console that shows times draws it: the backend's own stamp as the time it was read, or the time of
    *  the stamped line before it (a stamp the daemon did not write: its clock, not one per line of a boot), or the time
    *  the backlog is drawn when nothing before it carries one. */
   const stamped = (line: string, before: string | null) => {

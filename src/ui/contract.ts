@@ -232,7 +232,7 @@ export interface ModuleUi {
    * `lab.addState` on the server side, and boardd files them under the module's id). The page hands it to the
    * module's views as `context.own`. Without it, a module has none (an older one computes nothing from its own state).
    */
-  own?(state: unknown): ModuleState | Record<string, unknown>
+  own?(state: unknown): ModuleState
   views(state: PageState, context: ViewContext): View[]
   /** Module-wide extras for frontends that know this module (services, data sources, callbacks). */
   extra?: Extra
