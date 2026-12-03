@@ -1,0 +1,203 @@
+{
+  "$comment": "This distribution's layering, enforced by core/scripts/check-architecture.mjs at build and test time. The core's own layers are checked in boardlab-core; here its files are mapped in (aliases) so modules use only what they may. Modules import only core, shared and the modules they declare.",
+  "roots": [
+    "src",
+    "frontends"
+  ],
+  "aliases": {
+    "boardlab-core/": "core/src/"
+  },
+  "layers": {
+    "shared": {
+      "path": "core/src/shared",
+      "may": []
+    },
+    "core": {
+      "path": "core/src/core",
+      "may": [
+        "shared"
+      ],
+      "typeOnly": [
+        "shared"
+      ]
+    },
+    "server": {
+      "path": "core/src/server",
+      "may": [
+        "core",
+        "shared"
+      ]
+    },
+    "cli": {
+      "path": "core/src/cli",
+      "may": [
+        "shared"
+      ]
+    },
+    "distribution-shared": {
+      "path": "src/shared",
+      "may": [
+        "core",
+        "shared",
+        "cli"
+      ],
+      "typeOnly": [
+        "core",
+        "shared",
+        "cli"
+      ],
+      "$comment": "distribution module wire contracts, CLI presentation and adapters over the core client"
+    },
+    "modules": {
+      "path": "src/modules",
+      "may": [
+        "core",
+        "shared",
+        "distribution-shared"
+      ],
+      "packages": [
+        "yaml"
+      ],
+      "$comment": "yaml: the configuration files of the systems modules manage (a bsp site), read and edited keeping their comments"
+    },
+    "module-catalog": {
+      "paths": [
+        "src/modules/*/catalog.ts"
+      ],
+      "may": [
+        "modules",
+        "core",
+        "shared",
+        "server",
+        "distribution-shared"
+      ],
+      "$comment": "a module's catalog entry: how boardd makes it from its settings, and the state directory it reaches other machines from (the ssh keys, the serial-mux daemons)"
+    },
+    "module-ui": {
+      "paths": [
+        "src/modules/*/ui.ts"
+      ],
+      "may": [
+        "shared",
+        "ui-contract",
+        "distribution-shared"
+      ],
+      "typeOnly": [
+        "shared",
+        "distribution-shared"
+      ],
+      "node": false,
+      "packages": [],
+      "$comment": "a module's views (src/ui/contract.ts): data and operations, no drawing, no frontend"
+    },
+    "module-cli": {
+      "paths": [
+        "src/modules/*/cli.ts"
+      ],
+      "may": [
+        "shared",
+        "cli",
+        "distribution-shared"
+      ],
+      "$comment": "a module's commands for the boardlab CLI: client code, beside the module but never using its server side"
+    },
+    "entry": {
+      "paths": [
+        "src/boardlab.ts",
+        "src/release.ts",
+        "src/catalog.ts",
+        "src/commands.ts"
+      ],
+      "may": [
+        "cli",
+        "module-cli",
+        "module-catalog",
+        "server",
+        "distribution-shared"
+      ],
+      "$comment": "the CLI entry and the registries scripts/modules.mjs writes"
+    },
+    "module-sdk": {
+      "paths": [
+        "src/sdk.browser.ts"
+      ],
+      "may": [
+        "core",
+        "shared",
+        "ui-contract"
+      ],
+      "typeOnly": [
+        "shared"
+      ],
+      "node": false,
+      "$comment": "what a module's part of the page imports as `boardlab/ui`: the module SDK's values (core/sdk.ts, which reads and draws nothing), the view helpers and the page's call"
+    },
+    "ui-contract": {
+      "path": "src/ui",
+      "may": [
+        "shared",
+        "distribution-shared"
+      ],
+      "typeOnly": [
+        "shared",
+        "distribution-shared"
+      ],
+      "node": false,
+      "$comment": "the layer between modules and frontends: the view contract, the browser API client, and what every frontend shares (logs, notifications, the serial console, formatting)",
+      "packages": [
+        "react",
+        "@xterm/xterm",
+        "@xterm/addon-fit",
+        "@xterm/addon-search"
+      ]
+    },
+    "frontends": {
+      "path": "frontends",
+      "may": [
+        "shared",
+        "ui-contract",
+        "page-registry",
+        "distribution-shared"
+      ],
+      "typeOnly": [
+        "shared",
+        "distribution-shared"
+      ],
+      "node": false,
+      "packages": [
+        "react",
+        "react-dom",
+        "@xterm/xterm",
+        "@xterm/addon-fit",
+        "@xterm/addon-search"
+      ],
+      "$comment": "each frontend is a whole page of its own; it renders the modules' views and knows no module's internals"
+    },
+    "page-registry": {
+      "paths": [
+        "src/uis.ts"
+      ],
+      "may": [
+        "module-ui",
+        "ui-contract"
+      ],
+      "node": false,
+      "$comment": "the registry scripts/modules.mjs writes of the modules' views"
+    }
+  },
+  "modules": {
+    "dependencies": {
+      "local": [],
+      "home-assistant": [
+        "local"
+      ],
+      "script-slots": [
+        "local"
+      ],
+      "boardctrl": [],
+      "clients": [],
+      "system": []
+    }
+  },
+  "maxLines": 800
+}
