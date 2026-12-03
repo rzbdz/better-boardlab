@@ -30,11 +30,6 @@ export interface ConsoleSession {
   dispose(): void
 }
 
-// serial-mux prefixes backlog lines with their read time. Those prefixes are read, and stripped: a console shows the
-// time of day itself (see console.tsx), and the matching below wants the line's own words.
-// eslint-disable-next-line no-control-regex
-const ANSI_CODES = /\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07]*(\x07|\x1b\\)|\x1b[@-Z\\-_]/g
-const LOG_STAMP = /^\[\d{4}-\d\d-\d\d (\d\d:\d\d:\d\d)\] ?/
 const MAX_RETRY_MS = 10_000
 /** boardd sends a `ping` every 15 s: this long without any event means the stream hangs half-open, so it is dropped. */
 export const SILENCE_MS = 40_000
@@ -56,19 +51,27 @@ const dim = (clock: string) => `\x1b[2m[${clock}]\x1b[22m `
 /** How wide a stamp is on the screen (`[HH:MM:SS] `): what a line drawn over from column 0 must start past. */
 export const STAMP_CELLS = 11
 const nowClock = () => { const at = new Date(); return `${pad(at.getHours())}:${pad(at.getMinutes())}:${pad(at.getSeconds())}` }
+/** A string's length in bytes as boardd counts output (UTF-8), which is what a resume point is in. */
+const utf8 = (value: string) => new TextEncoder().encode(value).length
 
 export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSession {
   const { board, die, onOutput, onStatus, onError, time } = options
-  const url = `api/console?raw=1&board=${encodeURIComponent(board)}${die ? `&die=${encodeURIComponent(die)}` : ''}`
+  // Where boardd left this viewer: what its last stream said it had been given. A reconnect asks for what came after
+  // it (`since=`), so output printed twice, or scrolled out of the backlog, cannot be repeated or missed.
+  let place: { epoch: string, at: number } | null = null
+  const address = () => `api/console?raw=1&board=${encodeURIComponent(board)}${die ? `&die=${encodeURIComponent(die)}` : ''}${place ? `&since=${place.epoch}:${place.at}` : ''}`
   let source: EventSource | null = null
   let status: ConsoleStatus = 'connecting'
-  let shown = false, tail = '', disposed = false, attempts = 0
+  let shown = false, disposed = false, attempts = 0
   let reason: string | null = null
   // What boardd said in the last marker on the screen: a console that keeps failing for the same reason says so once,
   // even when the words around it change (串口断开 for the stream it was live on, 串口打不开 for the retries after).
   let marked: string | null = null
   // The boardd process the last stream came from (its `hello`): another one on reconnect means boardd restarted.
   let boot: string | null = null, restarted = false
+  // How the backend prefixes a line with the time it was read, as its hello says (serial-mux's, say): the time is shown
+  // at the line's start and the prefix is not drawn. No backend stamp, no reading of one.
+  let LOG_STAMP: RegExp | null = null
   let retry: ReturnType<typeof setTimeout> | undefined
   let silence: ReturnType<typeof setTimeout> | undefined
   let pending = '', inputTimer: ReturnType<typeof setTimeout> | undefined
@@ -121,7 +124,6 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
     clearTimeout(silence)
     silence = setTimeout(() => { if (source === stream && !disposed) dropped('retry', '连接没有回应') }, SILENCE_MS)
   }
-  const lastLine = () => tail.replace(ANSI_CODES, '').split(/\r?\n/).map(line => line.replace(LOG_STAMP, '').trim()).filter(Boolean).at(-1) ?? null
   /** A console that shows the time of each line writes that `try` again: nothing (a console that does not ask), or the
    *  text with every new line counted, so the next chunk knows where a line starts. */
   const timed = (data: string): string => {
@@ -146,14 +148,15 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
    *  the backlog is drawn when nothing before it carries one. */
   const stamped = (line: string, before: string | null) => {
     if (!time) return line
-    const stamp = LOG_STAMP.exec(line)
-    return dim(stamp ? stamp[1]! : before ?? nowClock()) + line.replace(LOG_STAMP, '')
+    const stamp = LOG_STAMP?.exec(line), clock = stamp ? (stamp[1] ?? '') : null
+    // The backend's own format, drawn as its group 1 is: the clock alone, or its date too.
+    return dim(clock ?? before ?? nowClock()) + (stamp ? line.replace(LOG_STAMP!, '') : line)
   }
   /** The backlog with the time of each line: a line keeps the time of the stamped line before it, so a boot log shows
    *  the clock of its reads, not the second the page happened to reconnect. */
   const backfill = (lines: readonly string[], before: string | null) => {
     let clock = before
-    return lines.map(line => { const stamp = LOG_STAMP.exec(line); if (stamp) clock = stamp[1]!; return stamped(line, clock) })
+    return lines.map(line => { const stamp = LOG_STAMP?.exec(line); if (stamp) clock = stamp[1] ?? clock; return stamped(line, clock) })
   }
   /** Text on the screen: the page's notice as it is, a line of the board's with the time it is drawn when the console
    *  shows times. Where the next line starts is kept either way (a notice ends with a line feed). */
@@ -168,23 +171,21 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
 
   function history(event: Event) {
     const value = read(event)
-    if (!Array.isArray(value) || !value.every(line => typeof line === 'string')) {
+    if (!Array.isArray(value) || !value.every((line: unknown) => typeof line === 'string')) {
       report(new Error('Invalid console history'))
       return
     }
-    const lines = value
+    const lines = value as string[]
+    // What boardd sent is exactly what came after this viewer's place — nothing when nothing did — and `place` (the
+    // `place` event, which comes with it) is where it leaves the viewer: none of it is guessed from the text.
+    const missed = lines.length > 0 && lines[lines.length - 1] === '' ? lines.slice(0, -1) : lines
     if (!shown) {
       // The backlog is drawn at once, each line with the time it was read (see `backfill`).
-      note(backfill(lines, null).join('\r\n') + '\r\n')
+      note(backfill(missed, null).join('\r\n') + (missed.length ? '\r\n' : ''))
       shown = true
     } else {
-      const last = lastLine()
-      const at = last === null ? -1 : lines.findLastIndex(line => line.replace(ANSI_CODES, '').replace(LOG_STAMP, '').trim() === last)
-      // If the old tail is absent from this backlog, repeating all of it is worse than asking for a manual refresh.
-      const missed = at >= 0 ? lines.slice(at + 1) : []
       note(`\r\n\x1b[2m[${restarted ? `${RESTART_REASON}，` : ''}串口重新连接${missed.length ? `，补上断开期间的 ${missed.length} 行` : ''}]\x1b[0m\r\n` + (missed.length ? backfill(missed, null).join('\r\n') + '\r\n' : ''))
     }
-    tail = lines.slice(-5).map(line => line.replace(LOG_STAMP, '')).join('\n')
     attempts = 0
     restarted = false
     marked = null
@@ -197,7 +198,7 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
     retry = undefined
     closeSource()
     setStatus(shown ? 'retry' : 'connecting')
-    const stream = new EventSource(url)
+    const stream = new EventSource(address())
     source = stream
     // Closing an EventSource does not guarantee that an already queued callback will not run. Identity checks keep
     // events from an old connection from changing output, retry timers, or status on its replacement.
@@ -210,10 +211,21 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
     stream.addEventListener('hello', event => {
       if (!active()) return
       heard(stream)
-      const value = read(event) as { boot?: unknown } | undefined
+      const value = read(event) as { boot?: unknown, stamp?: unknown } | undefined
       if (typeof value?.boot !== 'string') return
+      // The backend's stamp: the page reads the time it gives and draws no prefix of its own, whatever the format.
+      try { LOG_STAMP = typeof value.stamp === 'string' && value.stamp ? new RegExp(value.stamp) : null } catch { LOG_STAMP = null }
       if (boot && boot !== value.boot) { restarted = true; setStatus('retry', RESTART_REASON) }
       boot = value.boot
+    })
+    stream.addEventListener('place', event => {
+      if (!active()) return
+      const value = read(event) as { epoch?: unknown, at?: unknown, lost?: unknown } | undefined
+      if (typeof value?.epoch !== 'string' || typeof value.at !== 'number') return
+      // Where boardd has given this viewer to: what a reconnect asks for. What could not be filled in (a console that
+      // printed more than it keeps, or one whose boardd went away and whose watch started over) is said on screen.
+      place = { epoch: value.epoch, at: value.at }
+      if (typeof value.lost === 'number' && value.lost > 0) note(`\r\n\x1b[2m[断开的这段时间里有约 ${value.lost} 行没能补上：串口输出得比留着的多]\x1b[0m\r\n`)
     })
     stream.addEventListener('history', event => { if (active()) { heard(stream); opened = true; history(event) } })
     stream.addEventListener('output', event => {
@@ -222,7 +234,7 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
       const value = read(event)
       if (typeof value !== 'string') { if (value !== undefined) report(new Error('Invalid console output')); return }
       write(value)
-      tail = (tail + value).slice(-4096).split('\n').map(line => line.replace(LOG_STAMP, '')).join('\n')
+      if (place) place = { ...place, at: place.at + utf8(value) }
     })
     stream.addEventListener('closed', event => {
       if (!active()) return

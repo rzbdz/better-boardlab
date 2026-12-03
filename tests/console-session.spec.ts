@@ -23,7 +23,7 @@ class FakeEventSource {
     listeners.push(listener)
     this.listeners.set(name, listeners)
   }
-  emit(name: 'history' | 'output' | 'closed' | 'ping' | 'hello' | 'restart', data: unknown, encoded = false) {
+  emit(name: 'history' | 'output' | 'closed' | 'ping' | 'hello' | 'restart' | 'place', data: unknown, encoded = false) {
     const event = { data: encoded || name === 'output' || typeof data !== 'string' ? JSON.stringify(data) : data } as MessageEvent
     for (const listener of this.listeners.get(name) ?? []) listener(event)
   }
@@ -128,7 +128,8 @@ describe('console session streams', () => {
     expect(streams).toHaveLength(2)
     expect(session.status).toBe('retry')
 
-    current.emit('history', ['ready', 'new'])
+    current.emit('place', { epoch: 'a1', at: 10, lost: null })
+    current.emit('history', ['new'])
     expect(session.status).toBe('live')
     expect(output.join('')).toContain('补上断开期间的 1 行')
     expect(output.join('')).toContain('new\r\n')
@@ -250,8 +251,11 @@ describe('console session streams', () => {
     output.length = 0
     streams[2]!.emit('hello', { boot: 'two' })
     expect([session.status, session.reason]).toEqual(['retry', '服务重启'])
-    streams[2]!.emit('history', ['boot', 'after'])
+    // The new boardd's watch is another one (another place): what it sends is what the page draws from here on.
+    streams[2]!.emit('place', { epoch: 'b2', at: 20, lost: null })
+    streams[2]!.emit('history', ['after'])
     expect(output.join('')).toContain('[服务重启，串口重新连接，补上断开期间的 1 行]')
+    expect(output.join('')).toContain('after\r\n')
     expect(session.status).toBe('live')
     session.dispose()
   })
@@ -269,18 +273,48 @@ describe('console session streams', () => {
 })
 
 describe('console session backlog recovery', () => {
-  it('matches the last line through ANSI styling and a log timestamp, writing only the suffix', async () => {
+  it('continues a dropped stream from the place boardd gave, not from anything in the text', async () => {
     const session = open()
-    streams[0]!.emit('history', ['[2026-11-05 14:39:11] old', '[2026-11-05 14:39:12] \x1b[32mboot ok\x1b[0m'])
+    streams[0]!.emit('place', { epoch: 'a1', at: 0, lost: null })
+    streams[0]!.emit('history', ['boot', 'prompt'])
+    streams[0]!.emit('output', '\r\nlast command\r\n')
+    // The place arrived with that output: a dropped stream asks for what comes after it.
+    streams[0]!.emit('place', { epoch: 'a1', at: 25, lost: null })
+    streams[0]!.error()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(streams[1]!.url).toBe('api/console?raw=1&board=a%20board&die=die%2F0&since=a1:25')
+    output.length = 0
+    streams[1]!.emit('output', 'after disconnect\r\n')
+    streams[1]!.emit('place', { epoch: 'a1', at: 41, lost: null })
+    streams[1]!.emit('history', [])
+    streams[1]!.error()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(streams[2]!.url).toBe('api/console?raw=1&board=a%20board&die=die%2F0&since=a1:41')
+    // Nothing came after it: a marker, and no line drawn twice.
+    output.length = 0
+    streams[2]!.emit('place', { epoch: 'a1', at: 41, lost: null })
+    streams[2]!.emit('history', [])
+    expect(output.join('')).toBe('\r\n\x1b[2m[串口重新连接]\x1b[0m\r\n')
+    session.dispose()
+  })
+
+  it('says when the console printed more than it keeps, and draws whatever came after a place it no longer has', async () => {
+    const session = open()
+    streams[0]!.emit('place', { epoch: 'a1', at: 0, lost: null })
+    streams[0]!.emit('history', ['boot'])
     output.length = 0
     streams[0]!.error()
     await vi.advanceTimersByTimeAsync(1000)
-    streams[1]!.emit('history', ['[2026-11-05 14:39:10] earlier', '[2026-11-05 14:40:12] boot ok', '[2026-11-05 14:40:13] missed one', '[2026-11-05 14:40:14] missed two'])
-    expect(output).toHaveLength(1)
-    expect(output[0]).toContain('补上断开期间的 2 行')
-    expect(output[0]).toContain('[2026-11-05 14:40:13] missed one\r\n[2026-11-05 14:40:14] missed two\r\n')
-    expect(output[0]).not.toContain('earlier\r\n')
-    expect(output[0]!.match(/boot ok/g)).toBeNull()
+    // The watch printed more than it holds: what the page missed is gone, and boardd says about how much.
+    streams[1]!.emit('place', { epoch: 'a1', at: 900_000, lost: 120 })
+    streams[1]!.emit('history', ['oldest kept'])
+    expect(output.join('')).toContain('约 120 行没能补上')
+    expect(output.join('')).toContain('oldest kept')
+    // A place of a watch gone since (boardd restarted, or the console was reopened): nothing is guessed, it starts over.
+    output.length = 0
+    streams[1]!.emit('place', { epoch: 'b2', at: 40, lost: null })
+    expect([session.status, session.reason]).toEqual(['live', null])
+    expect(output).toEqual([])
     session.dispose()
   })
 
@@ -293,9 +327,11 @@ describe('console session backlog recovery', () => {
       onStatus: (status, reason) => { statuses.push(status); reasons.push(reason) },
       onError: error => errors.push(error),
     })
-    // A backlog line's date goes; its time of day stays at the start of the line. A line serial-mux did not stamp has
-    // no time of its own, so it shows the time of the stamped line before it (or, above the first stamped line, when
-    // the backlog arrived) rather than each line of a boot claiming it was read at the same second. A stamp is dimmed.
+    // The backend says how it stamps a line (its hello): the date goes and the time of day stays at the line's start.
+    streams[0]!.emit('hello', { boot: 'one', stamp: '^\\[\\d{4}-\\d\\d-\\d\\d (\\d\\d:\\d\\d:\\d\\d)\\] ?' })
+    // A backlog line's stamp is stripped and its group 1 (the time of day) drawn, dimmed, at the line's start. A line it did not stamp has no time of its own, so it shows the time of the stamped line before
+    // it (or, above the first stamped line, when the backlog arrived) rather than each line of a boot claiming it was
+    // read at the same second.
     streams[0]!.emit('history', ['[2026-11-05 14:39:11] old', 'unstamped'])
     expect(output.join('')).toBe('\x1b[2m[14:39:11]\x1b[22m old\r\n\x1b[2m[14:39:11]\x1b[22m unstamped\r\n')
     output.length = 0
@@ -321,28 +357,16 @@ describe('console session backlog recovery', () => {
     session.dispose()
   })
 
-  it('conservatively shows only a reconnect marker if the previous tail has no match', async () => {
+  it('shows only a reconnect marker when nothing came while it was away', async () => {
     const session = open()
+    streams[0]!.emit('place', { epoch: 'a1', at: 30, lost: null })
     streams[0]!.emit('history', ['line no longer retained'])
     output.length = 0
     streams[0]!.error()
     await vi.advanceTimersByTimeAsync(1000)
-    streams[1]!.emit('history', ['different one', 'different two'])
+    streams[1]!.emit('history', [])
+    streams[1]!.emit('place', { epoch: 'a1', at: 30, lost: null })
     expect(output).toEqual(['\r\n\x1b[2m[串口重新连接]\x1b[0m\r\n'])
-    session.dispose()
-  })
-
-  it('uses output after the last history to find the continuation point', async () => {
-    const session = open()
-    streams[0]!.emit('history', ['boot', 'prompt'])
-    streams[0]!.emit('output', '\r\nlast command\r\n')
-    output.length = 0
-    streams[0]!.error()
-    await vi.advanceTimersByTimeAsync(1000)
-    streams[1]!.emit('history', ['prompt', 'last command', 'after disconnect'])
-    expect(output.join('')).toContain('补上断开期间的 1 行')
-    expect(output.join('')).toContain('after disconnect\r\n')
-    expect(output.join('')).not.toContain('last command\r\nafter')
     session.dispose()
   })
 })
