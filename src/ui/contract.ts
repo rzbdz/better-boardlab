@@ -17,6 +17,13 @@
  */
 import type { History, PageState as BasePageState } from './api.ts'
 
+/**
+ * A module's own state, as its views read it: that module's part of what boardd reported, under the names the module
+ * chose (`lab.addState` on the server side) and read by its `own` (see `ModuleUi`). The page keeps it apart from the
+ * core state (`PageState`), so a frontend never reads a field of a module it does not know.
+ */
+export type ModuleState = Record<string, unknown>
+
 // ---------- where a view goes ----------
 
 /** The page regions a module can fill. A frontend puts each where it fits its layout. */
@@ -26,10 +33,15 @@ export type Slot =
   | 'scan-result'   // what the latest finding run found, beside the ways to scan
   | 'history'       // a section of the history page
   | 'board'         // extra lines on every board's card, given the board (`views(state, { board })`)
+  | 'board-meta'    // what a frontend's board card says around the board (its empty slots, what a slot can do)
   | 'page'          // a page of its own, beside boards, discover, history and settings (its `title` names the tab)
 
-/** What the page knows when it asks: the state, and for `board` views the board in question. */
-export interface ViewContext { board?: string }
+/**
+ * What the page knows when it asks: the state, and for `board` views the board in question. `own` is the module's own
+ * part of boardd's state, read once when the module's views are computed (`ModuleUi.own`), under the names that
+ * module chose: a view of one module never sees another's fields.
+ */
+export interface ViewContext { board?: string, own?: ModuleState }
 
 /** One region a module fills. */
 export interface View {
@@ -206,10 +218,21 @@ export interface Stream {
 
 // ---------- what a module hands the page ----------
 
-/** A module's part of the page: views computed from the state, and anything else it offers frontends. */
+/**
+ * A module's part of the page: views computed from the state, and anything else it offers frontends.
+ *
+ * The state a view is given is the core's, the one every frontend reads (`PageState`); the module's own part of what
+ * boardd reported comes through `context.own`, and a view of one module never sees another's fields.
+ */
 export interface ModuleUi {
   /** The module whose part this is; its views show only while boardd has the module loaded. */
   module: string
+  /**
+   * The module's own part of `GET /api/state`, read once per state and as the names the module chose (it adds them with
+   * `lab.addState` on the server side, and boardd files them under the module's id). The page hands it to the
+   * module's views as `context.own`. Without it, a module has none (an older one computes nothing from its own state).
+   */
+  own?(state: unknown): ModuleState | Record<string, unknown>
   views(state: PageState, context: ViewContext): View[]
   /** Module-wide extras for frontends that know this module (services, data sources, callbacks). */
   extra?: Extra

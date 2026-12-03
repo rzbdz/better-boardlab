@@ -18,7 +18,7 @@ const history = {
   actions: [
     { id: 2, at: state.now, actor: 'user:bob', board: 'boardctrl-k1-cm1', kind: 'flash', detail: '刷机包 https://example.test/other.zip', ok: true, message: null,
       data: { package: { url: 'https://example.test/other.zip', flasher: 'goflash' } } },
-    { id: 1, at: state.now, actor: 'user:bob', board: 'boardctrl-k1-cm1', kind: 'reset', detail: null, ok: false, message: 'no sign of download mode' },
+    { id: 1, at: state.now, actor: 'user:bob', board: 'boardctrl-k1-cm1', kind: 'reset', title: '复位', detail: null, ok: false, message: 'no sign of download mode' },
   ],
   leases: [{ id: 'l1', board: 'boardctrl-k1-deb1', holder: 'user:alice', purpose: '临时调试', startedAt: state.now, status: 'held', endedAt: null, endReason: null }],
   scans: [],
@@ -58,6 +58,7 @@ globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestIni
   const body = typeof init?.body === 'string' ? JSON.parse(init.body) : undefined
   calls.push({ method, path: url.pathname.replace(/^\//, '') + url.search, body })
   const path = url.pathname
+  // The core state, and each module's part under its id (lab.addState in the module's setup).
   if (path === '/api/state') return reply(state)
   // Only an SDK that has a recipe can stop early: another backend answers with nothing to stop at.
   if (path === '/api/boot/breaks') return reply(url.searchParams.get('sdk') === 'k1x-2.0' ? { load: ['uboot'], download: [] } : { load: [], download: [] })

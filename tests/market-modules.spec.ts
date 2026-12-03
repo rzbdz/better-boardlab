@@ -77,8 +77,12 @@ describe.skipIf(!usable)('a module from the public market', () => {
       'const stateParts = Object.keys(lab.state("user:a"))',
       'const status = providers.map(item => lab.plugins().find(plugin => plugin.id === item.id)?.status)',
       'const ui = process.env.UI ? await import(process.env.UI) : null',
-      'const views = ui && typeof ui.ui.views === "function" ? ui.ui.views(lab.state("user:a"), {}) : []',
-      'console.log(JSON.stringify({ id: module.id, status: registered?.status, added, providers: status, state: stateParts.filter(key => !["boards","labs","modules","plugins","proposals","now","you","yields","history","consoles"].includes(key)), commands: described.map(item => item.name), heading: described[0]?.group.title ?? null, pages: views.map(view => [view.id, view.slot, view.help ?? null]) }))',
+      // The state as a page has it (core's, and each module's own part under its id), and the module's own part read
+      // through its `own` as a frontend hands it: a module whose views read its own state gets it here too.
+      'const state = lab.state("user:a")',
+      'const own = ui && typeof ui.ui.own === "function" ? ui.ui.own(state) : undefined',
+      'const views = ui && typeof ui.ui.views === "function" ? ui.ui.views(state, own ? { own } : {}) : []',
+      'console.log(JSON.stringify({ id: module.id, status: registered?.status, added, providers: status, state: stateParts.filter(key => !["boards","labs","modules","plugins","proposals","now","you","yields","history","consoles"].includes(key)), own: typeof ui?.ui.own === "function", commands: described.map(item => item.name), heading: described[0]?.group.title ?? null, pages: views.map(view => [view.id, view.slot, view.help ?? null]) }))',
     ].join('\n'))
     const root = process.cwd()
     // The page part as the browser runs it: the built file, whose own imports of `boardlab/ui` point at the SDK through

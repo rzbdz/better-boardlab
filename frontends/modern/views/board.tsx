@@ -7,7 +7,7 @@ import { Fragment, useEffect, useState, type ReactNode } from 'react'
 import { api, type PageState } from '../../../src/ui/api.ts'
 import { clearConsole, reconnectConsole, searchConsole, SerialConsole, STATUS_TEXT, type ConsoleStatus } from '../../../src/ui/console.tsx'
 import { consoleStatusText } from '../../../src/ui/console-session.ts'
-import { ACTIONS, lastRun, PURPOSES } from '../../../src/ui/format.ts'
+import { actionTitle, lastRun, PURPOSES } from '../../../src/ui/format.ts'
 import { prefs } from '../../../src/ui/notify.ts'
 import type { Board, BoardChannels, BoardDetail } from 'boardlab-core/shared/types.ts'
 import { canRediscover, useBoardActions } from '../actions.tsx'
@@ -229,7 +229,7 @@ function Side({ state, board, m, watched, openLogs }: { state: PageState, board:
     <div className="sect">这块板子</div><Facts board={board} />
     <div className="sect">最近</div>
     {!detail?.actions.length ? <div className="sub small">还没有记录。</div> : <div>{detail.actions.slice(0, 6).map(a => (
-      <div key={a.id} className="act"><time>{hhmm(a.at)}</time><div><Who id={a.actor} you={state.you} max={18} tag={false} /> <span>{ACTIONS[a.kind] ?? a.kind}{a.detail ? ` · ${a.detail}` : ''}</span>{!a.ok && <> <span className="tag bad">失败</span></>}{a.message && <div className="m" title={a.message}>{a.message}</div>}</div></div>
+      <div key={a.id} className="act"><time>{hhmm(a.at)}</time><div><Who id={a.actor} you={state.you} max={18} tag={false} /> <span>{actionTitle(a)}{a.detail ? ` · ${a.detail}` : ''}</span>{!a.ok && <> <span className="tag bad">失败</span></>}{a.message && <div className="m" title={a.message}>{a.message}</div>}</div></div>
     ))}<a className="more" href={`#/history?board=${encodeURIComponent(board.name)}`}>全部历史<Icon name="chev" /></a></div>}
   </>
 }

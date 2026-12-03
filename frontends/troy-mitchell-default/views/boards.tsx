@@ -36,7 +36,9 @@ function BoardCard(props: { board: Board, state: PageState, busy: boolean, onPro
   const mine = board.lease?.holder === state.you
   const ended = lastRun(board)
   const place = board.waiters.findIndex(waiter => waiter.holder === state.you)
-  const slot = state.slots.find(item => item.slot === board.slot)
+  // What its own slot can do comes with the board (`slotActions`), from the backend that drives it; no frontend holds
+  // a table of slots.
+  const slotActions = board.slotActions ?? board.lab?.can ?? null
   // A lab's listing can be a minute old, so its boards' consoles are offered and the lab is asked on opening.
   const online = board.chips.some(chip => chip.online) || (!!board.lab && board.chips.length > 0)
   const next = board.waiters[0]
@@ -44,8 +46,8 @@ function BoardCard(props: { board: Board, state: PageState, busy: boolean, onPro
   const vacant = !!board.lab?.empty
   // Its slot's adapter is gone: after re-cabling the wiring is stale, and the lab's rebuild starts it over.
   const gone = !!board.lab?.slotGone
-  const canReset = board.lab ? !vacant : !!slot?.canReset
-  const canFastboot = board.lab ? !vacant : !!slot?.canFastboot
+  const canReset = board.lab ? !vacant : slotActions ? slotActions.reset : true
+  const canFastboot = board.lab ? !vacant : slotActions ? slotActions.download : true
   const labSlot = board.lab && board.slotRef ? board.slotRef.split('/').slice(1).join('/') : null
   const labSettings = board.lab ? state.labs.find(item => item.id === board.lab!.id) : null
   // What waits for a person on it now, from boardd's own report (the panel in the page shows them all).
@@ -57,7 +59,7 @@ function BoardCard(props: { board: Board, state: PageState, busy: boolean, onPro
       onClick={event => { if (online && !(event.target as HTMLElement).closest('button, a, input, select, textarea, label')) props.onConsole(board) }}>
       <header className="card-head">
         <div className="title">
-          <span className="slot-tag" title={labSlot ? `也可以用槽位名操作：boardlab console ${labSlot}` : undefined}>{board.lab ? `实验室 ${board.lab.id} · ${labSlot ? `槽位 ${labSlot}` : board.lab.device}` : <>槽位 {board.slot ?? '—'}{slot?.label ? ` · ${slot.label}` : ''}</>}</span>
+          <span className="slot-tag" title={labSlot ? `也可以用槽位名操作：boardlab console ${labSlot}` : undefined}>{board.lab ? `实验室 ${board.lab.id} · ${labSlot ? `槽位 ${labSlot}` : board.lab.device}` : <>槽位 {board.slot ?? '—'}</>}</span>
           <h3>{vacant ? `空槽位 ${labSlot ?? board.name}` : board.name}</h3>
           <p className="sub">{vacant ? '还没有登记板子，串口已经可以看和输入' : board.product ?? '型号未知'}{board.soc ? ` · ${board.soc.toUpperCase()}` : ''} · {MODE[board.mode]}{board.lab?.online ? ` · 系统在线${board.lab.ip ? ` ${board.lab.ip}` : ''}` : ''}</p>
         </div>
@@ -106,7 +108,7 @@ function BoardCard(props: { board: Board, state: PageState, busy: boolean, onPro
         {!board.lease && board.lab?.heldBy && place < 0 && <button className="primary" disabled={props.busy} onClick={() => props.onPrompt({ kind: 'queue', board })}>排队</button>}
         {mine && <>
           <button disabled={props.busy || !canReset} onClick={() => props.onPrompt({ kind: 'confirm', title: `复位 ${board.name}`, body: '板子会立即重启。', action: '复位', run: () => api.reset(board.name) })}>复位</button>
-          <button disabled={props.busy || !canFastboot} title={slot && !canFastboot ? '这个槽位只能复位' : undefined} onClick={() => props.onPrompt({ kind: 'confirm', title: `${board.name} 进入下载模式`, body: '板子会重启进入 boot ROM 下载模式。', action: '进入下载模式', run: () => api.download(board.name) })}>下载模式</button>
+          <button disabled={props.busy || !canFastboot} title={!canFastboot ? '这个槽位只能复位' : undefined} onClick={() => props.onPrompt({ kind: 'confirm', title: `${board.name} 进入下载模式`, body: '板子会重启进入 boot ROM 下载模式。', action: '进入下载模式', run: () => api.download(board.name) })}>下载模式</button>
           {!!board.lab?.sdks.length && <button disabled={props.busy || !!board.lab.progress} onClick={() => props.onPrompt({ kind: 'sdkboot', board })}>用 SDK 启动</button>}
           {board.lab && !vacant && state.labs.find(lab => lab.id === board.lab!.id)?.canRelay && <button disabled={props.busy} onClick={() => props.onPrompt({ kind: 'relay', board })}>继电器</button>}
           {board.lab?.canRefresh && <button disabled={props.busy} title="槽位里换了板子以后用：重新读型号、SoC 和下载口，不用删了重加" onClick={() => props.onPrompt({ kind: 'refresh', board })}>重新读取</button>}
@@ -131,14 +133,17 @@ export function BoardsTab(props: { state: PageState, busy: boolean, onPrompt: (p
   const boards = state.boards.filter(board => !board.lab).sort((a, b) => (a.slot ?? Infinity) - (b.slot ?? Infinity))
   const labs = state.labs.filter(lab => lab.enabled || state.boards.some(board => board.lab?.id === lab.id))
   // A boardd that drives no hardware of its own (only labs, as on a server next to a lab's hosts) shows only its labs.
-  const local = state.slots.length > 0 || boards.length > 0
+  // A boardd that drives hardware of its own shows its slots beside its labs; one that lists no slots of its own (a
+  // server next to a lab's hosts) shows only its labs.
+  const local = boards.length > 0
   const [picked, setView] = useState<string | null>(null)
   const view = picked ?? (local || !labs.length ? 'boards' : `lab:${labs[0]!.id}`)
   const shown = view.startsWith('lab:') ? state.boards.filter(board => board.lab?.id === view.slice(4)) : boards
-  const empty = state.slots.filter(slot => !state.boards.some(board => board.slot === slot.slot))
+  // A slot with no board registered: an empty one a lab lists has a record of its own (`lab.empty`).
+  const empty = state.boards.filter(board => !!board.lab?.empty)
   const using = state.boards.filter(board => board.lease?.holder === state.you).length
   const queued = state.boards.filter(board => board.waiters.some(waiter => waiter.holder === state.you)).length
-  if (!state.slots.length && !state.boards.length) {
+  if (!state.boards.length) {
     return (
       <div className="blank">
         <p>还没有槽位和板子。</p>
@@ -156,7 +161,7 @@ export function BoardsTab(props: { state: PageState, busy: boolean, onPrompt: (p
             { key: `lab:${lab.id}`, label: <>实验室 {lab.id}<span className="num">{state.boards.filter(board => board.lab?.id === lab.id).length}</span></> },
             ...(lab.canListPorts && lab.enabled ? [{ key: `ports:${lab.id}`, label: <>{lab.id} 空闲端口</> }] : []),
           ]),
-          ...(local ? [{ key: 'empty', label: <>空槽位<span className="num">{empty.length}</span></> }] : []),
+          ...(local && empty.length ? [{ key: 'empty', label: <>空槽位<span className="num">{empty.length}</span></> }] : []),
         ]} />
         <div className="summary">
           <span><b>{using}</b> 块你在使用</span>
@@ -176,10 +181,10 @@ export function BoardsTab(props: { state: PageState, busy: boolean, onPrompt: (p
         {view === 'empty' && (empty.length
           ? (
             <ul className="empty-list">
-              {empty.map(slot => (
-                <li key={slot.slot}>
-                  <span className="slot-tag">槽位 {slot.slot}</span>
-                  {slot.kind === 'script' && <span className="tag">{slot.label ?? '自定义'}{slot.canFastboot ? '' : ' · 只能复位'}</span>}
+              {empty.map(board => (
+                <li key={board.name}>
+                  <span className="slot-tag">槽位 {board.slotLabel ?? board.lab?.device ?? board.name}</span>
+                  {!board.slotActions?.download && <span className="tag">只能复位</span>}
                   <span className="grow muted">扫描没有在这个槽位发现板子</span>
                 </li>
               ))}

@@ -10,10 +10,19 @@ import { Dialog, Pill, Section, time, type Prompt, type Run } from './kit.tsx'
 let registered: ModuleUi[] = []
 export function registerModuleUis(uis: ModuleUi[]) { registered = uis }
 
-/** The views of the loaded modules for one slot of the page. */
+/**
+ * The views of the loaded modules for one slot of the page. Each module is asked with the core state and its own part
+ * of boardd's state (`api.state()` carries it under the module's id), read through its `own`; no module's state is
+ * ever in front of another's views.
+ */
 export function viewsFor(state: PageState, slot: View['slot'], context: ViewContext = {}): View[] {
   return registered.filter(ui => state.modules.some(module => module.id === ui.module))
-    .flatMap(ui => { try { return ui.views(state, context) } catch { return [] } }).filter(view => view.slot === slot)
+    .flatMap(ui => {
+      try {
+        const own = ui.own ? ui.own(state) : undefined
+        return ui.views(state, { ...context, ...(own ? { own } : {}) })
+      } catch { return [] }
+    }).filter(view => view.slot === slot)
 }
 
 const TONE: Record<Badge['tone'], 'ok' | 'warn' | 'mine' | 'err'> = { neutral: 'mine', ok: 'ok', info: 'mine', warn: 'warn', error: 'err', mine: 'mine' }

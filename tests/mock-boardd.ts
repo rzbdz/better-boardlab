@@ -65,15 +65,18 @@ export function mockState(you = 'user:alice'): State {
     }],
     firmware: [{ soc: 'k3', purpose: 'fsbl', path: 'firmware/k3/FSBL.bin', sha256: 'a'.repeat(64), note: null }],
     proposals: [{ id: 'p1', scanId: 's1', kind: 'new-board', board: null, slot: 2, summary: '槽位 2 上的新板子：k1-x_deb1，串口 USB 1.3，下载口 1-1.2', change: { name: 'k1-deb1-2' }, status: 'pending' }],
-    slots: [
-      { slot: 1, kind: 'ha', label: null, resetEntity: 'switch.board_1_reset', fastbootEntity: 'button.board_1_fastboot_mode', resetScript: null, fastbootScript: null, device: null, confirmedAt: now, canReset: true, canFastboot: true },
-      { slot: 5, kind: 'script', label: '米家插座 · 工位 3', resetEntity: null, fastbootEntity: null, resetScript: '#!/bin/bash\necho off-on', fastbootScript: null, device: null, confirmedAt: now, canReset: true, canFastboot: false },
-    ],
-    scan: { id: 's1', holder: you, scope: [1, 2], status: 'done', startedAt: now, finishedAt: now, message: null,
-      steps: [{ seq: 1, at: now, slot: 1, summary: '按 fastboot：串口 USB 1.2 有反应' }, { seq: 2, at: now, slot: 2, summary: '新下载口 1-1.2，读到 k1-x_deb1' }],
-      result: [{ slot: 1, board: 'desk-k1', chips: [{ die: 'die0', serialPath: '/dev/serial/by-path/pci-0000-usb-0:1.2:1.0-port0', downloadUsbPath: '1-1.1', usbId: '361c:1001', product: 'k1-x_deb1', pending: false }], flags: [] },
-        { slot: 2, board: null, chips: [{ die: 'die0', serialPath: '/dev/serial/by-path/pci-0000-usb-0:1.3:1.0-port0', downloadUsbPath: '1-1.2', usbId: '361c:1001', product: 'k1-x_deb1', pending: true }], flags: [] }] },
-    ha: { enabled: true, url: 'http://homeassistant.local:8123', hasToken: true, verifiedAt: now, verifyOk: true, verifyMessage: '控制器 1 个槽位' },
+    // A module's part is filed under its id (lab.addState in its setup): the local module's slots and last scan.
+    local: {
+      slots: [
+        { slot: 1, kind: 'ha', label: null, resetEntity: 'switch.board_1_reset', fastbootEntity: 'button.board_1_fastboot_mode', resetScript: null, fastbootScript: null, device: null, confirmedAt: now, canReset: true, canFastboot: true },
+        { slot: 5, kind: 'script', label: '米家插座 · 工位 3', resetEntity: null, fastbootEntity: null, resetScript: '#!/bin/bash\necho off-on', fastbootScript: null, device: null, confirmedAt: now, canReset: true, canFastboot: false },
+      ],
+      scan: { id: 's1', holder: you, scope: [1, 2], status: 'done', startedAt: now, finishedAt: now, message: null,
+        steps: [{ seq: 1, at: now, slot: 1, summary: '按 fastboot：串口 USB 1.2 有反应' }, { seq: 2, at: now, slot: 2, summary: '新下载口 1-1.2，读到 k1-x_deb1' }],
+        result: [{ slot: 1, board: 'desk-k1', chips: [{ die: 'die0', serialPath: '/dev/serial/by-path/pci-0000-usb-0:1.2:1.0-port0', downloadUsbPath: '1-1.1', usbId: '361c:1001', product: 'k1-x_deb1', pending: false }], flags: [] },
+          { slot: 2, board: null, chips: [{ die: 'die0', serialPath: '/dev/serial/by-path/pci-0000-usb-0:1.3:1.0-port0', downloadUsbPath: '1-1.2', usbId: '361c:1001', product: 'k1-x_deb1', pending: true }], flags: [] }] },
+    },
+    'home-assistant': { ha: { enabled: true, url: 'http://homeassistant.local:8123', hasToken: true, verifiedAt: now, verifyOk: true, verifyMessage: '控制器 1 个槽位' } },
     // An agent's ask to a person at the bench, as the human module carries it (the title is made up for the test).
     human: { open: 1, items: [{ id: 7, at: now, actor: 'claude:bench-test', kind: 'task', title: '把测试板接到端口 2', body: '接好后板上的灯会常亮。', status: 'open', subject: null, source: 'ask', resolution: null }] },
   } as unknown as State

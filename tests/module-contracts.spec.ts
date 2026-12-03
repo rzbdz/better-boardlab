@@ -1,10 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { BoardsApiError, type BoardsClient } from 'boardlab-core/shared/client.ts'
-import { localClient } from '../src/shared/local-client.ts'
-import { scriptSlotsClient } from '../src/shared/script-slots-client.ts'
-import { homeAssistantClient } from '../src/shared/home-assistant-client.ts'
-import { sdkCommand, sdkFollowing } from '../src/shared/boardctrl-client.ts'
-import { socFromProduct } from '../src/shared/local.ts'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
 
 function transport() {
   const calls: Array<{ method: string, path: string, body?: unknown }> = []
@@ -15,6 +12,19 @@ function transport() {
   } as unknown as BoardsClient
   return { client, calls, streams }
 }
+
+/**
+ * The public market's own module clients, as a machine's page and CLI reach them. This distribution keeps no copy: a
+ * copy here would drift from the module that owns it. The market is whatever `BOARDLAB_PUB_MARKET` names, as the
+ * page-parts test reads it.
+ */
+const MARKET = process.env.BOARDLAB_PUB_MARKET ?? join(process.cwd(), '..', 'boardlab-modules-pub')
+const load = async (file: string) => import(pathToFileURL(join(MARKET, file)).href)
+const { localClient } = await load('local-client.ts')
+const { scriptSlotsClient } = await load('script-slots-client.ts')
+const { homeAssistantClient } = await load('home-assistant-client.ts')
+const { sdkCommand, sdkFollowing } = await load('boardctrl-client.ts')
+const { socFromProduct } = await load('local/shared.ts')
 
 describe('module client contracts', () => {
   it('keeps the local scan routes and payloads', async () => {
@@ -68,7 +78,7 @@ describe('module client contracts', () => {
     const client = {
       streamCommand: async (_path: string, payload: { args: string[] }, out: (stream: 'stdout' | 'stderr', text: string) => void) => { asked.push(payload.args); return answers.shift()!(out) },
     } as unknown as BoardsClient
-    const result = await sdkFollowing(client, ['build', 'k3-sdk', 'linux', '--timeout', '600'], false, (_stream, text) => told.push(text), [1, 1])
+    const result = await (sdkFollowing as (...args: any[]) => Promise<{ code: number, download: null }>)(client, ['build', 'k3-sdk', 'linux', '--timeout', '600'], false, (_stream: 'stdout' | 'stderr', text: string) => told.push(text), [1, 1])
     // The build's own exit code, from the follow that saw it end; the build was asked for once.
     expect(result).toEqual({ code: 3, download: null })
     expect(asked).toEqual([['build', 'k3-sdk', 'linux', '--timeout', '600'], ['job', 'k3-sdk', 'j-42', '--follow'], ['job', 'k3-sdk', 'j-42', '--follow']])

@@ -67,14 +67,18 @@ describe('TroyMitchellDefault frontend', () => {
       id: 'boardctrl', confirmed: true, method: 'bind', host: 'host-b', slot: 'host-b/s6', values: { usb: '1-1.3', console: 'ttyUSB8', soc: 'k3' } }), wait)
   })
 
-  it('names every action in the history with the shared table, never a raw id', async () => {
-    const { ACTIONS } = await import('../src/ui/format.ts')
+  it('names every action in the history the way its record does, never a raw kind', async () => {
+    const { actionTitle } = await import('../src/ui/format.ts')
     await tab('历史')
-    expect(await screen.findByText(ACTIONS.reset!, {}, wait)).toBeTruthy()
-    // Every id the shared table names is this frontend's too: it re-exports the table rather than keeping a copy
-    // that drifts (its own copy had lost thirteen, the manual board registration among them).
+    // The record's own title is what a page shows; a record from a module is named by the module that wrote it, and a
+    // page carries no table of another layer's words.
+    expect(await screen.findByText(actionTitle({ kind: 'reset', title: '复位' }), {}, wait)).toBeTruthy()
+    expect(actionTitle({ kind: 'ha-test', title: '验证 HA' })).toBe('验证 HA')
+    expect(actionTitle({ kind: 'ha-test' })).toBe('ha-test')
+    expect(actionTitle({ kind: 'reset', title: '复位' })).toBe('复位')
+    // Troy re-exports this frontend's own function rather than keeping a copy that drifts.
     const kit = await import('../frontends/troy-mitchell-default/kit.tsx')
-    expect(kit.ACTIONS).toBe(ACTIONS)
+    expect(kit.actionTitle).toBe(actionTitle)
   })
 
   it('starts automatic discovery for the card\'s slot', async () => {

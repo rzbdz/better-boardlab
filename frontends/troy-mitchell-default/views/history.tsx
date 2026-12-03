@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react'
 import { api, type History, type PageState } from '../../../src/ui/api.ts'
 import { ViewPanel, viewsFor } from '../render.tsx'
-import { ACTIONS, LEASE, Section, shortenLinks, time, who } from '../kit.tsx'
+import { actionTitle, LEASE, Section, shortenLinks, time, who } from '../kit.tsx'
 
 export function HistoryTab({ refreshKey, state }: { refreshKey: number, state: PageState }) {
   const [history, setHistory] = useState<History | null>(null)
@@ -26,7 +26,7 @@ export function HistoryTab({ refreshKey, state }: { refreshKey: number, state: P
               <time>{time(action.at)}</time>
               <span className="actor">{who(action.actor)}</span>
               <span className="what">
-                <b>{ACTIONS[action.kind] ?? action.kind}</b>
+                <b>{actionTitle(action)}</b>
                 {action.board && <span className="tag">{action.board}</span>}
                 {action.detail && <span className="muted detail">{shortenLinks(action.detail)}</span>}
                 {!action.ok && <span className="warn detail">失败：{action.message}</span>}

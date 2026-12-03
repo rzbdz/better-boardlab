@@ -1,9 +1,6 @@
 /** User-facing CLI presentation owned by this distribution, not by boardlab-core. */
 import type { Board, Chip, State } from 'boardlab-core/shared/types.ts'
 import type { CliPresentation } from 'boardlab-core/cli/command.ts'
-import type { Slot } from './local.ts'
-
-type DistributionState = State & { slots?: Slot[] }
 
 function boardPlace(board: Board): string {
   return board.lab ? `[实验室 ${board.lab.id} ${board.lab.empty ? '空槽位' : board.lab.device}]` : board.slot === null ? '  -' : `[${board.slot}]`
@@ -28,9 +25,11 @@ export const presentation: CliPresentation = {
   boardPlace,
   boardDetails,
   chipDetails,
-  emptyPlaces(state) {
-    const local = state as DistributionState
-    return (local.slots ?? []).filter(slot => !state.boards.some(board => board.slot === slot.slot)).map(slot => `[${slot.slot}] （空槽位）`)
+  emptyPlaces(state: State) {
+    // A slot with no board in it, as the boardd that lists the slots sends them (each module's own part is under its
+    // id): a list this distribution carries nothing of its own in.
+    const slots = (state as unknown as { local?: { slots?: Array<{ slot: number }> } }).local?.slots ?? []
+    return slots.filter(slot => !state.boards.some(board => board.slot === slot.slot)).map(slot => `[${slot.slot}] （空槽位）`)
   },
   stateDetails(state) {
     return state.proposals.length ? `\n${state.proposals.length} 条扫描改动建议待确认：boardlab proposals` : null

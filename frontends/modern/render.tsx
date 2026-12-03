@@ -27,9 +27,19 @@ class ViewBoundary extends Component<{ title: string, children: ReactNode }, { e
 
 let registered: ModuleUi[] = []
 export function registerModuleUis(uis: ModuleUi[]) { registered = uis }
+/**
+ * The views one module offers for a slot. It is asked with the core state and the module's own part of boardd's state
+ * (`api.state()` carries it under the module's id), read through the module's `own`; a module that offers no `own` has
+ * none, and no other module's state is ever in front of it.
+ */
 export function viewsFor(state: PageState, slot: View['slot'], context: ViewContext = {}): View[] {
   return registered.filter(ui => state.modules.some(module => module.id === ui.module))
-    .flatMap(ui => { try { return ui.views(state, context) } catch { return [] } }).filter(view => view.slot === slot)
+    .flatMap(ui => {
+      try {
+        const own = ui.own ? ui.own(state) : undefined
+        return ui.views(state, { ...context, ...(own ? { own } : {}) })
+      } catch { return [] }
+    }).filter(view => view.slot === slot)
 }
 
 const TAG: Record<Badge['tone'], string> = { neutral: '', ok: 'ok', info: 'info', warn: 'warn', error: 'bad', mine: 'info' }

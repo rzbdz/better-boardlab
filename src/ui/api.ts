@@ -3,13 +3,13 @@
  * never handles lease tokens. Paths are relative, so a page also works behind a reverse proxy under `/boardlab/`.
  */
 import type { Action, BoardChannels, BoardDetail, DiscoveryContext, DiscoveryMethod, FlashPlan, LabPorts, LabSettings, Lease, LockResult, Market, MarketListing, MarketSearch, MarketTarget, SendResult, State } from 'boardlab-core/shared/types.ts'
-import type { Scan, Slot } from '../shared/local.ts'
-import type { HaSettings } from '../shared/home-assistant.ts'
 
-/** The normalized page state, including the module-owned fields boardd adds when their modules are loaded. */
-export type PageState = State & { slots: Slot[], scan: Scan | null, ha: HaSettings | null }
-type RawPageState = State & Partial<Pick<PageState, 'slots' | 'scan' | 'ha'>>
-const page = (state: RawPageState): PageState => ({ ...state, slots: state.slots ?? [], scan: state.scan ?? null, ha: state.ha ?? null } as PageState)
+/**
+ * The page state: the core's own (`State`), and the parts modules add beside it, filed by module id (`lab.addState`
+ * on the server side). A frontend reads only the core's fields; each module's part reaches that module's views through
+ * `ModuleUi.own` (`context.own` in `src/ui/contract.ts`), never a frontend.
+ */
+export type PageState = State
 /** Actions and locks, and whatever modules add (`scans`). */
 export type History = { actions: Action[], leases: Lease[] } & Record<string, unknown>
 
@@ -148,7 +148,11 @@ function readModels(): Promise<string[]> {
 export interface FilesUsage { used: number, files: number, pending: number, max: number, free: number | null, keepDays: number }
 
 export const api = {
-  state: () => call<RawPageState>('GET', 'api/state').then(page),
+  /**
+   * boardd's whole state: the core's `State`, and each module's own part under its id (`lab.addState` on the server
+   * side). A frontend hands the whole thing to the modules' views; each module's `own` picks its part.
+   */
+  state: () => call<State & Record<string, unknown>>('GET', 'api/state'),
   board: (name: string) => call<BoardDetail>('GET', `api/board?name=${encodeURIComponent(name)}`),
   /** Models people typed in themselves, most recent first: read once per page, `refresh` to read again. */
   models: (refresh = false) => { if (refresh) { modelsEpoch++; modelsCache = null; modelsRead = null } return readModels() },

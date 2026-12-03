@@ -1,7 +1,7 @@
 /** Discover, history and settings. */
 import { useEffect, useMemo, useState } from 'react'
 import { api, frontends, identity, type FilesUsage, type FrontendList, type History, type PageState } from '../../../src/ui/api.ts'
-import { ACTIONS } from '../../../src/ui/format.ts'
+import { actionTitle } from '../../../src/ui/format.ts'
 import { ask, insecureHelp, onPrefs, permission, prefs, support, TOPICS, type Topic } from '../../../src/ui/notify.ts'
 import type { Board, LabSettings, Proposal } from 'boardlab-core/shared/types.ts'
 import { age, Confirm, copyText, fmtAt, Icon, model, slotOf, upper, useUI, Who } from '../kit.tsx'
@@ -145,7 +145,7 @@ export function HistoryPage({ state, refreshKey, initialBoard }: { state: PageSt
   const rows = useMemo(() => {
     const list = (history?.actions ?? []).filter(a => a.kind !== 'lab-ports' && a.kind !== 'lab-sync')
       .filter(a => kind === 'mine' ? a.actor === state.you : kind === 'fail' ? !a.ok : true).filter(a => !board || a.board === board)
-      .filter(a => !q || [a.actor, a.board, a.board && upper(a.board), a.kind, ACTIONS[a.kind], a.detail, a.message].join(' ').toLowerCase().includes(q))
+      .filter(a => !q || [a.actor, a.board, a.board && upper(a.board), a.kind, actionTitle(a), a.detail, a.message].join(' ').toLowerCase().includes(q))
     const out: Array<{ a: typeof list[number], n: number }> = []
     for (const a of list) { const last = out.at(-1); if (last && last.a.kind === a.kind && last.a.board === a.board && last.a.actor === a.actor && last.a.ok === a.ok && (last.a.message ?? '').slice(0, 60) === (a.message ?? '').slice(0, 60)) last.n++; else out.push({ a, n: 1 }) }
     return out
@@ -163,7 +163,7 @@ export function HistoryPage({ state, refreshKey, initialBoard }: { state: PageSt
         : tab === 'actions' ? <>
           <div className="hist">{rows.slice(0, limit).map(({ a, n }) => (
             <div key={a.id} className="hrow"><time>{fmtAt(a.at)}</time><div><Who id={a.actor} you={state.you} max={22} /></div>
-              <div className="what">{!a.ok && <><span className="tag bad">失败</span> </>}<b>{ACTIONS[a.kind] ?? a.kind}</b>{a.board && <> <span className="bd">{upper(a.board)}</span></>}{a.detail ? ` · ${a.detail}` : ''}{n > 1 && <> <span className="tag">×{n}</span></>}
+              <div className="what">{!a.ok && <><span className="tag bad">失败</span> </>}<b>{actionTitle(a)}</b>{a.board && <> <span className="bd">{upper(a.board)}</span></>}{a.detail ? ` · ${a.detail}` : ''}{n > 1 && <> <span className="tag">×{n}</span></>}
                 {a.message && <div className={`m${open === a.id ? ' open' : ''}`} title="点开看全文" onClick={() => setOpen(open === a.id ? null : a.id)}>{a.message}</div>}</div></div>
           ))}{!rows.length && <div className="empty-state"><p>没有记录</p></div>}</div>
           {rows.length > limit && <div className="more-row"><button className="pill sm" onClick={() => setLimit(limit + 200)}>显示更多（还有 {rows.length - limit} 条）</button></div>}

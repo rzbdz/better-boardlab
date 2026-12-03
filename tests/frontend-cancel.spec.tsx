@@ -88,8 +88,9 @@ describe('a job that cannot be stopped is not offered as one', () => {
 
   it('the scan says it can be stopped, and settles once it is', async () => {
     const { ui } = await import(/* @vite-ignore */ join(PUB_MARKET, 'local/ui.js')) as { ui: ModuleUi }
-    const page = { ...state, slots: [{ slot: 1, canFastboot: true }], scan: null, boards: state.boards.map(board => ({ ...board, lease: null })) } as never
-    const scan = ui.views(page, {}).find(view => view.id === 'scan')!
+    const page = { ...state, boards: state.boards.map(board => ({ ...board, lease: null })) } as never
+    // The local module's own part carries the slots it scans (a module's state is filed under its id).
+    const scan = ui.views(page, { own: { slots: [{ slot: 1, canFastboot: true }], scan: null } }).find(view => view.id === 'scan')!
     const start = (scan.body.find(element => element.kind === 'actions') as { actions: Array<{ id: string, kind: string, cancellable?: boolean, start?: Function }> }).actions.find(op => op.id === 'scan')!
     expect(start).toMatchObject({ kind: 'job', cancellable: true })
     const stop = new AbortController()
@@ -102,7 +103,7 @@ describe('a job that cannot be stopped is not offered as one', () => {
 
   it('a first boardctrl install that the page stopped is cancellable, and does not remove the lab boardd still installed', async () => {
     const { ui } = await import(/* @vite-ignore */ join(PUB_MARKET, 'boardctrl/ui.js')) as { ui: ModuleUi }
-    const views = ui.views(state as never, {})
+    const views = ui.views(state as never, { own: (ui.own ? ui.own(state) : {}) })
     const find = (elements: unknown[]): { submit: { id: string, start: Function, cancellable?: boolean } } | null => {
       for (const element of elements as Array<Record<string, unknown>>) {
         if (element.kind === 'form' && (element.submit as { id?: string })?.id === 'install' && (element.submitLabel === '添加并安装')) return element as never
