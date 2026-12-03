@@ -270,21 +270,30 @@ export interface PanelSpec {
 }
 const panelStore = {
   specs: new Map<string, PanelSpec>(),
+  /**
+   * What the layer draws: a copy replaced on every change. `useSyncExternalStore` re-renders only when the snapshot it
+   * is handed is a new value, so handing back the live map would leave an open window showing the module's first
+   * answer for ever — the debugger read that arrives a moment after the window opened would never be seen.
+   */
+  view: new Map<string, PanelSpec>(),
   listeners: new Set<() => void>(),
   subscribe(listener: () => void) { this.listeners.add(listener); return () => { this.listeners.delete(listener) } },
-  snapshot() { return this.specs },
-  put(spec: PanelSpec) { this.specs.set(spec.type, spec); for (const fn of this.listeners) fn() },
-  drop(type: string) { if (this.specs.delete(type)) for (const fn of this.listeners) fn() },
+  snapshot() { return this.view },
+  changed() { this.view = new Map(this.specs); for (const fn of this.listeners) fn() },
+  put(spec: PanelSpec) { this.specs.set(spec.type, spec); this.changed() },
+  drop(type: string) { if (this.specs.delete(type)) this.changed() },
 }
 /** A panel element, rendered by a module view: invisible where it stands; the page's panel layer draws it. */
 function PanelSlot({ element }: { element: Extract<Element, { kind: 'custom' }> }) {
   const data = (element.data ?? {}) as { title?: string, icon?: string, board?: string, tabTitle?: string, terminal?: { api: string, id: string }, toolbar?: Element[] }
   const title = data.title ?? '面板'
   const icon = data.icon ?? 'plug'
+  // The fallback is the module's content and changes with the module's data (a debugger that was just read): the window
+  // has to draw the new one. It is a fresh array on every draw, so this effect runs with each of the page's renders.
   useEffect(() => {
     panelStore.put({ type: element.type, title, icon, board: data.board, tabTitle: data.tabTitle, terminal: data.terminal, toolbar: Array.isArray(data.toolbar) ? data.toolbar : undefined, fallback: element.fallback })
     return () => panelStore.drop(element.type)
-  }, [element.type, title, icon, data.board, data.tabTitle, data.terminal?.api, data.terminal?.id])
+  }, [element.type, title, icon, data.board, data.tabTitle, data.terminal?.api, data.terminal?.id, element.fallback])
   return null
 }
 /**
