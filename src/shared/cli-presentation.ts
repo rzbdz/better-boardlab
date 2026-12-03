@@ -36,6 +36,6 @@ export const presentation: CliPresentation = {
     return state.proposals.length ? `\n${state.proposals.length} 条扫描改动建议待确认：boardlab proposals` : null
   },
   lockTokenHint(token) {
-    return `直接用 smtty 输入时带上 --token ${token}（或设 SERIAL_MUX_TOKEN）；不带的只能看输出`
+    return `直接往串口写入时带上 --token ${token}；不带的只能看输出`
   },
 }
