@@ -82,6 +82,7 @@ function BoardCard(props: { board: Board, state: PageState, busy: boolean, onPro
         {board.lab.mediaBoot.available ? `下载模式是短接的：复位时经 ${board.lab.mediaBoot.method} 从板载介质启动` : '下载模式是短接的：复位后停在下载模式，只能从内存启动'}
       </p>}
       {board.lab?.leaseError && <p className="warn">实验室租约没有跟上锁：{board.lab.leaseError}</p>}
+      {board.lab?.leaseLapsedAt && <p className="warn small">实验室的租约在 {time(board.lab.leaseLapsedAt)} 前后过期过（boardd 不在的时候），板子又被重新租下来：锁还是持有人在的，但中途可能有别人直接用过这块板，之前的结果先别当真。</p>}
       {board.lease && (
         <div className="holder">
           <div className="line"><span className="label">使用者</span><b>{who(board.lease.holder)}</b><span className="muted">自 {time(board.lease.startedAt)}</span></div>

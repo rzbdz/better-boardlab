@@ -108,7 +108,7 @@ export interface Model {
   /** A person stepped in on this board for one action: the panel is theirs until that action ends (its lock is not). */
   forced: boolean
   holder: string | null, since: string | null, purpose: string | null, queued: number, canConfirm: boolean
-  flags: { attn: string | null, gone: boolean, busy: Busy | null, progress: string | null, booting: string | null, pct: number | null, offline: boolean, error: string | null }
+  flags: { attn: string | null, gone: boolean, busy: Busy | null, progress: string | null, booting: string | null, pct: number | null, offline: boolean, error: string | null, lapsedAt: string | null }
 }
 /**
  * The lock is the main state (free / yours / someone else's / the lab's / an empty slot). Waiting for a person, a lost
@@ -132,6 +132,7 @@ export function model(b: Board, you: string): Model {
   const flags = {
     attn: lab?.attention ?? null, gone: !!lab?.slotGone, busy, progress, booting, pct: pct != null ? Number(pct) : null,
     offline: !lab?.empty && !lab?.slotGone && b.chips.length > 0 && !b.chips.some(c => c.online), error: lab?.leaseError ?? null,
+    lapsedAt: lab?.leaseLapsedAt ?? null,
   }
   const key = lock === 'empty' ? 'empty' : flags.attn ? 'attn' : flags.gone ? 'gone' : lock
   const word = flags.attn ? '等人操作' : forced ? '强制接管中' : busy ? busy.label : lock === 'empty' ? '空槽位' : flags.gone ? '串口离线' : flags.progress ? (mine ? '运行中' : '忙碌中')

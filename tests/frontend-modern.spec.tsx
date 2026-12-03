@@ -171,6 +171,21 @@ describe('Modern frontend', () => {
     go('#/')
   })
 
+  it('says on a board whose lab lease ran out under its lock that the last run may not be its own', async () => {
+    const board = state.boards.find(b => b.name === 'boardctrl-k1-cm1')!
+    const was = board.lab
+    board.lab = { ...was!, leaseLapsedAt: '2026-12-03T01:02:03.000Z' }
+    go(`#/board/${board.name}`)
+    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K1-CM1'), wait)
+    const detail = document.querySelector('.detail') as HTMLElement
+    await waitFor(() => expect(detail.textContent).toContain('实验室的租约中途过期过'), wait)
+    // It says what it means for the person holding the board, and that letting go ends it.
+    expect(detail.textContent).toContain('可能有别人直接用过')
+    expect(detail.textContent).toContain('放锁以后这条就不再提示')
+    board.lab = was
+    go('#/')
+  })
+
   it('lets a person pick the console\'s colours, a dark and a light of each, and remembers it', async () => {
     go('#/settings')
     // The appearance section is the page's own (not a module's): its address is its own id.

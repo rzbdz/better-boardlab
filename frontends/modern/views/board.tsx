@@ -250,6 +250,7 @@ function Flags({ board, m, act }: { board: Board, m: Model, act: ReturnType<type
       {canStop(board, m) && <button className="pill sm" disabled={act.has('cancel')} onClick={act.cancel}>{act.has('cancel') ? <span className="spin" /> : <Icon name="x" />}取消</button>}</div>}
     {m.flags.offline && <div className="flag"><Icon name="plug" /><div><b>串口不在线</b><span>板子可能没上电，或者串口线松了。</span></div></div>}
     {m.flags.error && <div className="flag bad"><Icon name="warn" /><div><b>锁和实验室对不上</b><span>{m.flags.error}</span></div></div>}
+    {m.flags.lapsedAt && <div className="flag attn"><Icon name="warn" /><div><b>实验室的租约中途过期过</b><span>{new Date(m.flags.lapsedAt).toLocaleString()} 前后，boardd 不在这段时间里实验室的租约到期了，板子又被重新租下来。锁还是你的，但中途可能有别人直接用过这块板：之前跑出来的结果先别当真；放锁以后这条就不再提示。</span></div></div>}
   </>
 }
 
