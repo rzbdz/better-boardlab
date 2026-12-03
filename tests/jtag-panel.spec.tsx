@@ -73,7 +73,8 @@ test('is one plug button over the page, opening a manager that attaches to a boa
   expect(button.getAttribute('title')).toContain('拖动')
   await act(async () => { fireEvent.click(button) })
   const dialog = await waitFor(() => screen.getByRole('dialog'), { timeout: 4000 })
-  expect(within(dialog).getByText(/J-Link/)).toBeTruthy()
+  // The module reads its debuggers when the page first draws it; the window shows them once that answer is in.
+  await waitFor(() => expect(within(dialog).getByText(/J-Link/)).toBeTruthy(), { timeout: 4000 })
   expect(within(dialog).getAllByText(/未接/).length).toBeGreaterThan(0)
   const form = await waitFor(() => dialog.querySelector('form') as HTMLFormElement, { timeout: 4000 })
   // The form offers attaching to a board, with the page's boards to pick from.
