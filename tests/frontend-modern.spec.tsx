@@ -1061,6 +1061,17 @@ describe('Modern frontend', () => {
     go('#/')
   })
 
+  it('draws a setting the lab declares itself beside the four, filled from what was saved, and saves it by key', async () => {
+    go('#/settings/lab-shelf')
+    const panel = await waitFor(() => { const found = [...document.querySelectorAll('section.panel')].find(el => el.querySelector('h2')?.textContent?.startsWith('货架')); expect(found).toBeTruthy(); return found as HTMLElement }, wait)
+    const own = within(panel).getByPlaceholderText('lab-a') as HTMLInputElement
+    expect(own.value).toBe('lab-a')
+    fireEvent.change(own, { target: { value: 'lab-b' } })
+    fireEvent.click(within(panel).getAllByRole('button').find(el => el.textContent === '保存并验证')!)
+    await waitFor(() => expect(calls.some(c => c.path === 'api/labs' && (c.body as any)?.fields?.site === 'lab-b')).toBe(true), wait)
+    go('#/')
+  })
+
   it('opens a settings section by its address', async () => {
     go('#/settings/boardctrl-hosts')
     await waitFor(() => expect(document.querySelector('.settings-nav button.on')?.textContent).toBe('boardctrl 板卡主机'), wait)

@@ -252,10 +252,13 @@ export function NotifyPrefs() {
 function LabSettingsPanel({ lab }: { lab: LabSettings }) {
   const ui = useUI()
   const [form, setForm] = useState({ enabled: lab.enabled, url: lab.url ?? '', username: lab.username ?? '', password: '', jump: lab.jump ?? '', devices: lab.devices ?? '' })
+  // The lab's own settings (its driver declares them): shown like the rest, saved by key.
+  const own = Object.entries(lab.fields).filter(([, field]) => field?.custom).map(([key, field]) => [key, field!] as const)
+  const [extra, setExtra] = useState<Record<string, string>>(() => ({ ...(lab.values ?? {}) }))
   const [saving, setSaving] = useState(false)
   const save = async () => {
     setSaving(true)
-    try { const next = await api.configureLab({ id: lab.id, ...form, password: form.password || undefined }); setForm({ ...form, password: '' }); next.verifyOk === false ? ui.fail('保存了，但连不上', next.verifyMessage ?? '') : ui.toast('保存了', next.verifyMessage ?? undefined) }
+    try { const next = await api.configureLab({ id: lab.id, ...form, password: form.password || undefined, fields: own.length ? extra : undefined }); setForm({ ...form, password: '' }); next.verifyOk === false ? ui.fail('保存了，但连不上', next.verifyMessage ?? '') : ui.toast('保存了', next.verifyMessage ?? undefined) }
     catch (e) { ui.fail('保存失败', e) } finally { setSaving(false) }
   }
   const field = (key: 'url' | 'username' | 'password' | 'jump', type = 'text') => lab.fields[key] && (
@@ -268,6 +271,8 @@ function LabSettingsPanel({ lab }: { lab: LabSettings }) {
         <span className="acts"><button className={`sw${form.enabled ? ' on' : ''}`} aria-label="使用这个实验室" onClick={() => setForm({ ...form, enabled: !form.enabled })} /></span></h2>
       <p className="lead">{lab.about}</p>
       <div className="form">{field('url')}{field('username')}{field('password', 'password')}{field('jump')}
+        {own.map(([key, field]) => <label className="field" key={key}>{field.label}<input className="input" value={extra[key] ?? ''}
+          onChange={e => setExtra({ ...extra, [key]: e.target.value })} placeholder={field.placeholder ?? undefined} /></label>)}
         <label className="field wide">只列这些板子<input className="input" value={form.devices} onChange={e => setForm({ ...form, devices: e.target.value })} placeholder="设备名或带 * 的模式，空格分开；留空列出全部" /></label>
         <div className="row-acts"><button className="pill sm dark" disabled={saving} onClick={() => void save()}>{saving && <span className="spin" />}保存并验证</button>
           <button className="pill sm" onClick={() => void api.testLab(lab.id).then(n => n.verifyOk ? ui.toast('连上了', n.verifyMessage ?? undefined) : ui.fail('连不上', n.verifyMessage ?? ''), e => ui.fail('验证失败', e))}>重新验证</button></div>

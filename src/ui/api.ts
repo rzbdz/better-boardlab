@@ -210,7 +210,7 @@ export const api = {
   /** A person saw that boardd restored its database from a copy: the state stops reporting it. */
   acknowledgeRestore: () => call('POST', 'api/database/acknowledge', {}),
   // The password goes only when typed; leaving it empty keeps the stored one.
-  configureLab: (input: { id: string, enabled: boolean, url: string, username: string, password?: string, jump: string, devices: string }) => call<LabSettings>('POST', 'api/labs', { ...input, password: input.password || undefined }),
+  configureLab: (input: { id: string, enabled: boolean, url: string, username: string, password?: string, jump: string, devices: string, fields?: Record<string, string | null> }) => call<LabSettings>('POST', 'api/labs', { ...input, password: input.password || undefined }),
   testLab: (id: string) => call<LabSettings>('POST', 'api/labs/test', { id }),
   refresh: (board: string, options: { name?: string, rename?: boolean }) => call<{ board: string, message: string }>('POST', 'api/boards/refresh', { board, ...options }),
   rebuildLab: (id: string, host: string, keepInUse = false) => call<{ message: string }>('POST', 'api/labs/rebuild', { id, host, confirmed: true, keepInUse }),

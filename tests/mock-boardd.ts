@@ -50,6 +50,16 @@ export function mockState(you = 'user:alice'): State {
       discovery: { running: false, line: '登记了 1 块：host-a/k1-musecard', at: now }, enabled: true, url: 'http://registry.example:8765', username: null,
       hasPassword: false, jump: null, defaultJump: null, devices: null, verifiedAt: now, verifyOk: true, verifyMessage: '2 台 boardctrl 主机（host-a、host-b），5 块板子',
       addedAs: 'boardctrl',
+    }, {
+      // A lab a person added by its kind rather than one boardd ships: its settings have a section of their own.
+      id: 'shelf', kind: '货架', about: '从货架上取板子。', fields: {
+        url: { label: '地址', placeholder: 'http://shelf:8080', required: false },
+        // A setting the lab's own driver declares beyond the four: drawn and saved like the rest (tests/frontend-modern.spec.tsx).
+        site: { label: '站点名', placeholder: 'lab-a', required: false, custom: true },
+      }, values: { site: 'lab-a' },
+      canDiscover: false, canRebuild: false, canRediscover: false, canRemove: true, canListPorts: false, canRelay: false, hosts: [],
+      discovery: null, enabled: true, url: 'http://shelf:8080', username: null, hasPassword: false, jump: null, defaultJump: null, devices: null,
+      verifiedAt: now, verifyOk: true, verifyMessage: '货架正常', addedAs: null,
     }],
     firmware: [{ soc: 'k3', purpose: 'fsbl', path: 'firmware/k3/FSBL.bin', sha256: 'a'.repeat(64), note: null }],
     proposals: [{ id: 'p1', scanId: 's1', kind: 'new-board', board: null, slot: 2, summary: '槽位 2 上的新板子：k1-x_deb1，串口 USB 1.3，下载口 1-1.2', change: { name: 'k1-deb1-2' }, status: 'pending' }],
