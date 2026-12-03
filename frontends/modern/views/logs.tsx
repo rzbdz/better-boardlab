@@ -56,6 +56,7 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
   const [current, setCurrent] = useState(-1)
   const [source, setSource] = useState<LogResult['source'] | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [loaded, setLoaded] = useState(false)
   const [follow, setFollow] = useState(true)
   const [view, setView] = useState({ top: 0, height: 400 })
   const [marks, setMarks] = useState<BootMark[]>([])
@@ -111,6 +112,8 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
       setSource(end.source)
       setError(null)
     } catch (failure) { if (key === keyRef.current) setError((failure as Error).message) }
+    // Whether boardd has answered the first read at all: until it has, the panel is loading, not empty.
+    finally { if (key === keyRef.current) setLoaded(true) }
   }, [pages, board, die])
 
   // A time range: where its lines are, asked once and drawn as those rows.
@@ -119,9 +122,13 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
     rangeBase.current = null
     rangeEmpty.current = false
     if (!ranged) { void readEnd(); return () => { live = false } }
-    void readRange()
+    // A range is read by `readRange`, which tells of its answer through the pages it draws; the veil comes off with it.
+    void readRange().finally(() => { if (live) setLoaded(true) })
     return () => { live = false }
   }, [board, die, span.since, span.until, pages, readEnd, readRange, ranged])
+
+  // Another board's log is another first read: the veil comes back until boardd has said how long it is.
+  useEffect(() => { setLoaded(false) }, [board, die])
 
   // Every boot line in the log, read once; then only what is new, as the end is read again. A read that fails as a
   // whole (an answer too large for boardd to carry, say) is not tried again every few seconds: the rail keeps what it
@@ -280,8 +287,11 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
     <div className="logwrap">
       <div ref={box} className={`logs virt${found ? ' searching' : ''}`} data-testid="log-lines" onScroll={onScroll}>
         <div className="vspace" style={{ height }}>{lines}</div>
-        {!rows && <div className="term-empty" style={{ height: '100%' }}>{error ?? (ranged ? '这段时间里没有日志' : '日志里还没有行')}</div>}
+        {!rows && loaded && <div className="term-empty" style={{ height: '100%' }}>{error ?? (ranged ? '这段时间里没有日志' : '日志里还没有行')}</div>}
       </div>
+      {/* The first read says how long the log is and what its end holds; until then an empty panel would read as a log
+          with nothing in it, or a page that hung. It covers the list while the answer is on its way. */}
+      {!loaded && <div className="loading"><span className="in"><span className="spin" />正在读日志…</span></div>}
       <BootRail board={board} die={die} marks={marks} lines={bootLines} first={pages.base} count={rows} current={pages.base + Math.floor(rowAt(view.top + view.height / 2))}
         go={line => goTo(line, 'top')} className="lboots" />
     </div>
