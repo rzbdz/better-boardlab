@@ -154,11 +154,6 @@ interface UI {
   /** Full-screen layers over everything (a celebration); the page is not covered by the dialog's scrim. */
   celebrate(node: ReactNode): void
   stopCelebrating(): void
-  /** The revision this browser last greeted; null the first time it ever looks (not an update). */
-  seenVersion(): string | null
-  /** A version this page has played for; the card is not drawn again for it. */
-  celebrated(revision: string): boolean
-  markCelebrated(revision: string): void
 }
 /** Whether this key has not been told in the last minute: the same failure stays one notification. */
 const told = new Map<string, number>()
@@ -203,9 +198,6 @@ export function UIProvider({ children }: { children: ReactNode }) {
     close() { setLayer(null) },
     celebrate(node) { setParty(node) },
     stopCelebrating() { setParty(null) },
-    seenVersion() { try { return localStorage.getItem(SEEN_VERSION) } catch { return '?' } },
-    celebrated(revision) { try { return localStorage.getItem(SEEN_VERSION) === revision } catch { return true } },
-    markCelebrated(revision) { try { localStorage.setItem(SEEN_VERSION, revision) } catch {} },
   }
   useEffect(() => { const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && layer) { e.stopPropagation(); setLayer(null) } }; window.addEventListener('keydown', onKey, true); return () => window.removeEventListener('keydown', onKey, true) }, [layer])
   return (

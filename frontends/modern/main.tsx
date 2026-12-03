@@ -14,6 +14,7 @@ import { openAsks, resolveAsk } from '../../src/ui/asks.ts'
 import { forgetBoard, lastBoard, visitBoard } from '../../src/ui/nav.ts'
 import { setActionState, useBoardActions } from './actions.tsx'
 import { Celebration } from './celebrate.tsx'
+import { isUpdate, rememberRelease, seenRelease } from '../../src/ui/updates.ts'
 import { hhmm, holder, Icon, model, setBoards, setRefresher, UIProvider, upper, useUI, where } from './kit.tsx'
 import { marketUis } from '../../src/ui/market-ui.ts'
 import { registerModuleUis, ViewPage, viewsFor } from './render.tsx'
@@ -95,11 +96,12 @@ function Shell() {
   const greet = useCallback((v: { version?: string, revision?: string, notes?: string | null } | null) => {
     if (!v?.revision || !v.version || greeted.current) return
     greeted.current = true
-    // A browser that has never seen this boardlab is not told it was updated; it simply starts on this release.
-    if (ui.seenVersion() === null) { ui.markCelebrated(v.revision); return }
-    if (ui.celebrated(v.revision)) return
+    // A browser's first release is not an update, and the same revision seen again (a restart) is not one either.
+    const update = isUpdate(seenRelease(), { version: v.version, revision: v.revision })
+    rememberRelease({ version: v.version, revision: v.revision })
+    if (!update) return
     // The card, and a note in the bell that keeps it: an update is news whether or not the card was seen at the time.
-    const show = () => ui.celebrate(<Celebration version={v.version!} revision={v.revision!} notes={v.notes} close={() => { ui.stopCelebrating(); ui.markCelebrated(v.revision!) }} />)
+    const show = () => ui.celebrate(<Celebration version={v.version!} revision={v.revision!} notes={v.notes} close={() => ui.stopCelebrating()} />)
     show()
     setNotes(list => [{ topic: 'free' as const, board: 'page', title: `boardlab 已更新到 ${v.version}`, body: `${v.revision!.slice(0, 7)} · 点开看这次的更新`, at: new Date().toISOString(), read: false, celebrate: { version: v.version!, revision: v.revision!, notes: v.notes ?? null } }, ...list].slice(0, 100))
   }, [ui])
