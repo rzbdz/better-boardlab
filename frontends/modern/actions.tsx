@@ -102,7 +102,17 @@ export function useBoardActions(board: Board) {
       try { const out = await api.queue(board.name, purpose); ui.toast(`排上了 ${name}`, out.queued ? `第 ${out.queued.position} 位，轮到你时通知你` : undefined) } catch (e) { ui.fail(`排不上 ${name}`, e) }
     }} />),
     unqueue: () => run('unqueue', '退出排队', () => api.unqueue(board.name), `不排 ${name} 了`),
-    unlock: () => run('unlock', '释放', () => api.unlock(board.name), board.waiters[0] ? `释放了 ${name}，锁交给了 ${holder(board.waiters[0].holder).name}` : `释放了 ${name}`),
+    // The lock goes at once; the lab's own lease follows in the background, and what could not be given back is said
+    // here instead of waiting for the next poll to show it on the card (`lab.leaseError`).
+    unlock: async () => {
+      setAsked(board.name, 'unlock', true)
+      try {
+        const out = await api.unlock(board.name)
+        const done = board.waiters[0] ? `释放了 ${name}，锁交给了 ${holder(board.waiters[0].holder).name}` : `释放了 ${name}`
+        ui.toast(done, out.leaseErrors?.length ? `实验室的租约没能还回去（${out.leaseErrors.join('；')}）：boardd 会在下一次同步再试` : undefined)
+      } catch (error) { ui.fail(`释放 ${name}失败`, error) }
+      finally { await refreshNow().catch(() => {}); setAsked(board.name, 'unlock', false) }
+    },
     steal: () => ask(`抢 ${name} 的锁`, <>现在由 <Who id={board.lease?.holder ?? ''} you={current.you} full /> 使用（{board.lease?.purpose}）。对方会收到通知，Claude 会在命令行里看到理由。只在对方确实不用了的时候抢。</>,
       '抢锁', reason => void run('steal', '抢锁', () => api.steal(board.name, reason), `抢到了 ${name}`), { danger: true, reason: '理由（对方会看到）' }),
     forceTake: () => ui.layer(close => <ForceTake board={board} close={close} onTake={() => {

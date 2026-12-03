@@ -111,7 +111,7 @@ export async function startMock(uiDir: string, port = 0): Promise<{ url: string,
       const input = await body(req)
       if (path === '/api/flash/package') return json(res, { output: `[   0.0s] ${input.url ? `download ${input.url}` : 'upload package'}\n[  41.0s] flash done` })
       if (path === '/api/lock') { const b = state.boards.find(item => item.name === input.board)!; b.lease = lease(b.name, state.you, input.purpose) as Board['lease']; return json(res, { lease: b.lease, token: 't', gateToken: null, queued: null }) }
-      if (path === '/api/unlock') { const b = state.boards.find(item => item.name === input.board)!; b.lease = null; return json(res, { ok: true }) }
+      if (path === '/api/unlock') { const b = state.boards.find(item => item.name === input.board)!; b.lease = null; return json(res, { leaseErrors: [] }) }
       return json(res, { ok: true, message: 'ok' })
     }
     // The frontend: the one the cookie names, else the default.
