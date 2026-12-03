@@ -163,7 +163,7 @@ fields.map(field => render(field)) // text / choice，选项来自 field.options
 11. ~~**完成状态靠推断。**~~ 已修：`View.done` 由模块自己给，首步页按它打勾；troy 前端仍不按 `order`/`summary` 排序、不渲染 `help`/`hint` 与 `board` slot（troy 已冻结）。
 12. ~~**版本一致性只报一半。**~~ 已修（core `boardlab version`（含没有 system 模块时用 `/api/version` 的兜底）与 modern 页面的重载都同时比 `version`+`revision`；troy 已冻结、从不按 release 重载，只剩它能从命令行发现）。
 13. **租约靠同步续期。** backend 的租约 TTL 是 600 秒，只在 60 秒一次的同步里续：boardd 停超过 10 分钟再回来，核心锁还在，backend 的租约已经过期，期间直接占板子的人会在下次同步被悄悄顶掉（页面上只有 `leaseError`）。下一步：租约丢了的记录在板上报出来，并按 TTL/3 续期。
-14. ~~**放锁时“会话已随板子停下”这件事到不了人。**~~ 已修：`LeaseCapability.give` 可以返回它停掉的会话，core 以一条 `sessions-stopped` 事件报出来，modern 与 troy 都说（boardctrl 模块与 hub 转发这条答案）。CLI 的放锁仍只说“已释放”（它的租约报告走 `leaseErrors`，会话在事件里）。
+14. ~~**放锁时“会话已随板子停下”这件事到不了人。**~~ 已修：`LeaseCapability.give` 可以返回它停掉的会话；core 在锁结束时以 `sessions-stopped` 事件报出来，`/api/unlock` 的答案也带 `sessions`（一次放锁自己的租约在 settle 里才还，事件那时才产生），所以 CLI、hub 转发和页面（事件或答案）都说得出来。
 15. **串口重连靠比对文字补上断开期间的输出。** 页面重连后在新的 history 里找屏幕上最后一行，从它后面接着写（`src/ui/console-session.ts`）：同一行出现过两次、或者最后一行已经不在 backlog 里，就会重复或漏掉输出；`LOG_STAMP` 是 serial-mux 的时间戳格式，却写在通用层里。下一步：按偏移续传。core 的看串口会话数输出的字节，事件带上偏移，页面带 `since=` 重连，core 只补上中间缺的那一段，补不上就说丢了多少；`LOG_STAMP` 移出 `src/ui`。归属：core consoles。
 16. **主机的 GPIO 服务不认租约。** 板卡主机的 GPIO 面板经 boardd 转发、带着主机 token，主机上的 GPIO 写操作不查是谁拿着板子。这一版在 boardd 这边挡住：一个实验室里有板子被别人锁着时，面板的修改（POST）一律 403，只能看。这挡不住绕过 boardd 直接拿 token 调主机的人，也让同一台主机上不相干的板子一起不能改。下一步：板子认领自己的控制线（复位、下载、电源），主机的 GPIO 服务拒绝没有这块板子租约的人改这些线，其余的线照常可用。归属：boardctrl。
 17. **页面不按运行 id 跟进。** CLI 断线后按运行 id 接着跟一个刷机或启动，boardd 重启后接手的运行也照样跟得上；页面的作业还是一条请求的流，boardd 换进程时流断了，页面只能从板子的 `run` 上看到结果，看不到中间的进度。运行 id 在旧记录被清理后可能重用，两个请求同时建同一个 id 时第二个拿到的是没有说明的 500；被 boardd 重启打断的运行在 CLI 上以 1 退出，和普通失败分不开。下一步：页面作业带上运行 id，断了按 id 重连；id 不重用，冲突报 conflict；打断单独一个退出码。归属：core runs。
