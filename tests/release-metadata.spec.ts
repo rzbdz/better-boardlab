@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { dir, useTempDir } from './helpers.ts'
-import { githubReleaseArgs, releaseMetadata, releaseVersion, tagRelease, tagTarget, uncommittedInputs, verifyPublishedTag, verifyStagedRelease, verifyStablePublication } from '../scripts/release-metadata.mjs'
+import { githubReleaseArgs, releaseMetadata, releaseVersion, tagRelease, tagTarget, uncommittedInputs, verifyBranchTargetTag, verifyPublishedTag, verifyStagedRelease, verifyStablePublication } from '../scripts/release-metadata.mjs'
 import { distributionIdentity } from '../src/release.ts'
 
 useTempDir()
@@ -61,6 +61,21 @@ describe("a stable release's tag", () => {
     expect(() => verifyPublishedTag({ tag: 'v0.6.0', where: 'own/repo', release: { revision }, gh: answer(good, { ...object, object: { type: 'commit', sha: 'f'.repeat(40) } }) })).toThrow(/not the released revision/)
     const missing = () => { throw Object.assign(new Error('404'), { stderr: 'gh: Not Found (HTTP 404)' }) }
     expect(() => verifyPublishedTag({ tag: 'v0.6.0', where: 'own/repo', release: { revision }, gh: missing })).toThrow(/not found/)
+  })
+})
+
+describe("a release branch's repository", () => {
+  const revision = 'a1'.repeat(20)
+  it('refuses to publish unless the signed tag is there and names the released revision', () => {
+    const tag = 'v0.6.0'
+    // An annotated tag lists twice: the tag object and its peeled commit. git prints them tab-separated.
+    const annotated = ['11'.repeat(20) + '\trefs/tags/v0.6.0', revision + '\trefs/tags/v0.6.0^{}'].join('\n')
+    expect(verifyBranchTargetTag({ tag, where: 'git@host:lab/release.git', release: { revision }, lsRemote: () => annotated })).toEqual({ tag, revision })
+    expect(() => verifyBranchTargetTag({ tag, where: 'here', release: { revision }, lsRemote: () => '' })).toThrow(/not found/)
+    // A lightweight tag points straight at the commit: one line, no peeled entry.
+    expect(() => verifyBranchTargetTag({ tag, where: 'here', release: { revision }, lsRemote: () => `${revision}\trefs/tags/v0.6.0` })).toThrow(/lightweight/)
+    expect(() => verifyBranchTargetTag({ tag, where: 'here', release: { revision }, lsRemote: () => [`22`.repeat(20) + '\trefs/tags/v0.6.0', '33'.repeat(20) + '\trefs/tags/v0.6.0^{}'].join('\n') })).toThrow(/not the released revision/)
+    expect(() => verifyBranchTargetTag({ tag, where: 'here', release: { revision }, lsRemote: () => { throw Object.assign(new Error('x'), { stderr: 'no route' }) } })).toThrow(/cannot be read/)
   })
 })
 

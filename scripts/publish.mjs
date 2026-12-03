@@ -3,8 +3,9 @@
  * Publish a release made by scripts/release.mjs, where install.sh and boardd's update checks fetch it from:
  *
  *   node scripts/publish.mjs git <repository> [--branch release] [--out release]
- *       the release as the only commit of a branch (replaced each time), with its CHANGELOG.md. The source's signed
- *       v<version> tag must already identify release.json's full revision; publication never creates or moves it:
+ *       the release as the only commit of a branch (replaced each time), with its CHANGELOG.md. The signed
+ *       v<version> tag must already be in this checkout AND in <repository>, identifying release.json's full revision;
+ *       publication never creates or moves it:
  *       for a server reached over ssh (`--source <repository>#release`) or through a git server's project API
  *       (`--source <api>/projects/<id>#release`)
  *   node scripts/publish.mjs github <owner/repo> [--out release] [--keep 3]
@@ -21,7 +22,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { changelog, subjectsSince } from './changelog.mjs'
-import { githubReleaseArgs, verifyPublishedTag, verifyStablePublication } from './release-metadata.mjs'
+import { githubReleaseArgs, verifyBranchTargetTag, verifyPublishedTag, verifyStablePublication } from './release-metadata.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const [how, where, ...rest] = process.argv.slice(2)
@@ -53,6 +54,9 @@ const own = name => { try { return git(root, 'config', name) } catch { return ''
 
 if (how === 'git') {
   const branch = option('branch', 'release')
+  // The tag is what an installer checks a release against; publishing a branch without it beside the release would
+  // hand out a release no tag identifies. It is never created here: it must already be in the repository.
+  verifyBranchTargetTag({ tag: `v${release.version}`, where, release })
   const work = mkdtempSync(join(tmpdir(), 'boardlab-publish-'))
   try {
     git(work, 'init', '-q'); git(work, 'checkout', '-q', '--orphan', branch)

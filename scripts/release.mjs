@@ -41,8 +41,10 @@ const stable = !version.includes('rc')
 if (stable) tagTarget({ root, version, revision })
 else if (args.includes('--tag')) throw new Error('--tag is for a stable release: an RC is built, installed and tested, never tagged')
 const core = checkCoreVersion({ root })
-// Always from a fresh build of this very tree: a release must never carry an older dist/.
-if (!args.includes('--no-build')) { rmSync(join(root, 'dist'), { recursive: true, force: true }); execFileSync('pnpm', ['run', 'build'], { cwd: root, stdio: 'inherit' }) }
+// Always from a fresh build of this very tree: a release must never carry an older dist/, and nothing verifies a dist/
+// it did not build (the staged CLI reads the VERSION/REVISION written beside it).
+rmSync(join(root, 'dist'), { recursive: true, force: true })
+execFileSync('pnpm', ['run', 'build'], { cwd: root, stdio: 'inherit' })
 if (!existsSync(join(root, 'dist/cli.js')) || !existsSync(join(root, 'dist/ui/frontends.json'))) throw new Error('the build made no dist/')
 // The built CLI must start: a bundling problem only shows when it runs.
 try { execFileSync(process.execPath, [join(root, 'dist/cli.js'), 'help'], { stdio: 'pipe', env: { ...process.env, NODE_OPTIONS: '--disable-warning=ExperimentalWarning' } }) }

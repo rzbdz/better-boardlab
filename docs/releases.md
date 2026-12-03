@@ -26,7 +26,7 @@ pnpm test
 node scripts/release.mjs --source https://github.com/rzbdz/better-boardlab/releases/latest/download
 ```
 
-`release.mjs` requires the version in `package.json`. `--out` selects the output directory and `--since` sets the changelog base explicitly. Unless `--no-build` is explicitly used, the script rebuilds the checkout, checks that the resulting CLI starts, and refuses uncommitted changes in release inputs.
+`release.mjs` requires the version in `package.json` and always builds from a fresh `pnpm run build` of the checkout: a release never carries an older `dist/`. `--out` selects the output directory and `--since` sets the changelog base explicitly. The script checks that the resulting CLI starts and refuses uncommitted changes in release inputs.
 
 A stable release is made in two phases. First `release.mjs` builds the tarball from the commit and verifies it (the staged CLI must report the release's version and revision); then, with `--tag`, it puts the signed `v<version>` tag on that same revision. The tag is never moved: if one of that name already stands somewhere else, the build stops before anything is made. An RC is built, installed on a test deployment and tested; it is never tagged.
 
@@ -60,10 +60,11 @@ remains as a known boundary with an owner. A rule may not be loosened to let a r
 ## Publishing and provenance
 
 `scripts/publish.mjs github <owner/repo>` creates a GitHub release named `v<version>` with the tarball, `release.json`,
-and `install.sh`; the generated changelog becomes its release notes. Only stable versions can be published, and only when
-the tag is already there: publish reads the tag in the target repository and refuses unless it is a signed annotated tag
-naming exactly the released revision. Push it before publishing (`git push <remote> v<version>`). Build and validate RCs
-on a test installation without publishing them as stable releases.
+and `install.sh`; the generated changelog becomes its release notes. `scripts/publish.mjs git <repository>` writes the
+release branch instead. Only stable versions can be published, and only when the tag is already there: both forms read
+the tag in the target repository (`gh api` for GitHub, `git ls-remote` for a git repository) and refuse unless it is a
+signed annotated tag naming exactly the released revision. Push it before publishing (`git push <remote> v<version>`).
+Build and validate RCs on a test installation without publishing them as stable releases.
 
 A machine that installs or updates from a git source (`git@host:group/repo.git#branch`, `ssh://…`, or a repository path)
 reads that source's `v<version>` tag too: it must verify and must name the revision in `release.json`, or the install is
