@@ -8,6 +8,7 @@ import { stamp } from '../../src/ui/format.ts'
 import { TerminalPage } from '../../src/ui/terminal.tsx'
 import { HelpButtons } from './help.tsx'
 import { Confirm, Icon, refreshNow, useUI } from './kit.tsx'
+import { Celebration } from './celebrate.tsx'
 
 let registered: ModuleUi[] = []
 export function registerModuleUis(uis: ModuleUi[]) { registered = uis }
@@ -150,9 +151,29 @@ function Live({ element }: { element: Extract<Element, { kind: 'live' }> }) {
   return <pre ref={box} className={`mv-pre${element.height === 'large' ? ' large' : ''}`}>{lines.join('\n')}</pre>
 }
 
+/**
+ * "boardlab 0.5.2rc4（…）": clicking the version three times, when nothing newer is out, brings the celebration back —
+ * a small thank-you for looking. Anywhere else the text is drawn as it is.
+ */
+function VersionText({ text, tone }: { text: Rich, tone?: string }) {
+  const ui = useUI()
+  const seen = useRef(0), last = useRef(0)
+  const body = tone && tone !== 'neutral' ? <div className={`mv-note ${tone === 'error' ? 'error' : tone === 'warn' ? 'warn' : ''}`}>{rich(text)}</div> : <p className="mv-text">{rich(text)}</p>
+  const parts = typeof text === 'string' ? text.match(/^(boardlab\s+)([^\s（(]+)(.*)$/s) : null
+  if (!parts) return body
+  return <p className="mv-text">{parts[1]}<button type='button' className='version-tag' title='点三下' onClick={() => {
+    const now = Date.now()
+    if (now - last.current > 1200) seen.current = 0
+    last.current = now
+    if (++seen.current < 3) return
+    seen.current = 0
+    ui.celebrate(<Celebration version={parts[2]!} revision={''} notes={'已经是最新版了，为你重新弹出庆祝画面，请期待后续更新。'} close={() => ui.stopCelebrating()} />)
+  }}>{parts[2]}</button>{parts[3]}</p>
+}
+
 function One({ element, ctx, onDone }: { element: Element, ctx: Ctx, onDone?: () => void }): ReactNode {
   switch (element.kind) {
-    case 'text': return element.tone && element.tone !== 'neutral' ? <div className={`mv-note ${element.tone === 'error' ? 'error' : element.tone === 'warn' ? 'warn' : ''}`}>{rich(element.text)}</div> : <p className="mv-text">{rich(element.text)}</p>
+    case 'text': return <VersionText text={element.text} tone={element.tone} />
     case 'facts': return <dl className="mv-facts">{element.items.map(item => <div key={item.label}><dt>{item.label}</dt><dd>{rich(item.value)}</dd></div>)}</dl>
     case 'form': return <Form element={element} ctx={ctx} onDone={onDone} />
     case 'actions': return <div className="acts" style={{ marginLeft: 0 }}>{element.actions.map(op => <OpButton key={op.id} op={op} ctx={ctx} onDone={onDone} />)}</div>
