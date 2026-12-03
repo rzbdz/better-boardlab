@@ -237,7 +237,7 @@ function Shell() {
           <div><b>{alert.title}</b><p>{[alert.body, alert.board].filter(Boolean).join(' · ')}</p><time>{hhmm(alert.at)}{alert.delivered.length ? ` · ${alert.delivered.map(item => item.channel).join('、')}` : ''}</time></div>
         </button>
       ))}
-      {!bus.length && !notes.length && <p className="sub" style={{ padding: 16 }}>没有通知。</p>}</div>
+      {!bus.length && !notes.length && <p className="sub empty-note">没有通知。</p>}</div>
       <div className="prefs"><NotifyPrefs /></div>
     </>, 'drawer')
   }
@@ -306,7 +306,7 @@ function Shell() {
     {state && <FloatingViews state={state} board={boardInView?.name} />}
     <PanelLayer />
     <main className={connected ? '' : 'stale'}>
-      {!state ? <div className="empty-state" style={{ paddingTop: 120 }}>{error ? <><p>连不上 boardd：{error}</p><button className="pill sm dark" onClick={() => void refresh()}>重试</button></> : <span className="spin" />}</div>
+      {!state ? <div className="empty-state first-screen">{error ? <><p>连不上 boardd：{error}</p><button className="pill sm dark" onClick={() => void refresh()}>重试</button></> : <span className="spin" />}</div>
         : page === 'board' ? <BoardPage state={state} name={where_.arg} dark={dark} full={full} setFull={setFull} watched={watched} />
         : page === 'discover' ? <DiscoverPage state={state} open={name => go(`#/board/${encodeURIComponent(name)}`)} />
         : page === 'history' ? <HistoryPage state={state} refreshKey={refreshKey} initialBoard={where_.query.get('board') ?? ''} />
@@ -329,7 +329,7 @@ class RootBoundary extends Component<{ children: ReactNode }, { error: Error | n
   componentDidCatch(error: Error, info: ErrorInfo) { console.error('页面出错了', error, info.componentStack) }
   render() {
     if (!this.state.error) return this.props.children
-    return <div className="empty-state" style={{ paddingTop: 120 }}>
+    return <div className="empty-state first-screen">
       <p>页面出错了：{this.state.error.message}</p>
       <button className="pill sm dark" onClick={() => { location.hash = '#/'; this.setState({ error: null }) }}>回到板子</button>
     </div>

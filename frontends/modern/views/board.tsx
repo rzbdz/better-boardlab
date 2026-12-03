@@ -363,7 +363,7 @@ function RenameDialog({ board, close }: { board: Board, close: () => void }) {
     <h2>给板子改名</h2>
     <p className="lead"><b>{upper(board.name)}</b> · 板子的名字、串口名、锁、队列和历史会一起改，别人的页面也会跟着变。</p>
     <label className="field">新名字<input className="input" autoFocus value={to} onChange={event => setTo(event.target.value)} /></label>
-    {prefix && <span className="sub small" style={{ display: 'block', marginTop: 6 }}>改成什么就叫什么，不会自动加 {prefix} 前缀；实验室那边仍记它自己的名字。</span>}
+    {prefix && <span className="sub small hint-line">改成什么就叫什么，不会自动加 {prefix} 前缀；实验室那边仍记它自己的名字。</span>}
     <div className="foot"><button type="button" className="pill" onClick={close}>取消</button>
       <button className="pill dark" disabled={busy || !wanted || wanted === board.name}>{busy ? <span className="spin" /> : <Icon name="check" />}改名</button></div>
   </form>

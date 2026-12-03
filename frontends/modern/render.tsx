@@ -103,7 +103,7 @@ function OpButton({ op, ctx, values = () => ({}), onDone }: { op: Operation, ctx
       <button className={`pill sm${op.intent === 'primary' ? ' dark' : op.intent === 'danger' ? ' danger-o' : ''}`} disabled={!!op.blocked || run.busy} title={op.blocked} onClick={run.trigger}>{run.busy && <span className="spin" />}{op.label}</button>
       {op.kind === 'job' && op.cancellable && run.busy && <button className="pill sm" onClick={run.cancel}><Icon name="x" />取消</button>}
       {op.kind === 'job' && (run.busy || run.lines.length > 0) && (
-        <div style={{ flexBasis: '100%', display: 'grid', gap: 6 }}>
+        <div className="mv-run">
           {run.step && <span className="sub small">步骤 {run.step}</span>}
           {run.fraction !== null && <div className="mv-progress"><i style={{ width: `${Math.round(run.fraction * 100)}%` }} /></div>}
           <pre className="mv-pre">{run.lines.slice(-30).join('\n')}</pre>
@@ -117,8 +117,8 @@ const initial = (fields: Field[]): Values => Object.fromEntries(fields.map(f => 
 
 function FieldInput({ field, values, set }: { field: Field, values: Values, set: (id: string, value: Values[string]) => void }) {
   const value = values[field.id]
-  const label = field.doc ? <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>{field.label}<HelpButtons view={{ title: field.label, help: field.doc }} ai={false} /></span> : field.label
-  const wrap = (control: ReactNode, wide = false) => <label className={`field${wide ? ' wide' : ''}`}>{label}{control}{'help' in field && field.help && <span className="sub small" style={{ fontWeight: 400 }}>{rich(field.help)}</span>}</label>
+  const label = field.doc ? <span className="field-label">{field.label}<HelpButtons view={{ title: field.label, help: field.doc }} ai={false} /></span> : field.label
+  const wrap = (control: ReactNode, wide = false) => <label className={`field${wide ? ' wide' : ''}`}>{label}{control}{'help' in field && field.help && <span className="sub small field-help">{rich(field.help)}</span>}</label>
   switch (field.kind) {
     case 'switch': return <div className="toggle wide"><span>{field.label}</span><button type="button" className={`sw${value ? ' on' : ''}`} aria-label={field.label} onClick={() => set(field.id, !value)} /></div>
     case 'choice': return wrap(<select className="select" value={String(value ?? '')} onChange={e => set(field.id, e.target.value)}>{field.options.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}</select>)
@@ -150,7 +150,7 @@ function Details({ element, ctx }: { element: Extract<Element, { kind: 'details'
   const [open, setOpen] = useState(false)
   return (
     <div>
-      <button className="sub small" style={{ display: 'flex', alignItems: 'center', gap: 4 }} onClick={async () => { setOpen(!open); if (!body) setBody(await element.load()) }}>
+      <button className="sub small detail-toggle" onClick={async () => { setOpen(!open); if (!body) setBody(await element.load()) }}>
         <Icon name="chev" className={open ? 'rot' : ''} />{rich(element.summary)}
       </button>
       {open && body && <div className="details-body"><Elements body={body} ctx={ctx} /></div>}
@@ -215,8 +215,8 @@ function One({ element, ctx, onDone }: { element: Element, ctx: Ctx, onDone?: ()
       ctx.defaults[element.id] = element.initial
       const chosen = ctx.selections[element.id] ?? element.initial
       return (
-        <fieldset disabled={element.disabled} style={{ border: 0, padding: 0, margin: 0, display: 'grid', gap: 6 }}>
-          <legend className="sub small" style={{ fontWeight: 600, marginBottom: 6 }}>{element.label}</legend>
+        <fieldset className="mv-fieldset" disabled={element.disabled}>
+          <legend className="sub small legend">{element.label}</legend>
           <div className="mv-pick">{element.options.map(option => (
             <label key={option.value} className={chosen.includes(option.value) ? 'on' : ''}>
               <input type="checkbox" checked={chosen.includes(option.value)} onChange={e => ctx.setSelection(element.id, e.target.checked ? [...chosen, option.value] : chosen.filter(v => v !== option.value))} />
@@ -234,7 +234,7 @@ function One({ element, ctx, onDone }: { element: Element, ctx: Ctx, onDone?: ()
     case 'details': return <Details element={element} ctx={ctx} />
     case 'group': return element.layout === 'columns'
       ? <div className="mv-cols"><Elements body={element.body} ctx={ctx} onDone={onDone} /></div>
-      : <div className="mv-group">{element.title && <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>{element.title}{badge(element.status)}{element.help && <HelpButtons view={{ title: element.title, help: element.help }} ai={false} />}</div>}<Elements body={element.body} ctx={ctx} onDone={onDone} /></div>
+      : <div className="mv-group">{element.title && <div className="mv-title">{element.title}{badge(element.status)}{element.help && <HelpButtons view={{ title: element.title, help: element.help }} ai={false} />}</div>}<Elements body={element.body} ctx={ctx} onDone={onDone} /></div>
     case 'custom':
       if (element.type === 'terminal.page') return <TerminalWithToasts api={String((element.data as { api?: string }).api ?? 'api/terminals')} />
       // A module's floating panel is a page-level thing, not an element of a board's panel: a body that happens to be

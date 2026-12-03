@@ -166,7 +166,7 @@ export function HistoryPage({ state, refreshKey, initialBoard }: { state: PageSt
               <div className="what">{!a.ok && <><span className="tag bad">失败</span> </>}<b>{ACTIONS[a.kind] ?? a.kind}</b>{a.board && <> <span className="bd">{upper(a.board)}</span></>}{a.detail ? ` · ${a.detail}` : ''}{n > 1 && <> <span className="tag">×{n}</span></>}
                 {a.message && <div className={`m${open === a.id ? ' open' : ''}`} title="点开看全文" onClick={() => setOpen(open === a.id ? null : a.id)}>{a.message}</div>}</div></div>
           ))}{!rows.length && <div className="empty-state"><p>没有记录</p></div>}</div>
-          {rows.length > limit && <div style={{ textAlign: 'center', marginTop: 10 }}><button className="pill sm" onClick={() => setLimit(limit + 200)}>显示更多（还有 {rows.length - limit} 条）</button></div>}
+          {rows.length > limit && <div className="more-row"><button className="pill sm" onClick={() => setLimit(limit + 200)}>显示更多（还有 {rows.length - limit} 条）</button></div>}
         </>
         : tab === 'leases' ? <div className="hist">{history.leases.filter(l => !q || [l.board, l.holder, l.purpose].join(' ').toLowerCase().includes(q)).slice(0, 200).map(l => (
           <div key={l.id} className="hrow"><time>{fmtAt(l.startedAt)}</time><div><Who id={l.holder} you={state.you} max={22} /></div>
@@ -239,12 +239,12 @@ export function NotifyPrefs() {
             <li>点右下角 <b>Relaunch</b> 重启浏览器，回到这个页面再点「允许」</li>
           </ol>}
         <button className="pill sm" onClick={() => void copyText(ui, insecure.origin, '复制了地址')}><Icon name="copy" />复制地址</button>
-        <span className="sub small" style={{ display: 'block', marginTop: 6 }}>{insecure.firefox
+        <span className="sub small hint-line">{insecure.firefox
           ? '注：Firefox 用 about:config 里的这个设置；Chrome 和 Edge 用 chrome://flags（两个地址是同一套开关）。改了之后要重启浏览器。'
           : '注：Chrome 和 Edge 用同一个开关（chrome://flags 和 edge://flags 是同一套）；Firefox 在 about:config 里把 security.insecure_origin_as_secure.allowlist 设成这个地址。改了之后要重启浏览器。'}</span>
       </div>}
       {(Object.keys(TOPICS) as Topic[]).map(t => <div key={t} className="toggle"><span>{TOPICS[t]}</span><button className={`sw${p.enabled[t] ? ' on' : ''}`} aria-label={TOPICS[t]} onClick={() => prefs.topic(t, !p.enabled[t])} /></div>)}
-      <div className="sub small">关注的板子：{p.watched.length ? <span className="chips" style={{ display: 'inline-flex', marginLeft: 4 }}>{p.watched.map(n => <span key={n} className="chip">{upper(n)}<button aria-label="不再关注" onClick={() => prefs.watch(n, false)}><Icon name="x" /></button></span>)}</span> : '还没有。在板子卡片上点铃铛。'}</div>
+      <div className="sub small watched">关注的板子：{p.watched.length ? <span className="chips inline">{p.watched.map(n => <span key={n} className="chip">{upper(n)}<button aria-label="不再关注" onClick={() => prefs.watch(n, false)}><Icon name="x" /></button></span>)}</span> : '还没有。在板子卡片上点铃铛。'}</div>
     </div>
   )
 }

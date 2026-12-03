@@ -119,7 +119,7 @@ function lines(board: Board, m: Model, you: string): [JSX.Element | null, JSX.El
     : m.flags.progress ? <span className="ell">{m.flags.progress}</span>
     // A board in use shows what it is being used for and, after it, what it is: the note is how same-model slots
     // tell apart, so it is not dropped just because someone has the lock.
-    : m.purpose ? <><span className="ell" title={m.purpose}>{m.purpose}</span>{board.waiters.length ? <><span>·</span><span style={{ flex: 'none' }}>{board.waiters.length} 人排队</span></> : null}{note && <>{' '}{note}</>}</> : note
+    : m.purpose ? <><span className="ell" title={m.purpose}>{m.purpose}</span>{board.waiters.length ? <><span>·</span><span className="no-shrink">{board.waiters.length} 人排队</span></> : null}{note && <>{' '}{note}</>}</> : note
   return [first, second]
 }
 
