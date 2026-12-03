@@ -51,17 +51,33 @@ beforeAll(async () => {
 })
 
 describe('Modern frontend', () => {
+  it('calls a release an update for a browser that saw another one, RC or stable alike', async () => {
+    const { isUpdate, seenRelease, rememberRelease } = await import('../src/ui/updates.ts')
+    const store = () => { const map = new Map<string, string>(); return { getItem: (k: string) => map.get(k) ?? null, setItem: (k: string, v: string) => void map.set(k, v), removeItem: (k: string) => void map.delete(k), clear: () => map.clear(), key: () => null, length: 0 } as Storage }
+    const at = store()
+    // The first release a browser ever sees is not an update.
+    expect(isUpdate(seenRelease(at), { version: '0.5.2rc4', revision: 'r1' })).toBe(false)
+    // rc3 → rc4 is one, and so is a stable release after an RC: it is the revision that changed.
+    rememberRelease({ version: '0.5.2rc3', revision: 'r0' }, at)
+    expect(isUpdate(seenRelease(at), { version: '0.5.2rc4', revision: 'r1' })).toBe(true)
+    rememberRelease({ version: '0.5.2', revision: 'r2' }, at)
+    expect(isUpdate(seenRelease(at), { version: '0.5.2', revision: 'r2' })).toBe(false)
+    // A stored value that cannot be read is no memory at all: not an update, not a crash.
+    at.setItem('boardlab.seenRelease', '{oops')
+    expect(seenRelease(at)).toBeNull()
+  })
+
   it('celebrates the release this page was just served, once', async () => {
     const dialog = () => document.querySelector('.party') as HTMLElement
     // The browser has served an older release before: this one is an update.
-    try { localStorage.setItem('boardlab.modern.version', 'old0000') } catch {}
+    try { localStorage.setItem('boardlab.seenRelease', JSON.stringify({ version: '0.5.2rc3', revision: 'old0000' })) } catch {}
     // The page reads the version on its first refresh (mountPage has run: the board cards are already drawn).
     await waitFor(() => expect(dialog()).toBeTruthy(), wait)
     expect(dialog().textContent).toContain('boardlab 已更新')
     expect(dialog().textContent).toContain('这次的更新')
     fireEvent.click(within(dialog()).getByText('好'))
     await waitFor(() => expect(document.querySelector('.party')).toBeNull(), wait)
-    expect(localStorage.getItem('boardlab.modern.version')).toBe('abc1234def5678')
+    expect(JSON.parse(localStorage.getItem('boardlab.seenRelease')!)).toEqual({ version: '0.5.2rc4', revision: 'abc1234def5678' })
     // The bell keeps it: opening it again after the card is gone brings back what changed.
     fireEvent.click(document.querySelector('header button[aria-label="通知"]') ?? document.querySelector('button.bell')!)
     await waitFor(() => expect(document.querySelector('.note.party-note')).toBeTruthy(), wait)
@@ -76,7 +92,7 @@ describe('Modern frontend', () => {
   })
 
   it('brings the celebration back for three clicks on the version in settings, already newest', async () => {
-    try { localStorage.setItem('boardlab.modern.version', 'abc1234def5678') } catch {}
+    try { localStorage.setItem('boardlab.seenRelease', JSON.stringify({ version: '0.5.2rc4', revision: 'abc1234def5678' })) } catch {}
     go('#/settings/version')
     await waitFor(() => expect(document.querySelector('.settings-flow')).toBeTruthy(), wait)
     // The version is a settings section the system module offers, under 系统.
