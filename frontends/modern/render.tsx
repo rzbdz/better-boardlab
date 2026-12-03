@@ -297,12 +297,17 @@ function PanelSlot({ element }: { element: Extract<Element, { kind: 'custom' }> 
   return null
 }
 /**
- * The views a module asks the page to float (`view.floating`): their panel elements register with the panel layer, so
- * the button is on every page — a debugger is a resource over the page, not a tab and not a board's widget.
+ * The views a module asks the page to float (`view.floating`): their panel elements register with the panel layer, and
+ * the layer draws the button and window. A floating view is a board's: it shows only while a board's own page is open,
+ * with that board passed to it, so a debugger's plug is on the bench's page and nowhere else. A
+ * frontend that does not float views draws the body as an ordinary page view instead.
  */
 export function FloatingViews({ state, board }: { state: PageState, board?: string }) {
+  // No board page is open: nothing floats. (The views are kept out of the layer entirely, not drawn hidden, so a
+  // window left open on a board's page closes when the person leaves that page.)
+  if (!board) return null
   const ctx = { selections: {}, setSelection: () => {}, defaults: {} }
-  return <div hidden>{viewsFor(state, 'page', board ? { board } : {}).filter(view => view.floating).map(view => <Elements key={view.id} body={view.body} ctx={ctx} />)}</div>
+  return <div hidden>{viewsFor(state, 'page', { board }).filter(view => view.floating).map(view => <Elements key={view.id} body={view.body} ctx={ctx} />)}</div>
 }
 
 /** The page's panel buttons and windows, once, over everything (`main.tsx` renders it inside the shell). */

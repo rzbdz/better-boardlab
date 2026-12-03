@@ -42,7 +42,11 @@ export function PanelOverlay({ button, open, id, title, body, tools, onClose, wi
   return createPortal(
     <PanelBoundary title={title}>
       {button}
-      {open && <FloatingPanel id={id} title={title} body={body} tools={tools} onClose={onClose} wide={wide} bodyClass={bodyClass} />}
+      {/* Mounted from the first time it is opened until its view leaves the page: closing it only hides it, so what it
+          holds — a shell's connection and screen — is still there when it is opened again, rather than reconnecting and
+          redrawing the whole screen. It is drawn on the first open, not before, so a window nobody asked for does not
+          start its streams. */}
+      <FloatingPanel id={id} title={title} body={body} tools={tools} onClose={onClose} wide={wide} bodyClass={bodyClass} open={open} />
     </PanelBoundary>,
     document.body)
 }
@@ -123,8 +127,11 @@ export function PanelButton({ open, onClick, label, icon }: { open: boolean, onC
  * The window itself: a card with a title bar (drag), a body, and a footer (resize handle). Position is kept per
  * `id`, so two panels (two boards, two hosts) open in different places and stay there on reload.
  */
-export function FloatingPanel({ id, title, body, tools, onClose, wide, bodyClass }: { id: string, title: string, body: ReactNode, tools?: ReactNode, onClose: () => void, wide?: boolean, bodyClass?: string }) {
+export function FloatingPanel({ id, title, body, tools, onClose, wide, bodyClass, open = true }: { id: string, title: string, body: ReactNode, tools?: ReactNode, onClose: () => void, wide?: boolean, bodyClass?: string, open?: boolean }) {
   const [place, setPlace] = useState<Place>(() => load(id) ?? { x: Math.max(24, window.innerWidth - (wide ? 900 : 560)), y: 72, w: wide ? 860 : 520, h: wide ? 560 : 460, open: true, min: false })
+  // Opened once: from then on it is always drawn and only shown or hidden, so closing it costs its shell nothing.
+  const [opened, setOpened] = useState(open)
+  useEffect(() => { if (open) setOpened(true) }, [open])
   const drag = useRef<{ dx: number, dy: number } | null>(null)
   const grip = useRef<{ x: number, y: number, w: number, h: number } | null>(null)
   useEffect(() => { save(id, place) }, [id, place])
@@ -149,8 +156,11 @@ export function FloatingPanel({ id, title, body, tools, onClose, wide, bodyClass
     window.addEventListener('mouseup', up)
     return () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up) }
   }, [])
+  if (!opened) return null
   return (
-    <div className="float-panel" style={{ left: place.x, top: place.y, width: place.w, height: place.min ? 52 : place.h }} role="dialog" aria-label={title}>
+    // `hidden` while closed: a hidden dialog is out of the accessibility tree and unfocusable, and its content stays
+    // mounted, so the terminal it holds keeps its stream.
+    <div className="float-panel" style={{ left: place.x, top: place.y, width: place.w, height: place.min ? 52 : place.h }} role="dialog" aria-label={title} hidden={!open}>
       <div
         className="float-panel-head"
         onMouseDown={event => { drag.current = { dx: event.clientX - place.x, dy: event.clientY - place.y } }}

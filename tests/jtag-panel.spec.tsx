@@ -55,7 +55,9 @@ beforeAll(async () => {
       import('./mock-boardd.ts').then(() => {})
     })
   }, 500)
-  location.hash = '#/'
+  // A floating view is a board's: it shows on a board's own page, with that board. Open the first board's page.
+  const board = (setup.state as unknown as { boards?: Array<{ name: string }> }).boards?.[0]?.name ?? 'board-1'
+  location.hash = `#/board/${encodeURIComponent(board)}`
   window.dispatchEvent(new HashChangeEvent('hashchange'))
 })
 
@@ -80,10 +82,32 @@ test('is one plug button over the page, opening a manager that attaches to a boa
   // The form offers attaching to a board, with the page's boards to pick from.
   expect(form.querySelectorAll('select option').length).toBeGreaterThan(0)
   expect([...form.querySelectorAll('button')].some(b => (b.textContent ?? '') === '标记接上')).toBe(true)
-  // Closing puts the button back, window gone.
+  // Closing hides the window and keeps it alive: the shell inside is not torn down, so opening it again is instant.
   const close = [...dialog.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === '关闭')!
   await act(async () => { fireEvent.click(close) })
-  await waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull(), { timeout: 2000 })
+  // Hidden, and out of the accessibility tree — `getByRole` finds no dialog — but the element is still there, mounted.
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull(), { timeout: 2000 })
+  expect(document.querySelector('.float-panel')).toBe(dialog)
+  expect(dialog.hasAttribute('hidden')).toBe(true)
+  const again = screen.getAllByRole('button').find(b => (b.getAttribute('aria-label') ?? '').startsWith('打开调试器'))!
+  await act(async () => { fireEvent.click(again) })
+  // The same window element comes back, not a new one built from scratch.
+  await waitFor(() => expect(screen.getByRole('dialog')).toBe(dialog), { timeout: 2000 })
+  expect(dialog.hasAttribute('hidden')).toBe(false)
+  // Leave it closed for the tests after this one (the button says 收起 while it is open).
+  await act(async () => { fireEvent.click([...dialog.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === '关闭')!) })
+})
+
+test('shows its one plug only on a board\'s page, and nothing on the overview', async () => {
+  if (!mounted) return
+  await waitFor(() => expect(screen.getAllByRole('button').some(b => (b.getAttribute('aria-label') ?? '').startsWith('打开调试器'))).toBe(true), { timeout: 8000 })
+  // The overview: no board is open, so the debugger — a board's resource — is not offered.
+  await act(async () => { location.hash = '#/'; window.dispatchEvent(new HashChangeEvent('hashchange')) })
+  await waitFor(() => expect(screen.queryAllByRole('button').some(b => (b.getAttribute('aria-label') ?? '').startsWith('打开调试器'))).toBe(false), { timeout: 4000 })
+  // Back to the board, where the rest of this spec's tests are.
+  const board = ((await import('./frontend-setup.ts')) as unknown as { state: { boards?: Array<{ name: string }> } }).state.boards?.[0]?.name ?? 'board-1'
+  await act(async () => { location.hash = `#/board/${encodeURIComponent(board)}`; window.dispatchEvent(new HashChangeEvent('hashchange')) })
+  await waitFor(() => expect(screen.getAllByRole('button').some(b => (b.getAttribute('aria-label') ?? '').startsWith('打开调试器'))).toBe(true), { timeout: 4000 })
 })
 
 test('keeps the shell tab mounted when switching to 管理 and back, so it does not reconnect and redraw', async () => {

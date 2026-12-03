@@ -844,6 +844,7 @@ label.check input{width:15px;height:15px;accent-color:var(--fg)}
 .float-panel-tools .pill,.float-panel-tools button{height:26px;font-size:12px}
 .float-panel-x{width:26px;height:26px;border:0;border-radius:7px;background:transparent;color:var(--sub);font-size:15px;line-height:1;cursor:pointer}
 .float-panel-x:hover{background:var(--tile-2);color:var(--fg)}
+[hidden].float-panel{display:none!important}
 [hidden].float-panel-body{display:none!important}
 .float-panel-body{flex:1;overflow:auto;padding:12px 14px;min-height:0}
 .float-panel-body.shell-only{overflow:hidden;padding:0}
