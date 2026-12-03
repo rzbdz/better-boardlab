@@ -160,7 +160,7 @@ fields.map(field => render(field)) // text / choice，选项来自 field.options
 8. **core 在解析后端的进度文字。** `ACTION NEEDED`、`(request …)`、`(confirmed by a person|detected )` 都是 boardctrl 的写法：第二个后端换个说法，等人操作的提示就静默消失。下一步：后端通过 progress/notice 回调报告“我在等人做什么”，core 只转发。
 9. **调试的描述符到页面上不再自足。** `src/modules/boardctrl/ui.ts` 的 `KINDS` 之外的动作（`write`、`gdb`、插件自己的）CLI 能跑、页面看不到；只有实验室列出的板子才有调试块（`BoardInLab.debug`）；`DebugCapability.start/action` 没有 `signal`，锁结束时停不掉一个卡住的启动。下一步：页面渲染后端报的每一个 kind（`KINDS` 只提供标签），`debug` 放到 `Board` 上而不是只在实验室视图里，`start`/`action` 接 `doing` 的 signal。
 10. **有些页面作业停不下来。** 契约里的作业用 `cancellable` 声明它真能停（`signal` 一 abort，服务器那边也停，作业随即结束），两个前端只对这样的作业给「取消」；本机扫描是这样。装 boardctrl 主机（`/api/boardctrl/install`）、同步站点（`/api/boardctrl/site/sync`）和给机器装命令行（`/api/clients/install`）还不读请求的 `signal`：页面不给它们「取消」，离开页面也不算取消，boardd 会把它们做完。下一步：把处理器的 `signal` 传进安装和同步，让它们在步骤之间停下，再标成 `cancellable`。
-11. **完成状态靠推断。** 首页的首次设置步骤用 `status?.tone === 'ok'` 判断“这一步做完了”，模块没法表达“装好了但状态是 warn”；troy 前端不按 `order`/`summary` 排序、不渲染 `help`/`hint`，也不渲染 `board` slot。下一步：`View.done`，并让第二个前端读同一批通用元数据。
+11. ~~**完成状态靠推断。**~~ 已修：`View.done` 由模块自己给，首步页按它打勾；troy 前端仍不按 `order`/`summary` 排序、不渲染 `help`/`hint` 与 `board` slot（troy 已冻结）。
 12. ~~**版本一致性只报一半。**~~ 已修（core `boardlab version` 与页面的重载都同时比 `version`+`revision`）。
 13. **租约靠同步续期。** backend 的租约 TTL 是 600 秒，只在 60 秒一次的同步里续：boardd 停超过 10 分钟再回来，核心锁还在，backend 的租约已经过期，期间直接占板子的人会在下次同步被悄悄顶掉（页面上只有 `leaseError`）。下一步：租约丢了的记录在板上报出来，并按 TTL/3 续期。
 14. **放锁时“会话已随板子停下”这件事到不了人。** 后端在释放租约时确实会停掉会话并回报 `sessions_stopped`（宿主 API 与 `boardctrl dut release --json` 都能看到），但 `LeaseCapability.give` 的返回值被 core 丢弃，CLI 只说“已释放 <板>”，两个前端也只在前说明“板子一释放就停”。下一步：`give` 返回它停掉的会话，core 转成一条通知，CLI 与两个前端都按同一 shape 显示。
