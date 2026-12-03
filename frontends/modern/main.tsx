@@ -13,6 +13,7 @@ import { alerts as readAlerts, isTopic, type Alert } from '../../src/ui/alerts.t
 import { openAsks, resolveAsk } from '../../src/ui/asks.ts'
 import { forgetBoard, lastBoard, visitBoard } from '../../src/ui/nav.ts'
 import { setActionState, useBoardActions } from './actions.tsx'
+import { Celebration } from './celebrate.tsx'
 import { hhmm, holder, Icon, model, setBoards, setRefresher, UIProvider, upper, useUI, where } from './kit.tsx'
 import { marketUis } from '../../src/ui/market-ui.ts'
 import { registerModuleUis, ViewPage, viewsFor } from './render.tsx'
@@ -88,14 +89,23 @@ function Shell() {
   useEffect(() => { void readBus() }, [readBus])
 
   const version = useRef<string | null>(null)
+  // The first look at a release this browser has not served yet: boardlab was updated, and this page is its page. It
+  // says so with a celebration; a reload later (a boardd restart on the same release) says nothing.
+  const greeted = useRef(false)
+  const greet = useCallback((v: { version?: string, revision?: string, notes?: string | null } | null) => {
+    if (!v?.revision || !v.version || greeted.current) return
+    greeted.current = true
+    if (!ui.celebrated(v.revision)) ui.celebrate(<Celebration version={v.version} revision={v.revision} notes={v.notes} close={() => { ui.stopCelebrating(); ui.markCelebrated(v.revision!) }} />)
+  }, [ui])
   const refresh = useCallback(async () => {
     try {
       const next = await api.state()
       // boardd came back on another version (an update): load the page that goes with it.
-      void fetch('api/system/version').then(r => r.ok ? r.json() : null).then((v: { revision?: string } | null) => {
+      void fetch('api/system/version').then(r => r.ok ? r.json() : null).then((v: { version?: string, revision?: string, notes?: string | null } | null) => {
         if (!v?.revision) return
         if (version.current && version.current !== v.revision) location.reload()
         version.current = v.revision
+        greet(v)
       }).catch(() => {})
       setBoards(next.boards); setActionState(next.boards, next.you, next.labs.filter(l => l.canRediscover).map(l => l.id), next.labs)
       if (last.current) {
@@ -130,7 +140,7 @@ function Shell() {
       setState(next); setConnected(true); setError(null)
     } catch (e) { setConnected(false); setError((e as Error).message) }
     setRefreshKey(k => k + 1)
-  }, [])
+  }, [greet])
 
   // A module's view that fetched its own data (the site, the certificate) draws it as soon as it arrives.
   useEffect(() => onFetched(() => setRefreshKey(k => k + 1)), [])

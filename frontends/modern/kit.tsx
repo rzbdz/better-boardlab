@@ -151,6 +151,12 @@ interface UI {
   /** A dialog (or the drawer); `render` gets a close function. */
   layer(render: (close: () => void) => ReactNode, kind?: 'dialog' | 'wide' | 'drawer'): void
   close(): void
+  /** Full-screen layers over everything (a celebration); the page is not covered by the dialog's scrim. */
+  celebrate(node: ReactNode): void
+  stopCelebrating(): void
+  /** A version this page has played for; the card is not drawn again for it. */
+  celebrated(revision: string): boolean
+  markCelebrated(revision: string): void
 }
 /** Whether this key has not been told in the last minute: the same failure stays one notification. */
 const told = new Map<string, number>()
@@ -163,6 +169,8 @@ function due(key: string): boolean {
   return true
 }
 
+/** The revision this browser has already said hello to; a new one is an update worth a celebration. */
+const SEEN_VERSION = 'boardlab.modern.version'
 const Ctx = createContext<UI>(null!)
 export const useUI = () => useContext(Ctx)
 /** The purpose boardd gives the lock a person forces a board into their hands with (`locks.ts`'s TAKEOVER). */
@@ -172,6 +180,7 @@ let noteListener: ((note: { topic: 'failed', board: string, title: string, body:
 export function UIProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([])
   const [layer, setLayer] = useState<{ render: (close: () => void) => ReactNode, kind: string } | null>(null)
+  const [party, setParty] = useState<ReactNode>(null)
   const drop = (id: number) => setToasts(list => list.filter(t => t.id !== id))
   const ui: UI = {
     toast(title, body, action) { const id = ++seq; setToasts(list => [...list.slice(-3), { id, title, body, action }]); window.setTimeout(() => drop(id), action ? 8000 : 4000) },
@@ -190,12 +199,17 @@ export function UIProvider({ children }: { children: ReactNode }) {
     onNote(listener) { noteListener = listener },
     layer(render, kind = 'dialog') { setLayer({ render, kind }) },
     close() { setLayer(null) },
+    celebrate(node) { setParty(node) },
+    stopCelebrating() { setParty(null) },
+    celebrated(revision) { try { return localStorage.getItem(SEEN_VERSION) === revision } catch { return true } },
+    markCelebrated(revision) { try { localStorage.setItem(SEEN_VERSION, revision) } catch {} },
   }
   useEffect(() => { const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && layer) { e.stopPropagation(); setLayer(null) } }; window.addEventListener('keydown', onKey, true); return () => window.removeEventListener('keydown', onKey, true) }, [layer])
   return (
     <Ctx.Provider value={ui}>
       {children}
       {layer && <><div className="scrim" onClick={() => setLayer(null)} /><div className={layer.kind === 'drawer' ? 'drawer' : `dialog${layer.kind === 'wide' ? ' wide' : ''}`} role="dialog" aria-modal="true">{layer.render(() => setLayer(null))}</div></>}
+      {party}
       <div className="toasts" aria-live="polite">{toasts.map(t => (
         <div key={t.id} className={`toast${t.error ? ' error' : ''}`}>
           {t.error && <Icon name="warn" />}
