@@ -154,7 +154,7 @@ fields.map(field => render(field)) // text / choice，选项来自 field.options
 2. **页面状态里还有模块私有字段。** `PageState` 直接带 `slots`/`scan`/`ha`，两个前端也认识 `boardctrl-hosts`、`cli-machines`、`human` 等模块视图 id 和路由。下一步：改为模块键的扩展注册 + `View` 的通用元数据（顺序、分组、首次使用步骤）。
 3. **架构检查没有覆盖通用层。** `architecture.json` 顶层没有 `core` 规则块，`ui-contract`/`frontends` 里的模块名不会被拦；`core/architecture.json` 也还没列 `fastboot`/`gpio`。下一步：补齐规则并清理现存名字，不要加白名单。
 4. **实验室访问设置还是固定四个键。** `LabFields` 只允许 `url`/`username`/`password`/`jump`，设置页也按这四个键渲染。下一步：`LabFields` 改为任意键 + 通用值表，core 按声明存取。
-5. ~~**板子租约在改名/释放失败时的处理仍偏 boardctrl。**~~ 已修：改名不再清空 token（保留租约的 backend 继续续期，丢了的由下一次同步重新拿），释放失败保留 token、报出来，并在每次同步重试；板子被删、实验室被删或关掉时先把租约还回去再删记录，不会丢一个 backend 还拿着的租约。
+5. ~~**板子租约在改名/释放失败时的处理仍偏 boardctrl。**~~ 已修：改名不再清空 token（保留租约的 backend 继续续期，丢了的由下一次同步重新拿），释放失败保留 token、报出来、并在每次同步重试（`boardlab unlock` 也当场说还不了的原因）；板子被删、实验室被删或关掉时先把租约还回去再删记录，不会丢一个 backend 还拿着的租约。
 6. **安装器的本地 dist 身份校验、GitHub 发布目标仓库的 tag 校验仍不完整。** 已加上 `--verify-tag` 与发布 README 的凭据清洗，但还没有在目标仓库验证 tag 指向的 revision 与签名。下一步：两阶段稳定发布（先构建验证，再在目标线打签名 tag）。
 7. **下载模式在 core 里还叫 `fastboot`。** `RelayCapability.fastboot`、`BoardMode 'fastboot'`、`/api/fastboot`、CLI 的“已进入 fastboot”和两个前端的标签都是 boardctrl 的词。下一步：形状改成“进入下载模式”，词由 `RelayCapability.describe` 给；core、CLI、两个前端和后端一起改。
 8. **core 在解析后端的进度文字。** `ACTION NEEDED`、`(request …)`、`(confirmed by a person|detected )` 都是 boardctrl 的写法：第二个后端换个说法，等人操作的提示就静默消失。下一步：后端通过 progress/notice 回调报告“我在等人做什么”，core 只转发。
