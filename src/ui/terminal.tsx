@@ -57,7 +57,7 @@ function Screen({ base, terminal, onStatus, palette = 'console' }: { base: strin
         }
       })
     }
-    // No word for 45 s (boardd pings every 20 s): the connection is dead even if the browser has not noticed. It is
+    // No word for 45 s (boardd pings every 15 s): the connection is dead even if the browser has not noticed. It is
     // armed as soon as the source opens, not only at `ready`: a stream whose host hangs before its first frame (an ssh
     // that never lands) would otherwise stay "open" for ever, with the screen blank and no retry.
     const alive = () => { window.clearTimeout(quiet); quiet = window.setTimeout(() => dropped(), 45_000) }
@@ -77,7 +77,7 @@ function Screen({ base, terminal, onStatus, palette = 'console' }: { base: strin
       retry = window.setTimeout(connect, Math.min(500 * 2 ** attempts++, 8_000))
     }
     function connect() {
-      if (live()) return
+      if (stopped || live()) return
       source?.close()
       window.clearTimeout(retry)
       // The size it will be drawn at, before it starts: otherwise the first frame is set at 80x24 and resized a moment
@@ -102,7 +102,7 @@ function Screen({ base, terminal, onStatus, palette = 'console' }: { base: strin
       stream.onerror = () => { if (stream === source) dropped() }
     }
     // Keystrokes in order, a few milliseconds' worth per request.
-    let pending = '', timer: number | undefined, chain = Promise.resolve()
+    let pending = '', timer: number | undefined, chain = Promise.resolve(), start = 0
     term.onData(data => {
       pending += data
       window.clearTimeout(timer)
@@ -121,9 +121,11 @@ function Screen({ base, terminal, onStatus, palette = 'console' }: { base: strin
     const observer = new ResizeObserver(refit)
     observer.observe(el)
     refit()
-    requestAnimationFrame(() => { refit(); connect(); term.focus() })
+    // Kept so leaving the page cancels it: a frame that ran after this screen was gone would open a stream nothing closes.
+    start = requestAnimationFrame(() => { refit(); connect(); term.focus() })
     return () => {
       stopped = true
+      cancelAnimationFrame(frame); cancelAnimationFrame(start)
       window.clearTimeout(retry); window.clearTimeout(quiet); window.clearTimeout(timer)
       source?.close(); observer.disconnect()
       document.removeEventListener('visibilitychange', back); window.removeEventListener('online', online)

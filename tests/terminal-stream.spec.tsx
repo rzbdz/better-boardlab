@@ -66,6 +66,17 @@ describe('a terminal screen', () => {
     expect(streams()).toHaveLength(2)
   })
 
+  it('opens nothing when the page leaves before the first frame runs', async () => {
+    // `connect` is called from a requestAnimationFrame, so the screen has its size first. A page left in that moment
+    // (a window closed, the board page closed) unmounts the screen before the frame: a stream opened after the cleanup
+    // would have nothing to close it.
+    fakeScreen()
+    const view = render(<TerminalScreen base="api/jtag/shell" terminal={terminal} onStatus={() => {}} />)
+    view.unmount()
+    await act(async () => { await tick(60) })
+    expect(streams()).toHaveLength(0)
+  })
+
   it('does not reset the backoff on `ready` alone, so a session that dies at once cannot loop', async () => {
     fakeScreen()
     await mount()
