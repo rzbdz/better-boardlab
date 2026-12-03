@@ -100,7 +100,7 @@ describe('a job that cannot be stopped is not offered as one', () => {
     expect(calls.some(call => call.path === 'api/scan/cancel')).toBe(true)
   })
 
-  it('a first boardctrl install the page left does not remove the lab boardd is still installing', async () => {
+  it('a first boardctrl install that the page stopped is cancellable, and does not remove the lab boardd still installed', async () => {
     const { ui } = await import(/* @vite-ignore */ join(PUB_MARKET, 'boardctrl/ui.js')) as { ui: ModuleUi }
     const views = ui.views(state as never, {})
     const find = (elements: unknown[]): { submit: { id: string, start: Function, cancellable?: boolean } } | null => {
@@ -113,8 +113,8 @@ describe('a job that cannot be stopped is not offered as one', () => {
     const opener = views.flatMap(view => view.body).flatMap(element => (element as { actions?: Array<{ kind: string, body?: () => unknown[] }> }).actions ?? []).find(op => op.kind === 'open' && find(op.body!()))
     const form = find(views.flatMap(view => view.body)) ?? (opener ? find(opener.body!()) : null)
     expect(form).toBeTruthy()
-    // It cannot be stopped on boardd, so the page does not offer it as cancellable.
-    expect(form!.submit.cancellable).toBeFalsy()
+    // boardd stops it between its steps (ssh, scp, the installer's stages), so the page offers 取消.
+    expect(form!.submit.cancellable).toBe(true)
     const original = globalThis.fetch
     const stop = new AbortController()
     globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
