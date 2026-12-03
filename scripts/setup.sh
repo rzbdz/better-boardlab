@@ -131,7 +131,10 @@ if (fs.existsSync(sourceFile)) {
 NODE
 rm -f "$DIR/.release-source.json"
 NOW=$(readlink -f "$PREFIX/current" 2>/dev/null || true)
-if [ -n "$NOW" ] && [ "$(cat "$NOW/REVISION" 2>/dev/null)" = "$REV" ] && [ -z "$FORCE" ]; then say "boardlab $VERSION ($REV) is already installed"; exit 0; fi
+# The release is what is installed, not only the commit: an RC and the stable cut from the same revision (or two RCs of
+# it) are different releases, and only skipping on the revision alone would leave `update` saying it installed the
+# stable while `current` still is the RC.
+if [ -n "$NOW" ] && [ "$(cat "$NOW/REVISION" 2>/dev/null)" = "$REV" ] && [ "$(cat "$NOW/VERSION" 2>/dev/null)" = "$VERSION" ] && [ -z "$FORCE" ]; then say "boardlab $VERSION ($REV) is already installed"; exit 0; fi
 say "installing boardlab $VERSION ($REV) in $PREFIX"
 mkdir -p "$PREFIX/releases" "$STATE" "$BIN"
 rm -rf "$PREFIX/releases/$VERSION-$REV"; mv "$DIR" "$PREFIX/releases/$VERSION-$REV"
@@ -253,9 +256,13 @@ EOF
     kill -USR2 "$SUPERVISED" 2>/dev/null || SUPERVISED=""
     if [ -n "$SUPERVISED" ]; then
       serving=""
+      served=""
       for i in $(seq 1 90); do
-        serving=$("$NODE" $FLAGS -e 'try{console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).revision)}catch{}' "$STATE/serving.json" 2>/dev/null || true)
-        [ "$serving" = "$REV" ] && break
+        served=$("$NODE" $FLAGS -e 'try{const s=JSON.parse(require("fs").readFileSync(process.argv[1],"utf8"));console.log(`${s.version} ${s.revision}`)}catch{}' "$STATE/serving.json" 2>/dev/null || true)
+        serving=${served##* }
+        # The release, not only the revision: an RC and the stable cut from the same commit share the revision, and this
+        # release's number is what tells the new worker has taken over.
+        [ "$serving" = "$REV" ] && [ "${served%% *}" = "$VERSION" ] && break
         sleep 1
       done
       [ "$serving" = "$REV" ] || { say "the supervisor did not hand over in time; restarting boardd"; rm -f "$STATE/update.json"; SUPERVISED=""; }

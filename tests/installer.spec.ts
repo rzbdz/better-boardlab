@@ -132,6 +132,19 @@ describe('install.sh', () => {
     expect(readFileSync(join(prefix, 'current/VERSION'), 'utf8').trim()).toBe('0.9.2')
   })
 
+  it('installs the stable cut of an RC\'s own revision, instead of taking it for the RC already there', async () => {
+    // A stable release is cut from the commit the last RC was: same revision, another version. "Already installed" on
+    // the revision alone would leave `current` on the RC while update said the stable was in.
+    const prefix = join(dir, 'home/.local/share/boardlab')
+    expect((await run(['--from', await releaseDir('0.9.1rc2', 'c'.repeat(40))])).out).toContain('boardlab 0.9.1rc2 CLI is in')
+    const stable = await run(['--from', await releaseDir('0.9.1', 'c'.repeat(40))])
+    expect(stable.out).toContain('boardlab 0.9.1 CLI is in')
+    expect(readFileSync(join(prefix, 'current/VERSION'), 'utf8').trim()).toBe('0.9.1')
+    expect(readFileSync(join(prefix, 'current/REVISION'), 'utf8').trim()).toBe('c'.repeat(40))
+    // The same release again is still "already installed".
+    expect((await run(['--from', await releaseDir('0.9.1', 'c'.repeat(40))])).out).toContain('already installed')
+  })
+
   it('installs from a branch of a git repository', async () => {
     const { file, json } = await release('0.9.0')
     const work = join(dir, 'work'), bare = join(dir, 'releases.git')
