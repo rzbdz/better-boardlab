@@ -154,14 +154,14 @@ fields.map(field => render(field)) // text / choice，选项来自 field.options
 2. **页面状态里还有模块私有字段。** `PageState` 直接带 `slots`/`scan`/`ha`，两个前端也认识 `boardctrl-hosts`、`cli-machines`、`human` 等模块视图 id 和路由。下一步：改为模块键的扩展注册 + `View` 的通用元数据（顺序、分组、首次使用步骤）。
 3. **架构检查没有覆盖通用层。** `architecture.json` 顶层没有 `core` 规则块，`ui-contract`/`frontends` 里的模块名不会被拦；`core/architecture.json` 也还没列 `fastboot`/`gpio`。下一步：补齐规则并清理现存名字，不要加白名单。
 4. **实验室访问设置还是固定四个键。** `LabFields` 只允许 `url`/`username`/`password`/`jump`，设置页也按这四个键渲染。下一步：`LabFields` 改为任意键 + 通用值表，core 按声明存取。
-5. ~~**板子租约在改名/释放失败时的处理仍偏 boardctrl。**~~ 已修：改名不再清空 token（保留租约的 backend 继续续期，丢了的由下一次同步重新拿），释放失败保留 token、报出来，并在每次同步重试。
+5. ~~**板子租约在改名/释放失败时的处理仍偏 boardctrl。**~~ 已修：改名不再清空 token（保留租约的 backend 继续续期，丢了的由下一次同步重新拿），释放失败保留 token、报出来，并在每次同步重试；板子被删、实验室被删或关掉时先把租约还回去再删记录，不会丢一个 backend 还拿着的租约。
 6. **安装器的本地 dist 身份校验、GitHub 发布目标仓库的 tag 校验仍不完整。** 已加上 `--verify-tag` 与发布 README 的凭据清洗，但还没有在目标仓库验证 tag 指向的 revision 与签名。下一步：两阶段稳定发布（先构建验证，再在目标线打签名 tag）。
 7. **下载模式在 core 里还叫 `fastboot`。** `RelayCapability.fastboot`、`BoardMode 'fastboot'`、`/api/fastboot`、CLI 的“已进入 fastboot”和两个前端的标签都是 boardctrl 的词。下一步：形状改成“进入下载模式”，词由 `RelayCapability.describe` 给；core、CLI、两个前端和后端一起改。
 8. **core 在解析后端的进度文字。** `ACTION NEEDED`、`(request …)`、`(confirmed by a person|detected )` 都是 boardctrl 的写法：第二个后端换个说法，等人操作的提示就静默消失。下一步：后端通过 progress/notice 回调报告“我在等人做什么”，core 只转发。
 9. **调试的描述符到页面上不再自足。** `src/modules/boardctrl/ui.ts` 的 `KINDS` 之外的动作（`write`、`gdb`、插件自己的）CLI 能跑、页面看不到；只有实验室列出的板子才有调试块（`BoardInLab.debug`）；`DebugCapability.start/action` 没有 `signal`，锁结束时停不掉一个卡住的启动。下一步：页面渲染后端报的每一个 kind（`KINDS` 只提供标签），`debug` 放到 `Board` 上而不是只在实验室视图里，`start`/`action` 接 `doing` 的 signal。
 10. **有些页面作业停不下来。** 契约里的作业用 `cancellable` 声明它真能停（`signal` 一 abort，服务器那边也停，作业随即结束），两个前端只对这样的作业给「取消」；本机扫描是这样。装 boardctrl 主机（`/api/boardctrl/install`）、同步站点（`/api/boardctrl/site/sync`）和给机器装命令行（`/api/clients/install`）还不读请求的 `signal`：页面不给它们「取消」，离开页面也不算取消，boardd 会把它们做完。下一步：把处理器的 `signal` 传进安装和同步，让它们在步骤之间停下，再标成 `cancellable`。
 11. ~~**完成状态靠推断。**~~ 已修：`View.done` 由模块自己给，首步页按它打勾；troy 前端仍不按 `order`/`summary` 排序、不渲染 `help`/`hint` 与 `board` slot（troy 已冻结）。
-12. ~~**版本一致性只报一半。**~~ 已修（core `boardlab version` 与页面的重载都同时比 `version`+`revision`）。
+12. ~~**版本一致性只报一半。**~~ 已修（core `boardlab version`（含没有 system 模块时用 `/api/version` 的兜底）与 modern 页面的重载都同时比 `version`+`revision`；troy 已冻结、从不按 release 重载，只剩它能从命令行发现）。
 13. **租约靠同步续期。** backend 的租约 TTL 是 600 秒，只在 60 秒一次的同步里续：boardd 停超过 10 分钟再回来，核心锁还在，backend 的租约已经过期，期间直接占板子的人会在下次同步被悄悄顶掉（页面上只有 `leaseError`）。下一步：租约丢了的记录在板上报出来，并按 TTL/3 续期。
 14. **放锁时“会话已随板子停下”这件事到不了人。** 后端在释放租约时确实会停掉会话并回报 `sessions_stopped`（宿主 API 与 `boardctrl dut release --json` 都能看到），但 `LeaseCapability.give` 的返回值被 core 丢弃，CLI 只说“已释放 <板>”，两个前端也只在前说明“板子一释放就停”。下一步：`give` 返回它停掉的会话，core 转成一条通知，CLI 与两个前端都按同一 shape 显示。
 15. **串口重连靠比对文字补上断开期间的输出。** 页面重连后在新的 history 里找屏幕上最后一行，从它后面接着写（`src/ui/console-session.ts`）：同一行出现过两次、或者最后一行已经不在 backlog 里，就会重复或漏掉输出；`LOG_STAMP` 是 serial-mux 的时间戳格式，却写在通用层里。下一步：按偏移续传。core 的看串口会话数输出的字节，事件带上偏移，页面带 `since=` 重连，core 只补上中间缺的那一段，补不上就说丢了多少；`LOG_STAMP` 移出 `src/ui`。归属：core consoles。
