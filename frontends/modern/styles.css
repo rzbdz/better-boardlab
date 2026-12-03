@@ -779,3 +779,6 @@ label.check input{width:15px;height:15px;accent-color:var(--fg)}
 .party-card .foot{justify-content:center}
 @keyframes party-bounce{0%,100%{transform:translateY(0) rotate(-6deg)}50%{transform:translateY(-8px) rotate(6deg)}}
 @media (prefers-reduced-motion: reduce){.party-emoji{animation:none}}
+.note.party-note .ic{background:color-mix(in srgb,var(--warn,#f6c445) 22%,transparent)}
+.version-tag{font:inherit;font-family:var(--mono,ui-monospace,monospace);padding:0 2px;border-radius:4px;color:inherit;cursor:pointer}
+.version-tag:hover{background:var(--tile)}

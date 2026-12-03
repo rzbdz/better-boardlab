@@ -42,7 +42,7 @@ function useTheme(): [Theme, boolean, (t: Theme) => void] {
   return [theme, dark, t => { try { localStorage.setItem(THEME_KEY, t) } catch {} setTheme(t) }]
 }
 
-interface Logged extends Note { at: string, read: boolean }
+interface Logged extends Note { at: string, read: boolean, /** Shown with confetti, and opening it brings the update card again. */ celebrate?: { version: string, revision: string, notes: string | null } }
 
 /** The icon beside a note in the bell's list, by what it is about. */
 const NOTE_ICON: Record<Topic, 'lock' | 'hand' | 'warn' | 'bell'> = { granted: 'lock', attention: 'hand', stolen: 'warn', free: 'bell', failed: 'warn', aging: 'warn' }
@@ -95,7 +95,13 @@ function Shell() {
   const greet = useCallback((v: { version?: string, revision?: string, notes?: string | null } | null) => {
     if (!v?.revision || !v.version || greeted.current) return
     greeted.current = true
-    if (!ui.celebrated(v.revision)) ui.celebrate(<Celebration version={v.version} revision={v.revision} notes={v.notes} close={() => { ui.stopCelebrating(); ui.markCelebrated(v.revision!) }} />)
+    // A browser that has never seen this boardlab is not told it was updated; it simply starts on this release.
+    if (ui.seenVersion() === null) { ui.markCelebrated(v.revision); return }
+    if (ui.celebrated(v.revision)) return
+    // The card, and a note in the bell that keeps it: an update is news whether or not the card was seen at the time.
+    const show = () => ui.celebrate(<Celebration version={v.version!} revision={v.revision!} notes={v.notes} close={() => { ui.stopCelebrating(); ui.markCelebrated(v.revision!) }} />)
+    show()
+    setNotes(list => [{ topic: 'free' as const, board: 'page', title: `boardlab 已更新到 ${v.version}`, body: `${v.revision!.slice(0, 7)} · 点开看这次的更新`, at: new Date().toISOString(), read: false, celebrate: { version: v.version!, revision: v.revision!, notes: v.notes ?? null } }, ...list].slice(0, 100))
   }, [ui])
   const refresh = useCallback(async () => {
     try {
@@ -218,14 +224,14 @@ function Shell() {
     try { localStorage.setItem(BUS_SEEN, String(newest)) } catch {}
     ui.layer(close => <>
       <header><h2>通知</h2><span className="acts"><button className="pill sm icon" aria-label="关闭" onClick={close}><Icon name="x" /></button></span></header>
-      <div className="list">{bus.length ? bus.map(alert => (
+      <div className="list">{[...notes].reverse().map((n, i) => (
+        <button key={`note-${i}`} className={`note${n.read ? '' : ' unread'}${n.celebrate ? ' party-note' : ''}`} onClick={() => { close(); if (n.celebrate) { ui.celebrate(<Celebration version={n.celebrate.version} revision={n.celebrate.revision} notes={n.celebrate.notes} close={() => ui.stopCelebrating()} />); return } if (!n.board.startsWith('page') && !n.board.startsWith('human-')) go(`#/board/${encodeURIComponent(n.board)}`) }}>
+          <span className={`ic ${n.topic}`}>{n.celebrate ? <span aria-hidden='true'>🎉</span> : <Icon name={NOTE_ICON[n.topic] ?? 'bell'} />}</span><div><b>{n.title}</b><p>{n.body}</p><time>{hhmm(n.at)}</time></div>
+        </button>
+      ))}{bus.map(alert => (
         <button key={`bus-${alert.id}`} className="note" onClick={() => { close(); go('#/p/alerts') }}>
           <span className={`ic ${alert.topic}`}><Icon name={NOTE_ICON[alert.topic as Note['topic']] ?? 'bell'} /></span>
           <div><b>{alert.title}</b><p>{[alert.body, alert.board].filter(Boolean).join(' · ')}</p><time>{hhmm(alert.at)}{alert.delivered.length ? ` · ${alert.delivered.map(item => item.channel).join('、')}` : ''}</time></div>
-        </button>
-      )) : notes.map((n, i) => (
-        <button key={i} className={`note${n.read ? '' : ' unread'}`} onClick={() => { close(); if (!n.board.startsWith('page') && !n.board.startsWith('human-')) go(`#/board/${encodeURIComponent(n.board)}`) }}>
-          <span className={`ic ${n.topic}`}><Icon name={NOTE_ICON[n.topic] ?? 'bell'} /></span><div><b>{n.title}</b><p>{n.body}</p><time>{hhmm(n.at)}</time></div>
         </button>
       ))}
       {!bus.length && !notes.length && <p className="sub" style={{ padding: 16 }}>没有通知。</p>}</div>

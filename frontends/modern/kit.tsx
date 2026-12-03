@@ -154,6 +154,8 @@ interface UI {
   /** Full-screen layers over everything (a celebration); the page is not covered by the dialog's scrim. */
   celebrate(node: ReactNode): void
   stopCelebrating(): void
+  /** The revision this browser last greeted; null the first time it ever looks (not an update). */
+  seenVersion(): string | null
   /** A version this page has played for; the card is not drawn again for it. */
   celebrated(revision: string): boolean
   markCelebrated(revision: string): void
@@ -201,6 +203,7 @@ export function UIProvider({ children }: { children: ReactNode }) {
     close() { setLayer(null) },
     celebrate(node) { setParty(node) },
     stopCelebrating() { setParty(null) },
+    seenVersion() { try { return localStorage.getItem(SEEN_VERSION) } catch { return '?' } },
     celebrated(revision) { try { return localStorage.getItem(SEEN_VERSION) === revision } catch { return true } },
     markCelebrated(revision) { try { localStorage.setItem(SEEN_VERSION, revision) } catch {} },
   }

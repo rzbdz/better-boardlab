@@ -53,7 +53,8 @@ beforeAll(async () => {
 describe('Modern frontend', () => {
   it('celebrates the release this page was just served, once', async () => {
     const dialog = () => document.querySelector('.party') as HTMLElement
-    try { localStorage.removeItem('boardlab.modern.version') } catch {}
+    // The browser has served an older release before: this one is an update.
+    try { localStorage.setItem('boardlab.modern.version', 'old0000') } catch {}
     // The page reads the version on its first refresh (mountPage has run: the board cards are already drawn).
     await waitFor(() => expect(dialog()).toBeTruthy(), wait)
     expect(dialog().textContent).toContain('boardlab 已更新')
@@ -61,8 +62,38 @@ describe('Modern frontend', () => {
     fireEvent.click(within(dialog()).getByText('好'))
     await waitFor(() => expect(document.querySelector('.party')).toBeNull(), wait)
     expect(localStorage.getItem('boardlab.modern.version')).toBe('abc1234def5678')
+    // The bell keeps it: opening it again after the card is gone brings back what changed.
+    fireEvent.click(document.querySelector('header button[aria-label="通知"]') ?? document.querySelector('button.bell')!)
+    await waitFor(() => expect(document.querySelector('.note.party-note')).toBeTruthy(), wait)
+    const note = document.querySelector('.note.party-note') as HTMLElement
+    expect(note.textContent).toContain('boardlab 已更新到 0.5.2rc4')
+    fireEvent.click(note)
+    await waitFor(() => expect(dialog()).toBeTruthy(), wait)
+    fireEvent.click(within(dialog()).getByText('好'))
+    await waitFor(() => expect(document.querySelector('.party')).toBeNull(), wait)
     // And the page is the page: the mock boardd's boards are drawn under the card.
     expect(document.querySelector('#root')?.textContent).toContain('BOARDCTRL')
+  })
+
+  it('brings the celebration back for three clicks on the version in settings, already newest', async () => {
+    try { localStorage.setItem('boardlab.modern.version', 'abc1234def5678') } catch {}
+    go('#/settings/version')
+    await waitFor(() => expect(document.querySelector('.settings-flow')).toBeTruthy(), wait)
+    // The version is a settings section the system module offers, under 系统.
+    // The version is a settings section the system module offers, under 系统: its address goes straight there.
+    go('#/settings/version')
+    await waitFor(() => expect(document.querySelector('.version-tag')).toBeTruthy(), wait)
+    const tag = document.querySelector('.version-tag') as HTMLElement
+    expect(tag.textContent).toBe('0.5.2rc4')
+    fireEvent.click(tag); fireEvent.click(tag)
+    expect(document.querySelector('.party')).toBeNull()
+    fireEvent.click(tag)
+    const card = await waitFor(() => document.querySelector('.party') as HTMLElement, wait)
+    expect(card.textContent).toContain('已经是最新版了')
+    fireEvent.click(within(card).getByText('好'))
+    await waitFor(() => expect(document.querySelector('.party')).toBeNull(), wait)
+    go('#/')
+    await waitFor(() => expect(document.querySelector('.settings-flow')).toBeNull(), wait)
   })
 
   it('shows every board as a card with its state, in upper case', async () => {
