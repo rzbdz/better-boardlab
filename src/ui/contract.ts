@@ -45,7 +45,7 @@ export interface ViewContext { board?: string, own?: ModuleState }
 
 /** One region a module fills. */
 export interface View {
-  /** Stable within the module (`ha`, `scan`): frontends keep UI state (an open panel, a form) by it. */
+  /** Stable within the module and unique to it (`scan`, `version`): frontends keep UI state (an open panel, a form) by it. */
   id: string
   slot: Slot
   title?: string

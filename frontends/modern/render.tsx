@@ -273,7 +273,7 @@ export interface PanelSpec {
   icon: string
   /** The board whose page it was declared on, if any: the window offers to attach to it, and follows the page. */
   board?: string
-  /** A terminal at an api path (the shared gdb shell): the window draws it as its own "shell" tab. */
+  /** A terminal at an api path (a debugger's shell): the window draws it as its own "shell" tab. */
   terminal?: { api: string, id: string }
   /** What the module's own tab is called (`管理` when unset). */
   tabTitle?: string
@@ -383,7 +383,7 @@ function PanelWindow({ spec }: { spec: PanelSpec }) {
   useEffect(() => { if (spec.terminal && !chosen.current) setTab('shell') }, [!!spec.terminal])
   // Both panels stay mounted, the hidden one only hidden: switching tabs must not tear down the xterm and its stream,
   // which would reconnect and redraw the whole screen (the "wait a moment on every tab change" problem). It also keeps
-  // gdb's output flowing into a shell that is not on screen, so coming back shows what happened meanwhile.
+  // A debugger's output flowing into a shell that is not on screen, so coming back shows what happened meanwhile.
   // Over both panes, and positioned in the window (the window is the nearest positioned ancestor), so a rebuild covers
   // the whole content — the shell tab too, since that is the session being rebuilt.
   const body = <>

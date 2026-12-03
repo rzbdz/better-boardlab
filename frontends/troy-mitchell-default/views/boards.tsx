@@ -47,7 +47,7 @@ function BoardCard(props: { board: Board, state: PageState, busy: boolean, onPro
   // Its slot's adapter is gone: after re-cabling the wiring is stale, and the lab's rebuild starts it over.
   const gone = !!board.lab?.slotGone
   const canReset = board.lab ? !vacant : slotActions ? slotActions.reset : true
-  const canFastboot = board.lab ? !vacant : slotActions ? slotActions.download : true
+  const canDownload = board.lab ? !vacant : slotActions ? slotActions.download : true
   const labSlot = board.lab && board.slotRef ? board.slotRef.split('/').slice(1).join('/') : null
   const labSettings = board.lab ? state.labs.find(item => item.id === board.lab!.id) : null
   // What waits for a person on it now, from boardd's own report (the panel in the page shows them all).
@@ -108,7 +108,7 @@ function BoardCard(props: { board: Board, state: PageState, busy: boolean, onPro
         {!board.lease && board.lab?.heldBy && place < 0 && <button className="primary" disabled={props.busy} onClick={() => props.onPrompt({ kind: 'queue', board })}>排队</button>}
         {mine && <>
           <button disabled={props.busy || !canReset} onClick={() => props.onPrompt({ kind: 'confirm', title: `复位 ${board.name}`, body: '板子会立即重启。', action: '复位', run: () => api.reset(board.name) })}>复位</button>
-          <button disabled={props.busy || !canFastboot} title={!canFastboot ? '这个槽位只能复位' : undefined} onClick={() => props.onPrompt({ kind: 'confirm', title: `${board.name} 进入下载模式`, body: '板子会重启进入 boot ROM 下载模式。', action: '进入下载模式', run: () => api.download(board.name) })}>下载模式</button>
+          <button disabled={props.busy || !canDownload} title={!canDownload ? '这个槽位只能复位' : undefined} onClick={() => props.onPrompt({ kind: 'confirm', title: `${board.name} 进入下载模式`, body: '板子会重启进入 boot ROM 下载模式。', action: '进入下载模式', run: () => api.download(board.name) })}>下载模式</button>
           {!!board.lab?.sdks.length && <button disabled={props.busy || !!board.lab.progress} onClick={() => props.onPrompt({ kind: 'sdkboot', board })}>用 SDK 启动</button>}
           {board.lab && !vacant && state.labs.find(lab => lab.id === board.lab!.id)?.canRelay && <button disabled={props.busy} onClick={() => props.onPrompt({ kind: 'relay', board })}>继电器</button>}
           {board.lab?.canRefresh && <button disabled={props.busy} title="槽位里换了板子以后用：重新读型号、SoC 和下载口，不用删了重加" onClick={() => props.onPrompt({ kind: 'refresh', board })}>重新读取</button>}

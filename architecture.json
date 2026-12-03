@@ -192,7 +192,7 @@
   },
   "maxLines": 800,
   "core": {
-    "$comment": "The generic layers — the page contract, the browser client, the module SDK, the distribution's shared code and the frontends — know a backend only through its contract: a vendor's or a transport's own name never appears there. (Names a module's private state still carries, such as a download tool's word for its mode, belong to boundary 2 and go with those fields.)",
+    "$comment": "The generic layers — the page contract, the browser client, the module SDK, the distribution's shared code and the frontends — know a backend only through its contract: a vendor's or a transport's own name never appears there, and neither does any module's field (each module's part of the state is read through that module's own `own`).",
     "layers": [
       "ui-contract",
       "frontends",
@@ -211,7 +211,11 @@
       "\\bswd\\b",
       "\\brtt\\b",
       "redfish",
-      "\\bsmtty\\b"
+      "\\bsmtty\\b",
+      "\\bha\\b",
+      "fastboot",
+      "home.?assistant",
+      "serial.?mux"
     ]
   }
 }
