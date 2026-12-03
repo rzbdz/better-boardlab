@@ -13,7 +13,9 @@ function boardDetails(board: Board): string {
   const slot = board.lab && board.slotRef ? `  槽位 ${board.slotRef.split('/').slice(1).join('/')}` : ''
   const media = board.lab?.mediaBoot && board.lab.mediaBoot.method !== 'reset'
     ? `  复位：${board.lab.mediaBoot.available ? `经 ${board.lab.mediaBoot.method} 从介质启动` : '停在下载模式'}` : ''
-  return `${board.lab?.empty ? '（只有串口）' : ''}${slot}${media}`
+  // What someone wrote on the board (`boardlab note`), on the line that names it: how same kinds of boards tell apart.
+  const note = board.notes ? `  「${board.notes}」` : ''
+  return `${board.lab?.empty ? '（只有串口）' : ''}${note}${slot}${media}`
 }
 
 function chipDetails(board: Board, chip: Chip): string {
