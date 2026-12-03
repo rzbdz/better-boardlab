@@ -408,8 +408,9 @@ describe('Modern frontend', () => {
     const of = (id: number) => records.find(record => record.id === id)!
     expect(of(1)).toMatchObject({ label: 'a/first.zip', why: null })
     // An uploaded file is no longer on this computer; an older record kept no package; a failure is still shown.
-    expect(of(3)).toMatchObject({ label: '文件 abababababab', why: '文件上传的包不在这个电脑上，重新选文件', ok: false })
-    expect(of(4)).toMatchObject({ label: '刷机包 旧记录', why: '这条记录没有留下刷机包', ok: true })
+    // Neither is disabled: the row stays clickable and says the package is not cached, so a person can choose.
+    expect(of(3)).toMatchObject({ label: '文件 abababababab', why: '文件不在这台电脑上', ok: false })
+    expect(of(4)).toMatchObject({ label: '刷机包 旧记录', why: '没有缓存', ok: true, fallbackUrl: null })
     expect(records.find(r => r.id === 2)?.label).toBe('second.tar.gz')
     expect(records.find(r => r.id === 2)?.ok).toBe(true)
   })
