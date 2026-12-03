@@ -936,13 +936,13 @@ describe('Modern frontend', () => {
     const steps = settingSteps([
       view('warned', 10, { status: { tone: 'warn', text: '1 台' }, done: true }),
       view('half', 20, { status: { tone: 'ok', text: '1 台' }, done: false }),
-      // A view that does not say: its ok badge is the only signal there is, and it is used.
+      // A view that does not say is not done, whatever its badge's tone: a frontend never guesses from it.
       view('ok', 30, { status: { tone: 'ok', text: '' } }),
       view('loud', 40, { status: { tone: 'error', text: '连不上' } }),
       // A view with no order is not a setup step at all.
       view('not-a-step', undefined as unknown as number, { done: true }),
     ] as never[], false)
-    expect(steps.map(step => [step.id, step.done])).toEqual([['warned', true], ['half', false], ['ok', true], ['loud', false], ['discover', false]])
+    expect(steps.map(step => [step.id, step.done])).toEqual([['warned', true], ['half', false], ['ok', false], ['loud', false], ['discover', false]])
   })
 
   it('gives the market, the notification bus and the console watchers a tab of their own, not a settings section', async () => {

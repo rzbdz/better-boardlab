@@ -329,9 +329,12 @@ export function PanelLayer() {
  * debugger's reset) runs: the window covers its content with a progress veil, because what is inside is about to be
  * replaced underneath the person — typing into it, or reading a screen that is going away, is never what they want.
  */
-const panelWork = { mark: new Map<string, string>(), listeners: new Set<() => void>() }
+const panelWork = { marks: new Map<string, string>(), mark: new Map<string, string>(), listeners: new Set<() => void>() }
 export function markPanel(type: string, what: string | null) {
-  if (what) panelWork.mark.set(type, what); else panelWork.mark.delete(type)
+  if (what) panelWork.marks.set(type, what); else panelWork.marks.delete(type)
+  // A copy, as the panel layer keeps one: `useSyncExternalStore` re-renders only when the snapshot is a new value, and
+  // handing back the live map would leave the veil up (or down) until some unrelated render came along.
+  panelWork.mark = new Map(panelWork.marks)
   for (const fn of panelWork.listeners) fn()
 }
 function usePanelWork(type: string): string | undefined {

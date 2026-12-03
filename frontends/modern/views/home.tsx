@@ -10,14 +10,15 @@ import { viewsFor } from '../render.tsx'
 
 /**
  * The settings steps a first-time person is walked through: every settings view that names its place, in that order.
- * `done` is the view's own answer (`done`, else the ok badge as a fallback for a module that never says). Exported so
- * the rule — a step is done when its module says so, not when its badge happens to be ok — is tested on its own.
+ * `done` is the view's own answer and nothing else: a module that never says so is not done (its badge may be `warn` for
+ * something set up but needing attention, or `ok` for something half done), and the contract forbids a frontend to
+ * guess it from tone. Exported so the rule is tested on its own.
  */
 export function settingSteps(views: View[], boards: boolean) {
   const settings: Array<{ id: string, title: string, about: string, href: string, done: boolean, optional?: boolean }> =
     views.filter(view => view.order !== undefined).sort((a, b) => a.order! - b.order!).map(view => ({
       id: view.id, title: view.title ?? view.id, about: view.summary ?? '', href: `#/settings/${view.id}`,
-      done: view.done ?? view.status?.tone === 'ok',
+      done: view.done === true,
     }))
   return [
     ...settings,
