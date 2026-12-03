@@ -180,6 +180,9 @@ export function FlashDialog({ board, close, onPackage, onSdk, initial }: { board
   const [image, setImage] = useState<string | null>(initial?.path ?? null)
   const [url, setUrl] = useState(last?.url ?? '')
   const [flasher, setFlasher] = useState(last?.flasher ?? '')
+  // The tools the board's backend can write with, read once: a person picks one of them, or lets the backend choose.
+  const [tools, setTools] = useState<Array<{ id: string, title: string, ready?: boolean, why?: string | null }> | null>(null)
+  useEffect(() => { let live = true; void api.flashTools(board.name).then(got => { if (live) setTools(got.tools) }).catch(() => { if (live) setTools([]) }); return () => { live = false } }, [board.name])
   const [sdk, setSdk] = useState(sdks[0] ?? '')
   const [filter, setFilter] = useState('')
   // The newest flashes boardd recorded, read when the history button is opened (null = not read yet).
@@ -382,7 +385,14 @@ export function FlashDialog({ board, close, onPackage, onSdk, initial }: { board
         <span className='sub small'>用这个 SDK 编好的产物整包写进 eMMC / SD；之后复位从存储启动。</span></label>}
 
       {source !== 'sdk' && <>
-        <label className='field'>刷机工具（可选）<input className='input' value={flasher} onChange={e => setFlasher(e.target.value)} placeholder='留空由后端按刷机包选' /></label>
+        <label className='field'>刷机工具（可选）
+          {tools && tools.length
+            ? <select className='select' value={flasher} onChange={e => setFlasher(e.target.value)} aria-label='刷机工具'>
+                <option value=''>由后端按刷机包选</option>
+                {tools.map(item => <option key={item.id} value={item.id} disabled={item.ready === false}>{item.title}{item.ready === false ? ` · ${item.why ?? '现在不能用'}` : ''}</option>)}
+              </select>
+            : <input className='input' value={flasher} onChange={e => setFlasher(e.target.value)} placeholder='留空由后端按刷机包选' />}
+        </label>
         {pkg && board.lab?.canPlan && <div className='fl-plan' data-plan>
           {!plan && !planLine && !planError && <button type='button' className='pill sm' onClick={() => void readPlan()}><Icon name='eye' />看看会写什么</button>}
           {planLine && <div className='sub small'><span className='spin' /> {planLine}</div>}

@@ -65,7 +65,7 @@ globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestIni
     { id: 'load', title: '内存启动', ready: true }, { id: 'download', title: '刷机', ready: true, writes: true },
   ] })
   if (path === '/api/boot/options') return reply({ breaks: url.searchParams.get('sdk') === 'k1x-2.0' && url.searchParams.get('method') !== 'download' ? ['uboot'] : [], variants: [] })
-  if (path === '/api/flash/tools') return reply({ tools: [] })
+  if (path === '/api/flash/tools') return reply({ tools: [{ id: 'tool-a', title: '工具 A' }, { id: 'tool-b', title: '工具 B' }] })
   // The release this mock boardd runs; a page remembers which one it has been served (tests/frontend-modern.spec.tsx).
   if (path === '/api/system/version') return reply({ version: '0.5.2rc4', revision: 'abc1234def5678', source: null, latest: null, checkedAt: state.now, error: null, updating: false, newer: false,
     notes: '# boardlab 0.5.2rc4 (abc1234)\n\n2026-12-03\n\n- The flash history offers the newest links again\n' })

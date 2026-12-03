@@ -500,7 +500,8 @@ describe('Modern frontend', () => {
     fireEvent.click(await tab(/^链接/, dialog()))
     expect((await button('开始刷机', dialog())).disabled).toBe(true)
     fireEvent.change(dialog().querySelector('input[type=url]')!, { target: { value: 'https://images.test/k3/pkg.zip' } })
-    fireEvent.change(screen.getByPlaceholderText('留空由后端按刷机包选'), { target: { value: 'tool-b' } })
+    await waitFor(() => expect((screen.getByLabelText('刷机工具') as HTMLSelectElement).value).toBe(''), wait)
+    fireEvent.change(screen.getByLabelText('刷机工具'), { target: { value: 'tool-b' } })
     fireEvent.click(dialog().querySelector('label.check input')!)
     fireEvent.click(await button('开始刷机', dialog()))
     await waitFor(() => expect(calls.find(c => c.path === 'api/flash/package')?.body).toEqual({ board: 'boardctrl-k1-deb1', url: 'https://images.test/k3/pkg.zip', flasher: 'tool-b' }), wait)
@@ -636,9 +637,9 @@ describe('Modern frontend', () => {
     fireEvent.click(await tab(/^镜像市场/, dialog()))
     await waitFor(() => expect(dialog().querySelectorAll('.fl-map').length).toBe(1), wait)
     expect(plans()).toBe(once)
-    // A tool typed for this board goes with the plan: the package is planned again with it.
-    const toolInput = screen.getByPlaceholderText('留空由后端按刷机包选') as HTMLInputElement
-    fireEvent.change(toolInput, { target: { value: 'tool-b' } })
+    // A tool chosen for this board goes with the plan: the package is planned again with it.
+    await waitFor(() => expect(screen.getByLabelText('刷机工具')).toBeTruthy(), wait)
+    fireEvent.change(screen.getByLabelText('刷机工具'), { target: { value: 'tool-b' } })
     await waitFor(() => expect(plansOf().at(-1)!.body).toEqual({ board: 'boardctrl-k1-deb1', image: { market: 'shelf', path: 'soc-a/new.zip' }, flasher: 'tool-b' }), wait)
     await waitFor(() => expect(dialog().querySelectorAll('.fl-map').length).toBe(1), wait)
     // The plan's preset is offered by name: choosing it writes that medium and its partitions, not one by one.
