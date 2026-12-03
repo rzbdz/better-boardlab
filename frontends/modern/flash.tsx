@@ -336,7 +336,7 @@ export function FlashDialog({ board, close, onPackage, onSdk, initial }: { board
             <button type='button' className='grow' title={record.url ?? ''} onClick={() => pickHistory(record)}>
               <Icon name={record.ok ? 'clock' : 'warn'} />
               <span className='fl-hist-board'>{record.board === board.name ? <b>{record.board}</b> : record.board}</span>
-              <span className='fl-hist-url'>{record.url}</span>
+              <span className='fl-hist-url'><bdi>{record.url}</bdi></span>
               {record.why && <span className='sub small'>{record.why}</span>}
               <span className='sub small'>{when(record.at)}</span>
             </button>

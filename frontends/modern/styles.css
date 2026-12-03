@@ -687,7 +687,7 @@ body.console-full .detail{flex:1}
 .fl-hist-row>button.grow{display:flex;align-items:center;gap:8px;flex:1;min-width:0;padding:7px 9px;border-radius:8px;text-align:left;font-size:12.5px}
 .fl-hist-board{flex:none;max-width:34%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* Too long for the row: the end of the link is what a person reads (the package's name), so the cut is at the front. */
-.fl-hist-url{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:rtl;text-align:left;unicode-bidi:plaintext}
+.fl-hist-url{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:rtl;text-align:left}
 .fl-hist-row>button.grow .sub{flex:none}
 .fl-hist-row>.pill{margin-right:6px}
 .fl-hist-list .sub{display:flex;align-items:center;gap:6px;padding:6px 9px}
