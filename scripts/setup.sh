@@ -281,10 +281,13 @@ KillMode=process
 WantedBy=multi-user.target
 EOF
   systemctl daemon-reload; systemctl enable -q boardd.service
-  # What changed in this release, for the page to show when it first serves it: the notes made beside the tarball.
-  NOTES=$(dirname "$UNPACKED")/CHANGELOG.md
-  [ -f "$NOTES" ] || NOTES="$UNPACKED/CHANGELOG.md"
-  [ -f "$NOTES" ] && cp "$NOTES" "$PREFIX/CHANGELOG.md"
+  # What changed in this release, for the page to show when it first serves it: the notes the tarball carries. The
+  # release directory's own file wins over one beside it: beside it is where a directory release keeps its notes, while
+  # the unpacked directory holds the notes built for exactly this version (an old file left in a shared /tmp must not
+  # be taken for them).
+  NOTES="$UNPACKED/CHANGELOG.md"
+  [ -f "$NOTES" ] || NOTES=$(dirname "$UNPACKED")/CHANGELOG.md
+  if [ -f "$NOTES" ]; then cp "$NOTES" "$PREFIX/CHANGELOG.md"; else rm -f "$PREFIX/CHANGELOG.md"; fi
   if [ -n "$SUPERVISED" ]; then
     say "handing over to boardlab $VERSION ($REV) without stopping boardd"
     printf '{"release":"%s","version":"%s","revision":"%s"}\n' "$PREFIX/releases/$VERSION-$REV" "$VERSION" "$REV" > "$STATE/update.json"
