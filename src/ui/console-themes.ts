@@ -78,13 +78,29 @@ const THEME_EVENT = 'boardlab:console-theme'
 /** Someone picked a scheme: keep it, and tell every console on the page (the event is what an open terminal listens to). */
 export function rememberConsoleTheme(name: string) {
   try { localStorage.setItem(THEME_KEY, name) } catch {}
+  applyConsoleSurface(name)
   window.dispatchEvent(new CustomEvent(THEME_EVENT, { detail: name }))
+}
+
+/**
+ * The surface behind a console's terminal, as the scheme's own background, for a frontend that paints the box the
+ * terminal sits in (the terminal's viewport is transparent, so the surface is what a person sees behind and beside it).
+ * Kept on the root element as custom properties rather than a class each frontend must know: a scheme is chosen once.
+ */
+export function applyConsoleSurface(name = consoleTheme()) {
+  const theme = CONSOLE_THEMES[name] ?? CONSOLE_THEMES.auto!
+  const root = document.documentElement.style
+  root.setProperty('--console-bg', theme.theme.background ?? '')
+  root.setProperty('--console-fg', theme.theme.foreground ?? '')
+  // For the browser's own widgets in a console (a date picker, a scrollbar): they cannot be mixed, only told which side.
+  root.setProperty('--console-scheme', theme.dark ? 'dark' : 'light')
 }
 
 /** Told when this browser's console colour changes (here, or in another tab). Returns the unsubscribe. */
 export function onConsoleTheme(fn: (name: string) => void): () => void {
-  const pick = (event: Event) => fn((event as CustomEvent<string>).detail ?? consoleTheme())
-  const storage = (event: StorageEvent) => { if (event.key === THEME_KEY) fn(consoleTheme()) }
+  applyConsoleSurface()
+  const pick = (event: Event) => { const name = (event as CustomEvent<string>).detail ?? consoleTheme(); applyConsoleSurface(name); fn(name) }
+  const storage = (event: StorageEvent) => { if (event.key !== THEME_KEY) return; const name = consoleTheme(); applyConsoleSurface(name); fn(name) }
   window.addEventListener(THEME_EVENT, pick); window.addEventListener('storage', storage)
   return () => { window.removeEventListener(THEME_EVENT, pick); window.removeEventListener('storage', storage) }
 }

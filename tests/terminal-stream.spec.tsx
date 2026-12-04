@@ -34,6 +34,24 @@ afterEach(() => {
   delete (document as unknown as Record<string, unknown>).visibilityState
 })
 
+describe('the console\'s colours', () => {
+  it('paints the surface behind a terminal as the chosen scheme, not as one fixed dark', async () => {
+    fakeScreen()
+    const { applyConsoleSurface, rememberConsoleTheme, CONSOLE_THEMES } = await import('../src/ui/console-themes.ts')
+    // A light scheme: the surface a person sees behind and beside the terminal follows it, as does the console's text.
+    rememberConsoleTheme('nord-light')
+    const light = CONSOLE_THEMES['nord-light']!
+    expect(document.documentElement.style.getPropertyValue('--console-bg')).toBe(light.theme.background)
+    expect(document.documentElement.style.getPropertyValue('--console-fg')).toBe(light.theme.foreground)
+    expect(document.documentElement.style.getPropertyValue('--console-scheme')).toBe('light')
+    // A dark one, and an unknown name falls back to the default rather than leaving the surface at the last colour.
+    applyConsoleSurface('dracula-dark')
+    expect(document.documentElement.style.getPropertyValue('--console-bg')).toBe(CONSOLE_THEMES['dracula-dark']!.theme.background)
+    applyConsoleSurface('no-such-scheme')
+    expect(document.documentElement.style.getPropertyValue('--console-bg')).toBe(CONSOLE_THEMES.auto!.theme.background)
+  })
+})
+
 describe('a terminal screen', () => {
   it('keeps one stream while it is up, however often the page comes back to it', async () => {
     fakeScreen()

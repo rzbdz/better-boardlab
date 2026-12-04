@@ -19,6 +19,7 @@ import { Celebration } from './celebrate.tsx'
 import { isUpdate, rememberRelease, seenRelease } from '../../src/ui/updates.ts'
 import { hhmm, holder, Icon, model, refreshNow, setAttention, setBoards, setRefresher, UIProvider, upper, useUI, where } from './kit.tsx'
 import { marketUis } from '../../src/ui/market-ui.ts'
+import { applyConsoleSurface } from '../../src/ui/console-themes.ts'
 import { FloatingViews, PanelLayer, registerModuleUis, ViewPage, viewsFor } from './render.tsx'
 import { BoardPage } from './views/board.tsx'
 import { HomePage } from './views/home.tsx'
@@ -31,6 +32,9 @@ const THEME_KEY = 'boardlab.modern.theme'
 const BUS_SEEN = 'boardlab.modern.bus-seen'
 /** The board this browser last had open: what the 板子 tab returns to (src/ui/nav.ts). */
 const NAV_KEY = 'boardlab.modern.board'
+// The console's surface (what is seen behind a terminal) is the chosen scheme's own colour from the first paint.
+applyConsoleSurface()
+
 const route = () => { const [path, query = ''] = location.hash.replace(/^#\/?/, '').split('?'); const [page = 'boards', arg = ''] = path!.split('/'); return { page: page || 'boards', arg: decodeURIComponent(arg), query: new URLSearchParams(query) } }
 const go = (hash: string) => { location.hash = hash }
 
