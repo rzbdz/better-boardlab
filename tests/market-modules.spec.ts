@@ -31,9 +31,10 @@ async function stateWithMarket(): Promise<string> {
 
 /**
  * Each case clones the market again, and that is a network read: a suite that passes locally can wait longer than the
- * default timeout for it. The tests that use it say so.
+ * default timeout for it, and in a full run it waits behind the other files. The limit is here to catch a hang, not to
+ * measure the network. The tests that use it say so.
  */
-const CLONE_MS = 60_000
+const CLONE_MS = 180_000
 
 /** Every module that left this distribution: the market offers it, and this build has no copy of its source. */
 const MOVED = ['human', 'feedback', 'alerts', 'console-watch', 'market', 'sftp-images', 'terminal', 'boardlab', 'clients']
