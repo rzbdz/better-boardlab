@@ -106,6 +106,8 @@ describe('a release changelog', () => {
     const marker = commit('0.5.0rc19 — a shorter skill that asks the CLI for usage', 'marker')
     commit('0.5.0rc2', 'bare')
     commit('boardlab 0.4.6', 'older')
+    // A `v`-prefixed version is a marker too: the commit that brought the two lines onto one names its release that way.
+    commit('v0.6.0rc1: the line the two remotes are one on', 'prefixed')
     expect(subjectsSince(made, 'HEAD', dir)).toEqual([])
     // A change whose subject starts the same way stays: it says what changed, not only which version it is.
     const retry = commit('release: 0.4.2 makes the download retry', 'retry')
