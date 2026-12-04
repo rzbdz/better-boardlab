@@ -32,6 +32,9 @@ afterEach(() => {
   cleanup(); streams().length = 0; vi.useRealTimers(); vi.unstubAllGlobals()
   // The tests pin the tab as visible; a later suite must not inherit a property that is not jsdom's own.
   delete (document as unknown as Record<string, unknown>).visibilityState
+  // A scheme a test chose is not left behind: the next suite's consoles would open in it.
+  localStorage.removeItem('boardlab.consoleTheme')
+  for (const name of ['--console-bg', '--console-fg', '--console-scheme']) document.documentElement.style.removeProperty(name)
 })
 
 describe('the console\'s colours', () => {
@@ -49,6 +52,15 @@ describe('the console\'s colours', () => {
     expect(document.documentElement.style.getPropertyValue('--console-bg')).toBe(CONSOLE_THEMES['dracula-dark']!.theme.background)
     applyConsoleSurface('no-such-scheme')
     expect(document.documentElement.style.getPropertyValue('--console-bg')).toBe(CONSOLE_THEMES.auto!.theme.background)
+  })
+
+  it('has a background and a foreground in every scheme, so no surface has to fall back to the page\'s', async () => {
+    const { CONSOLE_THEMES } = await import('../src/ui/console-themes.ts')
+    // A scheme without either would set the property to nothing and leave the console painting the page's colour.
+    for (const [name, scheme] of Object.entries(CONSOLE_THEMES)) {
+      expect(scheme.theme.background, `${name} has no background`).toMatch(/^#[0-9a-f]{6}$/i)
+      expect(scheme.theme.foreground, `${name} has no foreground`).toMatch(/^#[0-9a-f]{6}$/i)
+    }
   })
 })
 
