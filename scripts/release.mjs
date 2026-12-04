@@ -96,12 +96,22 @@ const sha256 = createHash('sha256').update(readFileSync(join(out, file))).digest
 const previous = previousRelease(root, out, version)
 const given = option('since')
 const since = given ?? previous?.revision ?? ''
-// The notes are written from the commits by a model when a changelog endpoint is configured (scripts/changelog-llm.mjs);
-// otherwise the subjects themselves, so a release never needs the network to be made.
+// The notes are written from the commits by a model (scripts/changelog-llm.mjs): a release's notes are for the people
+// who install it, not a list of this line's commits. The endpoint is CHANGELOG_LLM_* when set, else this machine's own
+// OpenAI-compatible one (OPENAI_BASE_URL and OPENAI_API_KEY, which an agent's environment already carries). Without
+// either, or when the model fails, the subjects themselves — a release is never blocked on the network.
+const llm = process.env.CHANGELOG_LLM_URL && process.env.CHANGELOG_LLM_MODEL
+  ? { url: process.env.CHANGELOG_LLM_URL, model: process.env.CHANGELOG_LLM_MODEL, key: process.env.CHANGELOG_LLM_KEY }
+  : process.env.OPENAI_BASE_URL && process.env.OPENAI_API_KEY
+    ? { url: process.env.OPENAI_BASE_URL, model: process.env.CHANGELOG_LLM_MODEL ?? 'gpt-4.1', key: process.env.OPENAI_API_KEY }
+    : null
 let notes = null
-if (process.env.CHANGELOG_LLM_URL && process.env.CHANGELOG_LLM_MODEL && since) {
+if (llm && since) {
   try {
-    notes = execFileSync(process.execPath, [join(root, 'scripts/changelog-llm.mjs'), since, 'HEAD'], { cwd: root, encoding: 'utf8' }).trim()
+    notes = execFileSync(process.execPath, [join(root, 'scripts/changelog-llm.mjs'), since, 'HEAD'], {
+      cwd: root, encoding: 'utf8',
+      env: { ...process.env, CHANGELOG_LLM_URL: llm.url, CHANGELOG_LLM_MODEL: llm.model, ...(llm.key ? { CHANGELOG_LLM_KEY: llm.key } : {}) },
+    }).trim()
   } catch (error) {
     console.error(`could not write the notes with the model (${String(error.stderr ?? error.message).trim().split('\n').at(-1)}); writing the subjects instead`)
   }

@@ -85,15 +85,19 @@ release; the signed \`v${release.version}\` source tag identifies the revision i
 } else {
   const tag = `v${release.version}`
   // A checkout prepared for the public distribution may have no previous release.json or tag: ask the releases already
-  // there, so the changelog still covers what changed since the last one.
-  try {
-    const previousTag = execFileSync('gh', ['api', `repos/${where}/releases/latest`, '--jq', '.tag_name'], { encoding: 'utf8' }).trim()
-    if (previousTag) {
-      const commit = execFileSync('gh', ['api', `repos/${where}/commits/${previousTag}`, '--jq', '.sha'], { encoding: 'utf8' }).trim()
-      writeFileSync(notesFile, changelog(release.version, release.revision, subjectsSince(commit, 'HEAD', root), { since: previousTag.replace(/^v/, '') }))
+  // there, so the changelog still covers what changed since the last one. Only a release without notes gets this: the
+  // notes release.mjs wrote are what a person reads (written by the model from the commits), and a list of commit
+  // subjects must never replace them.
+  if (!existsSync(notesFile) || !readFileSync(notesFile, 'utf8').trim()) {
+    try {
+      const previousTag = execFileSync('gh', ['api', `repos/${where}/releases/latest`, '--jq', '.tag_name'], { encoding: 'utf8' }).trim()
+      if (previousTag) {
+        const commit = execFileSync('gh', ['api', `repos/${where}/commits/${previousTag}`, '--jq', '.sha'], { encoding: 'utf8' }).trim()
+        writeFileSync(notesFile, changelog(release.version, release.revision, subjectsSince(commit, 'HEAD', root), { since: previousTag.replace(/^v/, '') }))
+      }
+    } catch (error) {
+      console.log(`could not build the changelog from the previous GitHub release (${String(error.stderr ?? error.message).trim().split('\n')[0]}); using the one release.mjs wrote`)
     }
-  } catch (error) {
-    console.log(`could not build the changelog from the previous GitHub release (${String(error.stderr ?? error.message).trim().split('\n')[0]}); using the one release.mjs wrote`)
   }
   // The tag in the repository the release goes to, not only in this checkout: it must name the released revision and
   // be signed (`gh api` answers both), or this is not the release that tag marks. Then `--verify-tag` is asked for only
