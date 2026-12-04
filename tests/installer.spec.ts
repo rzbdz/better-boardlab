@@ -7,7 +7,7 @@
 import { describe, expect, it } from 'vitest'
 import { execFile, execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { join } from 'node:path'
 import { dir, useTempDir } from './helpers.ts'
@@ -117,6 +117,24 @@ describe('install.sh', () => {
     writeFileSync(config, '{ modules: oops')
     expect(offer('')).toMatch(/could not add the system module[\s\S]*OFFERED=$/)
     expect(readFileSync(config, 'utf8')).toBe('{ modules: oops')
+  })
+
+  it('puts the notes of the release it installed beside its program, not one left next to the unpacked copy', () => {
+    // The service install's step, run on its own. It runs after the unpacked directory has been moved into releases/,
+    // so the notes are read there: the file beside `--unpacked` is where a *directory* release keeps its own, and a
+    // stale one left in a shared /tmp must never be copied over a release's real notes.
+    const step = /^  NOTES=.*\n.*\n.*fi\n/m.exec(readFileSync(setup, 'utf8'))![0]
+    const prefix = join(dir, 'prefix'), unpacked = join(dir, 'tmp', 'boardlab-0.9.0'), release = join(prefix, 'releases', '0.9.0-abc')
+    mkdirSync(release, { recursive: true }); mkdirSync(join(dir, 'tmp'), { recursive: true })
+    writeFileSync(join(release, 'CHANGELOG.md'), '# boardlab 0.9.0\n\n- the real notes\n')
+    writeFileSync(join(dir, 'tmp', 'CHANGELOG.md'), '# boardlab 0.1.0\n\n- stale\n')
+    const run = () => execFileSync('sh', ['-c', step], { env: { ...process.env, PREFIX: prefix, VERSION: '0.9.0', REV: 'abc', UNPACKED: unpacked }, encoding: 'utf8' })
+    run()
+    expect(readFileSync(join(prefix, 'CHANGELOG.md'), 'utf8')).toContain('the real notes')
+    // A release that carries none: nothing stale is kept from a release before it.
+    rmSync(join(release, 'CHANGELOG.md')); rmSync(join(dir, 'tmp', 'CHANGELOG.md'))
+    run()
+    expect(existsSync(join(prefix, 'CHANGELOG.md'))).toBe(false)
   })
 
   it('installs from a release directory, keeps itself as the installed install.sh, and updates from there', async () => {

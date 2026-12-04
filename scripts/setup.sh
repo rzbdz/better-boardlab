@@ -282,10 +282,10 @@ WantedBy=multi-user.target
 EOF
   systemctl daemon-reload; systemctl enable -q boardd.service
   # What changed in this release, for the page to show when it first serves it: the notes the tarball carries. The
-  # release directory's own file wins over one beside it: beside it is where a directory release keeps its notes, while
-  # the unpacked directory holds the notes built for exactly this version (an old file left in a shared /tmp must not
-  # be taken for them).
-  NOTES="$UNPACKED/CHANGELOG.md"
+  # release as installed is where it is read from — `$UNPACKED` has been moved to releases/ by now — and that is the
+  # notes built for exactly this version; the file beside it serves a directory release, and an old file left in a
+  # shared /tmp must never be taken for them.
+  NOTES="$PREFIX/releases/$VERSION-$REV/CHANGELOG.md"
   [ -f "$NOTES" ] || NOTES=$(dirname "$UNPACKED")/CHANGELOG.md
   if [ -f "$NOTES" ]; then cp "$NOTES" "$PREFIX/CHANGELOG.md"; else rm -f "$PREFIX/CHANGELOG.md"; fi
   if [ -n "$SUPERVISED" ]; then
