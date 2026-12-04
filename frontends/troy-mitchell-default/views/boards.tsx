@@ -36,9 +36,9 @@ function BoardCard(props: { board: Board, state: PageState, busy: boolean, onPro
   const mine = board.lease?.holder === state.you
   const ended = lastRun(board)
   const place = board.waiters.findIndex(waiter => waiter.holder === state.you)
-  // What its own slot can do comes with the board (`slotActions`), from the backend that drives it; no frontend holds
-  // a table of slots.
-  const slotActions = board.slotActions ?? board.lab?.can ?? null
+  // What its own slot can do comes with the board's lab (`lab.can`), from the backend that drives it; no frontend
+  // holds a table of slots.
+  const slotActions = board.lab?.can ?? null
   // A lab's listing can be a minute old, so its boards' consoles are offered and the lab is asked on opening.
   const online = board.chips.some(chip => chip.online) || (!!board.lab && board.chips.length > 0)
   const next = board.waiters[0]
@@ -184,7 +184,7 @@ export function BoardsTab(props: { state: PageState, busy: boolean, onPrompt: (p
               {empty.map(board => (
                 <li key={board.name}>
                   <span className="slot-tag">槽位 {board.slotLabel ?? board.lab?.device ?? board.name}</span>
-                  {!board.slotActions?.download && <span className="tag">只能复位</span>}
+                  {!board.lab?.can?.download && <span className="tag">只能复位</span>}
                   <span className="grow muted">扫描没有在这个槽位发现板子</span>
                 </li>
               ))}
