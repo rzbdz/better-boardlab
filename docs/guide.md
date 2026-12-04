@@ -122,7 +122,7 @@ boardlab market                          # 有哪些市场，各自提供什么
 boardlab market show pub                 # 一个市场的模块：id、说明、标签、要什么、给什么
 boardlab module search nexus             # 装了的和市场上有的，一起找
 boardlab module install nexus-images     # 装一个市场模块（写进 boardd 的 modules；重启 boardd 生效）
-boardlab module uninstall nexus-images   # 拿掉它（代码和设置还在市场里）
+boardlab module uninstall nexus-images   # 拿掉它（设置一起删掉，代码还在市场里）
 boardlab market update --all             # 拉新版本，列出哪个模块的代码变了
 ```
 
