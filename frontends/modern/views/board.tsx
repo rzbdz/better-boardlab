@@ -19,8 +19,8 @@ import { usePicker } from '../../../src/ui/picker.ts'
 import { LogPanel, type LogQuery } from './logs.tsx'
 
 const LAST_BOOT = 'boardlab.modern.lastBoot'
-const lastBoot = (board: string): { sdk: string, method: string, title?: string } | null => { try { return JSON.parse(localStorage.getItem(LAST_BOOT) ?? '{}')[board] ?? null } catch { return null } }
-const saveBoot = (board: string, value: { sdk: string, method: string, title?: string }) => { try { localStorage.setItem(LAST_BOOT, JSON.stringify({ ...JSON.parse(localStorage.getItem(LAST_BOOT) ?? '{}'), [board]: value })) } catch {} }
+const lastBoot = (board: string): { sdk: string, method: string, title?: string, writes?: boolean } | null => { try { return JSON.parse(localStorage.getItem(LAST_BOOT) ?? '{}')[board] ?? null } catch { return null } }
+const saveBoot = (board: string, value: { sdk: string, method: string, title?: string, writes?: boolean }) => { try { localStorage.setItem(LAST_BOOT, JSON.stringify({ ...JSON.parse(localStorage.getItem(LAST_BOOT) ?? '{}'), [board]: value })) } catch {} }
 
 /** The ways a backend starts an SDK, and what a way offers: slow reads of the board's backend that do not change while
  *  the page lives, so one read per board and SDK, shared by the dialog and prefetched as the board's page shows. */
@@ -188,7 +188,7 @@ function Side({ state, board, m, watched, openLogs }: { state: PageState, board:
   const sdks = board.lab?.sdks ?? []
   const bootSdk = last && sdks.includes(last.sdk) ? last.sdk : sdks[0] ?? ''
   useEffect(() => { if (bootSdk) void readMethods(board.name, bootSdk).then(list => readOptions(board.name, bootSdk, list.find(item => item.id === last?.method)?.id ?? list[0]?.id)).catch(() => {}) }, [board.name, bootSdk])
-  const bootDialog = () => ui.layer(close => <BootDialog board={board} close={close} onStart={(sdk, method, brk, variant, title) => { saveBoot(board.name, { sdk, method, ...(title ? { title } : {}) }); void act.boot(sdk, method, brk, variant) }} />)
+  const bootDialog = () => ui.layer(close => <BootDialog board={board} close={close} onStart={(sdk, method, brk, variant, way) => { saveBoot(board.name, { sdk, method, ...(way?.title ? { title: way.title } : {}), ...(way ? { writes: !!way.writes } : {}) }); void act.boot(sdk, method, brk, variant) }} />)
   // Flashing is its own action: an image of a market, a link, or an SDK's build, with what it would write shown first.
   const canFlash = !!board.lab?.canFlashPackage || sdks.length > 0
   const flashDialog = () => ui.layer(close => <FlashDialog board={board} close={close} onPackage={pkg => void act.flashPackage(pkg)}
@@ -217,7 +217,7 @@ function Side({ state, board, m, watched, openLogs }: { state: PageState, board:
     ...(lab?.canRelay ? [['relay', 'plug', '继电器', '', relay, true] as [string, string, string, string, () => void, boolean]] : []),
     ['logs', 'dl', '日志', '', openLogs, false],
   ]
-  const sub: Record<string, string> = { reset: '约 3 秒', download: '停在 boot ROM 等文件', boot: last?.title ? `上次：${last.sdk} · ${last.title}` : last?.method === 'load' ? `上次：${last.sdk}` : '内存启动，不动存储', flash: board.lab?.canFlashPackage ? '镜像市场、链接或 SDK' : '用 SDK 的产物', relay: '电源、复位、BOOT 键', logs: '搜索、下载、wget' }
+  const sub: Record<string, string> = { reset: '约 3 秒', download: '停在 boot ROM 等文件', boot: last?.title ? `上次：${last.sdk} · ${last.title}` : last ? `上次：${last.sdk}` : '从内存启动，或把产物写进存储', flash: board.lab?.canFlashPackage ? '镜像市场、链接或 SDK' : '用 SDK 的产物', relay: '电源、复位、BOOT 键', logs: '搜索、下载、wget' }
 
   return <>
     <div className="side-top"><a className="back" href="#/"><Icon name="back" />板子</a>
@@ -254,7 +254,7 @@ function Side({ state, board, m, watched, openLogs }: { state: PageState, board:
           </button>
         )
       })}</div>
-      {m.own && last?.method === 'load' && sdks.includes(last.sdk) && !m.flags.booting && <button className="pill sm wide" disabled={!!act.busy} onClick={() => void act.boot(last.sdk, 'load')}><Icon name="rebuild" />再来一次：{last.sdk} · 内存启动</button>}
+      {m.own && last && !last.writes && sdks.includes(last.sdk) && !m.flags.booting && <button className="pill sm wide" disabled={!!act.busy} onClick={() => void act.boot(last.sdk, last.method)}><Icon name="rebuild" />再来一次：{last.sdk}{last.title ? ` · ${last.title}` : ''}</button>}
     </>}
     {extra.map(view => <ViewPanel key={view.id} view={view} />)}
     <div className="sect">这块板子</div><Facts board={board} />
@@ -401,7 +401,7 @@ function RenameDialog({ board, close }: { board: Board, close: () => void }) {
   </form>
 }
 
-function BootDialog({ board, close, onStart }: { board: Board, close: () => void, onStart: (sdk: string, method: string, brk?: string, variant?: string, title?: string) => void }) {
+function BootDialog({ board, close, onStart }: { board: Board, close: () => void, onStart: (sdk: string, method: string, brk?: string, variant?: string, way?: BuildMethod | null) => void }) {
   const sdks = board.lab?.sdks ?? [], last = lastBoot(board.name)
   const [sdk, setSdk] = useState(last?.sdk && sdks.includes(last.sdk) ? last.sdk : sdks[0] ?? '')
   // The ways this SDK starts, and what the chosen one offers; the page draws the backend's own ids and titles.
@@ -436,7 +436,7 @@ function BootDialog({ board, close, onStart }: { board: Board, close: () => void
     return () => { live = false }
   }, [board.name, sdk, method])
   // The way's own title goes with the choice, so the board's page can say which way it last took without knowing it.
-  const start = () => { close(); onStart(sdk, method, brk || undefined, variant || undefined, way?.title) }
+  const start = () => { close(); onStart(sdk, method, brk || undefined, variant || undefined, way) }
   const breaks = options?.breaks ?? null, variants = options?.variants ?? []
   return <>
     <h2>启动</h2><p className="lead"><b>{upper(board.name)}</b> · 用一个 SDK 编好的产物启动板子；用什么方式、能不能用、写不写存储，都由板子所在的实验室报告。</p>
