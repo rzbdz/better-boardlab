@@ -20,13 +20,16 @@ export interface BootRailProps {
   /** The line in the middle of the view, which says which boot is shown and is where both buttons step from. */
   current: number
   go: (line: number) => void
+  /** How the console prefixes a line with the time, as its backend reported it (ConsoleHello.stamp): read for a boot's
+   *  date. Absent: the common `[YYYY-MM-DD HH:MM:SS]` form, if the lines carry it. */
+  stamp?: string
   className?: string
 }
 
 /** The most ticks drawn: more boot lines than this share ticks by position, so the rail costs the same however many. */
 const MAX_TICKS = 400
 
-export function BootRail({ board, die, marks, lines, first, count, current, go, className = 'bl-boots' }: BootRailProps) {
+export function BootRail({ board, die, marks, lines, first, count, current, go, stamp, className = 'bl-boots' }: BootRailProps) {
   const [hidden, setHidden] = useState(() => hiddenMarks(board, die))
   const [open, setOpen] = useState(false)
   const panel = useRef<HTMLDivElement>(null)
@@ -90,7 +93,7 @@ export function BootRail({ board, die, marks, lines, first, count, current, go, 
           <div className="kinds">{present.map(mark => (
             <button key={mark.id} type="button" className={`kind t-${mark.tone}${hidden.includes(mark.id) ? '' : ' on'}`} aria-pressed={!hidden.includes(mark.id)} onClick={() => toggle(mark.id)}>{mark.title}</button>
           ))}</div>
-          <div className="blist">{[...boots].reverse().slice(0, 200).map(boot => <BootRow key={boot.line} boot={boot} byId={byId} hidden={hidden} now={boot === now} go={line => { go(line); setOpen(false) }} />)}</div>
+          <div className="blist">{[...boots].reverse().slice(0, 200).map(boot => <BootRow key={boot.line} boot={boot} byId={byId} hidden={hidden} now={boot === now} stamp={stamp} go={line => { go(line); setOpen(false) }} />)}</div>
           {boots.length > 200 && <div className="more">只列了最近 200 次</div>}
         </div>}
       </div>
@@ -98,10 +101,18 @@ export function BootRail({ board, die, marks, lines, first, count, current, go, 
   )
 }
 
-function BootRow({ boot, byId, hidden, now, go }: { boot: Boot, byId: Map<string, BootMark>, hidden: string[], now: boolean, go: (line: number) => void }) {
+/** The time a line carries at its start, in the console's own form (`stamp`), or the common one when it names none. */
+export function bootTime(text: string, source?: string): string | undefined {
+  const own = source ? safely(source) : null
+  return own?.exec(text)?.[1] ?? (/^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\]/.exec(text)?.[1])
+}
+const safely = (source: string): RegExp | null => { try { return source && source.length <= 400 && !/\(\?<|\(\?P/.test(source) ? new RegExp(source) : null } catch { return null } }
+
+function BootRow({ boot, byId, hidden, now, stamp: source, go }: { boot: Boot, byId: Map<string, BootMark>, hidden: string[], now: boolean, stamp?: string, go: (line: number) => void }) {
   const stages = boot.stages.filter(stage => !hidden.includes(stage.id))
   if (!stages.length) return null
-  const stamp = /^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\]/.exec(boot.stages[0]!.text)?.[1]
+  // The time the boot began, where the console's lines carry it in the backend's own form.
+  const stamp = bootTime(boot.stages[0]!.text, source)
   return (
     <div className={`boot${now ? ' now' : ''}`}>
       <button type="button" className="head" onClick={() => go(stages[0]!.line)}><span className="n">#{boot.number}</span>{stamp ? <span className="ts">{stamp.slice(5)}</span> : <span className="ts">第 {boot.line + 1} 行</span>}</button>

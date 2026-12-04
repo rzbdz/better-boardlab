@@ -53,6 +53,8 @@ interface Live {
   /** The boot lines in what the console holds (see BootMarksAddon), and the marks they were found with. */
   boots: BootMarksAddon
   marks: BootMark[]
+  /** How the backend stamps a line with its time, as its hello said: a boot's date is read the same way. */
+  stamp(): string | null
   /** The buffer's size and the line in the middle of the view, for the boot rail. */
   view(): { first: number, count: number, current: number }
   /** Scroll so line `line` of the buffer is near the top, and stop following the output. */
@@ -140,6 +142,7 @@ function open(board: string, die: string | undefined, dark: boolean): Live {
     openSearch() { live.onOpenSearch() },
     onOpenSearch: () => {},
     boots, marks: [],
+    stamp: () => session.stamp,
     view() { const buffer = term.buffer.active; return { first: 0, count: buffer.length, current: buffer.viewportY + Math.floor(term.rows / 2) } },
     scrollTo(line) { following = false; if (!usable()) settle(); term.scrollToLine(Math.max(0, line - 2)) },
     onView: new Set(),
@@ -369,7 +372,7 @@ function ConsoleBoots({ live, board, die, className }: { live: Live, board: stri
   // list into boots, so it is a new one only when this component redraws, not on every frame of a console writing output.
   const lines = useMemo<BootLine[]>(() => live.boots.lines.map(item => ({ line: item.marker.line, id: item.id, text: item.text })), [live, revision])
   const view = live.view()
-  return <BootRail board={board} die={die} marks={live.marks} lines={lines} first={view.first} count={view.count} current={view.current} go={line => live.scrollTo(line)} className={className} />
+  return <BootRail board={board} die={die} marks={live.marks} lines={lines} first={view.first} count={view.count} current={view.current} stamp={live.stamp() ?? undefined} go={line => live.scrollTo(line)} className={className} />
 }
 
 /** `onStatus` gets the console's status and, when it is not live, why (as `consoleStatusText` shows it). */

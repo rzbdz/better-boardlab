@@ -21,6 +21,8 @@ export interface ConsoleSession {
   readonly status: ConsoleStatus
   /** Why the console is not live, as a person reads it (`串口断开：…`, `串口打不开：…`, `服务重启`), or null when nobody said. */
   readonly reason: string | null
+  /** How the backend stamps a line with its time, as its hello said (ConsoleHello.stamp); null when it said none. */
+  readonly stamp: string | null
   /** Close a failed stream and connect again now; does nothing to a live or disposed session. */
   reconnect(): void
   /** Queue keyboard data for the next 8 ms batch. */
@@ -72,6 +74,8 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
   // How the backend prefixes a line with the time it was read, as its hello says (a console's own stamp, say): the time is shown
   // at the line's start and the prefix is not drawn. No backend stamp, no reading of one.
   let LOG_STAMP: RegExp | null = null
+  /** The pattern as the backend wrote it, for a reader that reads other lines (a boot's date) the same way. */
+  let source_stamp: string | null = null
   let retry: ReturnType<typeof setTimeout> | undefined
   let silence: ReturnType<typeof setTimeout> | undefined
   let pending = '', inputTimer: ReturnType<typeof setTimeout> | undefined
@@ -214,7 +218,7 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
       const value = read(event) as { boot?: unknown, stamp?: unknown } | undefined
       if (typeof value?.boot !== 'string') return
       // The backend's stamp: the page reads the time it gives and draws no prefix of its own, whatever the format.
-      try { LOG_STAMP = typeof value.stamp === 'string' && value.stamp ? new RegExp(value.stamp) : null } catch { LOG_STAMP = null }
+      try { LOG_STAMP = typeof value.stamp === 'string' && value.stamp ? new RegExp(value.stamp) : null; source_stamp = LOG_STAMP ? String(value.stamp) : null } catch { LOG_STAMP = null; source_stamp = null }
       if (boot && boot !== value.boot) { restarted = true; setStatus('retry', RESTART_REASON) }
       boot = value.boot
     })
@@ -265,6 +269,7 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
   const session: ConsoleSession = {
     get status() { return status },
     get reason() { return reason },
+    get stamp() { return source_stamp },
     reconnect() { if (!disposed && status !== 'live') connect() },
     input(data) {
       if (disposed) return
