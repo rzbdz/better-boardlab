@@ -40,12 +40,14 @@ const stateStream = async () => {
 }
 const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } })
 
+let fromMarket: Awaited<ReturnType<typeof import('./public-market.ts')['marketModuleUis']>> = []
+const partsFor = (module: string) => fromMarket.find(ui => ui.module === module)
 beforeAll(async () => {
   document.body.innerHTML = '<div id="root"></div>'
   const { MODULE_UIS } = await import('../src/uis.ts')
   // The tabs the market brings are the market's own page parts, as a machine loads them (see public-market.ts).
   const { marketModuleUis } = await import('./public-market.ts')
-  const fromMarket = await marketModuleUis()
+  fromMarket = await marketModuleUis()
   const { mountPage } = await import('../frontends/modern/main.tsx')
   mountPage([...MODULE_UIS, ...fromMarket])
 })
@@ -1065,6 +1067,26 @@ describe('Modern frontend', () => {
     expect(drawer.textContent).toContain('aging-1：panic')
     fireEvent.keyDown(window, { key: 'Escape' })
     await waitFor(() => expect(document.querySelector('[role=dialog]')).toBeNull(), wait)
+  })
+
+  it('sends someone to the bus page and the asks page by the modules\' own page ids', async () => {
+    // Each redirect goes to the id of that module's own page view, the same id its nav tab is built from. The bus page's
+    // own state is an alert read (the mock holds none), so what is asserted is that the page the module brought draws.
+    const view = (module: string) => partsFor(module)!.views(state as never, {}).find(item => item.slot === 'page')!
+    go(`#/p/${view('alerts').id}`)
+    await waitFor(() => expect(document.querySelector('.page .hero h1')?.textContent).toBe(view('alerts').title), wait)
+    expect(location.hash).toBe(`#/p/${view('alerts').id}`)
+    // The ask's 详情 goes to the asks page's own id, where the module draws the open ask.
+    go('#/')
+    await waitFor(() => expect(document.body.textContent).toContain('把测试板接到端口 2'), wait)
+    // 详情 in the asks banner (not a card's own buttons) opens the asks page.
+    const banner = ([...document.querySelectorAll('.banner')].find(el => el.textContent?.includes('把测试板接到端口 2')) as HTMLElement)
+    fireEvent.click(within(banner).getByRole('button', { name: '详情' }))
+    // The app's own `go` sets the hash; jsdom does not raise hashchange for that, so the test raises it as a browser would.
+    await waitFor(() => expect(location.hash).toBe(`#/p/${view('human').id}`), wait)
+    window.dispatchEvent(new HashChangeEvent('hashchange'))
+    await waitFor(() => expect(document.querySelector('.page, .module-page')?.textContent).toContain(view('human').title!), wait)
+    go('#/')
   })
 
   it('asks the person holding a board whether to let an agent have it', async () => {
