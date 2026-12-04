@@ -204,7 +204,7 @@ function Appearance({ theme, onTheme }: { theme: Theme, onTheme: (t: Theme) => v
     <section className="panel"><h2>外观</h2>
       <p className="lead">主题跟随系统，或者固定一种。</p>
       <Seg value={theme} options={[['system', '跟随系统'], ['light', '浅色'], ['dark', '深色']]} onChange={onTheme} />
-      <p className="lead">串口配色：每套都有深色和浅色两版，打开着的串口会立刻换成你选的那套。</p>
+      <p className="lead">串口配色：每套都有深色和浅色两版；串口、终端和日志会立刻换成你选的那套，连同它们周围的工具栏。</p>
       <div className="seg">{Object.entries(CONSOLE_THEMES).map(([name, scheme]) => <button key={name} className={consoleColor === name ? 'on' : ''} onClick={() => { setConsoleColor(name); rememberConsoleTheme(name) }}>{scheme.title}</button>)}</div>
       {list && list.frontends.length > 1 && <>
         <p className="lead">界面：boardd 给所有人提供的界面，换一个会刷新页面。</p>

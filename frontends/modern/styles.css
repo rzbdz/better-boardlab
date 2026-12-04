@@ -357,7 +357,7 @@ body.console-full .detail{flex:1}
 .seg2 button{height:22px;padding:0 9px;border-radius:999px;color:color-mix(in srgb,var(--console-fg,var(--term-fg)) 60%,transparent);font-size:11.5px}.seg2 button.on{background:var(--console-fg,var(--term-fg));color:var(--console-bg,var(--term))}
 .terminal{flex:1;min-height:0;padding:8px 4px 6px 18px;background:var(--console-bg,var(--term))}
 .terminal .xterm{height:100%}
-/* the floating "to the newest output" button: the console toolbar's dark pill, draggable, shown only when scrolled up */
+/* the floating "to the newest output" button: the console toolbar's pill, draggable, shown only when scrolled up */
 .terminal .jump{height:36px;min-width:36px;padding:0 11px;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;gap:6px;background:color-mix(in srgb,var(--console-fg,var(--term-fg)) 14%,var(--console-bg,var(--term)));color:var(--console-fg,var(--term-fg));font:600 12px var(--font);white-space:nowrap;box-shadow:0 0 0 1px rgba(255,255,255,.15),0 8px 24px rgba(0,0,0,.45);cursor:grab;user-select:none;animation:jump-in .18s cubic-bezier(.2,.8,.2,1)}
 .terminal .jump svg{width:15px;height:15px;flex:none}
 .terminal .jump:hover{background:color-mix(in srgb,var(--console-fg,var(--term-fg)) 24%,var(--console-bg,var(--term)));color:var(--console-fg,var(--term-fg))}
@@ -366,7 +366,7 @@ body.console-full .detail{flex:1}
 .terminal .jump.has-new{background:var(--blue);color:#fff;box-shadow:0 0 0 1px rgba(255,255,255,.15),0 8px 24px rgba(0,0,0,.45)}
 .terminal .jump.has-new:hover{background:var(--blue);color:#fff;filter:brightness(1.1)}
 @keyframes jump-in{from{opacity:0;scale:.85}}
-/* the console's search: the toolbar's dark pill, in the corner */
+/* the console's search: the toolbar's pill, in the corner */
 .terminal .tsearch{display:flex;align-items:center;gap:2px;height:34px;padding:0 4px 0 10px;border-radius:999px;background:color-mix(in srgb,var(--console-fg,var(--term-fg)) 14%,var(--console-bg,var(--term)));box-shadow:0 0 0 1px color-mix(in srgb,var(--console-fg,var(--term-fg)) 18%,transparent),0 8px 24px rgba(0,0,0,.3);font:12px var(--font);color:var(--console-fg,var(--term-fg));animation:jump-in .14s cubic-bezier(.2,.8,.2,1)}
 .terminal .tsearch input{width:190px;border:0;outline:0;background:none;color:var(--console-fg,var(--term-fg));font:12px var(--mono)}
 .terminal .tsearch input.bad{color:#f87171}
@@ -379,7 +379,7 @@ body.console-full .detail{flex:1}
 @media (max-width:640px){.terminal .tsearch{left:8px}.terminal .tsearch input{width:auto;flex:1;min-width:0}}
 .ro{align-self:flex-end;margin:8px 14px 10px;max-width:calc(100% - 28px);display:flex;align-items:center;gap:8px;padding:6px 6px 6px 12px;border-radius:999px;background:color-mix(in srgb,var(--console-fg,var(--term-fg)) 14%,var(--console-bg,var(--term)));color:var(--console-fg,var(--term-fg));font-size:12px;box-shadow:0 8px 24px rgba(0,0,0,.3)}
 .ro .pill{height:26px;font-size:12px;padding:0 11px;background:var(--console-fg,var(--term-fg));color:var(--console-bg,var(--term));box-shadow:none}
-.term-empty{flex:1;display:grid;place-items:center;color:color-mix(in srgb,var(--console-fg,var(--term-fg)) 55%,transparent);font-size:13px}
+.terminal .term-empty,.logs .term-empty{flex:1;display:grid;place-items:center;color:color-mix(in srgb,var(--console-fg,var(--term-fg)) 55%,transparent);font-size:13px}
 .lq{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:9px 10px 9px 20px;border-bottom:1px solid color-mix(in srgb,var(--console-fg,var(--term-fg)) 14%,transparent)}
 .lq .in{flex:1;min-width:180px;display:flex;align-items:center;gap:7px;height:30px;padding:0 10px;border-radius:9px;background:color-mix(in srgb,var(--console-fg,var(--term-fg)) 9%,transparent);color:color-mix(in srgb,var(--console-fg,var(--term-fg)) 60%,transparent)}
 .lq .in input{flex:1;border:0;outline:0;background:none;color:var(--console-fg,var(--term-fg));min-width:0}
@@ -622,12 +622,13 @@ body.console-full .detail{flex:1}
 .term-actions button{width:22px;height:22px;border-radius:6px;color:var(--sub);font-size:12px}
 .term-actions button:hover{background:var(--tile);color:var(--fg)}
 .term-empty,.term-none{font-size:12.5px;padding:10px}
+.term-list .term-empty{color:var(--sub)}
 .term-none{display:grid;place-items:center;height:100%;background:var(--console-bg,var(--term));color:color-mix(in srgb,var(--console-fg,var(--term-fg)) 55%,transparent)}
 .term-main{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--console-bg,var(--term))}
 .term-bar{display:flex;align-items:center;gap:10px;height:38px;flex:none;padding:0 14px;border-bottom:1px solid color-mix(in srgb,var(--console-fg,var(--term-fg)) 14%,transparent);color:var(--console-fg,var(--term-fg));font-size:12.5px}
 .term-session{font:11.5px var(--mono);color:color-mix(in srgb,var(--console-fg,var(--term-fg)) 45%,transparent)}
 .term-status{margin-left:auto;font-size:12px;color:color-mix(in srgb,var(--console-fg,var(--term-fg)) 60%,transparent)}
-.term-status.live{color:#4ade80}.term-status.retry,.term-status.connecting{color:#facc15}.term-status.closed{color:#f87171}
+.term-status.live{color:var(--ok)}.term-status.retry,.term-status.connecting{color:var(--warn)}.term-status.closed{color:var(--bad)}
 .term-screen{flex:1;min-height:0;padding:6px 4px 4px 10px;background:var(--console-bg,var(--term))}
 .term-screen .xterm{height:100%}
 @media (max-width:720px){.term-page{grid-template-columns:1fr;grid-template-rows:auto 1fr}.term-list{max-height:30vh;border-right:0;border-bottom:1px solid var(--line)}}
@@ -820,7 +821,9 @@ label.check input{width:15px;height:15px;accent-color:var(--fg)}
 .view-error pre{margin:var(--gap-2) 0 0;white-space:pre-wrap;word-break:break-word;font:12px var(--mono)}
 .acts.first{margin-left:0}
 
-.con-flag{margin:0 var(--gap-3)}
+.con-flag{margin:0 var(--gap-3);background:color-mix(in srgb,var(--console-fg,var(--term-fg)) 8%,var(--console-bg,var(--term)));color:var(--console-fg,var(--term-fg))}
+.con-flag span{color:color-mix(in srgb,var(--console-fg,var(--term-fg)) 62%,transparent)}
+.con-flag .pill{background:var(--console-fg,var(--term-fg));color:var(--console-bg,var(--term));box-shadow:none}
 
 
 /* A module's floating panel: a white, shadowed button that sits where it was put, opening a window that can be dragged,
