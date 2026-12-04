@@ -54,6 +54,41 @@ catch (error) { throw new Error(`the built CLI does not start: ${String(error.st
 const dirty = uncommittedInputs({ root })
 if (dirty.length) throw new Error(`uncommitted changes: a release is made from a commit\n${dirty.slice(0, 20).join('\n')}`)
 
+// What changed since the previous release, for the release itself to publish (publish.mjs puts it in its notes and the
+// git release branch, and the tarball carries it for the page's "what's new"). The previous release is the newest
+// version tag below this commit, or a release.json in `out` naming something later than it (for a stable release, the
+// newest stable one of either); `--since` says otherwise, and then is what the header names too.
+const previous = previousRelease(root, out, version)
+const given = option('since')
+const since = given ?? previous?.revision ?? ''
+// The notes are written from the commits by a model (scripts/changelog-llm.mjs): a release's notes are for the people
+// who install it, not a list of this line's commits. The endpoint is CHANGELOG_LLM_* when set, else this machine's own
+// OpenAI-compatible one (OPENAI_BASE_URL and OPENAI_API_KEY, which an agent's environment already carries). Without
+// either, or when the model fails or does not answer in time, the subjects themselves — a release is never blocked on
+// the network — but the fallback is said on stderr every time, so nobody mistakes a commit list for written notes.
+const llm = process.env.CHANGELOG_LLM_URL && process.env.CHANGELOG_LLM_MODEL
+  ? { url: process.env.CHANGELOG_LLM_URL, model: process.env.CHANGELOG_LLM_MODEL, key: process.env.CHANGELOG_LLM_KEY }
+  : process.env.OPENAI_BASE_URL && process.env.OPENAI_API_KEY
+    ? { url: process.env.OPENAI_BASE_URL, model: process.env.CHANGELOG_LLM_MODEL ?? 'gpt-4.1', key: process.env.OPENAI_API_KEY }
+    : null
+let notes = null, noNotes = null
+if (!llm) noNotes = 'no changelog endpoint is set (CHANGELOG_LLM_URL/CHANGELOG_LLM_MODEL or OPENAI_BASE_URL/OPENAI_API_KEY)'
+else if (!since) noNotes = 'there is no previous release to count from'
+else {
+  try {
+    notes = execFileSync(process.execPath, [join(root, 'scripts/changelog-llm.mjs'), since, 'HEAD'], {
+      cwd: root, encoding: 'utf8', timeout: 180_000,
+      env: { ...process.env, CHANGELOG_LLM_URL: llm.url, CHANGELOG_LLM_MODEL: llm.model, ...(llm.key ? { CHANGELOG_LLM_KEY: llm.key } : {}) },
+    }).trim()
+  } catch (error) {
+    noNotes = `the model did not answer (${String(error.stderr ?? error.message).trim().split('\n').at(-1)})`
+  }
+}
+if (noNotes) console.error(`release notes: writing the commits' subjects instead — ${noNotes}`)
+const whatChanged = notes
+  ? `# boardlab ${version} (${revision})\n\n${new Date().toISOString().slice(0, 10)}\n\n${notes}\n`
+  : changelog(version, revision, subjectsSince(since, 'HEAD', root), { since: given ?? previous?.version })
+
 const stage = join(out, `boardlab-${version}`)
 rmSync(stage, { recursive: true, force: true })
 mkdirSync(stage, { recursive: true })
@@ -84,43 +119,14 @@ writeFileSync(join(stage, 'REVISION'), `${revision}\n`)
 writeFileSync(join(stage, 'CORE_VERSION'), `${core.version}\n`)
 writeFileSync(join(stage, 'CORE_REVISION'), `${core.revision}\n`)
 writeFileSync(join(stage, 'package.json'), JSON.stringify({ name: 'boardlab', version, type: 'module', private: true }, null, 2))
+// The notes travel in the tarball as well as beside it: an install keeps only what it unpacked, and the page's "what's
+// new" reads the CHANGELOG.md the installer lays beside VERSION.
+writeFileSync(join(stage, 'CHANGELOG.md'), whatChanged)
 verifyStagedRelease({ stage, version, revision, core })
 const file = `boardlab-${version}.tar.gz`
 execFileSync('tar', ['-czf', join(out, file), '-C', out, `boardlab-${version}`])
 rmSync(stage, { recursive: true, force: true })
 const sha256 = createHash('sha256').update(readFileSync(join(out, file))).digest('hex')
-// What changed since the previous release, for the release itself to publish (publish.mjs puts it in its notes and the
-// git release branch). The previous release is the newest version tag below this commit, or a release.json in `out`
-// naming something later than it (for a stable release, the newest stable one of either); `--since` says otherwise,
-// and then is what the header names too.
-const previous = previousRelease(root, out, version)
-const given = option('since')
-const since = given ?? previous?.revision ?? ''
-// The notes are written from the commits by a model (scripts/changelog-llm.mjs): a release's notes are for the people
-// who install it, not a list of this line's commits. The endpoint is CHANGELOG_LLM_* when set, else this machine's own
-// OpenAI-compatible one (OPENAI_BASE_URL and OPENAI_API_KEY, which an agent's environment already carries). Without
-// either, or when the model fails, the subjects themselves — a release is never blocked on the network.
-const llm = process.env.CHANGELOG_LLM_URL && process.env.CHANGELOG_LLM_MODEL
-  ? { url: process.env.CHANGELOG_LLM_URL, model: process.env.CHANGELOG_LLM_MODEL, key: process.env.CHANGELOG_LLM_KEY }
-  : process.env.OPENAI_BASE_URL && process.env.OPENAI_API_KEY
-    ? { url: process.env.OPENAI_BASE_URL, model: process.env.CHANGELOG_LLM_MODEL ?? 'gpt-4.1', key: process.env.OPENAI_API_KEY }
-    : null
-let notes = null
-if (llm && since) {
-  try {
-    notes = execFileSync(process.execPath, [join(root, 'scripts/changelog-llm.mjs'), since, 'HEAD'], {
-      cwd: root, encoding: 'utf8',
-      env: { ...process.env, CHANGELOG_LLM_URL: llm.url, CHANGELOG_LLM_MODEL: llm.model, ...(llm.key ? { CHANGELOG_LLM_KEY: llm.key } : {}) },
-    }).trim()
-  } catch (error) {
-    console.error(`could not write the notes with the model (${String(error.stderr ?? error.message).trim().split('\n').at(-1)}); writing the subjects instead`)
-  }
-}
-// What changed, in the release itself (the page reads it: the update celebration's what's new) and beside it (the
-// release's notes). Not in the tarball, which is packed before this; setup.sh lays it beside VERSION.
-const whatChanged = notes
-  ? `# boardlab ${version} (${revision})\n\n${new Date().toISOString().slice(0, 10)}\n\n${notes}\n`
-  : changelog(version, revision, subjectsSince(since, 'HEAD', root), { since: given ?? previous?.version })
 writeFileSync(join(out, 'CHANGELOG.md'), whatChanged)
 writeFileSync(join(out, 'release.json'), JSON.stringify(releaseMetadata({ version, revision, file, sha256, core }), null, 2) + '\n')
 writeFileSync(join(out, 'install.sh'), installer, { mode: 0o755 })

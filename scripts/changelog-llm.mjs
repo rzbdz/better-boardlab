@@ -36,17 +36,28 @@ the reason after "because" or a dash only if it is not obvious.
 - Leave out work a module market owns: a command, firmware, page or board list that lives in a vendor's or a site's
   market module is not a change to this distribution.
 - Do not name internal hosts, addresses, credentials, machines or teams.
+- Every change appears exactly once: never write the same bullet twice, and never let one change expand into several
+  bullets that say the same thing.
+
+A long range (a stable release covers a whole line) still gets one line per change: at most 20 bullets, prefer the
+most important changes and leave the small ones out, rather than making the list long.
 
 Do not write an introduction. If nothing user-visible changed, output nothing.`
 
 const base = (process.env.CHANGELOG_LLM_URL ?? '').replace(/\/$/, '')
 const model = process.env.CHANGELOG_LLM_MODEL
 if (!base || !model) { console.error('set CHANGELOG_LLM_URL and CHANGELOG_LLM_MODEL'); process.exit(2) }
+// A build asks for the notes and must not wait on an endpoint that never answers: a timeout is a failure, and
+// release.mjs falls back to the subjects. CHANGELOG_LLM_TIMEOUT_MS is for the test that pins that.
+const timeoutMs = Number(process.env.CHANGELOG_LLM_TIMEOUT_MS ?? 150_000)
 const headers = { 'Content-Type': 'application/json' }
 if (process.env.CHANGELOG_LLM_KEY) headers.Authorization = `Bearer ${process.env.CHANGELOG_LLM_KEY}`
-const response = await fetch(`${base}/chat/completions`, { method: 'POST', headers,
-  body: JSON.stringify({ model, temperature: 0.2, max_tokens: 2000,
-    messages: [{ role: 'system', content: system }, { role: 'user', content: `Commits ${since}..${to}, oldest first:\n\n${log}` }] }) })
+let response
+try {
+  response = await fetch(`${base}/chat/completions`, { method: 'POST', headers, signal: AbortSignal.timeout(timeoutMs),
+    body: JSON.stringify({ model, temperature: 0.2, max_tokens: 2000,
+      messages: [{ role: 'system', content: system }, { role: 'user', content: `Commits ${since}..${to}, oldest first:\n\n${log}` }] }) })
+} catch (error) { console.error(`${base}/chat/completions: ${error.message}`); process.exit(1) }
 if (!response.ok) { console.error(`${base}/chat/completions: ${response.status} ${await response.text()}`); process.exit(1) }
 const notes = (await response.json()).choices?.[0]?.message?.content?.trim().replace(/^```(?:markdown)?\n|\n```$/g, '')
 if (!notes) { console.error('the model returned nothing'); process.exit(1) }
