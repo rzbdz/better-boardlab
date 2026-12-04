@@ -808,7 +808,9 @@ label.check input{width:15px;height:15px;accent-color:var(--fg)}
 .more-row{display:flex;justify-content:center}
 .chips.inline{display:inline-flex;vertical-align:middle;margin-left:var(--gap-1)}
 .watched{display:flex;align-items:center;gap:var(--gap-1);flex-wrap:wrap}
-.wide{width:100%;justify-content:center}
+/* Fills the box it is in. Only a button centres its own text: a field, or a switch row, lays its children out itself. */
+.wide{width:100%}
+button.wide,.pill.wide{justify-content:center}
 .layer-body{display:grid;gap:var(--gap-3)}
 .details-body{display:grid;gap:var(--gap-3)}
 .tl-at{margin-right:var(--gap-2)}
