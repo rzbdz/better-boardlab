@@ -490,6 +490,10 @@ describe('Modern frontend', () => {
     fireEvent.click(await button(/停在\s*uboot/, dialog()))
     fireEvent.click(await button('开始', dialog()))
     await waitFor(() => expect(calls.find(c => c.path === 'api/boot/sdk')?.body).toMatchObject({ board: 'boardctrl-k1-deb1', method: 'load', brk: 'uboot' }), wait)
+    // The board's page says which way it last took, by the backend's own name for it, not by assuming load/download.
+    fireEvent.click([...document.querySelectorAll('.nav a')].find(a => a.textContent === '板子') ?? document.body)
+    go('#/board/boardctrl-k1-deb1')
+    await waitFor(() => expect(document.querySelector('.controls')?.textContent).toContain('上次：k1x-2.0 · 内存启动'), wait)
     go('#/')
   })
 
