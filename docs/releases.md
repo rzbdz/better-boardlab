@@ -41,9 +41,13 @@ The output directory contains:
   the boardctrl files needed on board hosts;
 - `install.sh`, the bootstrap installer with the selected release source;
 - `release.json`, recording the distribution version, full source revision, tarball filename, SHA-256 digest, and the tagged core version and full revision;
-- `CHANGELOG.md`, generated from commit subjects since the previous release or an explicit base.
+- `CHANGELOG.md`, the release notes: written by a model from the commits since the previous release (an OpenAI-compatible
+  endpoint named by `CHANGELOG_LLM_URL`/`CHANGELOG_LLM_MODEL`/`CHANGELOG_LLM_KEY`, else `OPENAI_BASE_URL`/`OPENAI_API_KEY`),
+  or the commit subjects when no endpoint is set or the model does not answer — which the build says on stderr.
 
-The tarball also contains `VERSION`, `REVISION`, `CORE_VERSION`, and `CORE_REVISION`. Before archiving, the staged CLI must report the same distribution version and full revision.
+The tarball also contains `VERSION`, `REVISION`, `CORE_VERSION`, `CORE_REVISION` and `CHANGELOG.md`, so an installed
+machine's page can show what the release changed. Before archiving, the staged CLI must report the same distribution
+version and full revision.
 
 The build outputs are release artifacts, not files to commit to the source repository.
 
@@ -60,10 +64,11 @@ remains as a known boundary with an owner. A rule may not be loosened to let a r
 ## Publishing and provenance
 
 `scripts/publish.mjs github <owner/repo>` creates a GitHub release named `v<version>` with the tarball, `release.json`,
-and `install.sh`; the generated changelog becomes its release notes. `scripts/publish.mjs git <repository>` writes the
-release branch instead. Only stable versions can be published, and only when the tag is already there: both forms read
-the tag in the target repository (`gh api` for GitHub, `git ls-remote` for a git repository) and refuse unless it is a
-signed annotated tag naming exactly the released revision. Push it before publishing (`git push <remote> v<version>`).
+and `install.sh`; the `CHANGELOG.md` `release.mjs` wrote becomes its release notes, and is never replaced by a list of
+commit subjects. `scripts/publish.mjs git <repository>` writes the release branch instead. Only stable versions can be
+published, and only when the tag is already there: both forms read the tag in the target repository (`gh api` for
+GitHub, `git ls-remote` for a git repository) and refuse unless it is a signed annotated tag naming exactly the released
+revision. Push it before publishing (`git push <remote> v<version>`).
 Build and validate RCs on a test installation without publishing them as stable releases.
 
 A machine that installs or updates from a git source (`git@host:group/repo.git#branch`, `ssh://…`, or a repository path)
