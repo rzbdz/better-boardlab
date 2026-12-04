@@ -1,6 +1,6 @@
 {
   "name": "boardlab",
-  "version": "0.5.4",
+  "version": "0.5.5rc1",
   "private": true,
   "license": "MIT",
   "type": "module",
