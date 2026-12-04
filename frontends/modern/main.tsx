@@ -38,14 +38,14 @@ applyConsoleSurface()
 const route = () => { const [path, query = ''] = location.hash.replace(/^#\/?/, '').split('?'); const [page = 'boards', arg = ''] = path!.split('/'); return { page: page || 'boards', arg: decodeURIComponent(arg), query: new URLSearchParams(query) } }
 const go = (hash: string) => { location.hash = hash }
 
-function useTheme(): [Theme, boolean, (t: Theme) => void] {
+function useTheme(): [Theme, (t: Theme) => void] {
   const query = window.matchMedia('(prefers-color-scheme: dark)')
   const [theme, setTheme] = useState<Theme>(() => { try { return (localStorage.getItem(THEME_KEY) as Theme) || 'system' } catch { return 'system' } })
   const [systemDark, setSystemDark] = useState(query.matches)
   useEffect(() => { const on = (e: MediaQueryListEvent) => setSystemDark(e.matches); query.addEventListener?.('change', on); return () => query.removeEventListener?.('change', on) }, [])
   const dark = theme === 'dark' || (theme === 'system' && systemDark)
   useEffect(() => { document.documentElement.classList.toggle('dark', dark) }, [dark])
-  return [theme, dark, t => { try { localStorage.setItem(THEME_KEY, t) } catch {} setTheme(t) }]
+  return [theme, t => { try { localStorage.setItem(THEME_KEY, t) } catch {} setTheme(t) }]
 }
 
 interface Logged extends Note { at: string, read: boolean, /** Shown with confetti, and opening it brings the update card again. */ celebrate?: { version: string, revision: string, notes: string | null } }
@@ -100,7 +100,7 @@ function Shell() {
   const [busSeen, setBusSeen] = useState(() => { try { return Number(localStorage.getItem(BUS_SEEN)) || 0 } catch { return 0 } })
   const newAlerts = bus.filter(alert => alert.id > busSeen).length
   const [watched, setWatched] = useState(prefs.get().watched)
-  const [theme, dark, setTheme] = useTheme()
+  const [theme, setTheme] = useTheme()
   const last = useRef<PageState | null>(null)
   const seen = useRef(new Set<string>())
   useEffect(() => onPrefs(p => setWatched(p.watched)), [])
@@ -330,7 +330,7 @@ function Shell() {
     <PanelLayer />
     <main className={connected ? '' : 'stale'}>
       {!state ? <div className="empty-state first-screen">{error ? <><p>连不上 boardd：{error}</p><button className="pill sm dark" onClick={() => void refresh()}>重试</button></> : <span className="spin" />}</div>
-        : page === 'board' ? <BoardPage state={state} name={where_.arg} dark={dark} full={full} setFull={setFull} watched={watched} />
+        : page === 'board' ? <BoardPage state={state} name={where_.arg} full={full} setFull={setFull} watched={watched} />
         : page === 'discover' ? <DiscoverPage state={state} open={name => go(`#/board/${encodeURIComponent(name)}`)} />
         : page === 'history' ? <HistoryPage state={state} refreshKey={refreshKey} initialBoard={where_.query.get('board') ?? ''} />
         : page === 'p' && pages.some(view => view.id === where_.arg) ? <ViewPage view={pages.find(view => view.id === where_.arg)!} />

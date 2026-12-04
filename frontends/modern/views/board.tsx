@@ -66,7 +66,7 @@ function readMethods(board: string, sdk: string): Promise<BuildMethod[]> {
   return read
 }
 
-export function BoardPage({ state, name, dark, full, setFull, watched }: { state: PageState, name: string, dark: boolean, full: boolean, setFull: (full: boolean) => void, watched: string[] }) {
+export function BoardPage({ state, name, full, setFull, watched }: { state: PageState, name: string, full: boolean, setFull: (full: boolean) => void, watched: string[] }) {
   const board = state.boards.find(b => b.name === name)
   const [tab, setTab] = useState<'tty' | 'log'>('tty')
   // A search the console handed to the log: the log opens on it.
@@ -100,7 +100,7 @@ export function BoardPage({ state, name, dark, full, setFull, watched }: { state
         </div>
         {tab === 'log' ? <LogPanel board={board.name} die={chosen} query={logQuery} />
           : dies.length || board.lab ? <>
-            <SerialConsole key={`${board.name}:${chosen ?? ''}`} board={board.name} die={chosen} dark={dark} onStatus={(next, why) => { setStatus(next); setReason(why) }} className="terminal" jumpClassName="jump" searchClassName="tsearch" bootsClassName="tboots"
+            <SerialConsole key={`${board.name}:${chosen ?? ''}`} board={board.name} die={chosen} onStatus={(next, why) => { setStatus(next); setReason(why) }} className="terminal" jumpClassName="jump" searchClassName="tsearch" bootsClassName="tboots"
               onSearchHistory={(grep, regex) => { setLogQuery({ grep, regex }); setTab('log') }} />
             {!m.mine && <div className="ro"><Icon name="eye" />{m.holder ? `${holder(m.holder).name} 拿着锁，你的输入会和他们的混在一起` : '没拿锁也能输入；长时间用请拿锁'}</div>}
           </> : <div className="term-empty">这块板子没有在线的串口</div>}

@@ -66,10 +66,15 @@ interface Live {
   dispose(): void
 }
 
-/** The search's highlights: every match amber, the current one brighter, and both marked on the scrollbar. */
+/**
+ * The search's highlights: every match amber, the current one brighter, and both marked on the scrollbar. The blocks are
+ * translucent amber rather than a fixed dark brown: a match's text keeps the terminal's own foreground, so the block has
+ * to read under a light scheme's dark text and a dark scheme's light text alike, and only a tint over the scheme's own
+ * background does.
+ */
 const FOUND: NonNullable<ISearchOptions['decorations']> = {
-  matchBackground: '#5c4a12', matchBorder: '#8a6d1a', matchOverviewRuler: '#d4a72c',
-  activeMatchBackground: '#facc15', activeMatchBorder: '#fde68a', activeMatchColorOverviewRuler: '#facc15',
+  matchBackground: 'rgba(250, 204, 21, .28)', matchBorder: 'rgba(250, 204, 21, .55)', matchOverviewRuler: '#d4a72c',
+  activeMatchBackground: 'rgba(250, 204, 21, .62)', activeMatchBorder: '#facc15', activeMatchColorOverviewRuler: '#facc15',
 }
 const lives = new Map<string, Live>()
 const MAX = 4
@@ -77,7 +82,7 @@ const MAX = 4
 import { CONSOLE_THEMES, consoleTheme, onConsoleTheme } from './console-themes.ts'
 export { CONSOLE_THEMES, consoleTheme, savedConsoleTheme, rememberConsoleTheme, onConsoleTheme, type ConsoleTheme } from './console-themes.ts'
 
-function open(board: string, die: string | undefined, dark: boolean): Live {
+function open(board: string, die: string | undefined): Live {
   const key = `${board}\0${die ?? ''}`
   const known = lives.get(key)
   if (known) { known.reconnect(); return known }
@@ -89,7 +94,6 @@ function open(board: string, die: string | undefined, dark: boolean): Live {
     fontFamily: '"SF Mono", ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace',
     theme: CONSOLE_THEMES[consoleTheme()]!.theme,
   })
-  void dark
   const fit = new FitAddon()
   term.loadAddon(fit)
   // At most this many matches are highlighted; past it the count says so (and the log tab searches it all).
@@ -376,8 +380,8 @@ function ConsoleBoots({ live, board, die, className }: { live: Live, board: stri
 }
 
 /** `onStatus` gets the console's status and, when it is not live, why (as `consoleStatusText` shows it). */
-export function SerialConsole({ board, die, dark, onStatus, className = 'bl-terminal', jumpClassName = 'bl-jump', searchClassName = 'bl-search', bootsClassName = 'bl-boots', onSearchHistory }: {
-  board: string, die?: string, dark: boolean, onStatus?: (status: ConsoleStatus, reason: string | null) => void, className?: string, jumpClassName?: string
+export function SerialConsole({ board, die, onStatus, className = 'bl-terminal', jumpClassName = 'bl-jump', searchClassName = 'bl-search', bootsClassName = 'bl-boots', onSearchHistory }: {
+  board: string, die?: string, onStatus?: (status: ConsoleStatus, reason: string | null) => void, className?: string, jumpClassName?: string
   searchClassName?: string, bootsClassName?: string
   /** Search the whole log for what the console's search has (a frontend's log view). */
   onSearchHistory?: (text: string, regex: boolean) => void
@@ -386,7 +390,7 @@ export function SerialConsole({ board, die, dark, onStatus, className = 'bl-term
   const [, setStatus] = useState<ConsoleStatus>('connecting')
   const [current, setCurrent] = useState<Live | null>(null)
   useEffect(() => {
-    const live = open(board, die, dark)
+    const live = open(board, die)
     setCurrent(live)
     live.onStatus = (status, reason) => { setStatus(status); onStatus?.(status, reason) }
     // Inside the box's padding, so a frontend still pads its console.

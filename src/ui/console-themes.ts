@@ -1,7 +1,7 @@
 /**
  * The console's colour schemes. Each family has a light and a dark palette, so every name here is a different scheme, not
  * the same one twice: a person picks one by name in the settings, and the page remembers it. `auto` is the dark scheme
- * the page has always drawn; a palette that leaves a colour out gets xterm's own.
+ * the console has always drawn; a palette that leaves a colour out gets xterm's own.
  */
 export interface ConsoleTheme { title: string, dark: boolean, theme: Record<string, string> }
 const scheme = (title: string, dark: boolean, palette: Record<string, string>): ConsoleTheme => ({ title, dark, theme: palette })
@@ -83,9 +83,10 @@ export function rememberConsoleTheme(name: string) {
 }
 
 /**
- * The surface behind a console's terminal, as the scheme's own background, for a frontend that paints the box the
- * terminal sits in (the terminal's viewport is transparent, so the surface is what a person sees behind and beside it).
- * Kept on the root element as custom properties rather than a class each frontend must know: a scheme is chosen once.
+ * The surface a console is drawn on, as the chosen scheme's own background: the box the terminal sits in, its toolbar
+ * and the log beside it are painted from it (the terminal's viewport is the same colour, so the box and the terminal
+ * read as one). Kept on the root element as custom properties rather than a class each frontend must know: a scheme is
+ * chosen once, and a frontend's stylesheet reads the properties, falling back to its own colours when there is none.
  */
 export function applyConsoleSurface(name = consoleTheme()) {
   const theme = CONSOLE_THEMES[name] ?? CONSOLE_THEMES.auto!
