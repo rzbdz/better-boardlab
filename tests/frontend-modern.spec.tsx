@@ -8,6 +8,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import { calls, FakeEventSource, resetMock, state, toolsFor, uploadGate } from './frontend-setup.ts'
+import { marketHas } from './public-market.ts'
 
 const consoleProps = vi.hoisted(() => ({ last: null as null | { onSearchHistory?: (text: string, regex: boolean) => void } }))
 vi.mock('../src/ui/console.tsx', () => ({ SerialConsole: (props: { onSearchHistory?: (text: string, regex: boolean) => void }) => { consoleProps.last = props; return null }, reconnectConsole: () => {}, clearConsole: vi.fn(), searchConsole: vi.fn(), STATUS_TEXT: { connecting: '连接中', live: '实时', closed: '已断开，重连中', retry: '重连中' } }))
@@ -974,7 +975,7 @@ describe('Modern frontend', () => {
     await waitFor(() => expect(calls.find(c => c.path === 'api/labs/rebuild')?.body).toEqual({ id: 'boardctrl', host: 'host-b', confirmed: true, keepInUse: true }), wait)
   })
 
-  it('walks a boardlab with no boards through its first steps', async () => {
+  it.skipIf(!marketHas('boardctrl'))('walks a boardlab with no boards through its first steps', async () => {
     const { render } = await import('@testing-library/react')
     const { FirstSteps } = await import('../frontends/modern/views/home.tsx')
     const { mockState } = await import('./mock-boardd.ts')
@@ -1026,7 +1027,7 @@ describe('Modern frontend', () => {
     go('#/')
   })
 
-  it('gives the market, the notification bus and the console watchers a tab of their own, not a settings section', async () => {
+  it.skipIf(!marketHas('boardctrl'))('gives the market, the notification bus and the console watchers a tab of their own, not a settings section', async () => {
     // Each is more than a setting: a shop, a log, a run. Their tabs are modules' `page` views, so the nav is built from
     // what boardd loaded — this page names no module.
     const tabs = (title: string) => [...document.querySelectorAll('.top .nav a')].find(link => link.textContent === title)
@@ -1048,7 +1049,7 @@ describe('Modern frontend', () => {
     go('#/')
   })
 
-  it('gives the market a page that installs, uninstalls, adds a market and reloads', async () => {
+  it.skipIf(!marketHas('boardctrl'))('gives the market a page that installs, uninstalls, adds a market and reloads', async () => {
     go('#/p/market')
     await waitFor(() => expect(document.querySelector('.page .hero h1')?.textContent).toBe('模块市场'), wait)
     // The empty state is still a shop: a form to add one, with the warning about what market code runs as.
@@ -1069,7 +1070,8 @@ describe('Modern frontend', () => {
     await waitFor(() => expect(document.querySelector('[role=dialog]')).toBeNull(), wait)
   })
 
-  it('sends someone to the bus page and the asks page by the modules\' own page ids', async () => {
+  // The bus and the asks are the market's modules; a machine without the market draws neither page.
+  it.skipIf(!marketHas('alerts') || !marketHas('human'))('sends someone to the bus page and the asks page by the modules\' own page ids', async () => {
     // Each redirect goes to the id of that module's own page view, the same id its nav tab is built from. The bus page's
     // own state is an alert read (the mock holds none), so what is asserted is that the page the module brought draws.
     const view = (module: string) => partsFor(module)!.views(state as never, {}).find(item => item.slot === 'page')!
@@ -1097,7 +1099,7 @@ describe('Modern frontend', () => {
     await waitFor(() => expect(calls.some(c => c.path === 'api/yields' && (c.body as { action: string }).action === 'yield')).toBe(true), wait)
   })
 
-  it('draws a settings section\'s own data once it arrives (the site, the certificate)', async () => {
+  it.skipIf(!marketHas('boardctrl'))('draws a settings section\'s own data once it arrives (the site, the certificate)', async () => {
     go('#/settings')
     await waitFor(() => {
       const site = [...document.querySelectorAll('.settings-flow .panel')].find(p => p.textContent?.includes('SDK 与站点'))
@@ -1115,7 +1117,7 @@ describe('Modern frontend', () => {
     go('#/')
   })
 
-  it('shows what each board host keeps in its cache, read when opened', async () => {
+  it.skipIf(!marketHas('boardctrl'))('shows what each board host keeps in its cache, read when opened', async () => {
     go('#/settings/boardctrl-hosts')
     const opener = () => [...document.querySelectorAll('button')].find(item => /的主机缓存/.test(item.textContent ?? ''))
     await waitFor(() => expect(opener()).toBeTruthy(), wait)
@@ -1140,7 +1142,7 @@ describe('Modern frontend', () => {
     go('#/')
   })
 
-  it('opens a settings section by its address', async () => {
+  it.skipIf(!marketHas('boardctrl'))('opens a settings section by its address', async () => {
     go('#/settings/boardctrl-hosts')
     await waitFor(() => expect(document.querySelector('.settings-nav button.on')?.textContent).toBe('boardctrl 板卡主机'), wait)
     go('#/')
@@ -1165,7 +1167,7 @@ describe('Modern frontend', () => {
     expect(prompt).toContain('一次只问我一个问题')
   })
 
-  it('lists the site by build server, each with its SDKs, and keeps the rest under 高级', async () => {
+  it.skipIf(!marketHas('boardctrl'))('lists the site by build server, each with its SDKs, and keeps the rest under 高级', async () => {
     go('#/settings/boardctrl-site')
     const panel = await waitFor(() => { const found = [...document.querySelectorAll('section.panel')].find(el => el.querySelector('h2')?.textContent?.startsWith('SDK 与站点')); expect(found).toBeTruthy(); return found as HTMLElement }, wait)
     const nav = [...document.querySelectorAll('.settings-nav button')].map(el => el.textContent)
@@ -1278,7 +1280,7 @@ describe('Modern frontend', () => {
     await waitFor(() => expect(calls.some(c => c.method === 'POST' && c.path === 'api/frontends?name=troy-mitchell-default')).toBe(true), wait)
   })
 
-  it('asks a debug-capable board\'s host for its debug path and shows what it offers', async () => {
+  it.skipIf(!marketHas('boardctrl'))('asks a debug-capable board\'s host for its debug path and shows what it offers', async () => {
     go('#/board/boardctrl-k1-musecard')
     await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K1-MUSECARD'), wait)
     // The path is asked for when the board page opens, and what arrived is on the page: the provider's own name,
@@ -1292,7 +1294,7 @@ describe('Modern frontend', () => {
     go('#/')
   })
 
-  it('asks the host to start the session, then offers the provider\'s own actions and its trace', async () => {
+  it.skipIf(!marketHas('boardctrl'))('asks the host to start the session, then offers the provider\'s own actions and its trace', async () => {
     go('#/board/boardctrl-k1-musecard')
     await waitFor(() => expect(document.body.textContent).toContain('调试（SWD over GPIO）'), wait)
     fireEvent.click(await button(/启动调试会话/))
@@ -1310,7 +1312,7 @@ describe('Modern frontend', () => {
     go('#/')
   })
 
-  it('shows a debug block on a board registered by hand with only a debug path', async () => {
+  it.skipIf(!marketHas('boardctrl'))('shows a debug block on a board registered by hand with only a debug path', async () => {
     // The block used to come only from a lab's listing: a board registered by hand (a debug path on header pins, no
     // lab board) showed none, though `boardlab debug` could drive it. `Board.debug` carries it now.
     go('#/board/desk-k1')

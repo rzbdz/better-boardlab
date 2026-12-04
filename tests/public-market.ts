@@ -32,6 +32,12 @@ export const MARKET_PAGES = [
   { id: 'script-slots', ui: 'script-slots/ui.js' },
 ]
 
+/**
+ * Whether a module's page part is on this machine, known before any test runs: a spec's `skipIf` is decided when the
+ * file is collected, which is earlier than its own `beforeAll` can import anything.
+ */
+export const marketHas = (module: string) => MARKET_PAGES.some(page => page.id === module && existsSync(join(PUB_MARKET, page.ui)))
+
 /** The page parts, imported as the browser imports them. */
 export async function marketModuleUis(): Promise<ModuleUi[]> {
   const out: ModuleUi[] = []

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { BoardsApiError, type BoardsClient } from 'boardlab-core/shared/client.ts'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { existsSync } from 'node:fs'
 
 function transport() {
   const calls: Array<{ method: string, path: string, body?: unknown }> = []
@@ -19,14 +20,17 @@ function transport() {
  * page-parts test reads it.
  */
 const MARKET = process.env.BOARDLAB_PUB_MARKET ?? join(process.cwd(), '..', 'boardlab-modules-pub')
-const load = async (file: string) => import(pathToFileURL(join(MARKET, file)).href)
-const { localClient } = await load('local-client.ts')
-const { scriptSlotsClient } = await load('script-slots-client.ts')
-const { homeAssistantClient } = await load('home-assistant-client.ts')
-const { sdkCommand, sdkFollowing } = await load('boardctrl-client.ts')
-const { socFromProduct } = await load('local/shared.ts')
+// A machine without the market skips this file, like the page-parts test: the clients are the market's own, and this
+// distribution keeps no copy of them.
+const usable = existsSync(join(MARKET, 'market.json'))
+const load = (file: string) => import(pathToFileURL(join(MARKET, file)).href)
+const { localClient } = usable ? await load('local-client.ts') : ({} as { localClient?: never })
+const { scriptSlotsClient } = usable ? await load('script-slots-client.ts') : ({} as { scriptSlotsClient?: never })
+const { homeAssistantClient } = usable ? await load('home-assistant-client.ts') : ({} as { homeAssistantClient?: never })
+const { sdkCommand, sdkFollowing } = usable ? await load('boardctrl-client.ts') : ({} as { sdkCommand?: never, sdkFollowing?: never })
+const { socFromProduct } = usable ? await load('local/shared.ts') : ({} as { socFromProduct?: never })
 
-describe('module client contracts', () => {
+describe.skipIf(!usable)('module client contracts', () => {
   it('keeps the local scan routes and payloads', async () => {
     const { client, calls } = transport()
     const local = localClient(client)
