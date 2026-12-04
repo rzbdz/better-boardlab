@@ -12,11 +12,13 @@ const debugRunning = new Map<string, boolean>()
 
 export const calls: Array<{ method: string, path: string, body: unknown }> = []
 export let state = mockState()
-export function resetMock() { state = mockState(); calls.length = 0; debugRunning.clear(); document.cookie = 'boardlab-frontend=; max-age=0' }
+export function resetMock() { state = mockState(); calls.length = 0; debugRunning.clear(); toolsFor.value = null; document.cookie = 'boardlab-frontend=; max-age=0' }
+/** Tools one test has the backend report instead of the default pair, per board ('*' for every board). */
+export const toolsFor: { value: Record<string, Array<{ id: string, title: string, ready?: boolean, why?: string }>> | null } = { value: null }
 
 const history = {
   actions: [
-    { id: 2, at: state.now, actor: 'user:bob', board: 'boardctrl-k1-cm1', kind: 'flash', detail: '刷机包 https://example.test/other.zip', ok: true, message: null,
+    { id: 2, at: state.now, actor: 'user:bob', board: 'boardctrl-k1-flash', kind: 'flash', detail: '刷机包 https://example.test/other.zip', ok: true, message: null,
       data: { package: { url: 'https://example.test/other.zip', flasher: 'goflash' } } },
     { id: 1, at: state.now, actor: 'user:bob', board: 'boardctrl-k1-cm1', kind: 'reset', title: '复位', detail: null, ok: false, message: 'no sign of download mode' },
   ],
@@ -65,7 +67,9 @@ globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestIni
     { id: 'load', title: '内存启动', ready: true }, { id: 'download', title: '刷机', ready: true, writes: true },
   ] })
   if (path === '/api/boot/options') return reply({ breaks: url.searchParams.get('sdk') === 'k1x-2.0' && url.searchParams.get('method') !== 'download' ? ['uboot'] : [], variants: [] })
-  if (path === '/api/flash/tools') return reply({ tools: [{ id: 'tool-a', title: '工具 A' }, { id: 'tool-b', title: '工具 B' }] })
+  // The tools a board's backend can write with, for a test that wants none or one unusable; the default pair otherwise.
+  if (path === '/api/flash/tools') { const board = url.searchParams.get('board') ?? ''; const told = toolsFor.value ? toolsFor.value[board] ?? toolsFor.value['*'] : null
+    return reply({ tools: told ?? [{ id: 'tool-a', title: '工具 A' }, { id: 'tool-b', title: '工具 B' }] }) }
   // The release this mock boardd runs; a page remembers which one it has been served (tests/frontend-modern.spec.tsx).
   if (path === '/api/system/version') return reply({ version: '0.5.2rc4', revision: 'abc1234def5678', source: null, latest: null, checkedAt: state.now, error: null, updating: false, newer: false,
     notes: '# boardlab 0.5.2rc4 (abc1234)\n\n2026-12-03\n\n- The flash history offers the newest links again\n' })

@@ -7,7 +7,7 @@
  */
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
-import { calls, FakeEventSource, state, uploadGate } from './frontend-setup.ts'
+import { calls, FakeEventSource, resetMock, state, toolsFor, uploadGate } from './frontend-setup.ts'
 
 const consoleProps = vi.hoisted(() => ({ last: null as null | { onSearchHistory?: (text: string, regex: boolean) => void } }))
 vi.mock('../src/ui/console.tsx', () => ({ SerialConsole: (props: { onSearchHistory?: (text: string, regex: boolean) => void }) => { consoleProps.last = props; return null }, reconnectConsole: () => {}, clearConsole: vi.fn(), searchConsole: vi.fn(), STATUS_TEXT: { connecting: '连接中', live: '实时', closed: '已断开，重连中', retry: '重连中' } }))
@@ -656,6 +656,39 @@ describe('Modern frontend', () => {
     fireEvent.click(await button(/^NOR\s*启动$/, choices))
     fireEvent.click(await button('开始刷机', dialog()))
     await waitFor(() => expect(calls.filter(c => c.path === 'api/flash/package').at(-1)?.body).toEqual({ board: 'boardctrl-k1-deb1', image: { market: 'shelf', path: 'soc-a/new.zip' }, flasher: 'tool-b', partitions: ['boot'], layout: 'nor', reset: true }), wait)
+    go('#/')
+  })
+
+  it('asks for a flash tool by hand when the backend offers none', async () => {
+    const dialog = () => document.querySelector('[role=dialog]') as HTMLElement
+    toolsFor.value = { '*': [] }
+    go('#/board/boardctrl-k1-deb1')
+    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K1-DEB1'), wait)
+    fireEvent.click(await button(/^刷机/, document.querySelector('.controls') as HTMLElement))
+    await waitFor(() => expect(dialog()).toBeTruthy(), wait)
+    fireEvent.click(await tab(/^链接/, dialog()))
+    const typed = await waitFor(() => { const input = dialog().querySelector('input[placeholder="留空由后端按刷机包选"]'); expect(input).toBeTruthy(); return input! }, wait)
+    fireEvent.change(typed, { target: { value: 'my-tool' } })
+    fireEvent.change(dialog().querySelector('input[type=url]')!, { target: { value: 'https://images.test/k3/a.zip' } })
+    fireEvent.click(await button('开始刷机', dialog()))
+    await waitFor(() => expect(calls.filter(c => c.path === 'api/flash/package').at(-1)?.body).toMatchObject({ board: 'boardctrl-k1-deb1', url: 'https://images.test/k3/a.zip', flasher: 'my-tool' }), wait)
+    go('#/')
+  })
+
+  it('shows a flash tool the backend says is not usable as disabled, and why', async () => {
+    const dialog = () => document.querySelector('[role=dialog]') as HTMLElement
+    toolsFor.value = { '*': [{ id: 'tool-a', title: '工具 A', ready: false, why: '这台主机上没有 A' }, { id: 'tool-b', title: '工具 B' }] }
+    go('#/board/boardctrl-k1-deb1')
+    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K1-DEB1'), wait)
+    fireEvent.click(await button(/^刷机/, document.querySelector('.controls') as HTMLElement))
+    await waitFor(() => expect(dialog()).toBeTruthy(), wait)
+    fireEvent.click(await tab(/^链接/, dialog()))
+    const select = await waitFor(() => { const found = screen.getByLabelText('刷机工具') as HTMLSelectElement; expect(found).toBeTruthy(); return found }, wait)
+    const used = [...select.options].find(option => option.value === 'tool-a')!
+    expect(used.disabled).toBe(true)
+    expect(used.textContent).toContain('这台主机上没有 A')
+    expect([...select.options].find(option => option.value === 'tool-b')!.disabled).toBe(false)
+    fireEvent.click(await button('取消', dialog()))
     go('#/')
   })
 
