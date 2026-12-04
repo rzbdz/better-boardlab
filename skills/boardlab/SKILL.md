@@ -195,7 +195,7 @@ boardlab registry hosts                             # 每台主机拿到的目�
 
 ## 模块和模块市场
 
-boardd 能做什么由它装的模块决定。`boardlab module` 列出装了的（要什么 `inject`、给什么 `provide`、在不在跑，不在跑会说为什么）；`module search <文字>` 在装了的和市场里一起找。市场：`market` 列出加了哪些，`market show <市场>` 看提供什么，`market add <市场> <git 地址>` 加一个。装哪个由 `boardd.json` 的 `modules` 说，**改完重启 boardd 才生效**。
+boardd 能做什么由它装的模块决定。`boardlab module` 列出装了的（要什么 `inject`、给什么 `provide`、在不在跑，不在跑会说为什么）；`module search <文字>` 在装了的和市场里一起找。市场：`market` 列出加了哪些，`market show <市场>` 看提供什么，`market add <市场> <git 地址>` 加一个。装一个市场模块用 `module install <模块>`，拿掉用 `module uninstall <模块>`（代码和设置留在市场里）；它们写 `boardd.json` 的 `modules`，**改完重启 boardd 才生效**，网页上的市场页会自己重载。手写设置用 `module change <市场> <模块> <设置文件|->`。
 
 - 不要改 boardd 状态目录或市场复制品里的文件（那是 git 复制品，`market update` 会盖掉）：要改就去改市场仓库。
 - 模块显示「等着」说明它 `inject` 的服务没人提供：看是哪个模块没装或起不来，别硬重启。`module --json` 先看再说。
