@@ -31,4 +31,12 @@ describe('the page\'s forms', () => {
     expect(value('.wide', 'justify-content', 'normal')).toBe('normal')
     for (const button of ['button.wide', '.pill.wide']) expect(value(button, 'justify-content')).toBe('center')
   })
+
+  it('lets a lock box narrower than its longest word shrink, not overflow the side panel', () => {
+    // A holder with no separators in its name (an agent's session id is a UUID) is one unbreakable word, and so is a
+    // row of buttons under `white-space:nowrap` pills. An `auto` track takes its min-content from them and pushes the
+    // box past the column: the name is cut by the panel's edge and the buttons' ends are off the page. A track that
+    // may shrink lets the name ellipsize and the buttons wrap.
+    expect(value('.tilebox', 'grid-template-columns')).toBe('minmax(0,1fr)')
+  })
 })

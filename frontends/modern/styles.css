@@ -283,7 +283,7 @@ body.console-full .detail{flex:1}
 .noteline.add{background:transparent;color:var(--faint);box-shadow:inset 0 0 0 1px var(--line)}
 .noteline:hover{background:var(--tile-2)}
 .noteline.add:hover{background:var(--tile);color:var(--sub)}
-.tilebox{border-radius:14px;background:var(--tile);padding:var(--gap-4);margin:0;display:grid;gap:var(--gap-2);align-content:start}
+.tilebox{border-radius:14px;background:var(--tile);padding:var(--gap-4);margin:0;display:grid;grid-template-columns:minmax(0,1fr);gap:var(--gap-2);align-content:start}
 .tilebox>*{margin-block:0}
 .tilebox.dark{background:var(--primary);color:var(--primary-fg)}
 .tilebox.dark .sub{color:color-mix(in srgb,var(--primary-fg) 60%,transparent)}
