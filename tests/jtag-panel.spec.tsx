@@ -65,20 +65,15 @@ beforeAll(async () => {
   window.dispatchEvent(new HashChangeEvent('hashchange'))
 })
 
-test('is one plug button over the page, opening a manager that attaches to a board', async () => {
+test('is one window over the board\'s page, folded to its title bar, opening on a manager that attaches to a board', async () => {
   if (!mounted) return   // no market with the module here: nothing to draw
-  await waitFor(() => expect(screen.getAllByRole('button').some(b => (b.getAttribute('aria-label') ?? '').startsWith('打开调试器'))).toBe(true), { timeout: 20_000 })
-  const button = screen.getAllByRole('button').find(b => (b.getAttribute('aria-label') ?? '').startsWith('打开调试器'))!
-  expect(button.className).toContain('float-btn')
-  expect(button.querySelector('svg')).toBeTruthy()
-  // The debugger is not a part of any board's panel; it is a floating control that can be dragged.
-  expect(button.closest('.side')).toBeNull()
-  // Born somewhere (its place is inline, from the console's corner or where it was left), and draggable.
-  expect(button.style.left).not.toBe('')
-  expect(button.style.top).not.toBe('')
-  expect(button.getAttribute('title')).toContain('拖动')
-  await act(async () => { fireEvent.click(button) })
-  const dialog = await waitFor(() => screen.getByRole('dialog'), { timeout: 10_000 })
+  // The debugger is a fixture: its window is there once there is one, folded, and not a widget inside a board's panel.
+  const dialog = await waitFor(() => { const found = document.querySelector('.float-panel'); expect(found).toBeTruthy(); return found as HTMLElement }, { timeout: 20_000 })
+  await waitFor(() => expect(dialog.classList.contains('folded')).toBe(true), { timeout: 10_000 })
+  expect(dialog.closest('.side')).toBeNull()
+  // Opened by its own expand button: the window keeps its element and its body.
+  await act(async () => { fireEvent.click([...dialog.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === '展开')!) })
+  await waitFor(() => expect(dialog.classList.contains('folded')).toBe(false), { timeout: 5000 })
   // The module reads its debuggers when the page first draws it; the window shows them once that answer is in.
   await waitFor(() => expect(within(dialog).getByText(/J-Link/)).toBeTruthy(), { timeout: 10_000 })
   expect(within(dialog).getAllByText(/未接/).length).toBeGreaterThan(0)
@@ -86,27 +81,20 @@ test('is one plug button over the page, opening a manager that attaches to a boa
   // The form offers attaching to a board, with the page's boards to pick from.
   expect(form.querySelectorAll('select option').length).toBeGreaterThan(0)
   expect([...form.querySelectorAll('button')].some(b => (b.textContent ?? '') === '标记接上')).toBe(true)
-  // Closing hides the window and keeps it alive: the shell inside is not torn down, so opening it again is instant.
+  // Closing folds it in place and keeps it alive: the shell inside is not torn down, so expanding it again is instant.
   const close = [...dialog.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === '关闭')!
   await act(async () => { fireEvent.click(close) })
-  // Hidden, and out of the accessibility tree — `getByRole` finds no dialog — but the element is still there, mounted.
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull(), { timeout: 5000 })
+  await waitFor(() => expect(dialog.classList.contains('folded')).toBe(true), { timeout: 5000 })
+  // The same window element, with the same dialog node and its body still mounted.
   expect(document.querySelector('.float-panel')).toBe(dialog)
-  expect(dialog.hasAttribute('hidden')).toBe(true)
-  const again = screen.getAllByRole('button').find(b => (b.getAttribute('aria-label') ?? '').startsWith('打开调试器'))!
-  await act(async () => { fireEvent.click(again) })
-  // The same window element comes back, not a new one built from scratch.
-  await waitFor(() => expect(screen.getByRole('dialog')).toBe(dialog), { timeout: 5000 })
-  expect(dialog.hasAttribute('hidden')).toBe(false)
-  // Leave it closed for the tests after this one (the button says 收起 while it is open).
-  await act(async () => { fireEvent.click([...dialog.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === '关闭')!) })
+  await act(async () => { fireEvent.click([...dialog.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === '展开')!) })
+  await waitFor(() => expect(dialog.classList.contains('folded')).toBe(false), { timeout: 5000 })
 })
 
 test('veils the window while its debugger is being rebuilt, and lifts it after', async () => {
   if (!mounted) return
-  await waitFor(() => expect(screen.getAllByRole('button').some(b => (b.getAttribute('aria-label') ?? '').startsWith('打开调试器'))).toBe(true), { timeout: 20_000 })
-  await act(async () => { fireEvent.click(screen.getAllByRole('button').find(b => (b.getAttribute('aria-label') ?? '').startsWith('打开调试器'))!) })
-  const dialog = await waitFor(() => screen.getByRole('dialog'), { timeout: 10_000 })
+  const dialog = await waitFor(() => { const found = document.querySelector('.float-panel'); expect(found).toBeTruthy(); return found as HTMLElement }, { timeout: 20_000 })
+  if (dialog.classList.contains('folded')) await act(async () => { fireEvent.click([...dialog.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === '展开')!) })
   const form = await waitFor(() => dialog.querySelector('form') as HTMLFormElement, { timeout: 10_000 })
   const select = form.querySelector('select') as HTMLSelectElement | null
   if (select) await act(async () => { fireEvent.change(select, { target: { value: (select.options[1] ?? select.options[0])!.value } }) })
@@ -126,19 +114,20 @@ test('veils the window while its debugger is being rebuilt, and lifts it after',
   // Let it finish: the veil goes away.
   await act(async () => { resetDone?.(); resetDone = null })
   await waitFor(() => expect(dialog.querySelector('.float-veil')).toBeNull(), { timeout: 10_000 })
-  await act(async () => { fireEvent.click([...dialog.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === '关闭')!) })
+  await act(async () => { fireEvent.click([...dialog.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === '关闭')!)
+ })
 })
 
-test('shows its one plug only on a board\'s page, and nothing on the overview', async () => {
+test('shows its window only on a board\'s page, and nothing on the overview', async () => {
   if (!mounted) return
-  await waitFor(() => expect(screen.getAllByRole('button').some(b => (b.getAttribute('aria-label') ?? '').startsWith('打开调试器'))).toBe(true), { timeout: 20_000 })
+  await waitFor(() => expect(document.querySelector('.float-panel')).toBeTruthy(), { timeout: 20_000 })
   // The overview: no board is open, so the debugger — a board's resource — is not offered.
   await act(async () => { location.hash = '#/'; window.dispatchEvent(new HashChangeEvent('hashchange')) })
-  await waitFor(() => expect(screen.queryAllByRole('button').some(b => (b.getAttribute('aria-label') ?? '').startsWith('打开调试器'))).toBe(false), { timeout: 10_000 })
+  await waitFor(() => expect(document.querySelector('.float-panel')).toBeNull(), { timeout: 10_000 })
   // Back to the board, where the rest of this spec's tests are.
   const board = ((await import('./frontend-setup.ts')) as unknown as { state: { boards?: Array<{ name: string }> } }).state.boards?.[0]?.name ?? 'board-1'
   await act(async () => { location.hash = `#/board/${encodeURIComponent(board)}`; window.dispatchEvent(new HashChangeEvent('hashchange')) })
-  await waitFor(() => expect(screen.getAllByRole('button').some(b => (b.getAttribute('aria-label') ?? '').startsWith('打开调试器'))).toBe(true), { timeout: 10_000 })
+  await waitFor(() => expect(document.querySelector('.float-panel')).toBeTruthy(), { timeout: 10_000 })
 })
 
 test('keeps the shell tab mounted when switching to 管理 and back, so it does not reconnect and redraw', async () => {
@@ -146,8 +135,8 @@ test('keeps the shell tab mounted when switching to 管理 and back, so it does 
   // Attach first (the idleness above left it idle): the window then has both tabs.
   const { state } = await import('./frontend-setup.ts') as unknown as { calls: Array<{ method: string, path: string, body: unknown }> }
   // The manager's form attach, through the page's own path.
-  await act(async () => { fireEvent.click(screen.getAllByRole('button').find(b => (b.getAttribute('aria-label') ?? '').startsWith('打开调试器'))!) })
-  const dialog = await waitFor(() => screen.getByRole('dialog'), { timeout: 10_000 })
+  const dialog = await waitFor(() => { const found = document.querySelector('.float-panel'); expect(found).toBeTruthy(); return found as HTMLElement }, { timeout: 10_000 })
+  if (dialog.classList.contains('folded')) await act(async () => { fireEvent.click([...dialog.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === '展开')!) })
   const form = dialog.querySelector('form') as HTMLFormElement | null
   if (form) {
     const select = form.querySelector('select') as HTMLSelectElement | null

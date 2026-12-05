@@ -6,7 +6,7 @@ import { Component, useEffect, useRef, useState, useSyncExternalStore, type Erro
 import { plain, type Badge, type Element, type Field, type Inline, type ModuleUi, type Operation, type PageState, type Rich, type Values, type View, type ViewContext } from '../../src/ui/contract.ts'
 import { stamp } from '../../src/ui/format.ts'
 import { TerminalPage, TerminalScreen } from '../../src/ui/terminal.tsx'
-import { isPanel, PanelBoundary, PanelButton, PanelOverlay } from './panel.tsx'
+import { isPanel, PanelBoundary, PanelOverlay } from './panel.tsx'
 import { HelpButtons } from './help.tsx'
 import { Confirm, Icon, refreshNow, useUI } from './kit.tsx'
 import { Celebration } from './celebrate.tsx'
@@ -370,7 +370,6 @@ function PanelVeil({ text }: { text: string }) {
 }
 
 function PanelWindow({ spec }: { spec: PanelSpec }) {
-  const [open, setOpen] = useState(false)
   const working = usePanelWork(spec.type)
   const ui = useUI()
   const tabs = spec.terminal ? [{ id: 'main', label: spec.tabTitle ?? '管理' }, { id: 'shell', label: 'Shell' }] : [{ id: 'main', label: spec.tabTitle ?? '管理' }]
@@ -394,10 +393,8 @@ function PanelWindow({ spec }: { spec: PanelSpec }) {
   return <PanelOverlay
     id={spec.type}
     title={spec.title}
-    open={open}
     wide={!!spec.terminal}
     bodyClass={tab === 'shell' && spec.terminal ? 'shell-only' : undefined}
-    button={<PanelButton open={open} onClick={() => setOpen(value => !value)} label={spec.title} icon={spec.icon} />}
     tools={spec.toolbar?.length ? <Elements body={spec.toolbar} ctx={{ selections: {}, setSelection: () => {}, defaults: {} }} /> : undefined}
     body={<PanelBoundary title={spec.title}>{body}</PanelBoundary>}
     veil={working ? <PanelVeil text={working} /> : undefined}

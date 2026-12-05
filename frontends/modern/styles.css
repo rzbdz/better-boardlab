@@ -834,16 +834,13 @@ button.wide,.pill.wide{justify-content:center}
 .con-flag .pill{background:var(--console-fg,var(--term-fg));color:var(--console-bg,var(--term));box-shadow:none}
 
 
-/* A module's floating panel: a white, shadowed button that sits where it was put, opening a window that can be dragged,
-   resized and folded away (a module asks with `custom('<module>.panel', …)`). The button and the window know no module;
-   what the window holds is the generic elements the module gave. */
-.float-btn{position:fixed;z-index:55;cursor:grab;display:inline-flex;align-items:center;gap:6px;height:36px;padding:0 13px;border:0;border-radius:999px;background:#fff;color:var(--fg);font:600 12.5px var(--font);cursor:pointer;box-shadow:0 2px 4px rgba(0,0,0,.06),0 10px 30px rgba(0,0,0,.18),inset 0 0 0 1px rgba(0,0,0,.06);transition:transform .12s,box-shadow .15s}
-.float-btn.dragging{cursor:grabbing}
-.float-btn:hover{transform:translateY(-1px);box-shadow:0 2px 4px rgba(0,0,0,.07),0 12px 28px rgba(0,0,0,.18),inset 0 0 0 1px rgba(0,0,0,.08)}
-.float-btn:active{transform:translateY(0)}
-.float-btn[aria-pressed="true"]{box-shadow:0 0 0 2px color-mix(in srgb,var(--fg) 18%,transparent),0 6px 20px rgba(0,0,0,.14)}
+/* A module's floating window (a module asks with `custom('<module>.panel', …)`): can be dragged, resized, and folded to
+   its title bar in place, where its own toggle and 最小化 both act. The window knows no module; what it holds is the
+   generic elements the module gave. */
+.float-btn{display:inline-flex;align-items:center;gap:6px;height:30px;padding:0 9px;border:0;border-radius:8px;background:transparent;color:var(--sub);font:600 12px var(--font);cursor:pointer}
+.float-btn:hover{background:var(--tile-2);color:var(--fg)}
 .float-btn svg.i{width:15px;height:15px}
-:root.dark .float-btn{background:#f5f5f7;color:#171a20}
+.float-btn[aria-pressed="true"]{color:var(--fg)}
 .float-panel{position:fixed;z-index:60;display:flex;flex-direction:column;overflow:hidden;border-radius:14px;background:var(--elev);box-shadow:0 24px 64px rgba(0,0,0,.28),inset 0 0 0 1px var(--line)}
 .float-panel-head{display:flex;align-items:center;justify-content:space-between;gap:10px;height:40px;padding:0 8px 0 13px;cursor:move;user-select:none;background:var(--tile);border-bottom:1px solid var(--line);flex:none}
 .float-panel-title{display:flex;align-items:center;gap:7px;font-weight:600;font-size:12.5px;color:var(--fg);min-width:0}

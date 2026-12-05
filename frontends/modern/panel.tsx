@@ -12,7 +12,7 @@ import { createPortal } from 'react-dom'
 import type { Element } from '../../src/ui/contract.ts'
 import { Icon } from './kit.tsx'
 
-interface Place { x: number, y: number, w: number, h: number, open: boolean, min: boolean }
+interface Place { x: number, y: number, w: number, h: number, min: boolean }
 const KEY = (id: string) => `boardlab.panel.${id}`
 const MIN = { w: 360, h: 220 }
 
@@ -27,7 +27,7 @@ function load(id: string): Place | null {
     return {
       x: num(place.x, Math.max(24, window.innerWidth - 560)), y: num(place.y, 72),
       w: Math.max(MIN.w, num(place.w, 520)), h: Math.max(MIN.h, num(place.h, 460)),
-      open: place.open !== false, min: place.min === true,
+      min: place.min === true,
     }
   } catch { return null }
 }
@@ -38,15 +38,13 @@ function save(id: string, place: Place) { try { localStorage.setItem(KEY(id), JS
  * board — it is a debugger resource that happens to be attached to this board right now. A panel whose content throws
  * shows the error in the window; it never takes the page down with it.
  */
-export function PanelOverlay({ button, open, id, title, body, tools, veil, wide, bodyClass }: { button: ReactNode, open: boolean, id: string, title: string, body: ReactNode, tools?: ReactNode, veil?: ReactNode, wide?: boolean, bodyClass?: string }) {
+export function PanelOverlay({ id, title, body, tools, veil, wide, bodyClass }: { id: string, title: string, body: ReactNode, tools?: ReactNode, veil?: ReactNode, wide?: boolean, bodyClass?: string }) {
   return createPortal(
     <PanelBoundary title={title}>
-      {button}
-      {/* Mounted from the first time it is opened until its view leaves the page: closing it only hides it, so what it
-          holds — a shell's connection and screen — is still there when it is opened again, rather than reconnecting and
-          redrawing the whole screen. It is drawn on the first open, not before, so a window nobody asked for does not
-          start its streams. */}
-      <FloatingPanel id={id} title={title} body={body} tools={tools} veil={veil} wide={wide} bodyClass={bodyClass} open={open} />
+      {/* Mounted from the page's first draw, so a shell it holds starts with the page rather than with a click. The
+          window opens and folds in place (`min`): neither costs what it holds anything, because folding only hides the
+          body. */}
+      <FloatingPanel id={id} title={title} body={body} tools={tools} veil={veil} wide={wide} bodyClass={bodyClass} />
     </PanelBoundary>,
     document.body)
 }
@@ -66,57 +64,18 @@ export class PanelBoundary extends Component<{ title: string, children: ReactNod
 }
 
 /**
- * A white, shadowed button that opens the panel. It is not a board's — it is a resource over the page — so it can be
- * dragged anywhere, and remembers where it was left. It is born at the console's lower-left corner: that is where a
- * bench's tools are reached for, until someone moves it. A window that has been minimized is brought back by this
- * button, so it never takes the window's whole area away.
+ * The window's toggle, in its title bar: what a tool is, and whether it is folded. A panel the module wants open gets
+ * one from the frontend (`toolbar`), so folding and unfolding is one click wherever the person already is.
  */
 export function PanelButton({ open, onClick, label, icon }: { open: boolean, onClick: () => void, label: string, icon: string }) {
-  const KEY = 'boardlab.panel.plug'
-  const [at, setAt] = useState<{ x: number, y: number } | null>(() => { try { const raw = localStorage.getItem(KEY); return raw ? JSON.parse(raw) as { x: number, y: number } : null } catch { return null } })
-  const [born, setBorn] = useState(at !== null)
-  const drag = useRef<{ dx: number, dy: number } | null>(null)
-  // `dragged` outlives the mouseup that clears `drag`: the click that follows the release must not also open the panel.
-  const dragged = useRef(false)
-  const box = useRef({ x: 0, y: 0 })
-  // Born at the console's lower-left: measured once it is on the page (the layout is what says where the console is).
-  useEffect(() => {
-    if (born) return
-    const console_ = document.querySelector('.con')
-    const rect = console_?.getBoundingClientRect()
-    const fallback = { x: 24, y: window.innerHeight - 68 }
-    const spot = rect && rect.width > 0 ? { x: rect.left + 16, y: rect.top + rect.height - 60 } : fallback
-    box.current = spot
-    setAt(spot); setBorn(true)
-  }, [born])
-  useEffect(() => {
-    if (!at) return
-    try { localStorage.setItem(KEY, JSON.stringify(at)) } catch { /* private window */ }
-  }, [at])
-  useEffect(() => {
-    const move = (event: MouseEvent) => {
-      const dragNow = drag.current
-      if (!dragNow) return
-      if (Math.abs(event.clientX - box.current.x) > 2 || Math.abs(event.clientY - box.current.y) > 2) dragged.current = true
-      const x = Math.max(8, Math.min(window.innerWidth - 60, event.clientX - dragNow.dx))
-      const y = Math.max(8, Math.min(window.innerHeight - 40, event.clientY - dragNow.dy))
-      setAt({ x, y })
-    }
-    const up = () => { drag.current = null }
-    window.addEventListener('mousemove', move)
-    window.addEventListener('mouseup', up)
-    return () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up) }
-  }, [])
-  if (!at) return null
+  // It is in the window's title bar now, so it carries nothing but its name and state.
   return (
     <button
       className={`float-btn${open ? ' open' : ''}`}
-      style={{ left: at.x, top: at.y }}
       aria-label={open ? `收起${label}` : `打开${label}`}
       aria-pressed={open}
-      title={`${label}（拖动可移动）`}
-      onMouseDown={event => { drag.current = { dx: event.clientX - at.x, dy: event.clientY - at.y }; dragged.current = false; box.current = { x: at.x, y: at.y } }}
-      onClick={event => { if (dragged.current) { event.preventDefault(); dragged.current = false; return } onClick() }}
+      title={open ? `收起${label}` : `打开${label}`}
+      onClick={onClick}
     >
       <Icon name={icon} />
       <span>{label}</span>
@@ -128,12 +87,10 @@ export function PanelButton({ open, onClick, label, icon }: { open: boolean, onC
  * The window itself: a card with a title bar (drag), a body, and a footer (resize handle). Position is kept per
  * `id`, so two panels (two boards, two hosts) open in different places and stay there on reload.
  */
-export function FloatingPanel({ id, title, body, tools, veil, wide, bodyClass, open = true }: { id: string, title: string, body: ReactNode, tools?: ReactNode, veil?: ReactNode, wide?: boolean, bodyClass?: string, open?: boolean }) {
-  const [place, setPlace] = useState<Place>(() => load(id) ?? { x: Math.max(24, window.innerWidth - (wide ? 900 : 560)), y: 72, w: wide ? 860 : 520, h: wide ? 560 : 460, open: true, min: false })
-  // Opened once: from then on it is always drawn and only shown or hidden, so closing it costs its shell nothing.
-  // Before the paint, not after: a window that opened for the first time must not flash its shadow without content.
-  const [opened, setOpened] = useState(open)
-  useLayoutEffect(() => { if (open) setOpened(true) }, [open])
+export function FloatingPanel({ id, title, body, tools, veil, wide, bodyClass }: { id: string, title: string, body: ReactNode, tools?: ReactNode, veil?: ReactNode, wide?: boolean, bodyClass?: string }) {
+  // A window nobody has placed yet is folded to its title bar: a tool's window must not open over the page because a
+  // page happens to carry it. Where a person left it (open or folded) is where it comes back.
+  const [place, setPlace] = useState<Place>(() => load(id) ?? { x: Math.max(24, window.innerWidth - (wide ? 900 : 560)), y: 72, w: wide ? 860 : 520, h: wide ? 560 : 460, min: true })
   const drag = useRef<{ dx: number, dy: number } | null>(null)
   const grip = useRef<{ x: number, y: number, w: number, h: number } | null>(null)
   useEffect(() => { save(id, place) }, [id, place])
@@ -158,21 +115,21 @@ export function FloatingPanel({ id, title, body, tools, veil, wide, bodyClass, o
     window.addEventListener('mouseup', up)
     return () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up) }
   }, [])
-  if (!opened) return null
-  // Closing is folding: the window shrinks to its title bar instead of disappearing behind a floating button — the
-  // person who closed it wants it out of the way, not gone, and what it holds (a shell's stream) keeps running either
-  // way because only the body is hidden.
-  const folded = place.min || !open
+  // Folded: the window is its title bar, in place. Nothing is unmounted, so a shell inside keeps its connection.
+  const folded = place.min
+  // One button, because they are one thing: — minimizes, × closes, and a folded window opens its title bar again.
+  const toggle = () => setPlace(prev => ({ ...prev, min: !prev.min }))
   return (
-    <div className="float-panel" style={{ left: place.x, top: place.y, width: place.w, height: folded ? 52 : place.h }} role="dialog" aria-label={title}>
+    <div className={`float-panel${folded ? ' folded' : ''}`} style={{ left: place.x, top: place.y, width: place.w, height: folded ? 52 : place.h }} role="dialog" aria-label={title}>
       <div
         className="float-panel-head"
-        onMouseDown={event => { drag.current = { dx: event.clientX - place.x, dy: event.clientY - place.y } }}
+        onMouseDown={event => { if (!folded) drag.current = { dx: event.clientX - place.x, dy: event.clientY - place.y } }}
+        onDoubleClick={toggle}
       >
         <span className="float-panel-title"><Icon name="term" />{title}</span>
         <span className="float-panel-acts">
-          {tools && <span className="float-panel-tools">{tools}</span>}
-          <button className="float-panel-x" aria-label={folded ? '展开' : '最小化'} onClick={() => setPlace(prev => ({ ...prev, min: !prev.min }))}>{folded ? '▢' : '–'}</button>
+          {tools && !folded && <span className="float-panel-tools">{tools}</span>}
+          <button className="float-panel-x" aria-label={folded ? '展开' : '关闭'} title={folded ? '展开' : '关闭（再点一次标题栏展开）'} onClick={toggle}>{folded ? '▢' : '×'}</button>
         </span>
       </div>
       {/* Folded hides the body (`hidden`), never unmounts it: a shell in the window keeps its connection and output. */}
