@@ -382,7 +382,10 @@ describe('Modern frontend', () => {
     fireEvent.click(await button('日志'))
     // Until boardd's first answer, the panel says it is reading: an empty list would read as an empty log, or a hang.
     expect(document.querySelector('.logwrap .loading')?.textContent).toContain('正在读日志')
-    // The whole log is as long as it is: only the lines in view are read, a page at a time, from the end.
+    // The panel opens on the last day, not on the whole log (which grows for months); this log is a day long, so all of
+    // it is in the range. Choosing 全部 draws the whole log by its own size.
+    await waitFor(() => expect(document.querySelector('.lfoot')?.textContent).toContain('这段时间 5,000 行'), wait)
+    fireEvent.change(document.querySelector('select[aria-label="搜索的时间范围"]') as HTMLSelectElement, { target: { value: 'all' } })
     await waitFor(() => expect(document.querySelector('.lfoot')?.textContent).toContain('共 5,000 行'), wait)
     expect(document.querySelector('.logwrap .loading')).toBeNull()
     expect(calls.some(c => /^api\/logs\?board=boardctrl-k1-cm1&at=end/.test(c.path))).toBe(true)
@@ -403,13 +406,15 @@ describe('Modern frontend', () => {
     expect(document.querySelector('.ll.on .no')?.textContent).toBe('4201')
     expect(await button('复制wget')).toBeTruthy()
     expect(await button('下载.log')).toBeTruthy()
+    // Leave the panel as the next test expects to find it: a fresh open, on the default range and with no search.
+    go('#/')
   })
 
   it('draws a log of just the time range asked for, and keeps drawing it as its pages are read', async () => {
     go('#/board/boardctrl-k1-cm1')
     await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K1-CM1'), wait)
     fireEvent.click(await button('日志'))
-    await waitFor(() => expect(document.querySelector('.lfoot')?.textContent).toContain('共 5,000 行'), wait)
+    await waitFor(() => expect(document.querySelector('.lfoot')?.textContent).toContain('这段时间 5,000 行'), wait)
     const picker = () => document.querySelector('select[aria-label="搜索的时间范围"]') as HTMLSelectElement
     fireEvent.change(picker(), { target: { value: 'custom' } })
     fireEvent.change(document.querySelector('input[aria-label="开始"]')!, { target: { value: '2026-11-10T08:50:00' } })

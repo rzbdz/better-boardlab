@@ -198,6 +198,7 @@ globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestIni
     const text = (n: number) => n === 1 ? `[${stampOf(n)}] ERROR: mmc0 timeout` : n === 4200 ? `[${stampOf(n)}] mmc0: retry` : `[${stampOf(n)}] U-Boot SPL line ${n}`
     const at = url.searchParams.get('at'), grep = url.searchParams.get('grep')?.toLowerCase()
     if (at) {
+      // A window around a row: `line:<n>`, `start` or `end`.
       const n = at === 'end' ? total - 1 : at === 'start' ? 0 : Number(at.slice('line:'.length))
       const from = Math.max(0, n - Number(url.searchParams.get('before') ?? 0)), to = Math.min(total, n + Number(url.searchParams.get('after') ?? 0) + 1)
       const numbers = Array.from({ length: to - from }, (_, i) => from + i)
@@ -218,6 +219,13 @@ globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestIni
       const since = url.searchParams.get('since') ?? '', until = url.searchParams.get('until') ?? ''
       const inside = Array.from({ length: total }, (_, i) => i).filter(i => (!since || stampOf(i) >= since) && (!until || stampOf(i) <= until))
       return reply({ lines: [], matched: inside.length, truncated: false, total: inside.length, ...(inside.length ? { base: inside[0] } : {}), source: 'backend' })
+    }
+    // A window around where a time range starts: the lines numbered inside it, as boardd answers for `at=line:<n>`.
+    if (url.searchParams.get('line') != null) {
+      const n = Number(url.searchParams.get('line')), before = Number(url.searchParams.get('before') ?? 0), after = Number(url.searchParams.get('after') ?? 0)
+      const from = Math.max(0, n - before), to = Math.min(total, n + after + 1)
+      const numbers = Array.from({ length: to - from }, (_, i) => from + i)
+      return reply({ lines: numbers.map(text), numbers, positions: numbers.map(i => `d:${i}`), matched: numbers.length, truncated: false, total, base: 0, moreBefore: from > 0, moreAfter: to < total, source: 'backend' })
     }
     return reply({ lines: [text(0), text(1)], matched: 2, truncated: false, source: 'backend' })
   }

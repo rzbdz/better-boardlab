@@ -46,7 +46,9 @@ export interface LogQuery { grep: string, regex: boolean }
 
 export function LogPanel({ board, die, query }: { board: string, die?: string, query?: LogQuery | null }) {
   const ui = useUI()
-  const [range, setRange] = useState('all')
+  // The log opens on the last day, not on all of it: a console's log grows for months, and reading all of it is a
+  // wait and a half-scrolled page before anything is seen. A person who wants older lines picks a range or 全部.
+  const [range, setRange] = useState(String(24 * 60))
   const [since, setSince] = useState('')
   const [until, setUntil] = useState('')
   const [grep, setGrep] = useState(query?.grep ?? '')
