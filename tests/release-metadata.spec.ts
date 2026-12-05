@@ -138,8 +138,10 @@ describe('a release branch on a real repository', () => {
 describe('release metadata', () => {
   it('uses the distribution manifest as the only requested version source', () => {
     expect(releaseVersion('0.4.6rc1')).toBe('0.4.6rc1')
+    // Any major line is a release; the minor and patch are plain numbers, and an RC is rc<1…>.
+    expect(releaseVersion('1.0.0')).toBe('1.0.0')
     expect(() => releaseVersion('0.4.6rc1', '0.4.5')).toThrow(/does not match/)
-    for (const version of ['0.4.6rc0', '1.0.0', '0.4.6-beta', 'v0.4.6']) {
+    for (const version of ['0.4.6rc0', '01.0.0', '1.0.0-rc1', '0.4.6-beta', 'v0.4.6']) {
       expect(() => releaseVersion(version)).toThrow(/unsupported release version/)
     }
   })

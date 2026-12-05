@@ -106,7 +106,7 @@ const root = process.argv[2]
 const fail = message => { console.error(`!! ${message}`); process.exit(1) }
 const read = file => { try { return fs.readFileSync(path.join(root, file), 'utf8').trim() } catch { return '' } }
 const version = read('VERSION'), revision = read('REVISION')
-if (!/^0\.\d+\.\d+(?:rc[1-9]\d*)?$/.test(version)) fail('release VERSION is missing or invalid')
+if (!/^(0|[1-9]\d*)\.\d+\.\d+(?:rc[1-9]\d*)?$/.test(version)) fail('release VERSION is missing or invalid')
 // New packages carry the full revision; historical ones used a short hexadecimal one, which is just as safe in paths.
 const manifestFile = path.join(root, 'package.json')
 const full = fs.existsSync(manifestFile)

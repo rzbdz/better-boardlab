@@ -79,6 +79,11 @@ const FOUND: NonNullable<ISearchOptions['decorations']> = {
   matchBackground: 'rgba(250, 204, 21, .28)', matchBorder: 'rgba(250, 204, 21, .55)', matchOverviewRuler: '#d4a72c',
   activeMatchBackground: 'rgba(250, 204, 21, .62)', activeMatchBorder: '#facc15', activeMatchColorOverviewRuler: '#facc15',
 }
+/** Move a scroll box by a wheel's distance in pixels. Exported for the test that a wheel over the boot strip's
+ *  pass-through moves the console: it is the one place the console's view is scrolled by a wheel. */
+export function scrollViewport(viewport: { scrollTop: number } | null, pixels: number): void {
+  if (viewport) viewport.scrollTop += pixels
+}
 const lives = new Map<string, Live>()
 const MAX = 4
 
@@ -157,7 +162,7 @@ function open(board: string, die: string | undefined): Live {
       // recorded as a person's scroll would be. A viewport that cannot show the buffer (a bar never measured on this
       // page) is measured first, so the wheel after it is not a gesture that did nothing.
       if (!usable()) { settle(); return }
-      viewport!.scrollTop += pixels
+      scrollViewport(viewport ?? el.querySelector('.xterm-viewport'), pixels)
     },
     onView: new Set(),
     dispose() { session.dispose(); term.dispose(); el.remove(); lives.delete(key) },

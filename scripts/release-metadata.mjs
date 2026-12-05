@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-export const VERSION_PATTERN = /^0\.\d+\.\d+(?:rc[1-9]\d*)?$/
+export const VERSION_PATTERN = /^(0|[1-9]\d*)\.\d+\.\d+(?:rc[1-9]\d*)?$/
 export const CORE_VERSION_PATTERN = /^\d+\.\d+\.\d+$/
 export const REVISION_PATTERN = /^[0-9a-f]{40}$/
 
@@ -13,7 +13,7 @@ export function releaseVersion(packageVersion, requested = packageVersion) {
     throw new Error(`--version ${requested} does not match package.json ${packageVersion}; update package.json first`)
   }
   if (!VERSION_PATTERN.test(requested)) {
-    throw new Error(`unsupported release version ${requested}; use 0.<minor>.<patch> or 0.<minor>.<patch>rc<N>`)
+    throw new Error(`unsupported release version ${requested}; use <major>.<minor>.<patch> or <major>.<minor>.<patch>rc<N>`)
   }
   return requested
 }
@@ -68,7 +68,7 @@ export function uncommittedInputs({ root, run }) {
  * tag belongs, now, and whether one of that name already stands somewhere else (never move a release tag).
  */
 export function tagTarget({ root, version, revision, git }) {
-  if (!VERSION_PATTERN.test(version) || version.includes('rc')) throw new Error('only a stable 0.<minor>.<patch> release is tagged')
+  if (!VERSION_PATTERN.test(version) || version.includes('rc')) throw new Error('only a stable <major>.<minor>.<patch> release is tagged')
   const run = git ?? ((...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim())
   const tag = `v${version}`
   let existing = ''
@@ -145,7 +145,7 @@ export function verifyBranchTargetTag({ tag, where, release, lsRemote, verify })
 
 export function verifyStablePublication({ root, release, git }) {
   if (!VERSION_PATTERN.test(release.version) || release.version.includes('rc')) {
-    throw new Error('publish.mjs publishes stable 0.<minor>.<patch> releases only')
+    throw new Error('publish.mjs publishes stable <major>.<minor>.<patch> releases only')
   }
   const run = git ?? ((...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim())
   if (run('rev-parse', 'HEAD') !== release.revision) {

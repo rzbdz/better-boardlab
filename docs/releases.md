@@ -6,8 +6,8 @@ in their own repositories, while the distribution records their exact revisions 
 
 ## Versions
 
-- Stable versions use `0.<minor>.<patch>`.
-- Release candidates use `0.<minor>.<patch>rc<N>`, such as `0.4.0rc1`.
+- Stable versions use `<major>.<minor>.<patch>` (`0.x` until 1.0, `1.x` after).
+- Release candidates use `<major>.<minor>.<patch>rc<N>`, such as `1.0.0rc1`.
 - A release candidate is a validation build, not a stable GitHub release or a promise of a later stable release.
 
 The distribution version and source revision are exposed together by `boardlab version`, `boardlab status`, and
