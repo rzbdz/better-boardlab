@@ -50,6 +50,40 @@ describe('the boot rail under the pointer', () => {
     expect(go).toHaveBeenLastCalledWith(3)
   })
 
+  it('steps a console whose first render had no boot lines: the strip appears later than the first render', () => {
+    // A console draws its rail as its boot lines arrive. The listener must be on the strip that is drawn then, not on
+    // one an effect looked for when there was nothing to find — which is why a wheel over a live console did nothing.
+    const go = vi.fn()
+    const { container, rerender } = render(<BootRail board="late" marks={marks as never} lines={[]} first={0} count={0} current={0} go={go} />)
+    expect(container.querySelector('.rail')).toBeNull()
+    rerender(<BootRail board="late" marks={marks as never} lines={lines} first={0} count={9} current={4} go={go} />)
+    gesture(container.querySelector('.rail')!, 120)
+    expect(go).toHaveBeenLastCalledWith(6)
+  })
+
+  it('leaves the wheel to the console when there is no boot to step to: at the first boot, scrolling back is the log\'s', () => {
+    // A wheel swallowed by the strip and turned into no step at all is a console that does not scroll under the pointer,
+    // which a person reads as broken scrolling.
+    const go = vi.fn()
+    const { container } = render(<BootRail board="b" marks={marks as never} lines={lines} first={0} count={9} current={1} go={go} />)
+    const rail = container.querySelector('.rail')!
+    let stopped = true
+    const listener = (event: Event) => { stopped = event.defaultPrevented }
+    rail.addEventListener('wheel', listener)
+    gesture(rail, -120)
+    rail.removeEventListener('wheel', listener)
+    expect(go).not.toHaveBeenCalled()
+    expect(stopped).toBe(false)
+    // A step that does happen is the strip's: the log behind it is not scrolled as well. (The view is drawn again
+    // after the step, as a console would; no step is what moved it.)
+    let stopped2 = false
+    const second = (event: Event) => { stopped2 = event.defaultPrevented }
+    rail.addEventListener('wheel', second)
+    gesture(rail, 120)
+    rail.removeEventListener('wheel', second)
+    expect(go).toHaveBeenLastCalledWith(3)
+  })
+
   it('goes a whole boot, not a stage, whose later stages are hidden — and stays put at either end', () => {
     // Only SPL is shown (the boot kinds are remembered per console): each boot starts at its SPL line, so the last
     // boot's start is line 6 and the first's is line 0. A wheel back from the last goes to the middle boot's start.

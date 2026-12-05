@@ -6,7 +6,7 @@
  * It knows lines and counts only: a console gives it the lines its buffer holds, the log view the lines of the whole
  * log, each with how to go to a line. Every frontend can use it, styled by its `className`.
  */
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { type Boot, type BootLine, type BootMark, bootNear, groupBoots, hiddenMarks, setHiddenMarks } from './boots.ts'
 
 export interface BootRailProps {
@@ -53,37 +53,44 @@ export function BootRail({ board, die, marks, lines, first, count, current, go, 
   // over the strip steps the same way.
   const starts = visible.map(stages => stages[0]!)
   const here = bootNear(starts, current + 1, 'previous')
-  const step = (direction: 'next' | 'previous') => {
-    if (!starts.length) return
+  const step = (direction: 'next' | 'previous'): boolean => {
+    if (!starts.length) return false
     // From the boot's own first line: the last start before it is the boot before, and the first after it the next.
+    // At either end there is nowhere to go, and the wheel is the log's again.
     const to = bootNear(starts, here ? here.line : current, direction)
-    if (to) go(to.line)
+    if (!to) return false
+    go(to.line)
+    return true
   }
   // The strip is a few pixels wide; a pointer on it lifts the whole rail (a frontend's `[data-hot]` style) for as long
   // as it is there. A wheel on it steps the boot the view is in, the way the ‹ › buttons before it and after it do:
   // without this, a wheel over the strip would scroll nothing or, worse, the log behind a `pointer-events:none` rail.
   // `preventDefault` keeps the log from also scrolling under the step; React's own `onWheel` is passive, so it is taken
-  // as a listener. Every hook is before the empty return below, so the count is the same on every render.
+  // as a listener. Every hook is before the empty return below, so the count is the same on every render — and the
+  // listener is attached through a ref callback rather than an effect: the first render of a console has no boot lines
+  // yet and returns nothing, so an effect that ran once would have found no element and never run again.
   const [hot, setHot] = useState(false)
-  const rail = useRef<HTMLDivElement>(null)
   const stepping = useRef(0)
   const stepNow = useRef(step)
   stepNow.current = step
-  useEffect(() => {
-    const element = rail.current
+  const attached = useRef<{ element: HTMLDivElement, wheel: (event: WheelEvent) => void } | null>(null)
+  const rail = useCallback((element: HTMLDivElement | null) => {
+    if (attached.current) { attached.current.element.removeEventListener('wheel', attached.current.wheel); attached.current = null }
     if (!element) return
     const wheel = (event: WheelEvent) => {
       // A trackpad sends many small deltas in a hundred milliseconds; the step is one per gesture, not per event.
       const at = Date.now()
-      if (!event.deltaY || at - stepping.current < 120) { event.preventDefault(); return }
+      if (!event.deltaY) return
+      // A strip with no boot to step to, or one already at the end in this direction, is not the wheel's owner: the
+      // event is left alone and the console under it scrolls as it always did.
+      if (at - stepping.current < 120) { event.preventDefault(); return }
       stepping.current = at
-      event.preventDefault()
-      stepNow.current(event.deltaY > 0 ? 'next' : 'previous')
+      if (stepNow.current(event.deltaY > 0 ? 'next' : 'previous')) event.preventDefault()
     }
     // The first wheel's own default scroll is stopped before a step can take it: the strip is over the log, and a log
     // scrolled by half a line for every step is a jump a person did not ask for.
     element.addEventListener('wheel', wheel, { passive: false })
-    return () => element.removeEventListener('wheel', wheel)
+    attached.current = { element, wheel }
   }, [])
   if (!lines.length || count <= 0) return null
   const place = (line: number) => Math.min(1, Math.max(0, (line - first + 0.5) / count))
