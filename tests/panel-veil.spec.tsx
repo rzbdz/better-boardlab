@@ -23,12 +23,11 @@ describe('a panel being rebuilt', () => {
   it('veils an open window when marked, and lifts the veil when the work ends', () => {
     const element = custom('test.panel', { title: '测试窗', tabTitle: '管理' }, body)
     render(<Page elements={[element]} />)
-    // The window is drawn with the page, folded; opened by its own button (a window opened on a rebuild of itself —
-    // what the veil is for — is the one in front of a person, never folded).
+    // The layer draws the module's button; the window is opened from it.
+    const button = screen.getAllByRole('button').find(item => (item.getAttribute('aria-label') ?? '').startsWith('打开测试窗'))
+    expect(button).toBeTruthy()
+    act(() => { fireEvent.click(button!) })
     const dialog = screen.getByRole('dialog')
-    const open = [...dialog.querySelectorAll('button')].find(item => item.getAttribute('aria-label') === '展开')
-    if (open) act(() => { fireEvent.click(open) })
-    expect(dialog.classList.contains('folded')).toBe(false)
     expect(dialog.querySelector('.float-veil')).toBeNull()
     // The module starts its rebuild: the veil is drawn at once, with the module's own words.
     act(() => { markPanel('test.panel', '正在重开调试…') })
