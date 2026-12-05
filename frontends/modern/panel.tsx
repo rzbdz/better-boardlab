@@ -38,7 +38,7 @@ function save(id: string, place: Place) { try { localStorage.setItem(KEY(id), JS
  * board — it is a debugger resource that happens to be attached to this board right now. A panel whose content throws
  * shows the error in the window; it never takes the page down with it.
  */
-export function PanelOverlay({ button, open, id, title, body, tools, veil, onClose, wide, bodyClass }: { button: ReactNode, open: boolean, id: string, title: string, body: ReactNode, tools?: ReactNode, veil?: ReactNode, onClose: () => void, wide?: boolean, bodyClass?: string }) {
+export function PanelOverlay({ button, open, id, title, body, tools, veil, wide, bodyClass }: { button: ReactNode, open: boolean, id: string, title: string, body: ReactNode, tools?: ReactNode, veil?: ReactNode, wide?: boolean, bodyClass?: string }) {
   return createPortal(
     <PanelBoundary title={title}>
       {button}
@@ -46,7 +46,7 @@ export function PanelOverlay({ button, open, id, title, body, tools, veil, onClo
           holds — a shell's connection and screen — is still there when it is opened again, rather than reconnecting and
           redrawing the whole screen. It is drawn on the first open, not before, so a window nobody asked for does not
           start its streams. */}
-      <FloatingPanel id={id} title={title} body={body} tools={tools} veil={veil} onClose={onClose} wide={wide} bodyClass={bodyClass} open={open} />
+      <FloatingPanel id={id} title={title} body={body} tools={tools} veil={veil} wide={wide} bodyClass={bodyClass} open={open} />
     </PanelBoundary>,
     document.body)
 }
@@ -68,7 +68,8 @@ export class PanelBoundary extends Component<{ title: string, children: ReactNod
 /**
  * A white, shadowed button that opens the panel. It is not a board's — it is a resource over the page — so it can be
  * dragged anywhere, and remembers where it was left. It is born at the console's lower-left corner: that is where a
- * bench's tools are reached for, until someone moves it.
+ * bench's tools are reached for, until someone moves it. A window that has been minimized is brought back by this
+ * button, so it never takes the window's whole area away.
  */
 export function PanelButton({ open, onClick, label, icon }: { open: boolean, onClick: () => void, label: string, icon: string }) {
   const KEY = 'boardlab.panel.plug'
@@ -127,7 +128,7 @@ export function PanelButton({ open, onClick, label, icon }: { open: boolean, onC
  * The window itself: a card with a title bar (drag), a body, and a footer (resize handle). Position is kept per
  * `id`, so two panels (two boards, two hosts) open in different places and stay there on reload.
  */
-export function FloatingPanel({ id, title, body, tools, veil, onClose, wide, bodyClass, open = true }: { id: string, title: string, body: ReactNode, tools?: ReactNode, veil?: ReactNode, onClose: () => void, wide?: boolean, bodyClass?: string, open?: boolean }) {
+export function FloatingPanel({ id, title, body, tools, veil, wide, bodyClass, open = true }: { id: string, title: string, body: ReactNode, tools?: ReactNode, veil?: ReactNode, wide?: boolean, bodyClass?: string, open?: boolean }) {
   const [place, setPlace] = useState<Place>(() => load(id) ?? { x: Math.max(24, window.innerWidth - (wide ? 900 : 560)), y: 72, w: wide ? 860 : 520, h: wide ? 560 : 460, open: true, min: false })
   // Opened once: from then on it is always drawn and only shown or hidden, so closing it costs its shell nothing.
   // Before the paint, not after: a window that opened for the first time must not flash its shadow without content.
@@ -158,10 +159,12 @@ export function FloatingPanel({ id, title, body, tools, veil, onClose, wide, bod
     return () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up) }
   }, [])
   if (!opened) return null
+  // Closing is folding: the window shrinks to its title bar instead of disappearing behind a floating button — the
+  // person who closed it wants it out of the way, not gone, and what it holds (a shell's stream) keeps running either
+  // way because only the body is hidden.
+  const folded = place.min || !open
   return (
-    // `hidden` while closed: a hidden dialog is out of the accessibility tree and unfocusable, and its content stays
-    // mounted, so the terminal it holds keeps its stream.
-    <div className="float-panel" style={{ left: place.x, top: place.y, width: place.w, height: place.min ? 52 : place.h }} role="dialog" aria-label={title} hidden={!open}>
+    <div className="float-panel" style={{ left: place.x, top: place.y, width: place.w, height: folded ? 52 : place.h }} role="dialog" aria-label={title}>
       <div
         className="float-panel-head"
         onMouseDown={event => { drag.current = { dx: event.clientX - place.x, dy: event.clientY - place.y } }}
@@ -169,16 +172,15 @@ export function FloatingPanel({ id, title, body, tools, veil, onClose, wide, bod
         <span className="float-panel-title"><Icon name="term" />{title}</span>
         <span className="float-panel-acts">
           {tools && <span className="float-panel-tools">{tools}</span>}
-          <button className="float-panel-x" aria-label={place.min ? '展开' : '收起'} onClick={() => setPlace(prev => ({ ...prev, min: !prev.min }))}>{place.min ? '▢' : '–'}</button>
-          <button className="float-panel-x" aria-label="关闭" onClick={onClose}>×</button>
+          <button className="float-panel-x" aria-label={folded ? '展开' : '最小化'} onClick={() => setPlace(prev => ({ ...prev, min: !prev.min }))}>{folded ? '▢' : '–'}</button>
         </span>
       </div>
-      {/* Minimized hides the body (`hidden`), never unmounts it: a shell in the window keeps its connection and output. */}
-      <div className={`float-panel-body${bodyClass ? ` ${bodyClass}` : ''}`} hidden={place.min}>{body}</div>
+      {/* Folded hides the body (`hidden`), never unmounts it: a shell in the window keeps its connection and output. */}
+      <div className={`float-panel-body${bodyClass ? ` ${bodyClass}` : ''}`} hidden={folded}>{body}</div>
       {/* A veil covers the window while the module rebuilds what is inside it (a debugger's reset): no typing reaches
           a session that is going away. It is above the body and below the title bar. */}
-      {veil && !place.min && veil}
-      {!place.min && (
+      {veil && !folded && veil}
+      {!folded && (
         <>
           <div
             className="float-panel-grip"

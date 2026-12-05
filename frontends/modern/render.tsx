@@ -401,7 +401,6 @@ function PanelWindow({ spec }: { spec: PanelSpec }) {
     tools={spec.toolbar?.length ? <Elements body={spec.toolbar} ctx={{ selections: {}, setSelection: () => {}, defaults: {} }} /> : undefined}
     body={<PanelBoundary title={spec.title}>{body}</PanelBoundary>}
     veil={working ? <PanelVeil text={working} /> : undefined}
-    onClose={() => setOpen(false)}
   />
 }
 
