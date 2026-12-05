@@ -12,7 +12,7 @@ import { createPortal } from 'react-dom'
 import type { Element } from '../../src/ui/contract.ts'
 import { Icon } from './kit.tsx'
 
-interface Place { x: number, y: number, w: number, h: number, open: boolean, min: boolean }
+interface Place { x: number, y: number, w: number, h: number, open: boolean }
 const KEY = (id: string) => `boardlab.panel.${id}`
 const MIN = { w: 360, h: 220 }
 
@@ -27,7 +27,7 @@ function load(id: string): Place | null {
     return {
       x: num(place.x, Math.max(24, window.innerWidth - 560)), y: num(place.y, 72),
       w: Math.max(MIN.w, num(place.w, 520)), h: Math.max(MIN.h, num(place.h, 460)),
-      open: place.open !== false, min: place.min === true,
+      open: place.open !== false,
     }
   } catch { return null }
 }
@@ -128,7 +128,7 @@ export function PanelButton({ open, onClick, label, icon }: { open: boolean, onC
  * `id`, so two panels (two boards, two hosts) open in different places and stay there on reload.
  */
 export function FloatingPanel({ id, title, body, tools, veil, onClose, wide, bodyClass, open = true }: { id: string, title: string, body: ReactNode, tools?: ReactNode, veil?: ReactNode, onClose: () => void, wide?: boolean, bodyClass?: string, open?: boolean }) {
-  const [place, setPlace] = useState<Place>(() => load(id) ?? { x: Math.max(24, window.innerWidth - (wide ? 900 : 560)), y: 72, w: wide ? 860 : 520, h: wide ? 560 : 460, open: true, min: false })
+  const [place, setPlace] = useState<Place>(() => load(id) ?? { x: Math.max(24, window.innerWidth - (wide ? 900 : 560)), y: 72, w: wide ? 860 : 520, h: wide ? 560 : 460, open: true })
   // Opened once: from then on it is always drawn and only shown or hidden, so closing it costs its shell nothing.
   // Before the paint, not after: a window that opened for the first time must not flash its shadow without content.
   const [opened, setOpened] = useState(open)
@@ -161,7 +161,7 @@ export function FloatingPanel({ id, title, body, tools, veil, onClose, wide, bod
   return (
     // `hidden` while closed: a hidden dialog is out of the accessibility tree and unfocusable, and its content stays
     // mounted, so the terminal it holds keeps its stream.
-    <div className="float-panel" style={{ left: place.x, top: place.y, width: place.w, height: place.min ? 52 : place.h }} role="dialog" aria-label={title} hidden={!open}>
+    <div className="float-panel" style={{ left: place.x, top: place.y, width: place.w, height: place.h }} role="dialog" aria-label={title} hidden={!open}>
       <div
         className="float-panel-head"
         onMouseDown={event => { drag.current = { dx: event.clientX - place.x, dy: event.clientY - place.y } }}
@@ -169,23 +169,17 @@ export function FloatingPanel({ id, title, body, tools, veil, onClose, wide, bod
         <span className="float-panel-title"><Icon name="term" />{title}</span>
         <span className="float-panel-acts">
           {tools && <span className="float-panel-tools">{tools}</span>}
-          <button className="float-panel-x" aria-label={place.min ? '展开' : '收起'} onClick={() => setPlace(prev => ({ ...prev, min: !prev.min }))}>{place.min ? '▢' : '–'}</button>
           <button className="float-panel-x" aria-label="关闭" onClick={onClose}>×</button>
         </span>
       </div>
-      {/* Minimized hides the body (`hidden`), never unmounts it: a shell in the window keeps its connection and output. */}
-      <div className={`float-panel-body${bodyClass ? ` ${bodyClass}` : ''}`} hidden={place.min}>{body}</div>
+      <div className={`float-panel-body${bodyClass ? ` ${bodyClass}` : ''}`}>{body}</div>
       {/* A veil covers the window while the module rebuilds what is inside it (a debugger's reset): no typing reaches
           a session that is going away. It is above the body and below the title bar. */}
-      {veil && !place.min && veil}
-      {!place.min && (
-        <>
-          <div
-            className="float-panel-grip"
-            onMouseDown={event => { grip.current = { x: event.clientX, y: event.clientY, w: place.w, h: place.h } }}
-          />
-        </>
-      )}
+      {veil}
+      <div
+        className="float-panel-grip"
+        onMouseDown={event => { grip.current = { x: event.clientX, y: event.clientY, w: place.w, h: place.h } }}
+      />
     </div>
   )
 }
