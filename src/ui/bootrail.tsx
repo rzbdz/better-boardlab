@@ -47,6 +47,44 @@ export function BootRail({ board, die, marks, lines, first, count, current, go, 
   // The boots a person can go to: those with a stage they show, each named by its first such stage — as the panel lists
   // them. A boot whose stages are all hidden is not counted and not stepped over.
   const visible = useMemo(() => boots.map(boot => boot.stages.filter(stage => !hidden.includes(stage.id))).filter(stages => stages.length), [boots, hidden])
+  // ‹ › go to the boot before or after the one being read, not to the stages inside it: a boot is a whole run of
+  // stages, and a person pressing "上一次启动" means the boot, not U-Boot's banner after the kernel's. Both step from
+  // the boot the counter names, so the counter and the buttons always agree however the view is scrolled. The wheel
+  // over the strip steps the same way.
+  const starts = visible.map(stages => stages[0]!)
+  const here = bootNear(starts, current + 1, 'previous')
+  const step = (direction: 'next' | 'previous') => {
+    if (!starts.length) return
+    // From the boot's own first line: the last start before it is the boot before, and the first after it the next.
+    const to = bootNear(starts, here ? here.line : current, direction)
+    if (to) go(to.line)
+  }
+  // The strip is a few pixels wide; a pointer on it lifts the whole rail (a frontend's `[data-hot]` style) for as long
+  // as it is there. A wheel on it steps the boot the view is in, the way the ‹ › buttons before it and after it do:
+  // without this, a wheel over the strip would scroll nothing or, worse, the log behind a `pointer-events:none` rail.
+  // `preventDefault` keeps the log from also scrolling under the step; React's own `onWheel` is passive, so it is taken
+  // as a listener. Every hook is before the empty return below, so the count is the same on every render.
+  const [hot, setHot] = useState(false)
+  const rail = useRef<HTMLDivElement>(null)
+  const stepping = useRef(0)
+  const stepNow = useRef(step)
+  stepNow.current = step
+  useEffect(() => {
+    const element = rail.current
+    if (!element) return
+    const wheel = (event: WheelEvent) => {
+      // A trackpad sends many small deltas in a hundred milliseconds; the step is one per gesture, not per event.
+      const at = Date.now()
+      if (!event.deltaY || at - stepping.current < 120) { event.preventDefault(); return }
+      stepping.current = at
+      event.preventDefault()
+      stepNow.current(event.deltaY > 0 ? 'next' : 'previous')
+    }
+    // The first wheel's own default scroll is stopped before a step can take it: the strip is over the log, and a log
+    // scrolled by half a line for every step is a jump a person did not ask for.
+    element.addEventListener('wheel', wheel, { passive: false })
+    return () => element.removeEventListener('wheel', wheel)
+  }, [])
   if (!lines.length || count <= 0) return null
   const place = (line: number) => Math.min(1, Math.max(0, (line - first + 0.5) / count))
   // One tick per pixel row's worth of the log at most: the rail stays light on a log with thousands of boots.
@@ -60,23 +98,13 @@ export function BootRail({ board, die, marks, lines, first, count, current, go, 
     setHiddenMarks(board, die, kept)
     return kept
   })
-  // ‹ › go to the boot before or after the one being read, not to the stages inside it: a boot is a whole run of
-  // stages, and a person pressing "上一次启动" means the boot, not U-Boot's banner after the kernel's. Both step from
-  // the boot the counter names, so the counter and the buttons always agree however the view is scrolled.
-  const starts = visible.map(stages => stages[0]!)
-  const here = bootNear(starts, current + 1, 'previous')
   const at = here ? starts.findIndex(start => start.line === here.line) : -1
   const now = at >= 0 ? boots.find(boot => boot.stages.includes(starts[at]!)) ?? null : null
-  const step = (direction: 'next' | 'previous') => {
-    if (!starts.length) return
-    // From the boot's own first line: the last start before it is the boot before, and the first after it the next.
-    const to = bootNear(starts, here ? here.line : current, direction)
-    if (to) go(to.line)
-  }
   const present = marks.filter(mark => lines.some(line => line.id === mark.id))
   return (
-    <div className={className} data-open={open || undefined}>
-      <div className="rail" role="navigation" aria-label="启动">
+    <div className={className} data-open={open || undefined} data-hot={hot || undefined}
+      onPointerEnter={() => setHot(true)} onPointerLeave={() => setHot(false)}>
+      <div className="rail" role="navigation" aria-label="启动" ref={rail}>
         {ticks.map(line => {
           const mark = byId.get(line.id)
           return <button key={line.line} type="button" className={`tick t-${mark?.tone ?? 'loader'}${now?.stages.some(stage => stage.line === line.line) ? ' now' : ''}`}

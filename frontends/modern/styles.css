@@ -417,7 +417,13 @@ body.console-full .detail{flex:1}
 .lboots,.terminal .tboots{position:absolute;top:6px;bottom:6px;right:12px;width:10px;z-index:3;pointer-events:none}
 .terminal .tboots{top:10px;bottom:8px;right:18px}
 .lboots .rail,.terminal .tboots .rail{position:absolute;inset:0 0 30px 0;pointer-events:auto;border-radius:5px;transition:background .15s}
-.lboots:hover .rail,.terminal .tboots:hover .rail,.lboots[data-open] .rail,.terminal .tboots[data-open] .rail{background:color-mix(in srgb,var(--console-fg,var(--term-fg)) 7%,transparent)}
+.lboots[data-hot] .rail,.terminal .tboots[data-hot] .rail{background:color-mix(in srgb,var(--console-fg,var(--term-fg)) 7%,transparent)}
+/* A pointer on the strip lifts the whole rail: the ticks grow and the rail's line brightens, so a few pixels of aiming
+   are answered by the whole column. The shadow makes it read as a raised object over the log. */
+.lboots[data-hot] .rail,.terminal .tboots[data-hot] .rail{background:color-mix(in srgb,var(--console-fg,var(--term-fg)) 12%,transparent);box-shadow:0 0 0 1px color-mix(in srgb,var(--console-fg,var(--term-fg)) 18%,transparent),0 6px 18px rgba(0,0,0,.35)}
+.lboots[data-hot] .tick,.terminal .tboots[data-hot] .tick{left:-3px;right:-3px;height:4px;margin-top:-2px;background:rgba(var(--t),.9)}
+.lboots[data-hot] .tick.now,.terminal .tboots[data-hot] .tick.now{left:-4px;right:-4px;height:6px;margin-top:-3px;background:rgba(var(--t),1)}
+.lboots[data-hot] .knob,.terminal .tboots[data-hot] .knob{opacity:1}
 .lboots .tick,.terminal .tboots .tick{position:absolute;left:1px;right:1px;height:3px;margin-top:-1.5px;border-radius:2px;padding:0;background:rgba(var(--t),.38);transition:background .12s,left .12s,right .12s,height .12s}
 .lboots .tick:hover,.terminal .tboots .tick:hover{left:-2px;right:-2px;height:5px;margin-top:-2.5px;background:rgba(var(--t),.95)}
 .lboots .tick.now,.terminal .tboots .tick.now{background:rgba(var(--t),.75)}
