@@ -329,8 +329,13 @@ EOF
   not_loaded=$(curl -fsS -m 5 -H "Host: 127.0.0.1:$PORT" "http://127.0.0.1:$PORT/api/state" 2>/dev/null | "$NODE" $FLAGS -e '
     let t = ""; process.stdin.on("data", d => t += d).on("end", () => {
       try {
-        const plugins = (JSON.parse(t).plugins ?? []).filter(p => p.status !== "active")
-        if (plugins.length) console.log(plugins.map(p => `${p.id}${p.why ? `（${p.why}）` : p.status ? `（${p.status}）` : ""}`).join("、"))
+        const state = JSON.parse(t)
+        const plugins = (state.plugins || []).filter(function (p) { return p.status !== "active" })
+        // A module that failed to import never becomes a plugin (plugins carries only what was built): the state's
+        // load problems are the other half, and the half 0.5.5rc7 tripped on.
+        const problems = (state.loadProblems || []).map(function (p) { return p.problem })
+        const said = plugins.map(function (p) { return p.id + (p.why ? "（" + p.why + "）" : p.status ? "（" + p.status + "）" : "") })
+        if (said.length || problems.length) console.log(said.concat(problems).join("、"))
       } catch {}
     })' 2>/dev/null || true)
   [ -n "$not_loaded" ] && say "WARNING: these modules did not load: $not_loaded — the page's Settings → 模块 shows why, and 'boardlab market update --all' then restarting boardd refreshes a market that changed"

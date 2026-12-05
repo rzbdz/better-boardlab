@@ -185,7 +185,11 @@ describe('install.sh', () => {
     const said = run()
     expect(said).toContain('did not load: boardctrl（index.ts 没有默认导出一个模块）、claude（要 alerts）')
     expect(said).not.toContain('system')
-    // Every module active: nothing said at all.
+    // A module that failed to import never becomes a plugin at all (0.5.5rc7: every market module, for a stale copy):
+    // the state's load problems are reported too, so nothing a person asked for passes unseen.
+    answer({ plugins: [{ id: 'system', title: 's', status: 'active', why: null }], loadProblems: [{ id: 'jtag-debugger', market: 'pub', problem: 'pub/jtag-debugger: 没有默认导出一个模块' }] })
+    expect(run()).toContain('did not load: pub/jtag-debugger: 没有默认导出一个模块')
+    // Every module active and nothing failed to load: nothing said at all.
     answer({ plugins: [{ id: 'system', title: 's', status: 'active', why: null }] })
     expect(run()).not.toContain('did not load')
   })
