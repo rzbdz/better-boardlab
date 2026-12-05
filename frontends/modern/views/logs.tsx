@@ -295,7 +295,7 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
           with nothing in it, or a page that hung. It covers the list while the answer is on its way. */}
       {!loaded && <div className="loading"><span className="in"><span className="spin" />正在读日志…</span></div>}
       <BootRail board={board} die={die} marks={marks} lines={bootLines} first={pages.base} count={rows} current={pages.base + Math.floor(rowAt(view.top + view.height / 2))}
-        go={line => goTo(line, 'top')} className="lboots" />
+        go={line => goTo(line, 'top')} spin={pixels => { const el = box.current; if (el) el.scrollTop += pixels }} className="lboots" />
     </div>
     <div className="lfoot">
       <span>{rows ? `${ranged ? '这段时间 ' : '共 '}${rows.toLocaleString()} 行` : ''}{found ? ` · ${found.matched.toLocaleString()} 行匹配` : ''}{source === 'buffer' ? ' · 来自串口缓冲（最近的输出）' : ''}{error && rows ? ` · ${error}` : ''}</span>

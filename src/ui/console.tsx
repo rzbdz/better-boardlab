@@ -59,6 +59,9 @@ interface Live {
   view(): { first: number, count: number, current: number }
   /** Scroll so line `line` of the buffer is near the top, and stop following the output. */
   scrollTo(line: number): void
+  /** Scroll the view by a wheel's distance in pixels: the rail a wheel stepped nothing with hands it here, and the view
+   *  scrolls as it does under any wheel. A viewport that cannot say where it is is measured first, not scrolled. */
+  wheel(pixels: number): void
   /** Told when the view moves (scrolled, or output arrived). */
   onView: Set<() => void>
   /** Draw it in another of the console's schemes (see CONSOLE_THEMES), without touching what it holds. */
@@ -149,6 +152,13 @@ function open(board: string, die: string | undefined): Live {
     stamp: () => session.stamp,
     view() { const buffer = term.buffer.active; return { first: 0, count: buffer.length, current: buffer.viewportY + Math.floor(term.rows / 2) } },
     scrollTo(line) { following = false; if (!usable()) settle(); term.scrollToLine(Math.max(0, line - 2)) },
+    wheel(pixels) {
+      // The viewport is the scroller: moved through it, xterm's own scroll listener runs and the view's place is
+      // recorded as a person's scroll would be. A viewport that cannot show the buffer (a bar never measured on this
+      // page) is measured first, so the wheel after it is not a gesture that did nothing.
+      if (!usable()) { settle(); return }
+      viewport!.scrollTop += pixels
+    },
     onView: new Set(),
     dispose() { session.dispose(); term.dispose(); el.remove(); lives.delete(key) },
   }
@@ -376,7 +386,7 @@ function ConsoleBoots({ live, board, die, className }: { live: Live, board: stri
   // list into boots, so it is a new one only when this component redraws, not on every frame of a console writing output.
   const lines = useMemo<BootLine[]>(() => live.boots.lines.map(item => ({ line: item.marker.line, id: item.id, text: item.text })), [live, revision])
   const view = live.view()
-  return <BootRail board={board} die={die} marks={live.marks} lines={lines} first={view.first} count={view.count} current={view.current} stamp={live.stamp() ?? undefined} go={line => live.scrollTo(line)} className={className} />
+  return <BootRail board={board} die={die} marks={live.marks} lines={lines} first={view.first} count={view.count} current={view.current} stamp={live.stamp() ?? undefined} go={line => live.scrollTo(line)} spin={pixels => live.wheel(pixels)} className={className} />
 }
 
 /** `onStatus` gets the console's status and, when it is not live, why (as `consoleStatusText` shows it). */

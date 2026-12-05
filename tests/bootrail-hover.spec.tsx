@@ -61,9 +61,35 @@ describe('the boot rail under the pointer', () => {
     expect(go).toHaveBeenLastCalledWith(6)
   })
 
-  it('leaves the wheel to the console when there is no boot to step to: at the first boot, scrolling back is the log\'s', () => {
-    // A wheel swallowed by the strip and turned into no step at all is a console that does not scroll under the pointer,
-    // which a person reads as broken scrolling.
+  it('hands a wheel with nowhere to step to the log, and keeps one that stepped', () => {
+    // The strip lies over the log, not in its scroller: a wheel on it never reaches the log by itself. At the first boot
+    // a wheel back steps nothing, so it is given to `spin` — the console scrolls as it does under any wheel, rather than
+    // a console that does not scroll under the pointer reading as broken.
+    const go = vi.fn(), spin = vi.fn()
+    const { container } = render(<BootRail board="b" marks={marks as never} lines={lines} first={0} count={9} current={1} go={go} spin={spin} />)
+    const rail = container.querySelector('.rail')!
+    let stopped: boolean | null = null
+    const listener = (event: Event) => { stopped = event.defaultPrevented }
+    rail.addEventListener('wheel', listener)
+    gesture(rail, -120)
+    rail.removeEventListener('wheel', listener)
+    expect(go).not.toHaveBeenCalled()
+    expect(spin).toHaveBeenCalledWith(-120)
+    expect(stopped).toBe(true)
+    // A browser may report a wheel in lines (Firefox, three a notch) rather than pixels: a scroller moved by 3 pixels
+    // would not look like a wheel at all, so the distance reaches `spin` in pixels whatever the event's own unit was.
+    spin.mockClear()
+    act(() => { fireEvent.wheel(rail, { deltaY: -3, deltaMode: 1 }) })
+    expect(spin).toHaveBeenCalledWith(-48)
+    vi.setSystemTime(new Date(Date.now() + 200))
+    // A step is the strip's: the log is not also scrolled by the same gesture, nor by its follow-up events.
+    spin.mockClear()
+    gesture(rail, 120)
+    expect(go).toHaveBeenLastCalledWith(3)
+    expect(spin).not.toHaveBeenCalled()
+  })
+
+  it('leaves a wheel it cannot place to the page when the frontend gave it no log to scroll', () => {
     const go = vi.fn()
     const { container } = render(<BootRail board="b" marks={marks as never} lines={lines} first={0} count={9} current={1} go={go} />)
     const rail = container.querySelector('.rail')!
@@ -74,14 +100,6 @@ describe('the boot rail under the pointer', () => {
     rail.removeEventListener('wheel', listener)
     expect(go).not.toHaveBeenCalled()
     expect(stopped).toBe(false)
-    // A step that does happen is the strip's: the log behind it is not scrolled as well. (The view is drawn again
-    // after the step, as a console would; no step is what moved it.)
-    let stopped2 = false
-    const second = (event: Event) => { stopped2 = event.defaultPrevented }
-    rail.addEventListener('wheel', second)
-    gesture(rail, 120)
-    rail.removeEventListener('wheel', second)
-    expect(go).toHaveBeenLastCalledWith(3)
   })
 
   it('goes a whole boot, not a stage, whose later stages are hidden — and stays put at either end', () => {

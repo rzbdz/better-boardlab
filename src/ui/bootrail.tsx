@@ -23,13 +23,18 @@ export interface BootRailProps {
   /** How the console prefixes a line with the time, as its backend reported it (ConsoleHello.stamp): read for a boot's
    *  date. Absent: the common `[YYYY-MM-DD HH:MM:SS]` form, if the lines carry it. */
   stamp?: string
+  /** Scroll the log by the wheel's distance, for a wheel the strip cannot step: at the first or last boot. The strip
+   *  lies over the log rather than inside its scroller, so the log never sees the wheel itself: without this, a wheel
+   *  there does nothing at all. Given in pixels, whatever the event's own unit was. Absent: the event is left to the
+   *  page. */
+  spin?: (pixels: number) => void
   className?: string
 }
 
 /** The most ticks drawn: more boot lines than this share ticks by position, so the rail costs the same however many. */
 const MAX_TICKS = 400
 
-export function BootRail({ board, die, marks, lines, first, count, current, go, stamp, className = 'bl-boots' }: BootRailProps) {
+export function BootRail({ board, die, marks, lines, first, count, current, go, stamp, spin, className = 'bl-boots' }: BootRailProps) {
   const [hidden, setHidden] = useState(() => hiddenMarks(board, die))
   const [open, setOpen] = useState(false)
   const panel = useRef<HTMLDivElement>(null)
@@ -73,19 +78,25 @@ export function BootRail({ board, die, marks, lines, first, count, current, go, 
   const stepping = useRef(0)
   const stepNow = useRef(step)
   stepNow.current = step
+  const spinNow = useRef(spin)
+  spinNow.current = spin
   const attached = useRef<{ element: HTMLDivElement, wheel: (event: WheelEvent) => void } | null>(null)
   const rail = useCallback((element: HTMLDivElement | null) => {
     if (attached.current) { attached.current.element.removeEventListener('wheel', attached.current.wheel); attached.current = null }
     if (!element) return
     const wheel = (event: WheelEvent) => {
-      // A trackpad sends many small deltas in a hundred milliseconds; the step is one per gesture, not per event.
+      // A trackpad sends many small deltas in a hundred milliseconds; the step is one per gesture, not per event. The
+      // rest of a gesture that stepped is that step, not a scroll under it.
+      const pixels = wheelPixels(event)
+      if (!pixels) return
       const at = Date.now()
-      if (!event.deltaY) return
-      // A strip with no boot to step to, or one already at the end in this direction, is not the wheel's owner: the
-      // event is left alone and the console under it scrolls as it always did.
       if (at - stepping.current < 120) { event.preventDefault(); return }
-      stepping.current = at
-      if (stepNow.current(event.deltaY > 0 ? 'next' : 'previous')) event.preventDefault()
+      if (stepNow.current(pixels > 0 ? 'next' : 'previous')) { stepping.current = at; event.preventDefault(); return }
+      // Nowhere to step — the first boot going back, the last one going on: the wheel is the log's, wherever the pointer
+      // is over the console. The strip overlays the log rather than sitting in its scroller, so the log never sees the
+      // wheel itself: `spin` hands it over. Without one, the event is left as it is, and the page scrolls it.
+      const scroll = spinNow.current
+      if (scroll) { event.preventDefault(); scroll(pixels) }
     }
     // The first wheel's own default scroll is stopped before a step can take it: the strip is over the log, and a log
     // scrolled by half a line for every step is a jump a person did not ask for.
@@ -134,6 +145,17 @@ export function BootRail({ board, die, marks, lines, first, count, current, go, 
       </div>
     </div>
   )
+}
+
+/**
+ * A wheel event's distance in pixels. A browser reports a wheel in pixels, in lines (Firefox, three lines a notch, which
+ * it means as the log's own rows) or in pages; both callers scroll a box in pixels, so the two are converted here once.
+ * The row is a console's own: 16px matches xterm's default cell height, and is what the log list draws per line.
+ */
+export function wheelPixels(event: WheelEvent): number {
+  if (event.deltaMode === 1) return event.deltaY * 16
+  if (event.deltaMode === 2) return event.deltaY * (event.view?.innerHeight ?? 800)
+  return event.deltaY
 }
 
 /** The time a line carries at its start, in the console's own form (`stamp`), or the common one when it names none. */
