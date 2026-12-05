@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /**
  * Make a release of this distribution: one tarball with everything boardd and the CLI need and nothing they don't (the
- * built CLI and pages need only Node itself), plus the boardctrl tree boardd installs on board hosts, install.sh (the bootstrap
- * that fetches a release) and setup.sh (this release's installer, which install.sh runs).
+ * built CLI and pages need only Node itself), plus install.sh (the bootstrap that fetches a release) and setup.sh (this
+ * release's installer, which install.sh runs). The tree a board host is set up from and the host tools are fetched by
+ * the modules that need them; the tarball says which market it ships and which modules it enables (assembly.json).
  *
  *   node scripts/release.mjs [--out release] [--version 0.2.0] [--source <where it is published>] [--since <ref>] [--tag]
  *

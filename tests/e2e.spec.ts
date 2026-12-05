@@ -17,9 +17,10 @@ import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { syncMarket, writeRecords } from 'boardlab-core/server/markets.ts'
+import { BOARDCTRL } from './boardctrl-source.ts'
 
 const ROOT = resolve(__dirname, '..')
-const BSP = join(ROOT, 'externals/boardctrl')
+const BSP = BOARDCTRL
 const CLI = join(ROOT, 'dist/cli.js')
 /** The boardctrl test venv: it has the server extras, the machine's own python may not. */
 const PYTHON = process.env.BOARDLAB_E2E_PYTHON ?? '/root/workspace/bspvenv/bin/python'
@@ -118,8 +119,9 @@ async function startBoardd(dir: string, hosts: Array<{ id: string, url: string, 
   const synced = await syncMarket(stateDir, 'pub', { url: market })
   writeRecords(stateDir, [{ id: 'pub', url: market, branch: null, commit: synced.commit }])
   writeFileSync(join(stateDir, 'boardd.json'), JSON.stringify({ modules: { boardctrl: {} } }, null, 2))
+  // The boardctrl CLI the module drives: a checkout beside this one (the distribution carries no tree since 1.0).
   const child = spawn(process.execPath, ['--disable-warning=ExperimentalWarning', CLI, 'serve', '--port', String(port), '--state-dir', stateDir, '--no-ui'], {
-    cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'],
+    cwd: ROOT, env: { ...process.env, BOARDS_BOARDCTRL: join(BSP, 'bin', 'boardctrl'), PATH: `${join(BSP, 'bin')}:${process.env.PATH ?? ''}` }, stdio: ['ignore', 'pipe', 'pipe'],
   })
   let seen = ''
   const collect = (chunk: Buffer) => { seen += chunk.toString() }

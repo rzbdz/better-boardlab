@@ -16,13 +16,18 @@ pnpm run build
 
 Run the CLI from this checkout with `node dist/cli.js`, or start boardd with `node dist/cli.js serve`.
 
-This repository combines [boardlab-core](https://github.com/rzbdz/boardlab-core) with distribution modules.
-`core/` and `externals/boardctrl` are git submodules:
+This repository combines [boardlab-core](https://github.com/rzbdz/boardlab-core) with a fixed module market,
+[boardlab-modules-pub](https://github.com/rzbdz/boardlab-modules-pub), which `assembly.json` names as the market a
+release ships and enables by default. `core/` is a git submodule:
 
-- Make core changes in the boardlab-core repository and bsp changes in the bsp repository.
+- Make core changes in the boardlab-core repository and market module changes in the market repository.
 - Test and commit those changes in their owning repositories.
-- Update the corresponding submodule checkout and commit only the resulting gitlink update in this distribution.
+- Update the `core/` checkout and commit only the resulting gitlink update in this distribution.
 - Do not copy submodule source changes into a distribution commit as ordinary files.
+
+The boardctrl tree a board host is set up from and the vendor host tools are not in this repository: the boardctrl
+module fetches them (its market pins the commit and the tarball's sha256), and the vendor market carries the tools.
+A chain test that needs a boardctrl checkout reads the one beside this repository (`BOARDLAB_BOARDCTRL`).
 
 ## Modules and frontends
 

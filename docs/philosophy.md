@@ -18,7 +18,7 @@ frontends ──► src/ui（契约与客户端）──► core（shape）
     │                                        ▲
     └──────────────► 模块 ui.ts ─────────────┘
 src/modules/<id> ──► core（实现 Backend / 注册视图/命令）
-externals/<id>   ◄── src/modules/<id>（只能经它的 CLI 或 API 驱动）
+后端的外部系统   ◄── src/modules/<id>（只能经它的 CLI 或 API 驱动）
 ```
 
 前端不认识模块内部，模块不认识前端；core 不认识发行版里任何一个模块。

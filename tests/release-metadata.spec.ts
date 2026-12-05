@@ -176,12 +176,12 @@ describe('release metadata', () => {
     git('init', '-q', 'super')
     const root = join(dir, 'super')
     const inRoot = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.test', '-c', 'commit.gpgsign=false', '-c', 'protocol.file.allow=always', ...args], { cwd: root, encoding: 'utf8' })
-    inRoot('submodule', 'add', '-q', join(dir, 'sub'), 'externals/boardctrl')
+    inRoot('submodule', 'add', '-q', join(dir, 'sub'), 'core')
     inRoot('add', '-A'); inRoot('commit', '-qm', 'with the submodule')
     expect(uncommittedInputs({ root })).toEqual([])
     // A key or a log left in the submodule's worktree is invisible to the superproject's `git status`.
-    writeFileSync(join(root, 'externals/boardctrl/stray.log'), 'left here\n')
-    expect(uncommittedInputs({ root })).toEqual(['externals/boardctrl: ?? stray.log'])
+    writeFileSync(join(root, 'core/stray.log'), 'left here\n')
+    expect(uncommittedInputs({ root })).toEqual(['core: ?? stray.log'])
   })
 
   it('requires an existing signed stable tag at the released revision', () => {

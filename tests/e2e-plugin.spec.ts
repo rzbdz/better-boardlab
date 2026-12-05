@@ -17,9 +17,10 @@ import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { syncMarket, writeRecords } from 'boardlab-core/server/markets.ts'
+import { BOARDCTRL } from './boardctrl-source.ts'
 
 const ROOT = resolve(__dirname, '..')
-const BSP = join(ROOT, 'externals/boardctrl')
+const BSP = BOARDCTRL
 const CLI = join(ROOT, 'dist/cli.js')
 const PYTHON = process.env.BOARDLAB_E2E_PYTHON ?? '/root/workspace/bspvenv/bin/python'
 /** One holder throughout the test: the CLI takes the lock, and a request to boardd acts as the same holder. */

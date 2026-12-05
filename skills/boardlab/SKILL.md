@@ -215,5 +215,5 @@ boardd 能做什么由它装的模块决定。`boardlab module` 列出装了的�
 - `lab discover` 会复位没人用的板子，只在用户要求时运行；先 `lab methods` 看方式。
 - 扫描（`scan --yes`）会逐个切换槽位上的板子并重启所有串口守护进程；有任何一块板被拿着锁时 boardd 拒绝扫描。不要为扫描放别人的锁。
 - 烧录、擦除、改板上持久配置（`saveenv`、写 EEPROM）可以持锁时做，结论里写明做了什么、用的什么镜像。
-- `stage <board> <固件名>` 只往内存加载 boardd 自带、sha256 与 `firmware.json` 一致的固件（`firmware` 列出），不写板子；用之前说明目的。
+- `stage <board> <固件名>` 只往内存加载 boardd 自带的固件（`firmware` 列出，每条带来源和 sha256；固件由模块登记，发行版本身不带），不写板子；用之前说明目的。
 - 结论要附 `log` 的相关输出或 `show <board>`，不要只凭记忆说“已经启动”。

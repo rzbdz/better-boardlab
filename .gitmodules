@@ -1,6 +1,3 @@
 [submodule "core"]
 	path = core
 	url = https://github.com/rzbdz/boardlab-core.git
-[submodule "externals/boardctrl"]
-	path = externals/boardctrl
-	url = https://github.com/rzbdz/boardctrl.git
