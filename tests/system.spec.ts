@@ -3,8 +3,8 @@
  * every few hours (or when asked), and says when a newer one is out; one run from source has nothing to check.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { openDatabase } from 'boardlab-core/core/db.ts'
 import { BoardLab } from 'boardlab-core/core/lab.ts'
 import { compareVersions, newerRelease, sourcePattern, system } from '../src/modules/system/index.ts'
@@ -83,6 +83,21 @@ describe('versions', () => {
 })
 
 describe('the system module', () => {
+  it('serves the notes the installer put beside its release, and the tarball copy when that one is absent', async () => {
+    // release.mjs writes CHANGELOG.md, the tarball carries it, setup.sh copies it beside VERSION, and the page reads it
+    // here: one chain, and this is its last step. A source run with no installer has only the tarball's own copy.
+    const root = installed('0.2.0', 'aaa1111', 'https://example.test/boardlab/')
+    const prefix = dirname(dirname(root))
+    writeFileSync(join(prefix, 'CHANGELOG.md'), '# boardlab 0.2.0\n\n- the notes the installer copied\n')
+    const lab = new BoardLab({ db: openDatabase(join(dir, 'notes.sqlite')), modules: [system({ root })] })
+    expect(await call(lab, 'GET', '/api/system/version')).toMatchObject({ notes: expect.stringContaining('the notes the installer copied') })
+    // No installed copy: the release directory's own file is what the page shows, never an older release's.
+    rmSync(join(prefix, 'CHANGELOG.md'))
+    writeFileSync(join(root, 'CHANGELOG.md'), '# boardlab 0.2.0\n\n- the notes the tarball carried\n')
+    const bare = new BoardLab({ db: openDatabase(join(dir, 'notes-bare.sqlite')), modules: [system({ root })] })
+    expect(await call(bare, 'GET', '/api/system/version')).toMatchObject({ notes: expect.stringContaining('the notes the tarball carried') })
+  })
+
   it('says when a newer release is out, asking the release source at most once per ttl unless asked to check', async () => {
     let latest = { version: '0.2.0', revision: 'aaa1111' }, asked = 0
     const fetch = async (url: string) => { asked++; expect(url).toBe('https://example.test/boardlab/release.json'); return JSON.stringify(latest) }

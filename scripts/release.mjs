@@ -84,6 +84,8 @@ else {
     noNotes = `the model did not answer (${String(error.stderr ?? error.message).trim().split('\n').at(-1)})`
   }
 }
+// The warning and the fallback are one decision: an empty answer is no answer.
+if (!notes && !noNotes) noNotes = 'the model returned nothing'
 if (noNotes) console.error(`release notes: writing the commits' subjects instead — ${noNotes}`)
 const whatChanged = notes
   ? `# boardlab ${version} (${revision})\n\n${new Date().toISOString().slice(0, 10)}\n\n${notes}\n`
