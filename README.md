@@ -154,16 +154,16 @@ flowchart TB
 A lab can be one boardd on a workstation, a boardd per board host with a hub that federates them, or anything in
 between: the topology is configuration, not an architecture change. Modules provide the backends; frontends render
 what modules describe; core owns the shared shapes. The optional registry distributes host rendezvous and SDK
-catalogs; it does not own boards, locks, queues or web sessions. See [Board hosts](docs/help/board-hosts.md) and
-[Clients](docs/help/clients.md) for the transport boundaries, and [Design philosophy](docs/philosophy.md) for where a
-new capability belongs.
+catalogs; it does not own boards, locks, queues or web sessions. The transport boundaries are each backend's own,
+documented beside its module in the module market (`boardlab help boardctrl`, `boardlab help clients`); see
+[Design philosophy](docs/philosophy.md) for where a new capability belongs.
 
 ## Documentation
 
 - [Guide](docs/guide.md): slots, locks, scans, remote labs, SDK workflows and reverse proxies.
 - [Design philosophy](docs/philosophy.md): what the core, a distribution and each backend own, and the review checklist.
-- [Clients](docs/help/clients.md), [board hosts](docs/help/board-hosts.md) and [SDK instances](docs/help/sdk-instances.md):
-  client and host configuration, and assisted bench work.
+- Help pages of the modules this release enables: `boardlab help boardctrl`, `boardlab help clients` (they come from
+  the module market, beside the modules they describe).
 - [Security](docs/security.md): deployment boundaries and credential handling.
 - [Releases](docs/releases.md): versioning, build artifacts, publishing and retention.
 - [Contributing](CONTRIBUTING.md) and [vulnerability reporting](SECURITY.md).

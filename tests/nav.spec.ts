@@ -21,7 +21,7 @@ describe('the board tab', () => {
 
   it('keeps each frontend\'s memory apart', () => {
     visitBoard('modern', 'a')
-    visitBoard('troy', 'b')
-    expect([lastBoard('modern'), lastBoard('troy')]).toEqual(['a', 'b'])
+    visitBoard('classic', 'b')
+    expect([lastBoard('modern'), lastBoard('classic')]).toEqual(['a', 'b'])
   })
 })

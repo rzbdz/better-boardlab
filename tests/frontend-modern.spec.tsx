@@ -1195,7 +1195,7 @@ describe('Modern frontend', () => {
     fireEvent.keyDown(window, { key: 'Escape' })
     await waitFor(() => expect(document.querySelector('[role=dialog]')).toBeNull(), wait)
     fireEvent.click(within(panel.querySelector('h2')!).getByRole('button', { name: '帮助' }))
-    await waitFor(() => expect(document.querySelector('[role=dialog] .md h2')?.textContent).toBe('帮助：site'), wait)
+    await waitFor(() => expect(document.querySelector('[role=dialog] .md h2')?.textContent).toBe('帮助：boardctrl/site'), wait)
     expect(document.querySelector('[role=dialog] .md a')?.getAttribute('href')).toBe('https://example.com/a')
     fireEvent.keyDown(window, { key: 'Escape' })
     fireEvent.click(within(panel.querySelector('h2')!).getByRole('button', { name: 'AI 提示' }))
@@ -1277,12 +1277,6 @@ describe('Modern frontend', () => {
     expect(calls.filter(c => c.path.startsWith('api/boot/options')).length).toBe(before)
     fireEvent.keyDown(window, { key: 'Escape' })
     go('#/')
-  })
-
-  it('switches the frontend boardd serves from settings', async () => {
-    go('#/settings')
-    fireEvent.click(await screen.findByText('TroyMitchellDefault', {}, wait))
-    await waitFor(() => expect(calls.some(c => c.method === 'POST' && c.path === 'api/frontends?name=troy-mitchell-default')).toBe(true), wait)
   })
 
   it.skipIf(!marketHas('boardctrl'))('asks a debug-capable board\'s host for its debug path and shows what it offers', async () => {

@@ -3,7 +3,7 @@
  * Stopping long work from both frontends: a module's `job` gets a signal its 取消 button aborts (the contract's
  * signal is alive), and a board boardd is busy with shows one stop button whenever its busy entry is cancellable.
  */
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createElement } from 'react'
 import { join } from 'node:path'
@@ -45,18 +45,6 @@ describe('a module job can be cancelled', () => {
     await waitFor(() => expect(screen.queryByRole('button', { name: /取消/ })).toBeNull(), wait)
   })
 
-  it('in TroyMitchellDefault: 取消 aborts the signal the job was started with', async () => {
-    const { ViewPanel } = await import('../frontends/troy-mitchell-default/render.tsx')
-    const { view, seen } = waitingJob()
-    const said: string[] = []
-    const onRun = async (label: string, fn: () => Promise<unknown>) => { said.push(String(await fn().catch((error: Error) => `失败：${error.message}`))) }
-    render(createElement(ViewPanel, { view, onRun, onPrompt: () => {} }))
-    fireEvent.click(await screen.findByRole('button', { name: '开始' }, wait))
-    await waitFor(() => expect(seen.signal).not.toBeNull(), wait)
-    await act(async () => { fireEvent.click(await screen.findByRole('button', { name: '取消' }, wait)) })
-    expect(seen.signal!.aborted).toBe(true)
-    await waitFor(() => expect(said).toEqual(['已取消']), wait)
-  })
 })
 
 describe('a job that cannot be stopped is not offered as one', () => {
@@ -71,19 +59,6 @@ describe('a job that cannot be stopped is not offered as one', () => {
     await act(async () => { seen.fail!(new Error('主机连不上')) })
     await waitFor(() => expect(document.querySelector('.toast.error')?.textContent).toContain('主机连不上'), wait)
     expect(document.body.textContent).not.toContain('已取消')
-  })
-
-  it('in TroyMitchellDefault: no 取消, and a failure is told as a failure', async () => {
-    const { ViewPanel } = await import('../frontends/troy-mitchell-default/render.tsx')
-    const { view, seen } = waitingJob(false)
-    const said: string[] = []
-    const onRun = async (_label: string, fn: () => Promise<unknown>) => { said.push(String(await fn().catch((error: Error) => `失败：${error.message}`))) }
-    render(createElement(ViewPanel, { view, onRun, onPrompt: () => {} }))
-    fireEvent.click(await screen.findByRole('button', { name: '开始' }, wait))
-    await waitFor(() => expect(seen.signal).not.toBeNull(), wait)
-    expect(screen.queryByRole('button', { name: '取消' })).toBeNull()
-    await act(async () => { seen.fail!(new Error('主机连不上')) })
-    await waitFor(() => expect(said).toEqual(['失败：主机连不上']), wait)
   })
 
   it('the scan says it can be stopped, and settles once it is', async () => {
@@ -137,14 +112,6 @@ describe('a job that cannot be stopped is not offered as one', () => {
 })
 
 describe('a board operation boardd cancelled', () => {
-  it('in TroyMitchellDefault: is told in boardd\'s words, not as an error', async () => {
-    const { outcome } = await import('../frontends/troy-mitchell-default/main.tsx')
-    const { ApiError } = await import('../src/ui/api.ts')
-    expect(await outcome('完成', async () => { throw new ApiError(409, '已取消：boardctrl-k1-deb1 的启动被 user:alice 取消了', 'cancelled') }))
-      .toEqual({ text: '已取消：boardctrl-k1-deb1 的启动被 user:alice 取消了', error: false })
-    expect(await outcome('完成', async () => { throw new ApiError(502, '没有加载成功', 'hardware') })).toEqual({ text: '没有加载成功', error: true })
-  })
-
   it('carries boardd\'s code on the error the page gets', async () => {
     const { call, isCancelled } = await import('../src/ui/api.ts')
     const original = globalThis.fetch
@@ -185,28 +152,6 @@ describe('a board operation boardd cancelled', () => {
 })
 
 describe('a busy board has a stop button when what runs can be stopped', () => {
-  it('in TroyMitchellDefault: shows 停止 on the card and asks boardd to cancel', async () => {
-    const { BoardsTab } = await import('../frontends/troy-mitchell-default/views/boards.tsx')
-    const flash = state.boards.find(board => board.name === 'boardctrl-k1-flash')!
-    const run = async (_label: string, fn: () => Promise<unknown>) => { await fn() }
-    // A boardd with only a lab opens on that lab's boards.
-    const page = { ...state, boards: state.boards.filter(board => board.lab), slots: [], scan: null, ha: null } as never
-    const drawn = render(createElement(BoardsTab, { state: page, busy: false, onPrompt: () => {}, onRun: run, onConsole: () => {}, onTab: () => {} }))
-    const card = await waitFor(() => { const el = document.querySelector('[data-board="boardctrl-k1-flash"]'); expect(el).toBeTruthy(); return el as HTMLElement }, wait)
-    expect(card.textContent).toContain('刷机中：flash rootfs')
-    calls.length = 0
-    fireEvent.click(within(card).getByRole('button', { name: '停止' }))
-    await waitFor(() => expect(calls.some(call => call.path === 'api/cancel' && (call.body as { target?: string }).target === 'boardctrl-k1-flash')).toBe(true), wait)
-    // What cannot be stopped halfway has no button.
-    drawn.unmount()
-    flash.busy = { ...flash.busy!, cancellable: false }
-    try {
-      render(createElement(BoardsTab, { state: page, busy: false, onPrompt: () => {}, onRun: run, onConsole: () => {}, onTab: () => {} }))
-      const again = await waitFor(() => { const el = document.querySelector('[data-board="boardctrl-k1-flash"]'); expect(el).toBeTruthy(); return el as HTMLElement }, wait)
-      expect(within(again).queryByRole('button', { name: '停止' })).toBeNull()
-    } finally { flash.busy = { ...flash.busy!, cancellable: true } }
-  })
-
   it('in Modern: a cancellable busy entry of any kind offers 取消 to its holder, and none otherwise', async () => {
     const { canStop } = await import('../frontends/modern/views/board.tsx')
     const { model } = await import('../frontends/modern/kit.tsx')
