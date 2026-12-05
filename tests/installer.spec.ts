@@ -123,16 +123,17 @@ describe('install.sh', () => {
     // The service install's step, run on its own. It runs after the unpacked directory has been moved into releases/,
     // so the notes are read there: the file beside `--unpacked` is where a *directory* release keeps its own, and a
     // stale one left in a shared /tmp must never be copied over a release's real notes.
-    const step = /^  NOTES=.*\n.*\n.*fi\n/m.exec(readFileSync(setup, 'utf8'))![0]
+    const step = /^  NOTES=.*\n.*\n/m.exec(readFileSync(setup, 'utf8'))![0]
     const prefix = join(dir, 'prefix'), unpacked = join(dir, 'tmp', 'boardlab-0.9.0'), release = join(prefix, 'releases', '0.9.0-abc')
     mkdirSync(release, { recursive: true }); mkdirSync(join(dir, 'tmp'), { recursive: true })
     writeFileSync(join(release, 'CHANGELOG.md'), '# boardlab 0.9.0\n\n- the real notes\n')
+    // A stale file left where the release was unpacked must never be taken for the release's notes.
     writeFileSync(join(dir, 'tmp', 'CHANGELOG.md'), '# boardlab 0.1.0\n\n- stale\n')
     const run = () => execFileSync('sh', ['-c', step], { env: { ...process.env, PREFIX: prefix, VERSION: '0.9.0', REV: 'abc', UNPACKED: unpacked }, encoding: 'utf8' })
     run()
     expect(readFileSync(join(prefix, 'CHANGELOG.md'), 'utf8')).toContain('the real notes')
     // A release that carries none: nothing stale is kept from a release before it.
-    rmSync(join(release, 'CHANGELOG.md')); rmSync(join(dir, 'tmp', 'CHANGELOG.md'))
+    rmSync(join(release, 'CHANGELOG.md'))
     run()
     expect(existsSync(join(prefix, 'CHANGELOG.md'))).toBe(false)
   })

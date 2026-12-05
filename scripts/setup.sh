@@ -281,12 +281,10 @@ KillMode=process
 WantedBy=multi-user.target
 EOF
   systemctl daemon-reload; systemctl enable -q boardd.service
-  # What changed in this release, for the page to show when it first serves it: the notes the tarball carries. The
-  # release as installed is where it is read from — `$UNPACKED` has been moved to releases/ by now — and that is the
-  # notes built for exactly this version; the file beside it serves a directory release, and an old file left in a
-  # shared /tmp must never be taken for them.
+  # What changed in this release, for the page to show when it first serves it: the notes the tarball carries. They are
+  # read from the release as installed — `$UNPACKED` has been moved to releases/ by now — which is the file built for
+  # exactly this version. A release that carries none removes any older one, so a stale file is never shown as its notes.
   NOTES="$PREFIX/releases/$VERSION-$REV/CHANGELOG.md"
-  [ -f "$NOTES" ] || NOTES=$(dirname "$UNPACKED")/CHANGELOG.md
   if [ -f "$NOTES" ]; then cp "$NOTES" "$PREFIX/CHANGELOG.md"; else rm -f "$PREFIX/CHANGELOG.md"; fi
   if [ -n "$SUPERVISED" ]; then
     say "handing over to boardlab $VERSION ($REV) without stopping boardd"
