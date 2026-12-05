@@ -278,9 +278,16 @@ if [ -n "$SERVICE" ]; then
 LimitCORE=1G"
     case $(cat /proc/sys/kernel/core_pattern 2>/dev/null) in core|core.*) ;; *) say "core dumps: kernel.core_pattern is not a plain 'core' here, so crashed workers' cores go where it says, not to $STATE/cores" ;; esac
   fi
-  # What the running supervisor was started with, but for the release named in its description.
-  UNIT_BEFORE=$(grep -v '^Description=' /etc/systemd/system/boardd.service 2>/dev/null || true)
-  cat > /etc/systemd/system/boardd.service <<EOF
+  # The PATH boardd's service runs with. A service does not get a login shell's PATH, and the value it does get is the
+  # service manager's compile-time default — not something a machine's own tools are guaranteed to be in. Whatever
+  # boardd or a module starts by name is looked for there: `boardctrl` when no tree is configured (1.0.0rc1 met a lab
+  # whose boardctrl sits in /usr/local/bin failing every sync with `spawn boardctrl ENOENT`), `ssh`, `git`, `curl`, and
+  # `python3`, which a fetched tree's `#!/usr/bin/env python3` CLI needs. The standard system directories come first,
+  # then the rest of what a tool on a desktop machine commonly lives in. boardd's own node is an absolute path in
+  # ExecStart and needs none of this.
+  UNIT_PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/games:/usr/games:/snap/bin"
+  unit_text() {
+    cat <<EOF
 [Unit]
 Description=boardd: the board lab (boardlab $VERSION)
 After=network-online.target
@@ -290,6 +297,7 @@ Wants=network-online.target
 Type=simple
 ExecStart=$NODE $FLAGS $PREFIX/current/dist/cli.js serve --supervisor --port $PORT --state-dir $STATE --config $STATE/boardd.json$HOSTS$ORIGIN
 Environment=NODE_OPTIONS=--disable-warning=ExperimentalWarning
+Environment=PATH=$UNIT_PATH
 $CORE_UNIT
 Restart=always
 RestartSec=2
@@ -300,6 +308,10 @@ KillMode=process
 [Install]
 WantedBy=multi-user.target
 EOF
+  }
+  # What the running supervisor was started with, but for the release named in its description.
+  UNIT_BEFORE=$(grep -v '^Description=' /etc/systemd/system/boardd.service 2>/dev/null || true)
+  unit_text > /etc/systemd/system/boardd.service
   systemctl daemon-reload; systemctl enable -q boardd.service
   # What changed in this release, for the page to show when it first serves it: the notes the tarball carries. They are
   # read from the release as installed — `$UNPACKED` has been moved to releases/ by now — which is the file built for

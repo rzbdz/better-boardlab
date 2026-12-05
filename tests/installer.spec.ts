@@ -165,6 +165,28 @@ describe('install.sh', () => {
     expect(run({ FAIL: '1' })).toContain('a market could not be refreshed')
   })
 
+  it('states the PATH boardd\'s service runs with, so a tool the machine has is found without a login shell', () => {
+    // A service gets the service manager's compile-time PATH, not a login shell's: 1.0.0rc1 came up with every lab
+    // failing `spawn boardctrl ENOENT` although the machine's boardctrl is in /usr/local/bin. The unit therefore states
+    // the PATH itself, with the standard system directories (which hold /usr/local/bin) first. Run on its own, as the
+    // service install's other steps are: a service install needs root and systemd.
+    const text = readFileSync(setup, 'utf8')
+    const step = /^  UNIT_PATH=.*\n[\s\S]*?^  }\n/m.exec(text)![0]
+    const unit = execFileSync('sh', ['-c', `say() { echo "==> $*"; }\n${step}\nunit_text`], {
+      env: { ...process.env, VERSION: '0.9.0', NODE: '/opt/node/bin/node', FLAGS: '', PREFIX: '/opt/boardlab', PORT: '38127', STATE: '/var/lib/boardlab', HOSTS: '', ORIGIN: '', CORE_UNIT: '' }, encoding: 'utf8',
+    })
+    const path = /^Environment=PATH=(.+)$/m.exec(unit)?.[1]
+    expect(path).toBeDefined()
+    const dirs = path!.split(':')
+    // The standard system directories come first, and /usr/local/bin — where a machine's own boardctrl, node tools and
+    // helper programs are installed — is among them.
+    expect(dirs.slice(0, 6)).toEqual(['/usr/local/sbin', '/usr/local/bin', '/usr/sbin', '/usr/bin', '/sbin', '/bin'])
+    expect(new Set(dirs).size).toBe(dirs.length)
+    // The pieces the installer fills in are the ones it was given, so a change to the unit is a change here too.
+    expect(unit).toMatch(/^ExecStart=\/opt\/node\/bin\/node +\/opt\/boardlab\/current\/dist\/cli\.js serve --supervisor/m)
+    expect(unit).toContain('Description=boardd: the board lab (boardlab 0.9.0)')
+  })
+
   it('says what the worker that now serves did not load, and does not fail the install for it', () => {
     // A module a person took out is legitimately not active; a market whose copy broke it is not — and either way the
     // log of the install must show it (0.5.5rc7 came up with every market module failing while setup.sh said success).
