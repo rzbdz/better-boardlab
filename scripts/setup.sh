@@ -331,8 +331,8 @@ EOF
       try {
         const state = JSON.parse(t)
         const plugins = (state.plugins || []).filter(function (p) { return p.status !== "active" })
-        // A module that failed to import never becomes a plugin (plugins carries only what was built): the state's
-        // load problems are the other half, and the half 0.5.5rc7 tripped on.
+        // A module that failed to import never becomes a plugin (plugins carries only what was built): the load
+        // problems in the state are the other half, and the half 0.5.5rc7 tripped on.
         const problems = (state.loadProblems || []).map(function (p) { return p.problem })
         const said = plugins.map(function (p) { return p.id + (p.why ? "（" + p.why + "）" : p.status ? "（" + p.status + "）" : "") })
         if (said.length || problems.length) console.log(said.concat(problems).join("、"))
