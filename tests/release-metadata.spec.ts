@@ -71,20 +71,34 @@ describe("a release branch's repository", () => {
     const tag = 'v0.6.0'
     // An annotated tag lists twice: the tag object and its peeled commit. git prints them tab-separated.
     const annotated = ['11'.repeat(20) + '\trefs/tags/v0.6.0', revision + '\trefs/tags/v0.6.0^{}'].join('\n')
-    expect(verifyBranchTargetTag({ tag, where: 'git@host:lab/release.git', release: { revision }, lsRemote: () => annotated })).toEqual({ tag, revision })
+    const signed = () => null
+    expect(verifyBranchTargetTag({ tag, where: 'git@host:lab/release.git', release: { revision }, lsRemote: () => annotated, verify: signed })).toEqual({ tag, revision })
     expect(() => verifyBranchTargetTag({ tag, where: 'here', release: { revision }, lsRemote: () => '' })).toThrow(/not found/)
     // A lightweight tag points straight at the commit: one line, no peeled entry.
     expect(() => verifyBranchTargetTag({ tag, where: 'here', release: { revision }, lsRemote: () => `${revision}\trefs/tags/v0.6.0` })).toThrow(/lightweight/)
-    expect(() => verifyBranchTargetTag({ tag, where: 'here', release: { revision }, lsRemote: () => [`22`.repeat(20) + '\trefs/tags/v0.6.0', '33'.repeat(20) + '\trefs/tags/v0.6.0^{}'].join('\n') })).toThrow(/not the released revision/)
+    expect(() => verifyBranchTargetTag({ tag, where: 'here', release: { revision }, lsRemote: () => [`22`.repeat(20) + '\trefs/tags/v0.6.0', '33'.repeat(20) + '\trefs/tags/v0.6.0^{}'].join('\n'), verify: signed })).toThrow(/not the released revision/)
     expect(() => verifyBranchTargetTag({ tag, where: 'here', release: { revision }, lsRemote: () => { throw Object.assign(new Error('x'), { stderr: 'no route' }) } })).toThrow(/cannot be read/)
+    // An annotated tag that peels to the right revision is still refused when nobody's key signed it: the branch an
+    // installer fetches is only as good as the signed tag beside it.
+    expect(() => verifyBranchTargetTag({ tag, where: 'here', release: { revision }, lsRemote: () => annotated, verify: () => 'gpg: no signature found' })).toThrow(/not signed with a key this machine trusts.*no signature/)
   })
 })
 
 describe('a release branch on a real repository', () => {
-  it('asks the repository itself: no tag, a tag on another revision, and a lightweight tag are all refused', () => {
+  it('asks the repository itself: no tag, a tag on another revision, an unsigned one and a lightweight one are all refused', () => {
     const repo = join(dir, 'src')
     const origin = join(dir, 'origin.git')
     const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.test', '-c', 'commit.gpgsign=false', ...args], { cwd, encoding: 'utf8' }).trim()
+    // A key of its own for this test's signed tag, so the check does not depend on the machine's signing setup.
+    const home = join(dir, 'gpg-home')
+    mkdirSync(home, { recursive: true, mode: 0o700 })
+    const gpg = (...args: string[]) => execFileSync('gpg', ['--homedir', home, '--batch', '--pinentry-mode', 'loopback', '--passphrase', '', ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim()
+    let fingerprint = ''
+    try {
+      gpg('--quick-gen-key', 'release check <check@example.test>', 'ed25519', 'sign', 'never')
+      fingerprint = gpg('--with-colons', '--list-keys').split('\n').find(line => line.startsWith('fpr:'))!.split(':')[9]!
+    } catch { /* gpg has no ed25519: the signed case is skipped, the rest still runs */ }
+    const signedGit = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.test', '-c', 'commit.gpgsign=false', '-c', 'gpg.program=gpg', ...args], { cwd, encoding: 'utf8', env: { ...process.env, GNUPGHOME: home }, stdio: ['ignore', 'pipe', 'pipe'] }).trim()
     git(dir, 'init', '-q', '--bare', 'origin.git')
     git(dir, 'init', '-q', 'src')
     writeFileSync(join(repo, 'one'), 'one\n'); git(repo, 'add', '-A'); git(repo, 'commit', '-qm', 'one')
@@ -92,16 +106,28 @@ describe('a release branch on a real repository', () => {
     git(repo, 'remote', 'add', 'origin', origin)
     // Nothing there yet.
     expect(() => verifyBranchTargetTag({ tag: 'v0.6.0', where: origin, release: { revision } })).toThrow(/not found/)
-    // An annotated tag pushed from the source passes; one signed elsewhere (any annotated tag here) still only counts
-    // when it peels to the released revision.
+    // An annotated tag nobody signed is refused: a stranger could push one, and the release branch has nothing else
+    // that says which revision built it.
     git(repo, 'tag', '-a', '-m', 'release', 'v0.6.0', revision)
     git(repo, 'push', '-q', 'origin', 'v0.6.0')
-    expect(verifyBranchTargetTag({ tag: 'v0.6.0', where: origin, release: { revision } })).toEqual({ tag: 'v0.6.0', revision })
+    expect(() => verifyBranchTargetTag({ tag: 'v0.6.0', where: origin, release: { revision } })).toThrow(/not signed with a key this machine trusts/)
+    // A signed annotated tag pushed from the source passes, and is checked where it is published.
+    if (fingerprint) {
+      signedGit(repo, '-c', `user.signingkey=${fingerprint}`, 'tag', '-s', '-m', 'release', 'v0.9.0', revision)
+      git(repo, 'push', '-q', 'origin', 'v0.9.0')
+      // The check verifies in a scratch repository with this machine's keyring: the test's key is in its own home.
+      const before = process.env.GNUPGHOME
+      process.env.GNUPGHOME = home
+      try { expect(verifyBranchTargetTag({ tag: 'v0.9.0', where: origin, release: { revision } })).toEqual({ tag: 'v0.9.0', revision }) }
+      finally { if (before === undefined) delete process.env.GNUPGHOME; else process.env.GNUPGHOME = before }
+    }
     writeFileSync(join(repo, 'two'), 'two\n'); git(repo, 'add', '-A'); git(repo, 'commit', '-qm', 'two')
     const other = git(repo, 'rev-parse', 'HEAD')
-    git(repo, 'tag', '-a', '-m', 'release', 'v0.7.0', other)
-    git(repo, 'push', '-q', 'origin', 'v0.7.0')
-    expect(() => verifyBranchTargetTag({ tag: 'v0.7.0', where: origin, release: { revision } })).toThrow(/not the released revision/)
+    if (fingerprint) {
+      signedGit(repo, '-c', `user.signingkey=${fingerprint}`, 'tag', '-s', '-m', 'release', 'v0.7.0', other)
+      git(repo, 'push', '-q', 'origin', 'v0.7.0')
+      expect(() => verifyBranchTargetTag({ tag: 'v0.7.0', where: origin, release: { revision } })).toThrow(/not the released revision/)
+    }
     // A lightweight tag points straight at the commit: it identifies a revision but carries no signature.
     git(repo, 'tag', 'v0.8.0', revision)
     git(repo, 'push', '-q', 'origin', 'v0.8.0')

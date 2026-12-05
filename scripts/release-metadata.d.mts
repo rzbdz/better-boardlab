@@ -56,6 +56,8 @@ export declare function verifyBranchTargetTag(input: {
   where: string
   release: { revision: string }
   lsRemote?: (...args: string[]) => string
+  /** How the tag's signature is read: null when it verifies, the verifier's own words when it does not. */
+  verify?: (repository: string, tag: string) => string | null
 }): { tag: string, revision: string }
 /** The tag as the repository a release goes to has it: a signed tag object naming the released revision. */
 export declare function verifyPublishedTag(input: {

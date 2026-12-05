@@ -108,9 +108,12 @@ export function githubReleaseArgs({ tag, files, where, version, notesFile, targe
 /**
  * The release branch has no tag of its own: each release replaces one commit, and nothing in it says which source
  * revision built it once the branch moves. Before publishing, ask the repository the release goes to for the tag: it
- * must already be there, peel to the released revision, and — for a tag anyone can fetch — carry a signature.
+ * must already be there, peel to the released revision, and carry a signature — an annotated tag a stranger can push
+ * is not the signed one this release's installers check. `ls-remote` says the first two; a signature is only checkable
+ * on a tag object, so it is fetched into a scratch repository and `git verify-tag` reads it there (a key this machine
+ * does not trust is a refusal, exactly as an installer on another machine would refuse it).
  */
-export function verifyBranchTargetTag({ tag, where, release, lsRemote }) {
+export function verifyBranchTargetTag({ tag, where, release, lsRemote, verify }) {
   const run = lsRemote ?? ((...args) => execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim())
   let lines = []
   try { lines = run('ls-remote', '--tags', where, tag, `${tag}^{}`).split('\n').filter(Boolean) }
@@ -121,7 +124,22 @@ export function verifyBranchTargetTag({ tag, where, release, lsRemote }) {
   const fail = message => { throw new Error(`tag ${tag} in ${where}: ${message}`) }
   if (!object && !peeled) fail(`not found; put the signed tag there first (git push ${where} ${tag})`)
   if (!peeled) fail(`is a lightweight tag at ${object}: a release tag is a signed annotated one`)
+  const check = verify ?? ((repository, name) => {
+    const work = mkdtempSync(join(tmpdir(), 'boardlab-tag-check-'))
+    try {
+      // The tag object itself, by its own ref: a shallow fetch of the branch would not bring it.
+      execFileSync('git', ['init', '-q', work])
+      execFileSync('git', ['-C', work, 'fetch', '-q', repository, `refs/tags/${name}:refs/tags/${name}`], { stdio: ['ignore', 'pipe', 'pipe'] })
+      execFileSync('git', ['-C', work, 'verify-tag', name], { stdio: ['ignore', 'pipe', 'pipe'] })
+      return null
+    } catch (error) {
+      return String(error.stderr ?? error.message).trim().split('\n').filter(Boolean).at(-1) ?? 'no answer'
+    } finally { rmSync(work, { recursive: true, force: true }) }
+  })
+  // Which revision first: a tag on another commit is the plainer mistake, and its message says so.
   if (peeled !== release.revision) fail(`names ${peeled ?? object ?? '?'}, not the released revision ${release.revision}`)
+  const unsigned = check(where, tag)
+  if (unsigned) fail(`is not signed with a key this machine trusts (${unsigned})`)
   return { tag, revision: release.revision }
 }
 

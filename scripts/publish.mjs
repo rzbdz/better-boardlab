@@ -40,10 +40,10 @@ for (const file of files) if (!existsSync(file)) throw new Error(`${file} is mis
 // or was edited after the release would otherwise be published as a release every install then refuses.
 const digest = createHash('sha256').update(readFileSync(join(out, release.file))).digest('hex')
 if (digest !== release.sha256) throw new Error(`${release.file} is not the file release.json names (sha256 ${digest}, expected ${release.sha256}): make the release again`)
-// What release.mjs wrote beside the tarball; a release made before changelog.mjs existed falls back to a line.
+// What release.mjs wrote beside the tarball. A release made before changelog.mjs existed has none: it gets one from
+// the target's previous GitHub release below, and a header-only line if even that cannot be read.
 const notesFile = join(out, 'CHANGELOG.md')
-const notes = existsSync(notesFile) ? readFileSync(notesFile, 'utf8') : `# boardlab ${release.version}\n\n${release.revision}\n`
-if (!existsSync(notesFile)) writeFileSync(notesFile, notes)
+const notes = existsSync(notesFile) && readFileSync(notesFile, 'utf8').trim() ? readFileSync(notesFile, 'utf8') : null
 const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim()
 /** Whether the installed gh's `--help` for a command names a flag: gh 2.4 has no `release create --verify-tag`. */
 function ghKnows(args, flag) {
@@ -54,6 +54,9 @@ const own = name => { try { return git(root, 'config', name) } catch { return ''
 
 if (how === 'git') {
   const branch = option('branch', 'release')
+  // The release branch has nothing but these files: a release made without notes gets the header line, and never a
+  // list of commit subjects built behind the model's back (the GitHub path below can ask that target's history).
+  if (!notes) writeFileSync(notesFile, `# boardlab ${release.version}\n\n${release.revision}\n`)
   // The tag is what an installer checks a release against; publishing a branch without it beside the release would
   // hand out a release no tag identifies. It is never created here: it must already be in the repository.
   verifyBranchTargetTag({ tag: `v${release.version}`, where, release })
@@ -61,7 +64,7 @@ if (how === 'git') {
   try {
     git(work, 'init', '-q'); git(work, 'checkout', '-q', '--orphan', branch)
     for (const file of files) copyFileSync(file, join(work, file.split('/').at(-1)))
-    writeFileSync(join(work, 'CHANGELOG.md'), notes)
+    writeFileSync(join(work, 'CHANGELOG.md'), readFileSync(notesFile, 'utf8'))
     // Never write a credentialed URL (CI's job token) into the published README; the push above still uses it.
     const shown = where.replace(/(^|\/\/)[^/@\s]+@/, '$1')
     writeFileSync(join(work, 'README.md'), `# boardlab ${release.version}
@@ -84,21 +87,22 @@ release; the signed \`v${release.version}\` source tag identifies the revision i
   } finally { rmSync(work, { recursive: true, force: true }) }
 } else {
   const tag = `v${release.version}`
-  // A checkout prepared for the public distribution may have no previous release.json or tag: ask the releases already
-  // there, so the changelog still covers what changed since the last one. Only a release without notes gets this: the
-  // notes release.mjs wrote are what a person reads (written by the model from the commits), and a list of commit
-  // subjects must never replace them.
-  if (!existsSync(notesFile) || !readFileSync(notesFile, 'utf8').trim()) {
+  // Only a release without notes gets this: the notes release.mjs wrote are what a person reads (written by the model
+  // from the commits), and a list of commit subjects must never replace them. A release made before changelog.mjs
+  // existed has none, so its notes come from the target's previous release and the commits since it.
+  if (!notes) {
     try {
       const previousTag = execFileSync('gh', ['api', `repos/${where}/releases/latest`, '--jq', '.tag_name'], { encoding: 'utf8' }).trim()
       if (previousTag) {
         const commit = execFileSync('gh', ['api', `repos/${where}/commits/${previousTag}`, '--jq', '.sha'], { encoding: 'utf8' }).trim()
         writeFileSync(notesFile, changelog(release.version, release.revision, subjectsSince(commit, 'HEAD', root), { since: previousTag.replace(/^v/, '') }))
+        console.log(`this release has no notes of its own; wrote the commits since ${previousTag} into ${notesFile}`)
       }
     } catch (error) {
       console.log(`could not build the changelog from the previous GitHub release (${String(error.stderr ?? error.message).trim().split('\n')[0]}); using the one release.mjs wrote`)
     }
   }
+  if (!existsSync(notesFile)) writeFileSync(notesFile, `# boardlab ${release.version}\n\n${release.revision}\n`)
   // The tag in the repository the release goes to, not only in this checkout: it must name the released revision and
   // be signed (`gh api` answers both), or this is not the release that tag marks. Then `--verify-tag` is asked for only
   // where the gh in use knows it: gh 2.4 (the Ubuntu package) exits `unknown flag` afterwards, with nothing published.
