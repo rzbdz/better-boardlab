@@ -6,6 +6,8 @@
  */
 import { describe, expect, it } from 'vitest'
 import { execFile, execFileSync } from 'node:child_process'
+/** A state directory a step reads: the test's own, made from the prefix's path. */
+const state_for = (prefix: string) => join(prefix, 'state')
 import { createHash } from 'node:crypto'
 import { chmodSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
@@ -136,6 +138,56 @@ describe('install.sh', () => {
     rmSync(join(release, 'CHANGELOG.md'))
     run()
     expect(existsSync(join(prefix, 'CHANGELOG.md'))).toBe(false)
+  })
+
+  it('refreshes the market copies before the new worker reads them, and goes on when one cannot be fetched', () => {
+    // A handover starts a worker that reads a market's copy as it is on disk: a copy still in an old layout makes every
+    // market module fail to load (0.5.5rc7's deploy did). The refresh runs the installed CLI, so what it asks for is
+    // that release's own command; a market that cannot be fetched is said and the copy it has is used.
+    const step = /^  if \[ -f "\$PREFIX\/current\/dist\/cli\.js" \]; then\n[\s\S]*?^  fi\n/m.exec(readFileSync(setup, 'utf8'))![0]
+    const prefix = join(dir, 'prefix'), state = join(dir, 'state')
+    mkdirSync(join(prefix, 'current', 'dist'), { recursive: true }); mkdirSync(state, { recursive: true })
+    const calls: string[] = []
+    const cli = join(prefix, 'current', 'dist', 'cli.js')
+    // A CLI that writes down what it was asked; failing when told to, as a fetch with no network does.
+    writeFileSync(cli, `const fs = require('fs'); fs.appendFileSync(${JSON.stringify(join(dir, 'calls'))}, process.argv.slice(2).join(' ') + '\\n'); if (process.env.FAIL) process.exit(3)\n`)
+    const run = (env: Record<string, string> = {}) => execFileSync('sh', ['-c', `say() { echo "==> $*"; }\n${step}`], { env: { ...process.env, PREFIX: prefix, STATE: state, NODE: process.execPath, FLAGS: '', ...env }, encoding: 'utf8' })
+    expect(run()).toContain('refreshing the module markets')
+    expect(readFileSync(join(dir, 'calls'), 'utf8').trim()).toBe(`market update --all --state-dir ${state}`)
+    // The markets are refreshed before the handover asks for the new worker: the update block precedes the USR2.
+    const text = readFileSync(setup, 'utf8')
+    expect(text.indexOf('market update --all')).toBeLessThan(text.indexOf('kill -USR2'))
+    expect(run({ FAIL: '1' })).toContain('a market could not be refreshed')
+  })
+
+  it('says what the worker that now serves did not load, and does not fail the install for it', () => {
+    // A module a person took out is legitimately not active; a market whose copy broke it is not — and either way the
+    // log of the install must show it (0.5.5rc7 came up with every market module failing while setup.sh said success).
+    // The whole block: the assignment spans several lines (the node script is one quoted argument), and it is closed by
+    // the line that says what did not load.
+    const text = readFileSync(setup, 'utf8')
+    const from = text.indexOf('  not_loaded=')
+    const step = text.slice(from, text.indexOf('\n', text.indexOf('[ -n "$not_loaded" ]')) + 1)
+    const prefix = join(dir, 'prefix')
+    mkdirSync(prefix, { recursive: true })
+    const answer = (body: unknown) => writeFileSync(join(dir, 'answer.json'), JSON.stringify(body))
+    // A CLI that prints one state: the endpoint is asked with curl, so the fake is a `curl` first on PATH.
+    const bin = join(dir, 'bin'); mkdirSync(bin, { recursive: true })
+    writeFileSync(join(bin, 'curl'), `#!/bin/sh\ncat '${join(dir, 'answer.json')}'\n`)
+    chmodSync(join(bin, 'curl'), 0o755)
+    // The last line says a warning only when there is one: an `&&` whose left side is false is the block's exit
+    // status, so the script is run and its output read whatever that status is.
+    const run = () => {
+      try { return execFileSync('sh', ['-c', `say() { echo "==> $*"; }\n${step}`], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, PREFIX: prefix, STATE: state_for(prefix), NODE: process.execPath, FLAGS: '', PORT: '38127' }, encoding: 'utf8' }) }
+      catch (error) { const failed = error as { stdout?: string }; if (typeof failed.stdout !== 'string') throw error; return failed.stdout }
+    }
+    answer({ plugins: [{ id: 'system', title: 's', status: 'active', why: null }, { id: 'boardctrl', title: 'b', status: 'failed', why: 'index.ts 没有默认导出一个模块' }, { id: 'claude', title: 'c', status: 'pending', why: '要 alerts' }] })
+    const said = run()
+    expect(said).toContain('did not load: boardctrl（index.ts 没有默认导出一个模块）、claude（要 alerts）')
+    expect(said).not.toContain('system')
+    // Every module active: nothing said at all.
+    answer({ plugins: [{ id: 'system', title: 's', status: 'active', why: null }] })
+    expect(run()).not.toContain('did not load')
   })
 
   it('installs from a release directory, keeps itself as the installed install.sh, and updates from there', async () => {

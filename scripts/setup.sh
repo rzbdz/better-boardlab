@@ -286,6 +286,19 @@ EOF
   # exactly this version. A release that carries none removes any older one, so a stale file is never shown as its notes.
   NOTES="$PREFIX/releases/$VERSION-$REV/CHANGELOG.md"
   if [ -f "$NOTES" ]; then cp "$NOTES" "$PREFIX/CHANGELOG.md"; else rm -f "$PREFIX/CHANGELOG.md"; fi
+  # The market copies, before the new worker reads them: what a market offers is what its copy says, and a handover or a
+  # restart starts a worker that reads the copy as it is on disk. A release whose code no longer loads an old copy's
+  # entry (a module that moved to `index.ts`, say) would otherwise come up with every market module failing until a
+  # person ran `boardlab market update` — which is what 0.5.5rc7 met. A price this may pay: a market newly broken
+  # upstream is loaded as broken, and said; a fetch that fails keeps the copy it has.
+  if [ -f "$PREFIX/current/dist/cli.js" ]; then
+    say "refreshing the module markets before boardd loads them"
+    # `current` still links the previous release here, and that is enough: this only fetches a market's copy, it does
+    # not load anything from it. The status is read before the output is indented, so a fetch that failed is said.
+    market_out=$("$NODE" $FLAGS "$PREFIX/current/dist/cli.js" market update --all --state-dir "$STATE" 2>&1); market_status=$?
+    printf '%s\n' "$market_out" | sed 's/^/    /'
+    [ "$market_status" -eq 0 ] || say "a market could not be refreshed; the copy it has is used"
+  fi
   if [ -n "$SUPERVISED" ]; then
     say "handing over to boardlab $VERSION ($REV) without stopping boardd"
     printf '{"release":"%s","version":"%s","revision":"%s"}\n' "$PREFIX/releases/$VERSION-$REV" "$VERSION" "$REV" > "$STATE/update.json"
@@ -310,6 +323,17 @@ EOF
     say "the boardd unit changed; it takes effect at the next 'systemctl restart boardd' (do it while no board is locked)"
   fi
   for i in $(seq 1 30); do curl -fsS -m 2 -o /dev/null -H "Host: 127.0.0.1:$PORT" "http://127.0.0.1:$PORT/api/state" 2>/dev/null && break; sleep 1; done
+  # What the worker that now serves did not load. A module failing is not this install's failure — a module a person took
+  # out, or one waiting for a dependency, is legitimately not active — but it must not pass unseen: 0.5.5rc7 came up with
+  # every market module failing on a stale copy while this script said success. Report, never fail.
+  not_loaded=$(curl -fsS -m 5 -H "Host: 127.0.0.1:$PORT" "http://127.0.0.1:$PORT/api/state" 2>/dev/null | "$NODE" $FLAGS -e '
+    let t = ""; process.stdin.on("data", d => t += d).on("end", () => {
+      try {
+        const plugins = (JSON.parse(t).plugins ?? []).filter(p => p.status !== "active")
+        if (plugins.length) console.log(plugins.map(p => `${p.id}${p.why ? `（${p.why}）` : p.status ? `（${p.status}）` : ""}`).join("、"))
+      } catch {}
+    })' 2>/dev/null || true)
+  [ -n "$not_loaded" ] && say "WARNING: these modules did not load: $not_loaded — the page's Settings → 模块 shows why, and 'boardlab market update --all' then restarting boardd refreshes a market that changed"
   # The release just installed may have been built earlier than the ones already here: its install time decides.
   touch "$PREFIX/releases/$VERSION-$REV"
   ls -1dt "$PREFIX"/releases/* | grep -vxF "$PREFIX/releases/$VERSION-$REV" | tail -n +3 | xargs -r rm -rf
