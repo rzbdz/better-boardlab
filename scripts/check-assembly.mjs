@@ -63,5 +63,5 @@ for (const id of present) if (!ids.includes(id)) problems.push(`src/modules/${id
 if (problems.length) { for (const problem of problems) console.error(`!! ${problem}`); process.exit(1) }
 
 const fromMarkets = ids.filter(id => !present.includes(id))
-const seen = [...new Set(fromMarkets.map(id => offered.get(id)))].map(path => path.split('/').pop())
+const seen = [...new Set(fromMarkets.map(id => offered.get(id)).filter(Boolean).map(path => path.split('/').pop()))]
 console.log(`assembly: ${ids.length} modules (${present.length} here, ${fromMarkets.length} from ${seen.join(', ') || 'a market not checked out here'})${unverified.length ? `; not checked out here: ${unverified.join(', ')}` : ''}`)
