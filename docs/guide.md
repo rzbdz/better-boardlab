@@ -114,7 +114,7 @@ boardd 能做什么由它加载的模块决定：
 
 ### 从模块市场装模块
 
-随 boardlab 发的模块之外，还可以从**模块市场**装：一个市场是一个 git 仓库，根上的 `market.json` 列出它提供哪些模块，每个模块是一个目录，入口文件默认是 `<模块>/module.js`。模块市场里的模块是普通的模块：同样在 boardd 配置里写它的名字，同样声明 `inject`/`provide`，同样随 boardd 启动装上。
+随 boardlab 发的模块之外，还可以从**模块市场**装：一个市场是一个 git 仓库，根上的 `market.json` 列出它提供哪些模块，每个模块是一个目录，入口是它唯一的 `<模块>/index.ts`（默认导出模块对象）。模块市场里的模块是普通的模块：同样在 boardd 配置里写它的名字，同样声明 `inject`/`provide`，同样随 boardd 启动装上。
 
 ```sh
 boardlab market add pub git@github.com:rzbdz/boardlab-modules-pub.git
