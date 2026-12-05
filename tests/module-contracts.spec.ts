@@ -24,10 +24,11 @@ const MARKET = process.env.BOARDLAB_PUB_MARKET ?? join(process.cwd(), '..', 'boa
 // distribution keeps no copy of them.
 const usable = existsSync(join(MARKET, 'market.json'))
 const load = (file: string) => import(pathToFileURL(join(MARKET, file)).href)
-const { localClient } = usable ? await load('local-client.ts') : ({} as { localClient?: never })
-const { scriptSlotsClient } = usable ? await load('script-slots-client.ts') : ({} as { scriptSlotsClient?: never })
-const { homeAssistantClient } = usable ? await load('home-assistant-client.ts') : ({} as { homeAssistantClient?: never })
-const { sdkCommand, sdkFollowing } = usable ? await load('boardctrl-client.ts') : ({} as { sdkCommand?: never, sdkFollowing?: never })
+// Each module's CLI accessor is its own `client.ts` (home-assistant's `api.ts`: its `client.ts` is the HA network one).
+const { localClient } = usable ? await load('local/client.ts') : ({} as { localClient?: never })
+const { scriptSlotsClient } = usable ? await load('script-slots/client.ts') : ({} as { scriptSlotsClient?: never })
+const { homeAssistantClient } = usable ? await load('home-assistant/api.ts') : ({} as { homeAssistantClient?: never })
+const { sdkCommand, sdkFollowing } = usable ? await load('boardctrl/client.ts') : ({} as { sdkCommand?: never, sdkFollowing?: never })
 const { socFromProduct } = usable ? await load('local/shared.ts') : ({} as { socFromProduct?: never })
 
 describe.skipIf(!usable)('module client contracts', () => {
