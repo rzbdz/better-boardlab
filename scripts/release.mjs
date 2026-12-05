@@ -97,18 +97,13 @@ mkdirSync(stage, { recursive: true })
 // The built client and pages (generated output, so not in git) beside the committed inputs, which are taken from the git
 // index rather than the worktree: an ignored or untracked file under one of those directories — a key, a token, a log —
 // is in the worktree but is not part of the release, and must never travel in it.
-const dirs = ['skills', 'docs/help', 'firmware'].filter(path => existsSync(join(root, path)))
-if (existsSync(join(root, 'host-tools'))) dirs.push('host-tools')      // tools board hosts get beside boardctrld
+const dirs = ['skills', 'docs/help'].filter(path => existsSync(join(root, path)))
 execFileSync('sh', ['-c', `tar -cf - dist | tar -xf - -C '${stage}'`], { cwd: root })
 const tracked = dirs.concat('LICENSE', 'README.md')
 execFileSync('sh', ['-c', `git ls-files -z -- ${tracked.join(' ')} | tar --null -cf - -T - | tar -xf - -C '${stage}'`], { cwd: root })
-// The boardctrl tree board hosts are set up from: the files git tracks there, with serial-mux's.
-const boardctrl = join(root, 'externals/boardctrl')
-if (existsSync(join(boardctrl, 'deploy/install.sh'))) {
-  mkdirSync(join(stage, 'externals/boardctrl'), { recursive: true })
-  execFileSync('sh', ['-c', `git ls-files -z --recurse-submodules | tar --null -cf - -T - | tar -xf - -C '${join(stage, 'externals/boardctrl')}'`], { cwd: boardctrl })
-  writeFileSync(join(stage, 'externals/boardctrl/REVISION'), execFileSync('git', ['rev-parse', 'HEAD'], { cwd: boardctrl, encoding: 'utf8' }))
-}
+// What this distribution is assembled from: its market and the modules it enables by default. The installer reads it,
+// and so does the check that every module it names is one this release can load.
+if (existsSync(join(root, 'assembly.json'))) execFileSync('sh', ['-c', `tar -cf - assembly.json | tar -xf - -C '${stage}'`], { cwd: root })
 writeFileSync(join(stage, 'VERSION'), `${version}\n`)
 // Modules this distribution has on top of the shared ones (the internal one's CA module), for the installer to load.
 if (existsSync(join(root, 'modules.offered'))) writeFileSync(join(stage, 'dist/modules.offered'), readFileSync(join(root, 'modules.offered')))

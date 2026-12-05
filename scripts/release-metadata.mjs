@@ -32,7 +32,7 @@ export function releaseMetadata({ version, revision, file, sha256, core }) {
 }
 
 /** What a release ships from the worktree as it is (an untracked file there would travel beside HEAD's version). */
-export const SHIPPED = ['src', 'core', 'frontends', 'scripts', 'externals', 'package.json', 'skills', 'docs/help', 'firmware', 'host-tools', 'ca', 'README.md', 'LICENSE']
+export const SHIPPED = ['src', 'core', 'frontends', 'scripts', 'assembly.json', 'package.json', 'skills', 'docs/help', 'ca', 'README.md', 'LICENSE']
 
 /**
  * What stops a release being made from HEAD: any tracked file changed or staged, anywhere but `internal/` and the

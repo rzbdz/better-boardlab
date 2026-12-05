@@ -88,33 +88,38 @@ describe('install.sh', () => {
     } finally { api.close() }
   })
 
-  it('adds a module a release brings to boardd.json once, keeping the rest of it, and not again once taken out', () => {
-    // The service install's step, run on its own (a service install needs root and systemd).
-    // The OFFER line and the lines after it (its condition, the pub market's function), and the offering itself: the
-    // service install's step, run on its own.
-    const step = /^OFFER=.*\n[\s\S]*?^offer_modules\(\) \{\n[\s\S]*?^\}\n/m.exec(readFileSync(setup, 'utf8'))![0]
+  it('makes the first boardd.json and markets.json from the release\'s assembly, then only adds what is new', () => {
+    // The service install's step, run on its own (a service install needs root and systemd): the assembly block, its
+    // functions, and the offering itself. The release directory is a fixture with the assembly this distribution ships.
+    const text = readFileSync(setup, 'utf8')
+    const step = /^ASSEMBLY=.*\n[\s\S]*?^offer_modules\(\) \{\n[\s\S]*?^\}\n/m.exec(text)![0]
+    const root = join(dir, 'release'), assembly = JSON.parse(readFileSync(join(import.meta.dirname, '../assembly.json'), 'utf8'))
+    mkdirSync(join(root, 'releases'), { recursive: true })
+    mkdirSync(join(root, 'releases', '0.9.0-abc'), { recursive: true })
+    writeFileSync(join(root, 'releases', '0.9.0-abc', 'assembly.json'), JSON.stringify(assembly))
     const state = join(dir, 'state'), config = join(state, 'boardd.json')
     mkdirSync(state, { recursive: true })
-    const offer = (offered: string) => execFileSync('sh', ['-c', `say() { echo "==> $*"; }\n${step}\nOFFERED="${offered}"; offer_modules; echo "OFFERED=$OFFERED"`],
-      { env: { ...process.env, STATE: state, NODE: process.execPath, FLAGS: '' }, encoding: 'utf8' }).trim().split('\n').sort().join(' ')
-    // First install: the default config, everything offered.
-    expect(offer('')).toBe('OFFERED=system boardctrl local home-assistant script-slots clients feedback alerts console-watch market human sftp-images terminal boardlab added the pub module market: boardd fetches it at its next start')
-    expect(Object.keys(JSON.parse(readFileSync(config, 'utf8')).modules)).toEqual(['boardctrl', 'system', 'local', 'home-assistant', 'script-slots', 'clients', 'terminal', 'feedback', 'alerts', 'console-watch', 'market', 'human', 'sftp-images'])
+    const offer = (offered: string) => execFileSync('sh', ['-c', `say() { echo "==> $*"; }\n${step}\noffer_modules; echo "OFFERED=$OFFERED"`],
+      { env: { ...process.env, STATE: state, PREFIX: root, VERSION: '0.9.0', REV: 'abc', NODE: process.execPath, FLAGS: '', OFFERED: offered }, encoding: 'utf8' }).trim().split('\n').sort().join(' ')
+    const all = assembly.modules as string[]
+    // First install: the assembly's modules, in its order, and the market it ships with.
+    expect(offer('')).toBe(`OFFERED=${all.join(' ')} added the module markets this release ships with: pub (boardd fetches them at its next start)`)
+    expect(Object.keys(JSON.parse(readFileSync(config, 'utf8')).modules)).toEqual(all)
     // A machine with no market of its own gets the pub one recorded, so its modules have somewhere to come from.
-    expect(JSON.parse(readFileSync(join(state, 'markets.json'), 'utf8'))).toEqual({ markets: [{ id: 'pub', url: 'git@github.com:rzbdz/boardlab-modules-pub.git', branch: null, commit: null }] })
+    expect(JSON.parse(readFileSync(join(state, 'markets.json'), 'utf8'))).toEqual({ markets: [{ id: 'pub', url: 'https://github.com/rzbdz/boardlab-modules-pub.git', branch: null, commit: null }] })
     // An update from a release that had none of them, to a config with no modules at all.
     writeFileSync(config, '{ "modules": {}, "port": 1 }\n'); chmodSync(config, 0o600)
     // It has a market now (the pub one, from the first run): its owner's own markets are not touched again.
-    expect(offer('')).toBe('OFFERED=system boardctrl local home-assistant script-slots clients feedback alerts console-watch market human sftp-images terminal boardlab')
-    expect(JSON.parse(readFileSync(config, 'utf8'))).toEqual({ modules: { system: {}, boardctrl: {}, local: {}, 'home-assistant': {}, 'script-slots': {}, clients: {}, feedback: {}, alerts: {}, 'console-watch': {}, market: {}, human: {}, 'sftp-images': {}, terminal: {}, boardlab: {} }, port: 1 })
+    expect(offer('')).toBe(`OFFERED=${all.join(' ')}`)
+    expect(JSON.parse(readFileSync(config, 'utf8'))).toEqual({ modules: Object.fromEntries(all.map(id => [id, {}])), port: 1 })
     expect(statSync(config).mode & 0o777).toBe(0o600)
     // Taken out afterwards: stays out.
     writeFileSync(config, '{ "modules": { "boardctrl": { "x": 1 } } }\n')
-    expect(offer('system boardctrl local home-assistant script-slots clients feedback alerts console-watch market human sftp-images terminal boardlab')).toBe('OFFERED=system boardctrl local home-assistant script-slots clients feedback alerts console-watch market human sftp-images terminal boardlab')
+    expect(offer(all.join(' '))).toBe(`OFFERED=${all.join(' ')}`)
     expect(JSON.parse(readFileSync(config, 'utf8'))).toEqual({ modules: { boardctrl: { x: 1 } } })
     // Offered before one of them existed: only the new one is added.
-    expect(offer('system')).toBe('OFFERED=system boardctrl local home-assistant script-slots clients feedback alerts console-watch market human sftp-images terminal boardlab')
-    expect(JSON.parse(readFileSync(config, 'utf8'))).toEqual({ modules: { boardctrl: { x: 1 }, local: {}, 'home-assistant': {}, 'script-slots': {}, clients: {}, feedback: {}, alerts: {}, 'console-watch': {}, market: {}, human: {}, 'sftp-images': {}, terminal: {}, boardlab: {} } })
+    expect(offer('system')).toBe(`OFFERED=${all.join(' ')}`)
+    expect(JSON.parse(readFileSync(config, 'utf8'))).toEqual({ modules: { boardctrl: { x: 1 }, ...Object.fromEntries(all.filter(id => id !== 'system' && id !== 'boardctrl').map(id => [id, {}])) } })
     // A config it cannot read is left alone, and offered again next time.
     writeFileSync(config, '{ modules: oops')
     expect(offer('')).toMatch(/could not add the system module[\s\S]*OFFERED=$/)

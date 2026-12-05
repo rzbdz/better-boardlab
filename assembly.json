@@ -1,0 +1,22 @@
+{
+  "$comment": "What this distribution is assembled from: the module market it ships with, and the modules it enables by default. boardd loads a module from src/modules or from a market's copy; a machine's own boardd.json adds and removes modules from this list. scripts/setup.sh, scripts/release.mjs and scripts/check-assembly.mjs read only this file.",
+  "markets": [
+    { "id": "pub", "url": "https://github.com/rzbdz/boardlab-modules-pub.git" }
+  ],
+  "modules": [
+    "system",
+    "boardctrl",
+    "local",
+    "home-assistant",
+    "script-slots",
+    "clients",
+    "terminal",
+    "feedback",
+    "alerts",
+    "console-watch",
+    "market",
+    "human",
+    "sftp-images",
+    "boardlab"
+  ]
+}

@@ -184,31 +184,51 @@ printf '%s\n' '#!/bin/sh' ${SERVICE:+": \${BOARDS_STATE_DIR:=$STATE}; export BOA
 
 # boardd's config, made on the first install. Modules a release brings (updates and CLI machines on the page) are added
 # to an existing one once, by the first update that has them: one taken out afterwards stays out. OFFERED (kept in
-# install.env): those offered already. The named ones come from the public market (offer_market) or are this
-# distribution's own catalogs; `market` is the module market's own page, which a machine that has a market needs to see it.
-OFFER="system boardctrl local home-assistant script-slots clients feedback alerts console-watch market human sftp-images terminal boardlab"
-# Modules this distribution adds on top: listed in modules.offered of the release, absent from the public one.
-if [ -f "$PREFIX/releases/$VERSION-$REV/dist/modules.offered" ]; then OFFER="$OFFER $(cat "$PREFIX/releases/$VERSION-$REV/dist/modules.offered")"; fi
-# The public module market, and the modules this distribution is assembled from that live in it. A machine that already
-# has its own boardd.json keeps it: the modules are added there once (`offer_modules`), and the market is added only if
-# this machine has none yet (a machine with markets of its own is left as its owner set it up).
-PUB_MARKET_URL="git@github.com:rzbdz/boardlab-modules-pub.git"
-offer_market() {
+# install.env): those offered already. What is offered is the release's assembly.json — the one file that says this
+# distribution's market and the modules it enables; `modules.offered` may add a vendor distribution's own.
+ASSEMBLY="$PREFIX/releases/$VERSION-$REV/assembly.json"
+[ -f "$ASSEMBLY" ] || ASSEMBLY="$DIR/assembly.json"
+assembly_modules() {
+  [ -f "$ASSEMBLY" ] || return 1
   "$NODE" $FLAGS -e '
-    const fs = require("fs"), [state, url] = process.argv.slice(1)
+    const fs = require("fs")
+    const read = JSON.parse(fs.readFileSync(process.argv[1], "utf8"))
+    const ids = Array.isArray(read.modules) ? read.modules.filter(id => typeof id === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(id)) : null
+    if (!ids || !ids.length) process.exit(1)
+    process.stdout.write(ids.join(" "))' "$ASSEMBLY" 2>/dev/null
+}
+# A release from before assembly.json (or a fixture) is installed with the modules this distribution has always had:
+# the list below is that fallback only, never the source — a release that carries assembly.json is read from it.
+OFFER="$(assembly_modules)" || OFFER="system boardctrl local home-assistant script-slots clients feedback alerts console-watch market human sftp-images terminal boardlab"
+# Modules this distribution adds on top: listed in modules.offered of the release.
+if [ -f "$PREFIX/releases/$VERSION-$REV/dist/modules.offered" ]; then OFFER="$OFFER $(cat "$PREFIX/releases/$VERSION-$REV/dist/modules.offered")"; fi
+# The module markets this distribution ships with (assembly.json), recorded for a machine that has none of its own yet.
+offer_market() {
+  [ -f "$ASSEMBLY" ] || return 0
+  "$NODE" $FLAGS -e '
+    const fs = require("fs"), [state, assembly] = process.argv.slice(1)
+    const read = JSON.parse(fs.readFileSync(assembly, "utf8"))
+    const markets = (Array.isArray(read.markets) ? read.markets : []).filter(m => m && typeof m.id === "string" && typeof m.url === "string")
+      .map(m => ({ id: m.id, url: m.url, branch: typeof m.branch === "string" ? m.branch : null, commit: null }))
+    if (!markets.length) process.exit(0)
     const file = state + "/markets.json"
     const current = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : { markets: [] }
     if (!Array.isArray(current.markets)) process.exit(1)
     if (current.markets.length) process.exit(0)
-    fs.writeFileSync(file, JSON.stringify({ markets: [{ id: "pub", url, branch: null, commit: null }] }, null, 2) + "\n")
-    console.log("added the pub module market: boardd fetches it at its next start")' "$STATE" "$PUB_MARKET_URL" 2>/dev/null \
-    || say "could not record the pub module market in $STATE/markets.json (add it with: boardlab market add pub $PUB_MARKET_URL)"
+    fs.writeFileSync(file, JSON.stringify({ markets }, null, 2) + "\n")
+    console.log("added the module markets this release ships with: " + markets.map(m => m.id).join(", ") + " (boardd fetches them at its next start)")' "$STATE" "$ASSEMBLY" 2>/dev/null \
+    || say "could not record the release's module markets in $STATE/markets.json (add one with: boardlab market add <id> <url>)"
 }
 # A module a market brings is the machine's own choice (boardlab market add, then its name in boardd.json): it is left
 # as a person set it, including when a market no longer offers it (boardd says so at start, and does not remove it).
 offer_modules() {
   if [ ! -f "$STATE/boardd.json" ]; then
-    printf '%s\n' '{ "modules": { "boardctrl": {}, "system": {}, "local": {}, "home-assistant": {}, "script-slots": {}, "clients": {}, "terminal": { "enabled": true }, "feedback": {}, "alerts": {}, "console-watch": {}, "market": {}, "human": {}, "sftp-images": {} } }' > "$STATE/boardd.json"
+    # The first configuration is the assembly's modules, each with its defaults. Written from the release's own file,
+    # so a module added to or removed from the assembly changes what a new machine runs.
+    "$NODE" $FLAGS -e '
+      const fs = require("fs"), [file, ids] = process.argv.slice(1)
+      const modules = Object.fromEntries(ids.split(" ").filter(Boolean).map(id => [id, {}]))
+      fs.writeFileSync(file, JSON.stringify({ modules }, null, 2) + "\n")' "$STATE/boardd.json" "$OFFER" || die "写不了 $STATE/boardd.json"
     OFFERED=$OFFER; offer_market; return 0
   fi
   for m in $OFFER; do
