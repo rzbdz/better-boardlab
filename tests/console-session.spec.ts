@@ -448,7 +448,9 @@ describe('console session backlog recovery', () => {
     const session = open()
     streams[0]!.emit('history', ['[2026-11-05 14:39:11] old'])
     streams[0]!.emit('output', 'plain\r\n')
-    expect(output.join('')).toBe('[2026-11-05 14:39:11] old\r\nplain\r\n')
+    // A result word is not coloured either: no time asked, the console draws no line of its own.
+    streams[0]!.emit('output', 'mmc0: error -110 on read\r\n')
+    expect(output.join('')).toBe('[2026-11-05 14:39:11] old\r\nplain\r\nmmc0: error -110 on read\r\n')
     session.dispose()
   })
 

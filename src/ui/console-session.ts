@@ -184,7 +184,9 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
         // continued as it is, and a carriage return goes back to the same row. The colour is inside the time: applied
         // before the stamp, a line keeps its dim time and only its result words are coloured.
         if (!inLine && time) { out += dim(nowClock()); stampedLine = true }
-        out += redraw(highlight(covered))
+        // With no time asked the console shows the stream as it is, colour included: a line is only coloured when the
+        // console is drawing lines of its own (the same rule the backlog follows).
+        out += redraw(time ? highlight(covered) : covered)
         inLine = !ends
       } else if (ends) {
         // A blank line or a redraw of nothing: drawn as it is, and the next line is a new one.
