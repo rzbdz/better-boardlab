@@ -191,7 +191,7 @@ function Side({ state, board, m, watched, openLogs }: { state: PageState, board:
   const bootDialog = () => ui.layer(close => <BootDialog board={board} close={close} onStart={(sdk, method, brk, variant, way) => { saveBoot(board.name, { sdk, method, ...(way?.title ? { title: way.title } : {}), ...(way ? { writes: !!way.writes } : {}) }); void act.boot(sdk, method, brk, variant) }} />)
   // Flashing is its own action: an image of a market, a link, or an SDK's build, with what it would write shown first.
   const canFlash = !!board.lab?.canFlashPackage || sdks.length > 0
-  const flashDialog = () => ui.layer(close => <FlashDialog board={board} close={close} onPackage={pkg => void act.flashPackage(pkg)}
+  const flashDialog = () => ui.layer(close => <FlashDialog board={board} boards={state.boards} close={close} onPackage={pkg => void act.flashPackage(pkg)}
     onSdk={async sdk => {
       // The way that writes the board is the backend's to name; a backend that names none has `download`.
       const ways = await readMethods(board.name, sdk)

@@ -550,15 +550,44 @@ describe('Modern frontend', () => {
       { id: 6, at, actor: 'user:bob', board: 'b', kind: 'reset', detail: null, ok: true, message: null },
       ...Array.from({ length: 12 }, (_, i) => action(10 + i, 'c', { package: { url: `https://example.test/p${i}.zip` } })),
     ], 'b')
-    // Ten in all, this board's first in their recorded order; the file flash and the reset are not in the way.
+    // Ten in all, this board's first, newest first inside each; the file flash and the reset are not in the way.
+    // (Every record here shares one time, so it is the recorded order, newest id first, that decides.)
     expect(records).toHaveLength(10)
-    expect(records[0]!.id).toBe(4)
-    expect(records[1]!.id).toBe(2)
+    expect(records.slice(0, 3).map(r => r.id)).toEqual([4, 1, 21])
     expect(records.map(r => r.id)).not.toContain(3)
     expect(records.map(r => r.id)).not.toContain(6)
     // A record that kept its package has it; one from before that is only the link its text named, marked 无缓存.
     expect(records[0]).toMatchObject({ url: 'https://example.test/old/pkg.zip', why: '无缓存', ok: true })
-    expect(records.find(r => r.id === 2)).toMatchObject({ url: 'https://example.test/dir/second.tar.gz', why: null, ok: true })
+    // A market image is offered with the place it is read from again (it has no link of its own).
+    expect(records[1]).toMatchObject({ id: 1, pkg: { image: { market: 'shelf', path: 'a/first.zip' } } })
+  })
+
+  it('folds the same package flashed again into one row, with every time on it', async () => {
+    const { flashRecords } = await import('../frontends/modern/flash.tsx')
+    const action = (id: number, board: string, at: string, url: string, ok = true) =>
+      ({ id, at, actor: 'user:bob', board, kind: 'flash', detail: '刷机包', ok, message: null, data: { package: { url } } })
+    // The picker is for packages: one link flashed three times is one row (its newest flash, saying 等 3 次), while a
+    // different link of the same size or from the same place is its own row.
+    const records = flashRecords([
+      action(3, 'slot-a', '2026-12-03T09:00:00Z', 'https://example.test/pkg.zip'),
+      action(2, 'slot-a', '2026-12-02T09:00:00Z', 'https://example.test/pkg.zip'),
+      action(1, 'slot-b', '2026-12-01T09:00:00Z', 'https://example.test/pkg.zip', false),
+      action(4, 'slot-b', '2026-12-04T09:00:00Z', 'https://example.test/other.zip'),
+    ], 'slot-a')
+    expect(records).toHaveLength(2)
+    const pkg = records.find(r => r.url === 'https://example.test/pkg.zip')!
+    expect(pkg).toMatchObject({ id: 3, at: '2026-12-03T09:00:00Z', ok: true })
+    expect(pkg.times).toEqual([
+      { board: 'slot-a', at: '2026-12-03T09:00:00Z', ok: true },
+      { board: 'slot-a', at: '2026-12-02T09:00:00Z', ok: true },
+      { board: 'slot-b', at: '2026-12-01T09:00:00Z', ok: false },
+    ])
+    // A market image is the same package only at the same place in the same market.
+    const images = flashRecords([
+      { id: 9, at: '2026-12-05T09:00:00Z', actor: 'u', board: 'b', kind: 'flash', detail: 'x', ok: true, message: null, data: { package: { image: { market: 'shelf', path: 'a.zip' } } } },
+      { id: 8, at: '2026-12-05T09:00:00Z', actor: 'u', board: 'b', kind: 'flash', detail: 'x', ok: true, message: null, data: { package: { image: { market: 'other', path: 'a.zip' } } } },
+    ], 'b')
+    expect(images).toHaveLength(2)
   })
 
   it('offers the ten newest flashes boardd recorded, across boards, and fills the form from one', async () => {
@@ -584,6 +613,24 @@ describe('Modern frontend', () => {
     fireEvent.click(await tab(/^链接/, dialog()))
     expect((dialog().querySelector('input[type=url]') as HTMLInputElement).value).toBe('https://example.test/other.zip')
     fireEvent.click(await button('取消', dialog()))
+    go('#/')
+  })
+
+  it('names boards by slot in the history, with the name it had on hover', async () => {
+    // A person finds a board at the bench by its slot (`CoM260-GPIO/s1`); the name a scan gave it is not what they walk
+    // to. The name stays as the row's tooltip, so a person who knows the board by name can still find it.
+    go('#/history')
+    const row = await waitFor(() => {
+      const found = [...document.querySelectorAll('.hrow .bd')].find(el => el.textContent === 'boardctrl/host-b/s4')
+      expect(found).toBeTruthy()
+      return found as HTMLElement
+    }, wait)
+    // The lease of that board names it the same way, and the name it was scanned under is the tooltip.
+    expect(row.getAttribute('title')).toBe('BOARDCTRL-K1-CM1')
+    // The filter lists the same references, not names.
+    const filter = document.querySelector('select[aria-label="板子"]') as HTMLSelectElement
+    expect([...filter.options].map(option => option.value)).toContain('boardctrl-k1-cm1')
+    expect([...filter.options].map(option => option.textContent)).toContain('boardctrl/host-b/s4')
     go('#/')
   })
 

@@ -133,7 +133,7 @@ function PickBoard({ state, market, entry, close }: { state: PageState, market: 
     }
     setChosen(found)
   }
-  if (chosen) return <FlashOnto board={state.boards.find(item => item.name === chosen.name) ?? chosen} market={market} entry={entry} close={close} />
+  if (chosen) return <FlashOnto board={state.boards.find(item => item.name === chosen.name) ?? chosen} boards={state.boards} market={market} entry={entry} close={close} />
   const rank = (t: MarketTarget) => t.mine ? '你拿着' : t.free ? '空闲' : t.why ?? '不能用'
   return <>
     <h2>刷到哪块板子</h2>
@@ -154,10 +154,10 @@ function PickBoard({ state, market, entry, close }: { state: PageState, market: 
 }
 
 /** The flash dialog for a chosen board, opened on the image picked. */
-function FlashOnto({ board, market, entry, close }: { board: Board, market: string, entry: MarketEntry, close: () => void }) {
+function FlashOnto({ board, boards, market, entry, close }: { board: Board, boards: Board[], market: string, entry: MarketEntry, close: () => void }) {
   const act = useBoardActions(board)
   const initial = useMemo(() => ({ market, path: entry.path }), [market, entry.path])
-  return <FlashDialog board={board} close={close} initial={initial}
+  return <FlashDialog board={board} boards={boards} close={close} initial={initial}
     onPackage={pkg => { void act.flashPackage(pkg); location.hash = `#/board/${encodeURIComponent(board.name)}` }}
     onSdk={sdk => { void act.boot(sdk, 'download'); location.hash = `#/board/${encodeURIComponent(board.name)}` }} />
 }

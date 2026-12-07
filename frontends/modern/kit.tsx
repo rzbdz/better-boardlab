@@ -69,6 +69,23 @@ export function Who({ id, you, full = false, max = 18, tag = true }: { id: strin
 export function slotOf(b: Board) { const p = (b.slotRef ?? '').split('/'); return p.length === 3 ? { lab: p[0]!, host: p[1]!, slot: p[2]! } : { lab: 'local', host: '本机', slot: b.slot != null ? `槽位 ${b.slot}` : '—' } }
 export const where = (b: Board) => { const { host, slot } = slotOf(b); return `${host} · ${slot}` }
 
+/**
+ * A board's slot as a person names it to find the board (`CoM260-GPIO/s1`, the lab's own reference): a page that lists
+ * what happened to many boards leads with this, because a slot is where a person walks to and a name may have changed.
+ * A board in no lab and no slot number has nothing to give but its name.
+ */
+export const slotRefOf = (b: Board) => b.slotRef ?? (b.slot != null ? `slot:${b.slot}` : b.name)
+
+/**
+ * The reference to a board by its slot, for what is not on the page any more (a history row). `boards` is the page's
+ * own list: a board still there is named by its real slot; one gone since keeps the slot it was last registered in; a
+ * board of no lab and no slot is still its name.
+ */
+export function slotRefFor(name: string, boards: readonly Board[]): string {
+  const board = boards.find(item => item.name === name)
+  return board ? slotRefOf(board) : name
+}
+
 /** A board's drawing for a card's background, when this frontend has one (see art.ts); the card fades it into its tile. */
 export function CardArt({ board }: { board: Board }) {
   const art = boardArt(board.product, board.soc)
