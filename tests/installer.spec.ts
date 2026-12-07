@@ -106,7 +106,9 @@ describe('install.sh', () => {
     expect(offer('')).toBe(`OFFERED=${all.join(' ')} added the module markets this release ships with: pub (boardd fetches them at its next start)`)
     expect(Object.keys(JSON.parse(readFileSync(config, 'utf8')).modules)).toEqual(all)
     // A machine with no market of its own gets the pub one recorded, so its modules have somewhere to come from.
-    expect(JSON.parse(readFileSync(join(state, 'markets.json'), 'utf8'))).toEqual({ markets: [{ id: 'pub', url: 'https://github.com/rzbdz/boardlab-modules-pub.git', branch: null, commit: null }] })
+    // The market's branch comes from the assembly: a fresh install must get the modules this release was verified
+    // with, not the market's head (whose `login-disable` wants a module this line does not ship).
+    expect(JSON.parse(readFileSync(join(state, 'markets.json'), 'utf8'))).toEqual({ markets: assembly.markets.map((m: { id: string, url: string, branch?: string }) => ({ id: m.id, url: m.url, branch: typeof m.branch === 'string' ? m.branch : null, commit: null })) })
     // An update from a release that had none of them, to a config with no modules at all.
     writeFileSync(config, '{ "modules": {}, "port": 1 }\n'); chmodSync(config, 0o600)
     // It has a market now (the pub one, from the first run): its owner's own markets are not touched again.

@@ -1,7 +1,11 @@
 {
-  "$comment": "What this distribution is assembled from: the module market it ships with, and the modules it enables by default. boardd loads a module from src/modules or from a market's copy; a machine's own boardd.json adds and removes modules from this list. scripts/setup.sh, scripts/release.mjs and scripts/check-assembly.mjs read only this file.",
+  "$comment": "What this distribution is assembled from: the module market it ships with, and the modules it enables by default. boardd loads a module from src/modules or from a market's copy; a machine's own boardd.json adds and removes modules from this list. scripts/setup.sh, scripts/release.mjs and scripts/check-assembly.mjs read only this file. A market that names a `branch` is fetched from it: a fresh install must get the modules this release was verified with, not the market's head.",
   "markets": [
-    { "id": "pub", "url": "https://github.com/rzbdz/boardlab-modules-pub.git" }
+    {
+      "id": "pub",
+      "url": "https://github.com/rzbdz/boardlab-modules-pub.git",
+      "branch": "release/1.0.0rc1"
+    }
   ],
   "modules": [
     "system",
