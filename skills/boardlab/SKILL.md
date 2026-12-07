@@ -170,6 +170,35 @@ boardlab flash <board> --image <市场>:<镜像> [--partitions a,b] [--preset <�
 - http(s) 链接由板子所在主机自己下载，主机可能留一段时间，同一链接再刷不再下载；内容换过了加 `--refresh`。本机文件先由 CLI 传到 boardd 再到板卡主机。都要拿锁，会改写存储，先说明原因；`lab.canFlashPackage` 为 false 的板子不支持。
 - `--flasher` 不填时主机按板子、SoC、主机的顺序选第一个能用的刷机工具，下载前就检查好；指定一个但主机上没有或用不了会报错并列出可用的。
 
+## 救砖：板载系统起不来时，从内存起一个 SDK 系统去改它
+
+改了板载 `/boot` 里的内核（比如换掉 `vmlinuz`）后板子启动就 panic、挂不上 rootfs，而板载存储本身没坏——这时不要
+烧整包，也别在 UEFI Shell 里改（EDK2 的 bootfs 常是只读 Ext4，`mv`/`cp` 报 `Write protected`，GRUB 命令行又难敲）。
+拿锁，用一份**干净的** SDK 从 RAM 起一个自己的系统，在它里面挂载板载分区、把文件改回去：
+
+```sh
+boardlab lock <板> --for "救砖：改板载 /boot"
+boardlab download <板>              # 复位进下载模式
+boardlab boot <板> --sdk <sdk>      # 纯内存启动，不读板载存储
+boardlab log <板> --lines 200       # 等 SDK 系统自己的 shell
+```
+
+在 SDK 系统的 shell 里（盘名用 `lsblk`/`blkid` 看，不要猜）：
+
+```sh
+mount <板载 rootfs 分区> /mnt
+mv /mnt/boot/vmlinuz-<版本>.orig /mnt/boot/vmlinuz-<版本>    # 换回备份
+sync; umount /mnt
+```
+
+改完 `boardlab reset <板>` 让它从板载存储启动，`boardlab log` 确认起来了再 `boardlab unlock <板>`。
+
+- **必须用干净的 SDK**：不能用你正在改的那棵源码树起的 SDK——它和坏掉的内核用同一个 output，RAM 起的系统同样挂不上
+  rootfs。干净的那份由站点提供，`show <板> --json` 的 `lab.sdks` 里能看到；分不清哪份干净就问 `boardlab guidance`。
+- SDK 系统跑在 initramfs 里，不依赖板载 rootfs 起来；它自己手动 `mount` 真实分区，所以**能写**。
+- **换内核前先把原文件备份成 `.orig`**，坏的那次就靠它退回。
+- 挂上去先确认是**这块板的**盘（`lsblk` 里的容量/型号对得上）再改；同一台主机上可能接着别的板的存储。
+
 ## 分层知识：先问平台，再问 SDK，不要问用户
 
 这份 skill 只讲开发板和 boardlab 的规矩。**这块硬件的知识**（这颗 SoC 的坑、这个 SDK 的用法、接线约定）由配置层分级提供，随站点变化，用命令问：
