@@ -1,7 +1,8 @@
 /**
  * Does a serial log say how a line went — `error`, `failed`, `[ OK ]`, `warning` — so a person reading it at a glance
- * sees a build's complaints without reading every line? The words are a kernel's, U-Boot's, systemd's and a build
- * tool's (see `WORDS`): nothing here names a vendor or a product, so a board nobody has seen reads the same.
+ * sees a build's complaints without reading every line? The words are a kernel's, a boot loader's, an init system's
+ * and a build tool's (see `WORDS`): nothing here names a vendor or a product, so a board nobody has seen reads the
+ * same.
  *
  * Two ways to draw one answer: a terminal (`highlight`) puts colour around just the word, and a page that draws its own
  * elements (`segments`) gets the line split into text and tone. A line already coloured (a firmware's menu) is the
@@ -25,8 +26,12 @@ const WORDS: Word[] = [
 ]
 /** The brackets a build tool puts around a result (`[  OK  ]`, `[FAILED]`): the result is the whole of it. */
 const MARKED = /\[ *OK *\]|\[ *FAIL(?:ED)? *\]|\[ *WARN(?:ING)? *\]/
-/** What a line with its own colour has (a firmware menu, a coloured log): that is the board's to draw, not ours. */
-export const coloured = (text: string): boolean => /\x1b\[[0-9;?]*[A-Za-z]/.test(text)
+/**
+ * What a line with its own colour has (a firmware menu, a coloured log): that is the board's to draw, not ours. Only an
+ * SGR (`m`) is colour — a cursor-home or an erase at the start of a line is not, and a line starting with one still has
+ * its result words coloured.
+ */
+export const coloured = (text: string): boolean => /\x1b\[[0-9;?]*m/.test(text)
 
 /** A prompt (`root@board:~# `, `login: `) is the board waiting for a person, not a result it reports. */
 const PROMPT = /(?:^|\s)(?:login|Password):\s*$|\S[$#] $/

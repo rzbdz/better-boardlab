@@ -33,6 +33,14 @@ describe('a log line\'s result words', () => {
     expect(toneOf('a token, not OK')).toBe('ok')
   })
 
+  it('colours a line that starts with a cursor move or an erase: only SGR is the board\'s own colour', () => {
+    // A cursor-home (`CSI 1G`) or an erase (`CSI K`) is drawing, not colour: the result word after it is still coloured.
+    expect(highlight('\x1b[1Gmmc0: error -110')).toBe('\x1b[1Gmmc0: \x1b[31merror\x1b[39m -110')
+    expect(highlight('\x1b[K  failed')).toBe('\x1b[K  \x1b[31mfailed\x1b[39m')
+    // An SGR is the board's own colour, and the line is left whole.
+    expect(highlight('\x1b[37mfailed\x1b[0m')).toBe('\x1b[37mfailed\x1b[0m')
+  })
+
   it('leaves a line the board already coloured alone (a firmware menu)', () => {
     const menu = '\x1b[2J\x1b[05;02H\x1b[1m  UEFI Boot Manager  \x1b[0m'
     expect(coloured(menu)).toBe(true)
