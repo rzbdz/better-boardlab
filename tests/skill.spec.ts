@@ -44,3 +44,44 @@ describe('the skill on measuring a suspend', () => {
     expect(text).not.toMatch(/K3|K1|SpacemiT|spacemit/)
   })
 })
+
+/**
+ * The skill's recipe for a board whose own system no longer boots (feedback #59): a kernel swapped into the board's
+ * `/boot` panics before it can mount its rootfs, and a UEFI Shell cannot fix it because the bootfs is read-only. The
+ * skill now says to boot a *clean* SDK from RAM (an initramfs of its own, not the tree being changed) and mount the
+ * board's partition there to put the file back. The recipe is the same whatever the board: which SDK is the clean one
+ * and how its system brings up a shell is the site's and the SDK's to report, so the test keeps those words out.
+ */
+const rescue = () => {
+  const part = skill.split('\n## ').find(text => text.startsWith('救砖'))
+  expect(part, 'the skill has a section on rescuing a board that will not boot').toBeDefined()
+  return part!
+}
+
+describe('the skill on rescuing a board that will not boot', () => {
+  it('says to boot a clean SDK from RAM rather than flash the board or edit it from the UEFI Shell', () => {
+    const text = rescue()
+    expect(text).toMatch(/干净的/)
+    expect(text).toMatch(/boardlab boot <板> --sdk <sdk>/)
+    expect(text).toMatch(/boardlab download <板>/)
+    expect(text).toMatch(/UEFI Shell/)
+    expect(text).toMatch(/Write protected/)
+  })
+
+  it('says to mount the board partition in that SDK system and put the file back, then reset to it', () => {
+    const text = rescue()
+    expect(text).toMatch(/mount <板载 rootfs 分区> \/mnt/)
+    expect(text).toMatch(/\.orig/)
+    expect(text).toMatch(/umount/)
+    expect(text).toMatch(/boardlab reset <板>/)
+  })
+
+  it("leaves which SDK is the clean one and how its shell comes up to the site and the SDK", () => {
+    const text = rescue()
+    expect(text).toMatch(/boardlab guidance/)
+    expect(text).toMatch(/lab\.sdks/)
+    // No SDK id, board name, partition device or site-specific step: those belong to the layer that owns them.
+    expect(text).not.toMatch(/k2-clean|k1x|upstream-k3|spacemit|bianbu/i)
+    expect(text).not.toMatch(/\/dev\/sd[a-z]/)
+  })
+})
