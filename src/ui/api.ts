@@ -58,7 +58,7 @@ const AWAY = new Set([502, 503, 504])
  * by that id until it ends, so the person sees its outcome, not a lost connection. A request boardd never took (a read,
  * or one whose connection dropped before it was handled) has no such run: the error stands, as before.
  */
-export async function call<T>(method: 'GET' | 'POST', path: string, body?: unknown, signal?: AbortSignal, options: { follow?: boolean } = {}): Promise<T> {
+export async function call<T>(method: 'GET' | 'POST', path: string, body?: unknown, signal?: AbortSignal, options: { follow?: boolean, quiet?: boolean } = {}): Promise<T> {
   const user = identity.get()
   const run = options.follow ? newRunId() : null
   const send = () => fetch(path, {
@@ -75,7 +75,7 @@ export async function call<T>(method: 'GET' | 'POST', path: string, body?: unkno
       if (run && !signal?.aborted) {
         const ended = await followRun(run, undefined, signal)
         // The run's own outcome, in the shape both a boot's `output` and a lab's `message` are read from.
-        if (ended) { tellFetched(); return { output: ended.message, message: ended.message, followed: run } as T }
+        if (ended) { if (!options.quiet) tellFetched(); return { output: ended.message, message: ended.message, followed: run } as T }
       }
       if (last) throw error
       await new Promise(resolve => setTimeout(resolve, READ_RETRY_MS[attempt])); continue
@@ -90,7 +90,7 @@ export async function call<T>(method: 'GET' | 'POST', path: string, body?: unkno
   text ??= await response.text()
   if (!response.ok) throw refusal(response.status, text)
   const value = (response.headers.get('content-type') ?? '').includes('json') ? JSON.parse(text) as T : text as T
-  tellFetched()
+  if (!options.quiet) tellFetched()
   return value
 }
 
@@ -239,10 +239,12 @@ export const api = {
   },
   /** Set a board's note (what it is being used for right now), or clear it with null. */
   setNotes: (name: string, notes: string | null) => call<{ ok: true }>('POST', 'api/board', { name, notes: notes?.trim() ? notes.trim() : null }),
-  /** Recent actions and leases; `kind` keeps one kind (a flash's history, say). */
+  /** Recent actions and leases; `kind` keeps one kind (a flash's history, say). A page that shows the history reads it on
+   *  every refresh, so the read is not announced as a fetch: that announcement is what a read of the page's own data
+   *  uses to redraw, and a history page redrawing on its own read would ask again, forever. */
   history: (options: { limit?: number, kind?: string } = {}) => {
     const query = new URLSearchParams({ ...(options.limit ? { limit: String(options.limit) } : {}), ...(options.kind ? { kind: options.kind } : {}) })
-    return call<History>('GET', `api/history${query.size ? `?${query}` : ''}`)
+    return call<History>('GET', `api/history${query.size ? `?${query}` : ''}`, undefined, undefined, { quiet: true })
   },
   lock: (board: string, purpose: string) => call<LockResult>('POST', 'api/lock', { board, purpose }),
   queue: (board: string, purpose: string) => call<LockResult>('POST', 'api/lock', { board, purpose, queue: 'join' }),

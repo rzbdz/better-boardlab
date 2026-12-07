@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 /** The page's calls while boardd is away: a read waits for it to come back, a write is never sent twice. */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { call } from '../src/ui/api.ts'
+import { api, call, onFetched } from '../src/ui/api.ts'
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 
@@ -63,5 +63,27 @@ describe('a write that is a run, when its connection drops', () => {
     vi.stubGlobal('fetch', fetch)
     await expect(call('POST', 'api/lock', { board: 'b1', purpose: '调试' })).rejects.toThrow('Failed to fetch')
     expect(fetch).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('a page drawing its own data', () => {
+  afterEach(() => { vi.unstubAllGlobals() })
+
+  it('is not asked to redraw by the history it reads itself', async () => {
+    // The history page reads `api/history` on every refresh. Announcing that read as a fetch would bump the refresh
+    // key the read is made on: the page would redraw itself straight back into the same read, forever.
+    const fetch = vi.fn().mockImplementation(() => Promise.resolve(json(200, { actions: [], leases: [] })))
+    vi.stubGlobal('fetch', fetch)
+    const told: string[] = []
+    const stop = onFetched(() => told.push('fetch'))
+    try {
+      await call('GET', 'api/history')
+      await Promise.resolve()
+      expect(told).toEqual(['fetch'])
+      told.length = 0
+      await api.history({ kind: 'flash' })
+      await new Promise(resolve => setTimeout(resolve, 0))
+      expect(told).toEqual([])
+    } finally { stop() }
   })
 })
