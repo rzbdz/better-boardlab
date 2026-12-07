@@ -26,6 +26,27 @@ describe('what a stream draws', () => {
     expect(lead('plain')).toBeNull()
   })
 
+  it('never holds an escape sequence it knows does not finish, so a stream cannot go silent', () => {
+    // A charset select (`ESC % G`, UTF-8 mode) has intermediates and a final byte: it is a sequence with a normal end.
+    expect(lead('\x1b%Ghello')).toMatchObject({ kind: 'esc', raw: '\x1b%G' })
+    const cover = createCover()
+    expect(cover.text('\x1b%Ghello\r\n')).toBe('\x1b%Ghello\r\n')
+    expect(cover.text('next\r\n')).toBe('next\r\n')
+  })
+
+  it('drops a lone screen erase, even when only a newline follows it', () => {
+    const cover = createCover()
+    // A status display that clears and draws nothing: the erase is noise. Printing `CSI 2J` to a real screen would
+    // erase the whole scrollback for a line that shows nothing at all.
+    expect(cover.text('\x1b[2J\x1b[K\r\nPROGRESS CODE: V01040001\r\n')).toBe('\r\nPROGRESS CODE: V01040001\r\n')
+    expect(cover.text('\x1b[2J \r\nInstall method\r\n')).toBe(' \r\nInstall method\r\n')
+    // A fresh stream is a fresh screen: what the last one left half-said (an alt screen, half a sequence) is not this
+    // one's, or a drop inside an alt screen would keep every later clear forever.
+    cover.text('\x1b[?1049h')
+    cover.reset()
+    expect(cover.text('\x1b[2Jtext\r\n')).toBe('text\r\n')
+  })
+
   it('tells a screen being drawn from a line being logged', () => {
     // A cursor sent somewhere, a display erased, a screen switched: the line is a picture.
     expect(draws(MENU_FRAME)).toBe(true)

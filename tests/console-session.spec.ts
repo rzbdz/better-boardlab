@@ -325,6 +325,28 @@ describe('a firmware that repaints its status display while logging', () => {
     session.dispose()
   })
 
+  it('lets a screen\'s own redraw start past the time of the line before it', () => {
+    const session = timed()
+    streams[0]!.emit('output', 'Loading Linux 6.18.3\r\n')
+    output.length = 0
+    // A boot loader counting down redraws its own line with a bare carriage return: drawn as a picture, but starting
+    // past the stamp of the line above, or it erases that line's time along with it.
+    streams[0]!.emit('output', '\r  Boot in 3 second(s)')
+    expect(output.join('')).toBe('\r\x1b[11C\x1b[K  Boot in 3 second(s)')
+    session.dispose()
+  })
+
+  it('gives no time to a backlog line that shows nothing', () => {
+    const session = timed()
+    streams[0]!.emit('hello', { boot: 'one', stamp: '^\\[\\d{4}-\\d\\d-\\d\\d (\\d\\d:\\d\\d:\\d\\d)\\] ?' })
+    // A blank line and a firmware's redraw in the backlog: drawn as they are, never as an empty `[time]` row.
+    streams[0]!.emit('history', ['[2026-12-07 16:09:08] ', '[2026-12-07 16:09:09] \\x1b[2J\\x1b[04D', '[2026-12-07 16:09:10] kept'])
+    const shown = output.join('')
+    expect(shown).not.toMatch(/\x1b\[2m\[[0-9:]+\]\x1b\[22m\s*(\r\n|$)/)
+    expect(shown).toContain('\x1b[2m[16:09:10]\x1b[22m kept')
+    session.dispose()
+  })
+
   it('colours a result word where it is, inside the time stamp the console draws', () => {
     const session = timed()
     streams[0]!.emit('output', 'mmc0: error -110 on read\r\n')
@@ -346,6 +368,29 @@ describe('a firmware that repaints its status display while logging', () => {
 })
 
 describe('console session backlog recovery', () => {
+  it('draws the first line after a reconnect as a new line, not as the rest of one from the old stream', async () => {
+    vi.setSystemTime(new Date(2026, 11, 7, 16, 9, 8))
+    const session = createConsoleSession({
+      board: 'a board', die: 'die/0', time: true,
+      onOutput: text => output.push(text),
+      onStatus: (status, reason) => { statuses.push(status); reasons.push(reason) },
+      onError: error => errors.push(error),
+    })
+    streams[0]!.emit('history', ['boot'])
+    // Half a line, and half an escape sequence, left when the stream dropped: neither belongs to the new stream.
+    streams[0]!.emit('output', 'half a line')
+    streams[0]!.emit('output', '\x1b[')
+    output.length = 0
+    streams[0]!.error()
+    await vi.advanceTimersByTimeAsync(1000)
+    streams[1]!.emit('history', [])
+    output.length = 0
+    streams[1]!.emit('output', 'next line\r\n')
+    // The new line takes its own time and shows its result word coloured, exactly as it would have without the drop.
+    expect(output.join('')).toBe('\x1b[2m[16:09:09]\x1b[22m next line\r\n')
+    session.dispose()
+  })
+
   it('continues a dropped stream from the place boardd gave, not from anything in the text', async () => {
     const session = open()
     streams[0]!.emit('place', { epoch: 'a1', at: 0, lost: null })
@@ -425,8 +470,10 @@ describe('console session backlog recovery', () => {
     // `[time]` row for each of them).
     vi.setSystemTime(new Date(2026, 10, 30, 10, 11, 16))
     streams[0]!.emit('output', '\r\n')
+    // A lone screen erase draws nothing, and printing it to a real screen would wipe the scrollback: it is dropped, and
+    // only the line feed it came with is drawn.
     streams[0]!.emit('output', '\x1b[2J\x1b[04D\r\n')
-    expect(output.join('')).toBe('\r\n\x1b[2J\x1b[04D\r\n')
+    expect(output.join('')).toBe('\r\n\r\n')
     output.length = 0
     // A shell echoes each keystroke as its own write, and a backspace is a character like any other: the line takes the
     // time once, at its start, and the rest of what it draws — every character, every erase — is drawn without one.

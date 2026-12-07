@@ -172,7 +172,8 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
       const covered = leading + cover.text(line), ends = line.endsWith('\n')
       leading = ''
       // A line that only draws a screen (a boot menu's addresses) is a picture whose position matters: it is drawn as
-      // it is, with no time in front of it (a time there would move the whole picture right).
+      // it is, with no time in front of it (a time there would move the whole picture right). The picture may still
+      // redraw over itself with a bare carriage return (a countdown), which must not eat the line before it.
       if (covered && draws(covered)) {
         out += redraw(covered)
         inLine = !ends
@@ -214,8 +215,10 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
       const body = mark ? line.replace(LOG_STAMP!, '') : line
       const covered = cover.text(body)
       if (!covered) continue
-      // A menu line is kept without a time, as it was drawn; a log line takes the time it was read.
-      out.push(draws(covered) || !time ? covered : dim(clock ?? nowClock()) + highlight(covered))
+      // A menu line is kept without a time, as it was drawn; a log line takes the time it was read. A line that shows
+      // nothing (a blank one, a firmware's cursor moves) is kept as it is and never given a time: a backlog used to
+      // fill a boot with empty `[time]` rows.
+      out.push(draws(covered) || !time || !hasText(covered) ? covered : dim(clock ?? nowClock()) + highlight(covered))
     }
     return out
   }
@@ -259,6 +262,14 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
     clearTimeout(retry)
     retry = undefined
     closeSource()
+    // A new stream is a new screen: what the last one left half-said (a line never ended, half an escape sequence, an
+    // alternate screen) is not this one's. Without this, a live line after a reconnect would be drawn as the
+    // continuation of a line from before it, unstamped and without its colour.
+    leading = ''
+    heldCr = ''
+    inLine = false
+    stampedLine = false
+    cover.reset()
     setStatus(shown ? 'retry' : 'connecting')
     const stream = new EventSource(address())
     source = stream

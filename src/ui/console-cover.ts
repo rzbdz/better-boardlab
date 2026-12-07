@@ -35,7 +35,11 @@ export interface Sequence {
 const CSI = /^\x1b\[([\x30-\x3f]*)([\x20-\x2f]*)([\x40-\x7e])/
 /** A control string (`OSC`, `DCS`, `SOS`, `PM`, `APC`) runs to `BEL` or `ESC \`. */
 const STRING = /^\x1b[\]PX^_](?:[^\x07\x1b]|\x1b(?!\\))*(?:\x07|\x1b\\)/
-const ESCAPE = /^\x1b(?:[()#][0-9A-Za-z@]|[=>78MDEHc])/
+/**
+ * `ESC` with optional intermediate bytes (`( ) # %`) and a final byte, a charset select (`ESC % G`) included. A `[`
+ * starts a CSI, never this; and a final byte cannot be another escape's introducer or its `[`.
+ */
+const ESCAPE = /^\x1b[\x20-\x2f]*[\x30-\x5a\x5c-\x7e]/
 
 /**
  * The escape sequence `text` starts with, `null` when it starts with ordinary text, or `{ incomplete }` when it starts
@@ -80,7 +84,7 @@ const DRAWS = /^[ABCDEFGHJKSTdfG`']$/
 /**
  * Whether a line starts by drawing a screen — the cursor moved or the display erased or cleared — rather than by being
  * logged. Such a line is a picture whose position matters, so a console that stamps each line with its time does not
- * stamp it. Colour changes, bracket modes and the like are not drawing: `\x1b[0mU-Boot` is a logged line in colour.
+ * stamp it. Colour changes, bracket modes and the like are not drawing: `\x1b[0mA boot loader` is a logged line in colour.
  */
 export function draws(line: string): boolean {
   if (line.startsWith('\r') || line.startsWith('\b')) return true
@@ -104,6 +108,8 @@ export function draws(line: string): boolean {
 export interface Cover {
   /** What of the stream to show: the same bytes without a status display's erases, deliberate redraws kept. */
   text(data: string): string
+  /** A new stream (a reconnect): whatever the last one left half-said is not this one's. */
+  reset(): void
 }
 
 export function createCover(rows: () => number = () => 24): Cover {
@@ -113,6 +119,7 @@ export function createCover(rows: () => number = () => 24): Cover {
   /** The sequences of a frame whose verdict is not in yet. */
   let frame = ''
   return {
+    reset() { alt = 0; held = ''; frame = '' },
     text(data: string): string {
       let rest = held + data
       held = ''
@@ -139,13 +146,10 @@ export function createCover(rows: () => number = () => 24): Cover {
         }
         const next = rest.indexOf('\x1b')
         const plain = next < 0 ? rest : rest.slice(0, next)
-        // Visible text says a held frame was a status display printing where it cleared: the frame was noise, the text is
-        // a line. A frame followed by nothing but blank space (a clear with no line under it) is the stream's own screen,
-        // and is kept as it is — it draws nothing a log would lose.
-        if (frame) {
-          if (plain.replace(/[\r\n]/g, '').trim() === '') out += frame
-          frame = ''
-        }
+        // Text (or a line feed with nothing on it) says a held frame was a status display clearing itself: the frame
+        // was noise and is dropped. A frame only survives when a visible address or a screen switch made it a picture
+        // (above); a lone `CSI 2J` is never printed, because on a real screen it would erase the whole scrollback.
+        frame = ''
         out += plain
         rest = next < 0 ? '' : rest.slice(next)
       }
