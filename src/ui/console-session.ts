@@ -87,6 +87,8 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
   // own (a carriage return over it must start past the stamp; over a line with none, it goes back to the column 0).
   let inLine = false
   let stampedLine = false
+  // A trailing carriage return of a write, held until the next write says whether it was half of a CRLF.
+  let heldCr = ''
 
   const report = (error: unknown) => {
     if (disposed) return
@@ -140,6 +142,16 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
    *  before it. */
   const timed = (data: string): string => {
     if (!time || !data) return data
+    // A carriage return at the end of a write may be the first half of a CRLF the board writes in two pieces: held,
+    // the next write decides — a line feed ends the line cleanly (as if the two had come together), anything else is
+    // a redraw of the same row.
+    data = heldCr + data
+    heldCr = ''
+    if (data.endsWith('\r') && !data.endsWith('\r\n')) {
+      heldCr = '\r'
+      data = data.slice(0, -1)
+      if (!data) return ''
+    }
     let out = ''
     const draws = (s: string) => s.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').replace(/[\r\n]/g, '').trim() !== ''
     // A carriage return that goes back over a stamped line starts past the stamp's cells, so the redraw overwrites the
