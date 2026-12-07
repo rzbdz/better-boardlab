@@ -58,6 +58,24 @@ boardlab help --json [<命令>] # 同样内容给程序：{groups:[{id,title,com
 - 后端能单独控制继电器时（`relay <board>` 会说不说）：`relay <board>` 列出通道，`relay <board> power pulse --ms 3000` 断电重启。复位和下载模式仍用 `reset`、`fastboot`；只在用户要求或它们做不到时才动线，并说明动了哪根。
 - 认板子只看 `list` 和扫描结果，不要猜 `/dev/ttyUSBn`。板子在哪台主机、怎么连，只有 boardd 知道，不要绕过它直接配置（boardlab 没覆盖的底层操作才用 `boardlab boardctrl …`，见下）。
 
+## 测休眠和唤醒：用墙钟和状态，不用内核时间戳
+
+串口和 dmesg 里那种 `[  126.534]` 是内核的**单调时间**，suspend 期间它**不前进**：醒来以后续写的行紧挨着拼在
+睡前那行后面，所以 dmesg 相邻两行的差值不是真实经过的时间。看到下面这样，不要据此说「刚睡就被唤醒、没进 D2」——
+它可能正常睡了十几秒：
+
+```
+[126.751925] CPU1: off
+[126.753625] Enabling non-boot CPUs ...
+```
+
+- **睡了多久**用墙钟：板子系统里 `journalctl -b -o short-precise` 的 `PM: suspend entry` 与 `PM: suspend exit`
+  两行的时间差；或用串口日志在**主机侧**收到这两行的时间差（`boardlab logs <板>` 的 `--since`/`--until` 按主机收行
+  的时间筛，见 `boardlab help logs`）。
+- **有没有真的进 D2/D3** 看寄存器或状态，不看 dmesg 的打印间隔；具体读哪个、怎么读，问它那一层：
+  `boardlab guidance --soc <soc>`、`boardlab guidance --sdk <sdk>`（有的 DUT 镜像没有 `devmem`/`busybox`，读 `/dev/mem`
+  要按它笔记里的方式来）。
+
 ## 等结果，不要 sleep
 
 能阻塞等就别盲等：`send --wait`、`console`、`boot`/`flash` 的任务都是阻塞的。但**一次 wait 不超过约 30 秒**：等不到就先 tail 一下串口看清卡在哪，再决定继续等、换方法还是停。
