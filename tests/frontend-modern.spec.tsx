@@ -401,6 +401,8 @@ describe('Modern frontend', () => {
     await waitFor(() => expect(document.querySelector('.lcount')?.textContent).toBe('1 / 2'), wait)
     await waitFor(() => expect(document.querySelector('.ll.on')?.textContent).toContain('mmc0 timeout'), wait)
     expect(document.querySelector('.ll.on mark')?.textContent).toBe('mmc0')
+    // The line says how it went (`ERROR`), and the page colours that word rather than leaving the reader to find it.
+    expect(document.querySelector('.ll.on .e-error')?.textContent).toBe('ERROR')
     fireEvent.click(await button('下一个匹配'))
     await waitFor(() => expect(document.querySelector('.ll.on')?.textContent).toContain('mmc0: retry'), wait)
     expect(document.querySelector('.ll.on .no')?.textContent).toBe('4201')

@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { logs, rangeOf, RANGES, type LogResult, type LogSearch } from '../../../src/ui/logs.ts'
 import { inView, isHit, LogPages, nextHit, PAGE } from '../../../src/ui/logview.ts'
+import { segments } from '../../../src/ui/highlight.ts'
 import { BootRail } from '../../../src/ui/bootrail.tsx'
 import { bootMarks, type BootLine, type BootMark } from '../../../src/ui/boots.ts'
 import { copyText, Icon, useUI } from '../kit.tsx'
@@ -40,6 +41,14 @@ function Marked({ text, rx }: { text: string, rx: RegExp | null }) {
   for (const match of text.matchAll(new RegExp(rx.source, 'gi'))) { if (!match[0]) break; parts.push(text.slice(last, match.index), <mark key={match.index}>{match[0]}</mark>); last = match.index! + match[0].length }
   parts.push(text.slice(last))
   return <>{parts}</>
+}
+
+/** A line's text with its result words coloured (`highlight.ts`), and the search's matches marked inside them: a word
+ *  that both says how the line went and matches the search keeps both, its colour and its mark. */
+function LogText({ text, rx }: { text: string, rx: RegExp | null }) {
+  return <>{segments(text).map((part, index) => part.tone
+    ? <span key={index} className={`e-${part.tone}`}><Marked text={part.text} rx={rx} /></span>
+    : <Marked key={index} text={part.text} rx={rx} />)}</>
 }
 
 export interface LogQuery { grep: string, regex: boolean }
@@ -270,7 +279,7 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
     const body = line ? plain(stamp ? line.text.slice(stamp[0].length) : line.text) : ''
     const hit = !!found && isHit(hits, number)
     lines.push(<div key={number} className={`ll${hit ? ' hit' : ''}${hit && hits[current] === number ? ' on' : ''}${line ? '' : ' wait'}`} style={{ top: (number - pages.base) * ROW * scale }} data-line={number}>
-      <span className="no">{number + 1}</span><span className="ts">{stamp ? stamp[1]!.slice(5) : ''}</span>{line ? <Marked text={body || ' '} rx={hit && rx !== 'bad' ? rx : null} /> : ' '}
+      <span className="no">{number + 1}</span><span className="ts">{stamp ? stamp[1]!.slice(5) : ''}</span>{line ? <LogText text={body || ' '} rx={hit && rx !== 'bad' ? rx : null} /> : ' '}
     </div>)
   }
   const download: LogSearch = { board, die, ...span, grep: text || undefined, regex }

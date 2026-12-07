@@ -392,6 +392,12 @@ body.console-full .detail{flex:1}
 .ll .ts{color:color-mix(in srgb,var(--console-fg,var(--term-fg)) 34%,transparent);margin-right:9px;user-select:none;display:inline-block;width:14ch}
 .logs.searching .ll:not(.hit){color:color-mix(in srgb,var(--console-fg,var(--term-fg)) 56%,transparent)}
 .ll mark{background:#facc15;color:#111;border-radius:2px;padding:0 1px}
+/* A log line's own result words (`highlight.ts`): the log is the board's, so these read as its colour brought forward,
+   not as page furniture. The tones are the page's (`--bad`, `--warn`, `--ok`) mixed toward what the log is drawn in,
+   so they keep contrast against a dark console and a light one alike. */
+.ll .e-error{color:color-mix(in srgb,var(--bad) 82%,var(--console-fg,var(--term-fg)));font-weight:600}
+.ll .e-warn{color:color-mix(in srgb,var(--warn) 84%,var(--console-fg,var(--term-fg)))}
+.ll .e-ok{color:color-mix(in srgb,var(--ok) 78%,var(--console-fg,var(--term-fg)))}
 .gap-l{color:color-mix(in srgb,var(--console-fg,var(--term-fg)) 34%,transparent);padding:1px 4px}
 /* the whole log as one tall list: rows are placed by line number, only those in view exist */
 .logs.virt{position:relative;padding:0;overflow:auto;overflow-anchor:none}
