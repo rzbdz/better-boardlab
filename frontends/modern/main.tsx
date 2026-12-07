@@ -149,9 +149,10 @@ function Shell() {
           const open = () => go(`#/board/${encodeURIComponent(note.board)}`)
           if (!show(note, open) && prefs.get().enabled[note.topic]) ui.toast(note.title, note.body, { label: '查看', run: open })
         }
-        // An agent asks a person to plug, connect or press something: new asks reach them wherever they are.
-        const asks = (next as unknown as { human?: { open: number, items: Array<{ id: number, title: string, body: string, actor: string }> } }).human
-        const asked = new Set(((last.current as unknown as { human?: { items: Array<{ id: number }> } }).human?.items ?? []).map(item => item.id))
+        // An agent asks a person to plug, connect or press something: new asks reach them wherever they are. Read through
+        // the module's own adapter (`asks.ts`), never by naming its state field here.
+        const asks = openAsks(next)
+        const asked = new Set((openAsks(last.current)?.items ?? []).map(item => item.id))
         for (const item of asks?.items ?? []) {
           if (asked.has(item.id)) continue
           const note = { topic: 'attention' as const, board: `human-${item.id}`, title: `人工请求：${item.title}`, body: item.body || '做完后在「人工请求」页点「我做好了」' }
