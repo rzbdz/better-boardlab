@@ -4,7 +4,7 @@ import { api, frontends, identity, type FilesUsage, type FrontendList, type Hist
 import { actionTitle } from '../../../src/ui/format.ts'
 import { ask, insecureHelp, onPrefs, permission, prefs, support, NOTE_TOPICS, type Topic } from '../../../src/ui/notify.ts'
 import type { Board, LabSettings, Proposal } from 'boardlab-core/shared/types.ts'
-import { age, Confirm, copyText, fmtAt, Icon, model, slotOf, upper, useUI, Who } from '../kit.tsx'
+import { age, Confirm, copyText, fmtAt, Icon, model, slotOf, slotRefFor, upper, useUI, Who } from '../kit.tsx'
 import { AddDevicePanel, DiscoverBoardDialog, DiscoverLabDialog } from '../discover.tsx'
 import { sizeText } from '../flashmap.tsx'
 import { ViewPanel, viewsFor } from '../render.tsx'
@@ -145,32 +145,32 @@ export function HistoryPage({ state, refreshKey, initialBoard }: { state: PageSt
   const rows = useMemo(() => {
     const list = (history?.actions ?? []).filter(a => a.kind !== 'lab-ports' && a.kind !== 'lab-sync')
       .filter(a => kind === 'mine' ? a.actor === state.you : kind === 'fail' ? !a.ok : true).filter(a => !board || a.board === board)
-      .filter(a => !q || [a.actor, a.board, a.board && upper(a.board), a.kind, actionTitle(a), a.detail, a.message].join(' ').toLowerCase().includes(q))
+      .filter(a => !q || [a.actor, a.board, a.board && upper(a.board), a.board && slotRefFor(a.board, state.boards), a.kind, actionTitle(a), a.detail, a.message].join(' ').toLowerCase().includes(q))
     const out: Array<{ a: typeof list[number], n: number }> = []
     for (const a of list) { const last = out.at(-1); if (last && last.a.kind === a.kind && last.a.board === a.board && last.a.actor === a.actor && last.a.ok === a.ok && (last.a.message ?? '').slice(0, 60) === (a.message ?? '').slice(0, 60)) last.n++; else out.push({ a, n: 1 }) }
     return out
-  }, [history, kind, board, q, state.you])
+  }, [history, kind, board, q, state.you, state.boards])
   return (
     <div className="page">
       <section className="hero"><h1>历史</h1><p>谁、什么时候、对哪块板子做了什么。</p></section>
       <div className="bar">
         <div className="seg">{[['actions', '操作'], ['leases', '锁'], ...moduleViews.map(v => [v.id, v.title ?? v.id])].map(([k, l]) => <button key={k} className={tab === k ? 'on' : ''} onClick={() => setTab(k!)}>{l}</button>)}</div>
         {tab === 'actions' && <><div className="seg">{([['all', '全部'], ['mine', '我的'], ['fail', '失败']] as const).map(([k, l]) => <button key={k} className={kind === k ? 'on' : ''} onClick={() => setKind(k)}>{l}</button>)}</div>
-          <select className="select" style={{ width: 'auto', height: 34 }} value={board} onChange={e => setBoard(e.target.value)} aria-label="板子"><option value="">全部板子</option>{boards.map(n => <option key={n} value={n}>{upper(n)}</option>)}</select></>}
+          <select className="select" style={{ width: 'auto', height: 34 }} value={board} onChange={e => setBoard(e.target.value)} aria-label="板子"><option value="">全部板子</option>{boards.map(n => <option key={n} value={n}>{slotRefFor(n, state.boards)}</option>)}</select></>}
         <label className="find"><Icon name="search" /><input value={query} onChange={e => setQuery(e.target.value)} placeholder="人、板子、操作、消息" /></label>
       </div>
       {!history ? <div className="empty-state"><span className="spin" /></div>
         : tab === 'actions' ? <>
           <div className="hist">{rows.slice(0, limit).map(({ a, n }) => (
             <div key={a.id} className="hrow"><time>{fmtAt(a.at)}</time><div><Who id={a.actor} you={state.you} max={22} /></div>
-              <div className="what">{!a.ok && <><span className="tag bad">失败</span> </>}<b>{actionTitle(a)}</b>{a.board && <> <span className="bd">{upper(a.board)}</span></>}{a.detail ? ` · ${a.detail}` : ''}{n > 1 && <> <span className="tag">×{n}</span></>}
+              <div className="what">{!a.ok && <><span className="tag bad">失败</span> </>}<b>{actionTitle(a)}</b>{/* A history row leads with the slot, the way a person finds a board at the bench; the name it had is the tooltip. */}{a.board && <> <span className="bd" title={upper(a.board)}>{slotRefFor(a.board, state.boards)}</span></>}{a.detail ? ` · ${a.detail}` : ''}{n > 1 && <> <span className="tag">×{n}</span></>}
                 {a.message && <div className={`m${open === a.id ? ' open' : ''}`} title="点开看全文" onClick={() => setOpen(open === a.id ? null : a.id)}>{a.message}</div>}</div></div>
           ))}{!rows.length && <div className="empty-state"><p>没有记录</p></div>}</div>
           {rows.length > limit && <div className="more-row"><button className="pill sm" onClick={() => setLimit(limit + 200)}>显示更多（还有 {rows.length - limit} 条）</button></div>}
         </>
         : tab === 'leases' ? <div className="hist">{history.leases.filter(l => !q || [l.board, l.holder, l.purpose].join(' ').toLowerCase().includes(q)).slice(0, 200).map(l => (
           <div key={l.id} className="hrow"><time>{fmtAt(l.startedAt)}</time><div><Who id={l.holder} you={state.you} max={22} /></div>
-            <div className="what"><span className={`tag ${l.status === 'held' ? 'info' : l.status === 'stolen' ? 'warn' : ''}`}>{{ held: '拿着', released: '已释放', stolen: '被抢' }[l.status]}</span> <span className="bd">{upper(l.board)}</span> · {l.purpose}
+            <div className="what"><span className={`tag ${l.status === 'held' ? 'info' : l.status === 'stolen' ? 'warn' : ''}`}>{{ held: '拿着', released: '已释放', stolen: '被抢' }[l.status]}</span> <span className="bd" title={upper(l.board)}>{slotRefFor(l.board, state.boards)}</span> · {l.purpose}
               <div className="m">{l.endedAt ? `${fmtAt(l.endedAt)} 结束${l.endReason ? ` · ${l.endReason}` : ''}` : `已用 ${age(l.startedAt)}`}</div></div></div>
         ))}</div>
         : <div className="panels">{moduleViews.filter(v => v.id === tab).map(v => <ViewPanel key={v.id} view={v} />)}</div>}
