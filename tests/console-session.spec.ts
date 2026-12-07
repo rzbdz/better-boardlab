@@ -337,7 +337,8 @@ describe('console session backlog recovery', () => {
     output.length = 0
     // Live output: a chunk cut mid-line continues its line, and a carriage return alone does not start one (a progress
     // bar redraws one line rather than filling the screen). The redraw starts past the stamp, so it overwrites the
-    // line's own text instead of eating the stamp's cells, and the rest of what was drawn is cleared.
+    // line's own text instead of eating the stamp's cells, and the rest of what was drawn is cleared. A line with no
+    // visible text of its own (a blank one, a firmware's cursor moves) is never given a time.
     vi.setSystemTime(new Date(2026, 10, 30, 10, 11, 13))
     streams[0]!.emit('output', 'U-Boot \r\n')
     vi.setSystemTime(new Date(2026, 10, 30, 10, 11, 14))
@@ -346,6 +347,19 @@ describe('console session backlog recovery', () => {
     vi.setSystemTime(new Date(2026, 10, 30, 10, 11, 15))
     streams[0]!.emit('output', ' 50%\r 75%')
     expect(output.join('')).toBe('\x1b[2m[10:11:13]\x1b[22m U-Boot \r\n\x1b[2m[10:11:14]\x1b[22m SPL 2022.10\r\n\x1b[2m[10:11:15]\x1b[22m  50%\r\x1b[11C\x1b[K 75%')
+    output.length = 0
+    // A firmware's redraw, and a blank line: nothing is drawn, so nothing gets a time (the old console printed an empty
+    // `[time]` row for each of them).
+    vi.setSystemTime(new Date(2026, 10, 30, 10, 11, 16))
+    streams[0]!.emit('output', '\r\n')
+    streams[0]!.emit('output', '\x1b[2J\x1b[04D\r\n')
+    expect(output.join('')).toBe('\r\n\x1b[2J\x1b[04D\r\n')
+    output.length = 0
+    // A shell echoes each keystroke as its own write, and a backspace is a character like any other: the line takes the
+    // time once, at its start, and the rest of what it draws — every character, every erase — is drawn without one.
+    vi.setSystemTime(new Date(2026, 10, 30, 10, 11, 17))
+    for (const keystroke of ['l', 's', '\b', 'u', 's', 'b', '\r\n']) streams[0]!.emit('output', keystroke)
+    expect(output.join('')).toBe('\x1b[2m[10:11:17]\x1b[22m ls\busb\r\n')
     session.dispose()
   })
 

@@ -80,9 +80,13 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
   let silence: ReturnType<typeof setTimeout> | undefined
   let pending = '', inputTimer: ReturnType<typeof setTimeout> | undefined
   let chain = Promise.resolve()
-  // Where the console's output stands: whether the next character starts a line (the time of a line goes at its start,
-  // and the keyboard and a partial line live between two of them).
-  let lineStart = true
+  // The line's own bytes before it said whether it draws anything: a line of only a newline, spaces or escape
+  // sequences (a firmware's redraw, a blank log line) is drawn as it is, never with a time in front of it.
+  let leading = ''
+  // Whether the line being drawn has already started (so its time was decided), and whether it carries a time of its
+  // own (a carriage return over it must start past the stamp; over a line with none, it goes back to the column 0).
+  let inLine = false
+  let stampedLine = false
 
   const report = (error: unknown) => {
     if (disposed) return
@@ -129,32 +133,54 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
     silence = setTimeout(() => { if (source === stream && !disposed) dropped('retry', '连接没有回应') }, SILENCE_MS)
   }
   /** A console that shows the time of each line writes that `try` again: nothing (a console that does not ask), or the
-   *  text with every new line counted, so the next chunk knows where a line starts. */
+   *  text with the time at the start of a line. A line is stamped once, when it draws its first visible character — the
+   *  rest of the line, however many chunks it arrives in (a shell echoes each keystroke on its own), is not stamped
+   *  again; and a line of only a newline, spaces or a firmware's escape sequences is drawn exactly as the board sent
+   *  it, with no time of its own. Bytes of a line that has not decided yet are held, so they go after a time, never
+   *  before it. */
   const timed = (data: string): string => {
     if (!time || !data) return data
-    let out = '', at = 0
-    while (at < data.length) {
-      if (lineStart) { out += dim(nowClock()); lineStart = false }
-      const feed = data.indexOf('\n', at)
-      const chunk = data.slice(at, feed < 0 ? data.length : feed + 1)
-      // A carriage return that goes back to the line's start redraws the line (`\r 75%` over a progress bar): the row
-      // keeps the stamp it has, so the text overwrites that line's own start, not the stamp's cells — and the rest of
-      // what it drew is cleared. A bare `\r` on a line that has no stamp yet only moves the cursor, as it always did.
-      out += lineStart ? chunk : chunk.replace(/\r(?!\n)/g, `\r\x1b[${STAMP_CELLS}C\x1b[K`)
-      if (feed < 0) break
-      lineStart = true
-      at = feed + 1
+    let out = ''
+    const draws = (s: string) => s.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').replace(/[\r\n]/g, '').trim() !== ''
+    // A carriage return that goes back over a stamped line starts past the stamp's cells, so the redraw overwrites the
+    // line's own text and not the time (` 75%` over ` 50%`); an unstamped line keeps its own carriage returns.
+    const redraw = (line: string) => stampedLine ? line.replace(/\r(?!\n)/g, `\r\x1b[${STAMP_CELLS}C\x1b[K`) : line
+    for (const line of data.split(/(?<=\n)/)) {
+      if (!line) continue
+      const text = leading + line, ends = line.endsWith('\n')
+      leading = ''
+      // A prefix carried from an earlier chunk already said it draws nothing; the line shows something when what came
+      // after it does.
+      if (draws(text)) {
+        // A line takes its time once, at its start: a line already being drawn (the characters before this chunk, a
+        // shell's echo of each keystroke) is continued as it is, and a carriage return goes back to the same row.
+        if (!inLine) { out += dim(nowClock()); stampedLine = true }
+        out += redraw(text)
+        inLine = !ends
+      } else if (ends) {
+        // A blank line or a redraw of nothing: drawn as it is, and the next line is a new one.
+        out += line
+        inLine = false
+        stampedLine = false
+      } else {
+        // Nothing visible yet: it may still be a firmware's cursor moves that draw nothing, so its bytes wait until the
+        // line shows what it is (or ends).
+        leading = text
+      }
     }
     return out
   }
   /** The line as a console that shows times draws it: the backend's own stamp as the time it was read, or the time of
    *  the stamped line before it (a stamp the daemon did not write: its clock, not one per line of a boot), or the time
-   *  the backlog is drawn when nothing before it carries one. */
+   *  the backlog is drawn when nothing before it carries one. A line that shows nothing but a newline or a firmware's
+   *  escape sequences is drawn as it is: it has no reading of its own to put a time on. */
   const stamped = (line: string, before: string | null) => {
     if (!time) return line
     const stamp = LOG_STAMP?.exec(line), clock = stamp ? (stamp[1] ?? '') : null
+    const body = stamp ? line.replace(LOG_STAMP!, '') : line
+    if (!body.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').replace(/[\r\n]/g, '').trim()) return body
     // The backend's own format, drawn as its group 1 is: the clock alone, or its date too.
-    return dim(clock ?? before ?? nowClock()) + (stamp ? line.replace(LOG_STAMP!, '') : line)
+    return dim(clock ?? before ?? nowClock()) + body
   }
   /** The backlog with the time of each line: a line keeps the time of the stamped line before it, so a boot log shows
    *  the clock of its reads, not the second the page happened to reconnect. */
@@ -163,11 +189,10 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
     return lines.map(line => { const stamp = LOG_STAMP?.exec(line); if (stamp) clock = stamp[1] ?? clock; return stamped(line, clock) })
   }
   /** Text on the screen: the page's notice as it is, a line of the board's with the time it is drawn when the console
-   *  shows times. Where the next line starts is kept either way (a notice ends with a line feed). */
+   *  shows times. */
   const write = (data: string, ofBoard = true) => {
     if (!data) return
     onOutput(ofBoard ? timed(data) : data)
-    if (data.endsWith('\n')) lineStart = true
   }
   /** A notice of the page's own: why the stream ended, a console brought up to date. A line the board did not say, so it
    *  carries no time; whether output follows is up to the notice (a backlog does, a status line does not). */
