@@ -4,11 +4,12 @@
     {
       "id": "pub",
       "url": "https://github.com/rzbdz/boardlab-modules-pub.git",
-      "branch": "release/1.0.0rc1"
+      "branch": "release/1.0.0rc2"
     }
   ],
   "modules": [
     "system",
+    "boardtoolset",
     "tunnel",
     "boardctrl",
     "local",
