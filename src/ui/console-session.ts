@@ -1,6 +1,7 @@
 /** Browser-independent lifecycle of a serial console stream and its ordered keyboard input. */
 import { api } from './api.ts'
-
+import { createCover, draws } from './console-cover.ts'
+import { highlight } from './highlight.ts'
 export type ConsoleStatus = 'connecting' | 'live' | 'closed' | 'retry'
 
 export interface ConsoleSessionOptions {
@@ -15,6 +16,11 @@ export interface ConsoleSessionOptions {
    * stamped the line, and the time it arrives for output that just came in. Off, the console shows the raw stream.
    */
   time?: boolean
+  /**
+   * How many rows the console shows, for the cover over a firmware's status display (`console-cover.ts`): an erase is
+   * kept only when what follows it addresses a row this screen has. Not asked, a classic 24-row terminal is assumed.
+   */
+  rows?: () => number
 }
 
 export interface ConsoleSession {
@@ -58,6 +64,10 @@ const utf8 = (value: string) => new TextEncoder().encode(value).length
 
 export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSession {
   const { board, die, onOutput, onStatus, onError, time } = options
+  // What a firmware draws on a full-screen status display, as opposed to what it logs: see console-cover.ts. Each line
+  // the stream sends through here is shown as a log — its screen erases covered — while a screen drawn on purpose is
+  // kept as it is. The cover is per stream: it holds a sequence cut between two chunks.
+  const cover = createCover(options.rows ?? (() => 24))
   // Where boardd left this viewer: what its last stream said it had been given. A reconnect asks for what came after
   // it (`since=`), so output printed twice, or scrolled out of the backlog, cannot be repeated or missed.
   let place: { epoch: string, at: number } | null = null
@@ -128,46 +138,49 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
     clearTimeout(silence)
     silence = setTimeout(() => { if (source === stream && !disposed) dropped('retry', '连接没有回应') }, SILENCE_MS)
   }
-  /** A console that shows the time of each line writes that `try` again: nothing (a console that does not ask), or the
-   *  text with every new line counted, so the next chunk knows where a line starts. */
-  const timed = (data: string): string => {
-    if (!time || !data) return data
+  /** The backlog with the time of each line: a line keeps the time of the stamped line before it, so a boot log shows
+   *  the clock of its reads, not the second the page happened to reconnect. The backend's own stamp is drawn as its
+   *  group 1 (the clock, or its date too) and not as the text it is. The backlog is the same stream the live output is
+   *  (the daemon's log is what the socket replays), so its lines go through the same cover. */
+  const backfill = (lines: readonly string[], before: string | null) => {
+    let clock = before
+    const out: string[] = []
+    for (const line of lines) {
+      const mark = time ? LOG_STAMP?.exec(line) : null
+      if (mark) clock = mark[1] ?? clock
+      const covered = cover.text(mark ? line.replace(LOG_STAMP!, '') : line)
+      // The same colour as the live line: a backlog reads as the console does, not as a plainer copy of it.
+      if (covered) out.push(time && !draws(covered) ? dim(clock ?? nowClock()) + highlight(covered) : highlight(covered))
+    }
+    return out
+  }
+  /** Text on the screen: the page's notice as it is, a line of the board's with the time it is drawn when the console
+   *  shows times. Where the next line starts is kept either way (a notice ends with a line feed). A log line's result
+   *  words (`error`, `[ OK ]`, `failed`) are coloured where they are, which a menu drawn on purpose never is (it
+   *  carries its own colour, and `highlight` leaves such a line whole). */
+  const write = (data: string, ofBoard = true) => {
+    if (!data) return
+    if (!ofBoard) { onOutput(data); if (data.endsWith('\n')) lineStart = true; return }
+    // Live output as the page draws it: each line covered and stamped where it starts, a carriage return over a line
+    // redrawn past its stamp (a progress bar), and every new line counted so the next chunk knows where it starts.
     let out = '', at = 0
     while (at < data.length) {
-      if (lineStart) { out += dim(nowClock()); lineStart = false }
       const feed = data.indexOf('\n', at)
       const chunk = data.slice(at, feed < 0 ? data.length : feed + 1)
-      // A carriage return that goes back to the line's start redraws the line (`\r 75%` over a progress bar): the row
-      // keeps the stamp it has, so the text overwrites that line's own start, not the stamp's cells — and the rest of
-      // what it drew is cleared. A bare `\r` on a line that has no stamp yet only moves the cursor, as it always did.
-      out += lineStart ? chunk : chunk.replace(/\r(?!\n)/g, `\r\x1b[${STAMP_CELLS}C\x1b[K`)
+      if (lineStart) {
+        // A line that draws a screen is a picture whose position matters: it carries no stamp of ours, and no colour.
+        const covered = cover.text(chunk)
+        const drawn = draws(covered)
+        const shown = !covered ? '' : !time || drawn ? covered : dim(nowClock()) + highlight(covered)
+        if (drawn) out += shown
+        else if (shown) { out += shown.replace(/\r(?!\n)/g, `\r\x1b[${STAMP_CELLS}C\x1b[K`); lineStart = false }
+      } else out += chunk.replace(/\r(?!\n)/g, `\r\x1b[${STAMP_CELLS}C\x1b[K`)
       if (feed < 0) break
       lineStart = true
       at = feed + 1
     }
-    return out
-  }
-  /** The line as a console that shows times draws it: the backend's own stamp as the time it was read, or the time of
-   *  the stamped line before it (a stamp the daemon did not write: its clock, not one per line of a boot), or the time
-   *  the backlog is drawn when nothing before it carries one. */
-  const stamped = (line: string, before: string | null) => {
-    if (!time) return line
-    const stamp = LOG_STAMP?.exec(line), clock = stamp ? (stamp[1] ?? '') : null
-    // The backend's own format, drawn as its group 1 is: the clock alone, or its date too.
-    return dim(clock ?? before ?? nowClock()) + (stamp ? line.replace(LOG_STAMP!, '') : line)
-  }
-  /** The backlog with the time of each line: a line keeps the time of the stamped line before it, so a boot log shows
-   *  the clock of its reads, not the second the page happened to reconnect. */
-  const backfill = (lines: readonly string[], before: string | null) => {
-    let clock = before
-    return lines.map(line => { const stamp = LOG_STAMP?.exec(line); if (stamp) clock = stamp[1] ?? clock; return stamped(line, clock) })
-  }
-  /** Text on the screen: the page's notice as it is, a line of the board's with the time it is drawn when the console
-   *  shows times. Where the next line starts is kept either way (a notice ends with a line feed). */
-  const write = (data: string, ofBoard = true) => {
-    if (!data) return
-    onOutput(ofBoard ? timed(data) : data)
     if (data.endsWith('\n')) lineStart = true
+    onOutput(out)
   }
   /** A notice of the page's own: why the stream ended, a console brought up to date. A line the board did not say, so it
    *  carries no time; whether output follows is up to the notice (a backlog does, a status line does not). */

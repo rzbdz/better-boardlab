@@ -272,6 +272,79 @@ describe('console session streams', () => {
   })
 })
 
+describe('a firmware that repaints its status display while logging', () => {
+  /** One debug line of a K3 UEFI firmware: erase both halves of the display, clear the line, print where the cursor is. */
+  const frame = (text: string) => `\x1b[2J\x1b[04D\x1b[=3h\x1b[2J\x1b[09D${text}`
+  /** The EFI shell's prompt, with its "go to the very bottom" address. */
+  const shell = '\x1b[!p\x1b]104\x07\x1b[?7h\x1b[1G\x1b[0J\x1b[6n\x1b[32766;32766H\x1b[6n'
+  function timed() {
+    return createConsoleSession({
+      board: 'a board', die: 'die/0', time: true,
+      onOutput: text => output.push(text),
+      onStatus: (status, reason) => { statuses.push(status); reasons.push(reason) },
+      onError: error => errors.push(error),
+    })
+  }
+  beforeEach(() => { vi.setSystemTime(new Date(2026, 11, 7, 16, 9, 8)) })
+
+  it('shows the lines it logs as a log — no screen erased under them — and none of them lost', () => {
+    const session = timed()
+    for (const text of ['PROGRESS CODE: V01040001 I0', 'InstallProtocolInterface: X', 'Start : 20C00000']) streams[0]!.emit('output', frame(text) + '\r\n')
+    const shown = output.join('')
+    expect(shown).not.toContain('\x1b[2J')
+    expect(shown).toContain('PROGRESS CODE: V01040001 I0\r\n')
+    expect(shown).toContain('InstallProtocolInterface: X\r\n')
+    expect(shown).toContain('Start : 20C00000\r\n')
+    session.dispose()
+  })
+
+  it('does not let the shell\'s address beyond the screen take the printed line with it', () => {
+    const session = timed()
+    streams[0]!.emit('output', shell + 'Bianbu 4.0.8 k3 ttyS0\r\n')
+    expect(output.join('')).not.toContain('\x1b[32766;32766H')
+    expect(output.join('')).toContain('Bianbu 4.0.8 k3 ttyS0')
+    session.dispose()
+  })
+
+  it('keeps a menu the firmware draws on purpose — erase, then every element where the person can see it', () => {
+    const session = timed()
+    const menu = '\x1b[2J\x1b[01;01H\x1b[02;30HGNU GRUB  version 2.14'
+    streams[0]!.emit('output', menu)
+    // The screen is drawn, not logged: the erase is the menu's own, and no time of ours is written into it.
+    expect(output.join('')).toBe(menu)
+    session.dispose()
+  })
+
+  it('covers the backlog the same way, so a boot drawn as a status display scrolls as a log', () => {
+    const session = timed()
+    streams[0]!.emit('hello', { boot: 'one', stamp: '^\\[\\d{4}-\\d\\d-\\d\\d (\\d\\d:\\d\\d:\\d\\d)\\] ?' })
+    streams[0]!.emit('history', [`[2026-12-07 16:09:08] ${frame('SetUefiImageMemoryAttributes - 0x1')}`, '[2026-12-07 16:09:09] plain'])
+    const shown = output.join('')
+    expect(shown).not.toContain('\x1b[2J')
+    expect(shown).toBe('\x1b[2m[16:09:08]\x1b[22m SetUefiImageMemoryAttributes - 0x1\r\n\x1b[2m[16:09:09]\x1b[22m plain\r\n')
+    session.dispose()
+  })
+
+  it('colours a result word where it is, inside the time stamp the console draws', () => {
+    const session = timed()
+    streams[0]!.emit('output', 'mmc0: error -110 on read\r\n')
+    streams[0]!.emit('output', '[  OK  ] Started Serial Getty on ttyS0.\r\n')
+    const shown = output.join('')
+    // The line keeps its dim time (the highlight restores the foreground, not every attribute), and only the word is red.
+    expect(shown).toContain('\x1b[2m[16:09:08]\x1b[22m mmc0: \x1b[31merror\x1b[39m -110')
+    expect(shown).toContain('\x1b[32m[  OK  ]\x1b[39m Started Serial Getty')
+    session.dispose()
+  })
+
+  it('reads a sequence the stream cut in two as one, so half an erase never reaches the screen', () => {
+    const session = timed()
+    streams[0]!.emit('output', '\x1b[2')
+    streams[0]!.emit('output', 'Jfirst line\r\n')
+    expect(output.join('')).toBe('\x1b[2m[16:09:08]\x1b[22m first line\r\n')
+    session.dispose()
+  })
+})
+
 describe('console session backlog recovery', () => {
   it('continues a dropped stream from the place boardd gave, not from anything in the text', async () => {
     const session = open()
