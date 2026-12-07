@@ -63,6 +63,7 @@ boardlab help --json [<命令>] # 同样内容给程序：{groups:[{id,title,com
 能阻塞等就别盲等：`send --wait`、`console`、`boot`/`flash` 的任务都是阻塞的。但**一次 wait 不超过约 30 秒**：等不到就先 tail 一下串口看清卡在哪，再决定继续等、换方法还是停。
 
 - 30 秒以内：`boardlab send <board> '<命令>' --wait '<正则>' --timeout 30s`，退出码说明等到没有。
+- `send` 默认用 CR 结束一行（终端回车发的字节）：UEFI Shell 这类固件只认 CR，LF 不会被当成回车，命令会粘成一行不执行。要别的行尾用 `--eol cr|lf|crlf|none`；`--raw` 原样发送（`send <board> $'cmd\r' --raw` 是老写法，照样能用）。
 - 会超过 30 秒的（开机、刷机、大文件）：「等 30 秒 → tail 看 → 再等」。一次看 `log <board> --lines 60`（要筛就 `--grep`），跟着看 `console <board>`。出现提示符/登录行就继续，看到 panic、卡死、重复重启就停下来报告。
 
   ```sh
