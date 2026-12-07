@@ -1,0 +1,103 @@
+/**
+ * The console's cover over a firmware's status display (src/ui/console-cover.ts): a stream that erases the screen before
+ * every logged line is shown as a log with its lines kept, a screen a program draws on purpose (a boot menu, a pager on
+ * the alternate screen) is shown as it draws it, and a sequence cut between two chunks is still read as one.
+ *
+ * The frames here are copied from a real board's serial log (a K3 UEFI firmware's debug output, a GRUB menu, an EFI
+ * shell prompt and a pager), with the daemon's time stamps removed: what the cover must tell apart is exactly these.
+ */
+import { describe, expect, it } from 'vitest'
+import { createCover, draws, lead } from '../src/ui/console-cover.ts'
+
+/** The firmware's own frame: erase, clear the line, and print where the cursor is — what it does before every line. */
+const status = (text: string) => `\x1b[2J\x1b[04D\x1b[=3h\x1b[2J\x1b[09D${text}\r\n`
+/** The EFI shell's prompt frame, with a huge "go to the bottom" address. */
+const SHELL_FRAME = '\x1b[!p\x1b]104\x07\x1b[?7h\x1b[1G\x1b[0J\x1b[6n\x1b[32766;32766H\x1b[6n'
+/** A boot menu's frame: erase, then every element at an absolute address of a screen someone can see. */
+const MENU_FRAME = '\x1b[2J\x1b[01;01H\x1b[0m\x1b[37m\x1b[40m\x1b[02;30HGNU GRUB  version 2.14\r\n\x1b[05;02H|\x1b[76C|\r\n'
+
+describe('what a stream draws', () => {
+  it('reads a sequence off the start of a string, and says when one has not finished arriving', () => {
+    expect(lead('\x1b[05;02Hrest')).toMatchObject({ kind: 'csi', params: '05;02', final: 'H', raw: '\x1b[05;02H' })
+    expect(lead('\x1b[?1049h')).toMatchObject({ kind: 'csi', params: '?1049', final: 'h' })
+    expect(lead('\x1b]104\x07x')).toMatchObject({ kind: 'esc', raw: '\x1b]104\x07' })
+    expect(lead('\x1b[05;0')).toEqual({ incomplete: '\x1b[05;0' })
+    expect(lead('\x1b')).toEqual({ incomplete: '\x1b' })
+    expect(lead('plain')).toBeNull()
+  })
+
+  it('tells a screen being drawn from a line being logged', () => {
+    // A cursor sent somewhere, a display erased, a screen switched: the line is a picture.
+    expect(draws(MENU_FRAME)).toBe(true)
+    expect(draws(SHELL_FRAME)).toBe(true)
+    expect(draws('\r  Boot in  3 second(s)')).toBe(true)
+    // Colour and modes are not drawing: the line is logged, in colour.
+    expect(draws('\x1b[0m\x1b[37m\x1b[40mLoading Linux 6.18.3-generic ...')).toBe(false)
+    expect(draws('\x1b[?2004hroot@k3:~# ')).toBe(false)
+    expect(draws('InstallProtocolInterface: D3B36F2B')).toBe(false)
+  })
+})
+
+describe('a status display read as a log', () => {
+  it('keeps every logged line and drops the erases around them', () => {
+    const cover = createCover(() => 24)
+    const out = cover.text(status('PROGRESS CODE: V01040001 I0') + status('InstallProtocolInterface: X') + status('Start : 20C00000'))
+    expect(out).toBe('PROGRESS CODE: V01040001 I0\r\nInstallProtocolInterface: X\r\nStart : 20C00000\r\n')
+  })
+
+  it('does not let a firmware scroll to a bottom nobody has reach the screen', () => {
+    const cover = createCover(() => 24)
+    const out = cover.text(SHELL_FRAME + 'Bianbu 4.0.8 k3 ttyS0\r\n')
+    expect(out).not.toContain('\x1b[32766;32766H')
+    // Everything else of the prompt is what the shell said, and the line it printed follows.
+    expect(out).toBe('\x1b[!p\x1b]104\x07\x1b[?7h\x1b[1GBianbu 4.0.8 k3 ttyS0\r\n')
+  })
+
+  it('keeps nothing of a screen clear that a hundred lines depend on, and nothing else is lost', () => {
+    const cover = createCover(() => 24)
+    const lines = Array.from({ length: 100 }, (_, index) => `SetUefiImageMemoryAttributes - 0x${index.toString(16)}`)
+    const out = cover.text(lines.map(status).join(''))
+    expect(out.split('\r\n').filter(Boolean)).toEqual(lines)
+    expect(out).not.toContain('\x1b[2J')
+  })
+})
+
+describe('a screen a program draws', () => {
+  it('passes a boot menu through exactly, erase and all, because it positions what it draws', () => {
+    const cover = createCover(() => 24)
+    const out = cover.text(MENU_FRAME)
+    expect(out).toBe(MENU_FRAME)
+  })
+
+  it('passes a pager on the alternate screen untouched, even plain erases', () => {
+    const cover = createCover(() => 24)
+    const frame = '\x1b[?1049h\x1b[2Jmore text\x1b[2J\x1b[H\x1b[?1049l'
+    expect(cover.text(frame)).toBe(frame)
+    // After leaving it, a status display's erases are covered again.
+    expect(cover.text(status('back'))).toBe('back\r\n')
+  })
+
+  it('holds an erase while the stream pauses after it, and shows it once the redraw arrives', () => {
+    const cover = createCover(() => 24)
+    expect(cover.text('\x1b[2J')).toBe('')
+    expect(cover.text('\x1b[02;30H')).toBe('\x1b[2J\x1b[02;30H')
+  })
+})
+
+describe('a stream cut between chunks', () => {
+  it('reads a sequence split across chunks as one sequence', () => {
+    const cover = createCover(() => 24)
+    // The shell's frame split in the middle of its huge address and of its OSC.
+    const frame = SHELL_FRAME
+    let out = ''
+    for (const piece of [frame.slice(0, 5), frame.slice(5, 20), frame.slice(20, 41), frame.slice(41)])
+      out += cover.text(piece)
+    expect(out).not.toContain('\x1b[32766;32766H')
+    expect(out).toBe('\x1b[!p\x1b]104\x07\x1b[?7h\x1b[1G')
+  })
+
+  it('keeps a split colour sequence, which is a logged line in colour', () => {
+    const cover = createCover(() => 24)
+    expect(cover.text('\x1b[0') + cover.text('m\x1b[37mU-Boot')).toBe('\x1b[0m\x1b[37mU-Boot')
+  })
+})

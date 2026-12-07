@@ -242,6 +242,9 @@ function open(board: string, die: string | undefined): Live {
     // Each line starts with the time it was read (the backend's own stamp for the backlog, the clock for what arrives): the
     // question "when did the board say this" comes up on every log, and the time of day is all a console needs.
     board, die, time: true,
+    // A firmware's full-screen status display is covered (console-cover.ts) against the rows this console really shows: an
+    // erase is kept only when what follows it addresses a row the person can see.
+    rows: () => term.rows,
     onOutput: data => term.write(data),
     onStatus: (status, reason) => { live.status = status; live.reason = reason; live.onStatus(status, reason) },
     onError: error => live.onError(consoleErrorText(error)),
