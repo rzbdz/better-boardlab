@@ -82,6 +82,49 @@ const visible = (s: Sequence, rows: number) => address(s) && numbers(s.params)[0
 const DRAWS = /^[ABCDEFGHJKSTdfG`']$/
 
 /**
+ * What a line draws, when it draws a screen rather than logging it: a picture painted into a screen the console shows
+ * (a menu, an editor, a pager), or a status display whose frame is painted on a screen taller than this console's (its
+ * text lands on a row nobody can see). Null when the line is a log line, whatever sequences it carries.
+ */
+function shapeOf(line: string, rows: number): 'picture' | null {
+  let rest = line
+  // Colours and modes before anything else are not drawing; the line is still being read as a log.
+  while (rest.startsWith('\x1b')) {
+    const seq = lead(rest)
+    if (!seq || 'incomplete' in seq) return null
+    if (seq.kind === 'csi' && (seq.final === 'm' || seq.inter !== '' || (prefix(seq.params) !== '' && (seq.final === 'h' || seq.final === 'l')))) { rest = rest.slice(seq.raw.length); continue }
+    break
+  }
+  if (!rest.startsWith('\x1b')) return null
+  const seq = lead(rest)
+  if (!seq || 'incomplete' in seq) return null
+  // The alternate screen is a program's own: whatever it paints there is a picture.
+  if (altScreen(seq) || leavesAlt(seq)) return 'picture'
+  if (seq.kind !== 'csi') return null
+  // An address no screen here holds is a firmware scrolling to a bottom it does not have, not a picture.
+  if (address(seq) && !visible(seq, rows)) return null
+  if (!address(seq) && !erase(seq)) return null
+  // An erase or an address: a picture paints again where a screen can show it before it prints anything. A clear
+  // followed only by a row set (`CSI 06;01H`) is a status display placing its text, whose text says it is a log line.
+  let next = rest.slice(seq.raw.length), addressSeen = address(seq) && visible(seq, rows)
+  const cols: number[] = []
+  while (next.startsWith('\x1b')) {
+    const more = lead(next)
+    if (!more || 'incomplete' in more) break
+    if (more.kind === 'csi' && address(more)) {
+      if (!visible(more, rows)) return null
+      if (addressSeen) { cols.push(numbers(more.params)[1] ?? 1); if (cols.length >= 2) return 'picture' }
+      addressSeen = true
+    } else if (!more || (more.kind === 'csi' && more.final === 'm')) { /* colour is part of it */ }
+    else if (more.kind === 'csi' && !addressSeen && erase(more)) { /* a second clear is still the display's own */ }
+    else if (more.kind === 'csi' && ['h', 'l'].includes(more.final)) { /* modes and the cursor's visibility */ }
+    else return null
+    next = next.slice(more.raw.length)
+  }
+  return addressSeen ? 'picture' : null
+}
+
+/**
  * Whether a line starts by drawing a screen — the cursor moved or the display erased or cleared — rather than by being
  * logged. Such a line is a picture whose position matters, so a console that stamps each line with its time does not
  * stamp it. Colour changes, bracket modes and the like are not drawing: `\x1b[0mA boot loader` is a logged line in colour.
@@ -94,8 +137,11 @@ export function draws(line: string): boolean {
     if (!seq || 'incomplete' in seq) return false
     if (seq.kind === 'csi' && (altScreen(seq) || leavesAlt(seq))) return true
     if (seq.kind === 'csi' && prefix(seq.params) === '' && DRAWS.test(seq.final)) return true
-    if (seq.kind === 'esc' && seq.raw.length > 2) return true
-    rest = rest.slice(seq.raw.length)
+    // A mode (the cursor hidden, bracket-paste on) or a colour is not a picture by itself: the text after it is a log
+    // line's, in colour. Only a move, an erase or a screen switch makes a line a picture.
+    if (seq.kind === 'csi' && ['m', 'h', 'l', 'n', 'p', 'q', 'r'].includes(seq.final)) { rest = rest.slice(seq.raw.length); continue }
+    if (seq.kind === 'esc') { rest = rest.slice(seq.raw.length); continue }
+    return false
   }
   return false
 }
@@ -110,6 +156,13 @@ export interface Cover {
   text(data: string): string
   /** A new stream (a reconnect): whatever the last one left half-said is not this one's. */
   reset(): void
+  /**
+   * A backlog line, as what a person would see of it: a firmware's status-display frame (erase, then text where the
+   * paint put the cursor) is a log line once covered; a screen a program drew over the log (a menu, an editor, a
+   * pager) comes back as the text painted into a screen `rows` tall, the stream's own frame sequences gone — over a
+   * console's log, those sequences print its picture as a column of text.
+   */
+  line(line: string): string
 }
 
 export function createCover(rows: () => number = () => 24): Cover {
@@ -120,6 +173,13 @@ export function createCover(rows: () => number = () => 24): Cover {
   let frame = ''
   return {
     reset() { alt = 0; held = ''; frame = '' },
+    line(raw: string): string {
+      // A log line (and a status display's frame, which is a log line once covered) is covered the way the live stream
+      // covers it. A line that paints a screen comes back as the picture it painted.
+      // A picture that paints nothing visible (a screen cleared and left blank) is nothing a log shows.
+      if (shapeOf(raw, rows()) === 'picture') return paint(raw, rows())
+      return this.text(raw)
+    },
     text(data: string): string {
       let rest = held + data
       held = ''
@@ -156,4 +216,85 @@ export function createCover(rows: () => number = () => 24): Cover {
       return out
     },
   }
+}
+
+/** What a screen looks like after a line of the stream has painted on it: a grid of cells, `rows` tall. */
+interface Screen { rows: string[][], row: number, col: number }
+
+/** A CSI sequence's parameters in screen terms: the first two numbers, an empty one as its default. */
+const at = (s: Sequence) => { const [row, col] = numbers(s.params); return { row: row ?? 1, col: col ?? 1 } }
+
+/**
+ * A line of a stream painted into a screen `rows` tall and as wide as the widest of it: what a person watching the
+ * stream would see of that line where the console shows it. Every shaping sequence is honoured (moves, row and column
+ * sets, clears, scrolls, the alternate screen as a screen of its own); colour is dropped, because the line comes back
+ * to a console that draws its own. The picture is what the line painted, trimmed — a screen's blank rows carry nothing
+ * a person needs above it.
+ */
+function paint(raw: string, rows: number): string {
+  const cols = 80
+  const blank = () => Array.from({ length: rows }, () => Array<string>(cols).fill(' '))
+  let screen: Screen = { rows: blank(), row: 0, col: 0 }
+  let saved = screen
+  let rest = raw
+  const put = (text: string) => {
+    for (const ch of text) {
+      if (ch === '\r') { screen.col = 0; continue }
+      if (ch === '\n') { screen.row = Math.min(rows - 1, screen.row + 1); continue }
+      if (ch === '\b') { screen.col = Math.max(0, screen.col - 1); continue }
+      if (ch === '\x07' || ch === '\t') { if (ch === '\t') screen.col = Math.min(cols - 1, (Math.floor(screen.col / 8) + 1) * 8); continue }
+      if (screen.col >= cols) { screen.col = 0; screen.row = Math.min(rows - 1, screen.row + 1) }
+      screen.rows[screen.row]![screen.col] = ch
+      screen.col++
+    }
+  }
+  while (rest.length) {
+    if (!rest.startsWith('\x1b')) {
+      const next = rest.indexOf('\x1b')
+      put(next < 0 ? rest : rest.slice(0, next))
+      rest = next < 0 ? '' : rest.slice(next)
+      continue
+    }
+    const seq = lead(rest)
+    if (!seq || 'incomplete' in seq) break
+    rest = rest.slice(seq.raw.length)
+    if (seq.kind !== 'csi') continue
+    const { row, col } = at(seq)
+    const privateMode = prefix(seq.params) === '?'
+    switch (seq.final) {
+      case 'H': case 'f': screen.row = Math.min(rows - 1, Math.max(0, (row || 1) - 1)); screen.col = Math.min(cols - 1, Math.max(0, (col || 1) - 1)); break
+      case 'd': screen.row = Math.min(rows - 1, Math.max(0, (row || 1) - 1)); break
+      case 'G': case '`': screen.col = Math.min(cols - 1, Math.max(0, (row || 1) - 1)); break
+      case 'A': screen.row = Math.max(0, screen.row - (row || 1)); break
+      case 'B': screen.row = Math.min(rows - 1, screen.row + (row || 1)); break
+      case 'C': screen.col = Math.min(cols - 1, screen.col + (row || 1)); break
+      case 'D': screen.col = Math.max(0, screen.col - (row || 1)); break
+      case 'J':
+        // 2 (or a bare `J` from the top) is the whole screen; 0 clears from here on; 1 clears up to here.
+        if (row === 2 || row === 3) screen.rows = blank()
+        else if (row === 0) { for (let c = screen.col; c < cols; c++) screen.rows[screen.row]![c] = ' '; for (let r = screen.row + 1; r < rows; r++) screen.rows[r] = Array<string>(cols).fill(' ') }
+        else { for (let r = 0; r < screen.row; r++) screen.rows[r] = Array<string>(cols).fill(' '); for (let c = 0; c <= screen.col && c < cols; c++) screen.rows[screen.row]![c] = ' ' }
+        break
+      case 'K':
+        if (row === 2) screen.rows[screen.row] = Array<string>(cols).fill(' ')
+        else if (row === 0) for (let c = screen.col; c < cols; c++) screen.rows[screen.row]![c] = ' '
+        else for (let c = 0; c <= screen.col && c < cols; c++) screen.rows[screen.row]![c] = ' '
+        break
+      case 'm': break
+      case 'h': case 'l':
+        // The alternate screen is a screen of its own: a program that opens it paints there and leaves the log under it.
+        if (privateMode && ['47', '1047', '1049'].includes(seq.params.slice(1))) {
+          if (seq.final === 'h') { saved = screen; screen = { rows: blank(), row: 0, col: 0 } }
+          else screen = saved
+        }
+        break
+      case 'S': screen.rows.shift(); screen.rows.push(Array<string>(cols).fill(' ')); break
+      default: break
+    }
+  }
+  // A screen is `cols` wide; the picture is what of it a person reads, without the blanks a terminal's width leaves.
+  const painted = screen.rows.map(line => line.join('').trimEnd())
+  while (painted.length && !painted[0]!.trim()) painted.shift()
+  while (painted.length && !painted[painted.length - 1]!.trim()) painted.pop()
+  return painted.join('\n')
 }

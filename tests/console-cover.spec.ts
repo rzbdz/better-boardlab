@@ -16,6 +16,43 @@ const SHELL_FRAME = '\x1b[!p\x1b]104\x07\x1b[?7h\x1b[1G\x1b[0J\x1b[6n\x1b[32766;
 /** A boot menu's frame: erase, then every element at an absolute address of a screen someone can see. */
 const MENU_FRAME = '\x1b[2J\x1b[01;01H\x1b[0m\x1b[37m\x1b[40m\x1b[02;30HGNU GRUB  version 2.14\r\n\x1b[05;02H|\x1b[76C|\r\n'
 
+/** The GRUB menu a K3 board prints at boot, as it sits in the host's serial log (the daemon's stamp removed). */
+const GRUB_MENU = '\x1b[1m\x1b[37m\x1b[44m\x1b[05;03H*Bianbu LXQt UEFI                                                           \x1b[0m\x1b[36m\x1b[44m\x1b[01D\x1b[0m\x1b[37m\x1b[40m\x1b[0m\x1b[36m\x1b[44m\x1b[06;03H UEFI Firmware Settings                                                     \x1b[01D'
+/** The GRUB text editor's screen, as the log keeps one line of it. */
+const GRUB_EDITOR = '\x1b[01;01HUEFI EDIT grub.cfg                    ASCII                \x1b[0m\x1b[37m\x1b[40m\x1b[02;01H\x1b[?25l\x1b[0m\x1b[30m\x1b[47m\x1b[50;01H                                                                               \x1b[79D 1,1       194 Lines Read\x1b[34C|INS|   Help: Ctrl-E'
+
+/**
+ * A screen a program draws over the log cannot come back as the log lines it was stored as: each line of that log is
+ * one `write` of the program's paint, so a backlog drawn line by line prints the paint — the cursor addresses, the
+ * erases, the colours — as a column of text. A picture line comes back as the text painted into a screen instead.
+ */
+describe('a screen a program draws over the log', () => {
+  it('is a picture: the menu comes back as its rows, not as its paint', () => {
+    const cover = createCover(() => 24)
+    const shown = cover.line(GRUB_MENU)
+    expect(shown).toBe('  *Bianbu LXQt UEFI\n   UEFI Firmware Settings')
+    expect(shown).not.toContain('\x1b')
+  })
+
+  it('is a picture for an editor too, its status line included', () => {
+    const shown = createCover(() => 24).line(GRUB_EDITOR)
+    expect(shown).toContain('UEFI EDIT grub.cfg')
+    expect(shown).toContain('194 Lines Read')
+    expect(shown).toContain('|INS|   Help: Ctrl-E')
+    expect(shown).not.toContain('\x1b')
+  })
+
+  it('is told apart from a log line that carries modes and colour', () => {
+    // A status display hiding the cursor and painting a row is a log line: covered, it is its text (its colour kept).
+    const cover = createCover(() => 24)
+    expect(cover.line('\x1b[?25l\x1b[0m\x1b[30m\x1b[47m  2,1  Unknown Command')).toContain('  2,1  Unknown Command')
+  })
+
+  it('paints nothing for a screen cleared and left blank', () => {
+    expect(createCover(() => 24).line('\x1b[2J\x1b[01;01H\x1b[?25h\x1b[0m\x1b[30m\x1b[47m                \r\r')).toBe('')
+  })
+})
+
 describe('what a stream draws', () => {
   it('reads a sequence off the start of a string, and says when one has not finished arriving', () => {
     expect(lead('\x1b[05;02Hrest')).toMatchObject({ kind: 'csi', params: '05;02', final: 'H', raw: '\x1b[05;02H' })

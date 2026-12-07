@@ -213,11 +213,12 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
       const mark = time ? LOG_STAMP?.exec(line) : null
       if (mark) clock = mark[1] ?? clock
       const body = mark ? line.replace(LOG_STAMP!, '') : line
-      const covered = cover.text(body)
+      // A screen the stream drew over its own log (a boot menu, an editor) comes back as the picture it painted, not as
+      // a column of its frame's escape sequences; a log line is covered as the live stream covers it.
+      const covered = cover.line(body)
       if (!covered) continue
-      // A menu line is kept without a time, as it was drawn; a log line takes the time it was read. A line that shows
-      // nothing (a blank one, a firmware's cursor moves) is kept as it is and never given a time: a backlog used to
-      // fill a boot with empty `[time]` rows.
+      // A picture is kept without a time, as it was drawn; a log line takes the time it was read. A line that shows
+      // nothing (a blank one, a firmware's cursor moves) is kept as it is and never given a time.
       out.push(draws(covered) || !time || !hasText(covered) ? covered : dim(clock ?? nowClock()) + highlight(covered))
     }
     return out
