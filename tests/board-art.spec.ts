@@ -23,14 +23,16 @@ describe("a board's drawing", () => {
     expect(boardArt('k3 musecard', 'k3')).toBeNull()
     expect(boardArt('k2-muse-card', 'k2')).toBeNull()
     expect(boardArt('k1-com260', 'k1')).toBeNull()
-    expect(boardArt('k3-pico', 'k3')).toBeNull()
-    // The pico/deb1 drawing is K1's own: a K3 board is not given it, whatever its model says.
     expect(boardArt('k1-x_pico', 'k1')).toBeNull()
+    expect(boardArt('k1_deb1', 'k1')).toBeNull()
+    // The pico/deb1 drawing is the K3 carrier's: a K3 board with the words gets it, a board of another SoC does not.
+    expect(boardArt('k3-pico-itx', 'k3')?.large).toBe('assets/pico-deb1.png')
+    expect(boardArt('k1-x_pico', 'k3')).toBeNull()
   })
 
   it('keeps the older drawings where they were', () => {
-    expect(boardArt('pico', 'k1')?.large).toBe('assets/pico-deb1.png')
-    expect(boardArt('k1_deb1', 'k1')).toBeNull()
+    expect(boardArt('pico', 'k3')?.large).toBe('assets/pico-deb1.png')
+    expect(boardArt('k3_deb1', 'k3')?.large).toBe('assets/pico-deb1.png')
     expect(boardArt('com260', 'k3')?.large).toBe('assets/com260.png')
     // A model with no SoC word of its own is still a K3 board when the board says so; with nothing to go on, no drawing.
     expect(boardArt('com260')).toBeNull()
