@@ -23,7 +23,9 @@ export interface BoardArt {
 
 /** One shipped drawing: the file's base name is `name` (`assets/<name>.png`); `match`/`not` are wildcard patterns. */
 const ART: Array<{ name: string, soc?: string[], match: string[], not?: string[] }> = [
-  { name: 'pico-deb1', soc: ['k1'], match: ['*pico*', '*deb1*'], not: ['*k1*'] },
+  // The green pico/deb1 carrier (26-pin) is a K3 board; the K1 boards (`k1-x_pico`, `k1-x_deb1`) share the words and
+  // must not borrow its picture.
+  { name: 'pico-deb1', soc: ['k3'], match: ['*pico*', '*deb1*'], not: ['*k1*'] },
   { name: 'com260', soc: ['k3'], match: ['*com260*'] },
   { name: 'bpi-f3', soc: ['k1'], match: ['*bpi*f3*', '*bapif3*'] },
   { name: 'muse-card', soc: ['k1'], match: ['*muse*card*'] },
