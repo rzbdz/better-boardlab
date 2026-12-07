@@ -65,7 +65,10 @@ boardd 管下载口，不要直接跑 `fastboot`，也不要跑别的加载脚�
    boardlab boot <板子> fsbl u-boot-opensbi "$dir"/Image.itb                          # 只改了内核
    boardlab boot <板子> "$dir"/FSBL.bin "$dir"/u-boot-opensbi.itb "$dir"/Image.itb    # 改了 FSBL/U-Boot/OpenSBI
    ```
-   某一步失败就停下，报告是第几个文件、输出和串口日志，不要无限重试。
+   某一步失败就停下，报告是第几个文件、输出和串口日志，不要无限重试。板子在第一个文件后停在 SPL 的 fastboot
+   （串口 `U-Boot SPL`，下载口上显示 `Android Fastboot` 而不是下载模式）时，它已经不在 boardd 复位进的下载模式里：
+   用 `boardlab boot <板子> --no-reset <剩下的文件>` 接着加载，不要先 `fastboot` 复位。反过来，不加 `--no-reset`
+   的命令会先复位板子进下载模式，所以板子并没有停在等待态时不要加它。
 4. 看串口确认真的起来了：`boardlab log <板子> --lines 300`。加载命令成功不算启动成功。
 5. 用完放锁；本机兜底目录用完删掉（结论和 sha256 已经在报告和操作记录里）。
 
