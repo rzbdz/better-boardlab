@@ -360,6 +360,14 @@ describe('console session backlog recovery', () => {
     vi.setSystemTime(new Date(2026, 10, 30, 10, 11, 17))
     for (const keystroke of ['l', 's', '\b', 'u', 's', 'b', '\r\n']) streams[0]!.emit('output', keystroke)
     expect(output.join('')).toBe('\x1b[2m[10:11:17]\x1b[22m ls\busb\r\n')
+    output.length = 0
+    // A CRLF written in two pieces: the carriage return waits for the next write, and the line ends cleanly, the next
+    // line starting at column 0 with its own time — not indented as if the carriage return redrew the row.
+    vi.setSystemTime(new Date(2026, 10, 30, 10, 11, 18))
+    streams[0]!.emit('output', 'one\r')
+    expect(output.join('')).toBe('\x1b[2m[10:11:18]\x1b[22m one')
+    streams[0]!.emit('output', '\ntwo\r\n')
+    expect(output.join('')).toBe('\x1b[2m[10:11:18]\x1b[22m one\r\n\x1b[2m[10:11:18]\x1b[22m two\r\n')
     session.dispose()
   })
 
