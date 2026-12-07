@@ -5,6 +5,8 @@
   ],
   "modules": [
     "system",
+    "boardtoolset",
+    "tunnel",
     "boardctrl",
     "local",
     "home-assistant",
