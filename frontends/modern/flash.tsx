@@ -11,7 +11,7 @@ import { uploadFile, type Uploaded } from '../../src/ui/upload.ts'
 import type { Action, Board, FlashPlan, Market, MarketEntry, MarketSearch } from 'boardlab-core/shared/types.ts'
 import type { FlashPackage } from './actions.tsx'
 import { PlanMap, sizeText } from './flashmap.tsx'
-import { Icon, upper, useUI } from './kit.tsx'
+import { Icon, slotRefFor, upper, useUI } from './kit.tsx'
 
 type Source = 'market' | 'link' | 'file' | 'sdk'
 const LAST = 'boardlab.modern.lastFlash'
@@ -33,14 +33,26 @@ export interface FlashRecord {
   url: string | null
   /** Small print beside it: the record kept no link, so only its description says what it was (null otherwise). */
   why: string | null
+  /**
+   * The flashes of this same package the row stands for, newest first — the row itself is the first of them. The list
+   * is for picking a package, so three flashes of one package are one row (`等 3 次`) rather than three alike rows;
+   * their own boards and times are in the row's tooltip.
+   */
+  times: Array<{ board: string, at: string, ok: boolean }>
 }
 
 const LINK = /^https?:\/\/\S+$/
+/** What makes two flashes the same package: the same link, or the same place in a market. */
+const samePackage = (pkg: FlashPackage | null, url: string | null) => pkg?.image ? `image\0${pkg.image.market}\0${pkg.image.path}` : `url\0${pkg?.url ?? url ?? ''}`
 
 /**
- * The newest flashes of a link or a market image that boardd recorded, across boards, this board's first; `limit`
- * in all. A file sent to boardd has no link to flash again from another machine and is left out, as is a record from
- * before packages were kept — a link-less row only says 无缓存, which is not worth a slot of the ten.
+ * The newest flashes of a link or a market image that boardd recorded, across boards; `limit` packages in all, this
+ * board's first — the package it last flashed on this board leads, then the newest the others used. A file sent to
+ * boardd has no link to flash again from another machine and is left out, as is a record from before packages were
+ * kept (only its text names a link, marked 无缓存).
+ *
+ * One package flashed several times is one row: that is what a picker is for. The row keeps the newest flash and how
+ * many times it was flashed (`times`), so a person hovering sees the rest.
  */
 export function flashRecords(actions: Action[], board: string, limit = 10): FlashRecord[] {
   const records: FlashRecord[] = []
@@ -48,11 +60,23 @@ export function flashRecords(actions: Action[], board: string, limit = 10): Flas
     if (action.kind !== 'flash') continue
     const pkg = (action.data?.package ?? null) as FlashPackage | null
     const url = pkg?.url ?? (action.detail ?? '').split('\n')[0]!.match(/https?:\/\/\S+/)?.[0]?.replace(/[，。）)]+$/, '') ?? null
-    if (!url || !LINK.test(url)) continue
-    const why = pkg?.url ? null : '无缓存'
-    records.push({ id: action.id, at: action.at, board: action.board ?? '', ok: action.ok, pkg: pkg ?? { url }, url, why })
+    // A market image has no link of its own but is offered the same way (the plan reads it from its market again).
+    if (!pkg?.image && (!url || !LINK.test(url))) continue
+    const why = pkg?.url || pkg?.image ? null : '无缓存'
+    records.push({ id: action.id, at: action.at, board: action.board ?? '', ok: action.ok, pkg: pkg ?? { url: url! }, url, why, times: [] })
   }
-  return records.sort((a, b) => Number(b.board === board) - Number(a.board === board)).slice(0, limit)
+  // Newest first, whatever order the caller's history came in.
+  records.sort((a, b) => b.id - a.id)
+  const rows = new Map<string, FlashRecord>()
+  for (const record of records) {
+    const key = samePackage(record.pkg, record.url)
+    const row = rows.get(key)
+    if (!row) { record.times = [{ board: record.board, at: record.at, ok: record.ok }]; rows.set(key, record); continue }
+    row.times.push({ board: record.board, at: record.at, ok: record.ok })
+    row.ok ||= record.ok
+  }
+  // This board first, then by how recent each package's last use is (a new flash of an old package moves it up).
+  return [...rows.values()].sort((a, b) => Number(b.board === board) - Number(a.board === board) || b.at.localeCompare(a.at) || b.id - a.id).slice(0, limit)
 }
 
 export interface TreeProps {
@@ -171,7 +195,7 @@ function Folder({ market, soc, path, depth, picked, onPick, filter, board = null
   })}</>
 }
 
-export function FlashDialog({ board, close, onPackage, onSdk, initial }: { board: Board, close: () => void, onPackage: (pkg: FlashPackage) => void, onSdk: (sdk: string) => void, initial?: { market: string, path: string } }) {
+export function FlashDialog({ board, boards = [], close, onPackage, onSdk, initial }: { board: Board, /** The page's boards, so a history row names each by its slot. */ boards?: readonly Board[], close: () => void, onPackage: (pkg: FlashPackage) => void, onSdk: (sdk: string) => void, initial?: { market: string, path: string } }) {
   const ui = useUI()
   const sdks = board.lab?.sdks ?? [], canPackage = !!board.lab?.canFlashPackage, last = lastFlash(board.name)
   const [markets, setMarkets] = useState<Array<Market & { error: string | null }> | null>(null)
@@ -336,12 +360,14 @@ export function FlashDialog({ board, close, onPackage, onSdk, initial }: { board
           : !history ? <p className='sub'><span className='spin' />读取…</p>
           : !history.length ? <p className='sub'>还没有刷过链接或镜像</p>
           : history.map(record => <div key={record.id} className={`fl-hist-row${record.why ? ' cold' : ''}`}>
-            <button type='button' className='grow' title={record.url ?? ''} onClick={() => pickHistory(record)}>
+            <button type='button' className='grow' title={`${record.url ?? ''}${record.times.length > 1 ? '\n' + record.times.map(t => `${when(t.at)}${t.ok ? '' : ' 失败'} · ${slotRefFor(t.board, boards)}`).join('\n') : ''}`} onClick={() => pickHistory(record)}>
               <Icon name={record.ok ? 'clock' : 'warn'} />
-              <span className='fl-hist-board'>{record.board === board.name ? <b>{record.board}</b> : record.board}</span>
+              {/* The slot finds the board at the bench; the name it had then is the tooltip. */}
+              <span className='fl-hist-board' title={record.board ? upper(record.board) : ''}>{slotRefFor(record.board, boards)}{record.board === board.name ? ' · 这块' : ''}</span>
               <span className='fl-hist-url'><bdi>{record.url}</bdi></span>
               {record.why && <span className='sub small'>{record.why}</span>}
-              <span className='sub small'>{when(record.at)}</span>
+              {/* One package flashed several times is one row: the newest time, and how many times, the rest on hover. */}
+              <span className='sub small' title={record.times.map(t => when(t.at)).join('\n')}>{when(record.at)}{record.times.length > 1 ? ` 等 ${record.times.length} 次` : ''}</span>
             </button>
             <button type='button' className='pill sm' aria-label='复制链接' title={record.url ?? ''} onClick={() => copyLink(record)}>{copied === record.id ? '已复制' : '复制'}</button>
           </div>)}
