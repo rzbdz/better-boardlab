@@ -321,15 +321,15 @@ export function FlashDialog({ board, boards = [], close, onPackage, onSdk, initi
     catch (error) { if (!stop.signal.aborted) { setPlanError((error as Error).message); setPlanLine(null) } }
     finally { if (planStop.current === stop) planStop.current = null }
   }
-  // The partitions a person may pick, one entry per name: a package that places a partition on two media (the NOR
-  // flash and the disk) writes it on both when it is chosen — goflash's own unit — so it is one tile with both media
-  // said, not two tiles a person could pick apart into a flash the package never intends.
+  // The partitions a person may pick, one entry per name: a package that places a partition on two media (a flash
+  // and a disk) writes it on both when it is chosen — the backend's own unit of a choice — so it is one tile with
+  // both media said, not two tiles a person could pick apart into a flash the package never intends.
   const pickable = useMemo(() => {
-    const byName = new Map<string, { name: string, hidden: boolean, media: string[], image: string | null }>()
+    const byName = new Map<string, { name: string, system: boolean, media: string[], image: string | null }>()
     for (const medium of plan?.media ?? []) for (const part of medium.partitions) {
       if (!part.selectable || !part.image) continue
-      const seen = byName.get(part.name) ?? { name: part.name, hidden: !!part.hidden, media: [], image: part.image }
-      seen.hidden ||= !!part.hidden
+      const seen = byName.get(part.name) ?? { name: part.name, system: !!part.system, media: [], image: part.image }
+      seen.system ||= !!part.system
       seen.media.push(medium.id)
       byName.set(part.name, seen)
     }
@@ -428,7 +428,7 @@ export function FlashDialog({ board, boards = [], close, onPackage, onSdk, initi
             : <input className='input' value={flasher} onChange={e => setFlasher(e.target.value)} placeholder='留空由后端按刷机包选' />}
         </label>
         {pkg && board.lab?.canPlan && <section className='fl-plan fl-advanced' data-plan aria-expanded={advanced}>
-          <button type='button' className='fl-advanced-head' onClick={() => setAdvanced(open => { const next = !open; if (next && !plan && !planLine && !planError) void readPlan(); return next })} aria-controls='fl-advanced-body'>
+          <button type='button' className='fl-advanced-head' aria-expanded={advanced} onClick={() => setAdvanced(open => { const next = !open; if (next && !plan && !planLine && !planError) void readPlan(); return next })} aria-controls='fl-advanced-body'>
             <Icon name='expand' /><b>高级配置</b><span className='sub small'>看这个包会写哪些分区，只写其中几个，复位后从哪块启动</span>{plan && <span className='fl-advanced-state'>{whole ? '整包' : `已选 ${chosen.size} 个分区`}</span>}
           </button>
           {advanced && <div className='fl-advanced-body' id='fl-advanced-body'>
@@ -445,13 +445,13 @@ export function FlashDialog({ board, boards = [], close, onPackage, onSdk, initi
                   <button type='button' className={`chip${!whole ? ' on' : ''}`} data-choice='some' onClick={() => setWhole(false)}>指定分区</button>
                 </div>
                 {/* One tile per name: a partition the package places on two media is one choice, written on both;
-                    the boot chain's own (the vendor's `hidden`) says so and is choosable like any other. */}
+                    the boot chain's own says 系统 and is choosable like any other. */}
                 <div className='chips fl-parts' hidden={whole} data-parts>
                   {pickable.map(item => (
                     <button type='button' key={item.name} className={`chip${chosen.has(item.name) ? ' on' : ''}`} aria-pressed={chosen.has(item.name)}
-                      title={item.hidden ? '启动链自己的分区（vendor 标记 hidden），和别的分区一样可以单独写' : undefined}
+                      title={item.system ? '启动链自己的分区（系统），和别的分区一样可以单独写' : undefined}
                       onClick={() => setChosen(now => { const next = new Set(now); if (next.has(item.name)) next.delete(item.name); else next.add(item.name); return next })}>
-                      {item.name}{item.hidden && <em className='fl-sys'>系统</em>}{item.media.length > 1 && <span className='fl-tile-media'>{item.media.length} 个介质</span>}
+                      {item.name}{item.system && <em className='fl-sys'>系统</em>}{item.media.length > 1 && <span className='fl-tile-media'>{item.media.length} 个介质</span>}
                     </button>
                   ))}
                 </div>

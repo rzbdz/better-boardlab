@@ -176,18 +176,18 @@ globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestIni
   ])
   // What a package would write: streamed like the backend fetching it, then its plan.
   if (path === '/api/flash/plan' && method === 'POST') {
-    // A package with a NOR flash's layout and a disk's, as a SpacemiT image carries them: which one a board gets is
-    // goflash's own choice, so a person picks partitions. `env` sits on both media, and `fsbl` is the boot chain's own
-    // (the vendor's `hidden`), choosable like any other.
+    // A package with a NOR flash's layout and a disk's: which one a board gets is the flasher's own choice, so a
+    // person picks partitions. `env` sits on both media, and `env`/`fsbl` are the boot chain's own (a plan's
+    // `system`), choosable like any other.
     const plan = { package: 'new.zip', partial: true, notes: [],
       media: [
         { id: 'partition_4M.json', label: 'NOR (mtd) · partition_4M.json', size: 4 << 20, kind: 'nor', partitions: [
           { name: 'boot', offset: 0, size: 2 << 20, image: 'boot.img', payload: 1 << 20, selectable: true },
-          { name: 'env', offset: 2 << 20, size: 64 << 10, image: 'env.bin', payload: 64 << 10, selectable: true, hidden: true },
-          { name: 'fsbl', offset: (2 << 20) + (64 << 10), size: 512 << 10, image: 'fsbl.bin', payload: 400, selectable: true, hidden: true },
+          { name: 'env', offset: 2 << 20, size: 64 << 10, image: 'env.bin', payload: 64 << 10, selectable: true, system: true },
+          { name: 'fsbl', offset: (2 << 20) + (64 << 10), size: 512 << 10, image: 'fsbl.bin', payload: 400, selectable: true, system: true },
         ] },
         { id: 'partition_universal.json', label: 'block (gpt) · partition_universal.json', size: 8 << 20, kind: 'emmc', partitions: [
-          { name: 'env', offset: 640 << 10, size: 64 << 10, image: 'env.bin', payload: 64 << 10, selectable: true, hidden: true },
+          { name: 'env', offset: 640 << 10, size: 64 << 10, image: 'env.bin', payload: 64 << 10, selectable: true, system: true },
           { name: 'rootfs', offset: 2 << 20, size: null, image: 'rootfs.img', payload: 3 << 20, selectable: true },
         ] },
       ] }

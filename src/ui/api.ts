@@ -276,7 +276,7 @@ export const api = {
   /** The tools a board's backend can write a package with (empty: the backend picks one, and a person names none). */
   flashTools: (board: string) => call<{ tools: Array<{ id: string, title: string, ready?: boolean, why?: string | null }> }>('GET', `api/flash/tools?board=${encodeURIComponent(board)}`),
   /** Flash a package: a `url` the board's backend downloads itself, a file sent to boardd (its `sha256`, see upload.ts), or an image of a market by its place there; only the chosen partitions when given, and a reset after when asked. Which layouts the board's media get is the backend's own choice. */
-  flashPackage: (board: string, input: { url?: string, sha256?: string, image?: { market: string, path: string }, flasher?: string, partitions?: string[], layout?: string, reset?: boolean }) => call<{ output: string }>('POST', 'api/flash/package', { board, ...input }, undefined, { follow: true }),
+  flashPackage: (board: string, input: { url?: string, sha256?: string, image?: { market: string, path: string }, flasher?: string, partitions?: string[], reset?: boolean }) => call<{ output: string }>('POST', 'api/flash/package', { board, ...input }, undefined, { follow: true }),
   /** What a package would write, medium by medium, without touching the board: the backend's progress (fetching the package) goes to `line`. */
   flashPlan: async (board: string, input: { url?: string, sha256?: string, image?: { market: string, path: string }, flasher?: string }, line: (text: string) => void, signal?: AbortSignal): Promise<FlashPlan> => {
     const done = await stream('api/flash/plan', { board, ...input }, { line }, signal) as unknown as { plan?: FlashPlan }

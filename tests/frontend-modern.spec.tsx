@@ -721,7 +721,7 @@ describe('Modern frontend', () => {
     await waitFor(() => expect(screen.getByLabelText('刷机工具')).toBeTruthy(), wait)
     fireEvent.change(screen.getByLabelText('刷机工具'), { target: { value: 'tool-b' } })
     await waitFor(() => expect(plansOf().at(-1)!.body).toEqual({ board: 'boardctrl-k1-deb1', image: { market: 'shelf', path: 'soc-a/new.zip' }, flasher: 'tool-b' }), wait)
-    // 指定分区: one tile per name, the boot chain's own marked (系统) and choosable like the rest; `env` is on both
+    // 指定分区: one tile per name, the boot chain's own marked (系统, a plan's `system`) and choosable like the rest; `env` is on both
     // media, one choice, said so. Choosing it writes it and nothing else -- no medium is named.
     fireEvent.click(await button(/^指定分区$/, advanced()!.querySelector('[data-choices]') as HTMLElement))
     const parts = advanced()!.querySelector('[data-parts]') as HTMLElement

@@ -37,7 +37,7 @@ function PurposeDialog({ board, queue, close, onDone }: { board: Board, queue: b
  * of a market by its place there. Only the
  * chosen partitions are written when some are given, and the board is reset after when asked.
  */
-export interface FlashPackage { url?: string, sha256?: string, image?: { market: string, path: string }, flasher?: string, partitions?: string[], layout?: string, reset?: boolean }
+export interface FlashPackage { url?: string, sha256?: string, image?: { market: string, path: string }, flasher?: string, partitions?: string[], reset?: boolean }
 
 /** boardd's operations (`Board.busy.kind`) as the buttons that start them. */
 const SERVER: Record<string, string> = { reset: 'reset', download: 'download', boot: 'boot', stage: 'boot', refresh: 'refresh', remove: 'remove', discover: 'discover', rebuild: 'rebuild', lock: 'lock' }
@@ -143,7 +143,7 @@ export function useBoardActions(board: Board) {
     cancel: () => run('cancel', '取消', () => api.cancel(board.name), `${name} 正在停下`),
     flashPackage: (pkg: FlashPackage) => run('boot', '刷机', () => api.flashPackage(board.name, {
       ...(pkg.image ? { image: pkg.image } : pkg.sha256 ? { sha256: pkg.sha256 } : { url: pkg.url }), flasher: pkg.flasher || undefined,
-      ...(pkg.partitions?.length ? { partitions: pkg.partitions } : {}), ...(pkg.layout ? { layout: pkg.layout } : {}), ...(pkg.reset ? { reset: true } : {}),
+      ...(pkg.partitions?.length ? { partitions: pkg.partitions } : {}), ...(pkg.reset ? { reset: true } : {}),
     })),
     refresh: () => ask(`重新读取 ${name}`, '复位板子，从 EEPROM 读型号；换了板子时用。', '读取', () => void run('refresh', '重新读取', () => api.refresh(board.name, {}))),
     remove: () => ask(`移除 ${name}`, '只删登记，不碰板子。以后可以重新发现。', '移除', () => void run('remove', '移除', () => api.removeBoard(board.name), `移除了 ${name}`), { danger: true }),
