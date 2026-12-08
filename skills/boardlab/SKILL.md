@@ -162,10 +162,13 @@ boardlab images <市场>:<目录> --soc <soc>           # 一层目录，新的�
 boardlab images <市场> --find <文字> [--soc <soc>]  # 读整个市场，只列名字里有这几个字的
 boardlab images <市场>:<镜像> --targets             # 这个镜像能刷到哪些板
 boardlab flash <board> --image <市场>:<镜像> --plan  # 只看会写哪些分区，不碰板子（要拿锁）
-boardlab flash <board> --image <市场>:<镜像> [--partitions a,b] [--preset <名字>] [--reset]
+boardlab flash <board> --image <市场>:<镜像> [--partitions a,b] [--reset]
 ```
 
-- `--plan` 列出每个介质上的分区、包里对应的文件、能不能单独刷（`·` 标记的）；`presets` 是后端给的选择（「NOR 启动」「eMMC/SD」），`--preset` 按它刷整套，`--partitions` 只刷某几个（名字照 `--plan` 列的），不要整包重刷。
+- `--plan` 列出每个介质上的分区、包里对应的文件、能不能单独刷（`·` 标记的），最后一行是 `--partitions` 能用的分区名。`--partitions a,b` 只刷这几个：
+  一个名字在哪个介质上都写（比如 `env` 在 NOR 和介质上各有一份，两边都写），写哪几个介质由刷机工具照板子自己定，人挑的是分区。
+  末尾标「系统」的是启动链自己的分区（layout 里 `hidden` 的那些：`fsbl`、`u-boot`…），和别的分区一样可以单独刷；
+  只换内核/rootfs 时别带上它们。**不要**为了“只刷 bootloader”去重刷整包。
 - 用户说“刷最新的”时，先 `images` 或 `--find` 找到这块板 SoC 的最新那个，说清是哪个再刷。
 - http(s) 链接由板子所在主机自己下载，主机可能留一段时间，同一链接再刷不再下载；内容换过了加 `--refresh`。本机文件先由 CLI 传到 boardd 再到板卡主机。都要拿锁，会改写存储，先说明原因；`lab.canFlashPackage` 为 false 的板子不支持。
 - `--flasher` 不填时主机按板子、SoC、主机的顺序选第一个能用的刷机工具，下载前就检查好；指定一个但主机上没有或用不了会报错并列出可用的。
