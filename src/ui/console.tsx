@@ -247,9 +247,9 @@ function open(board: string, die: string | undefined): Live {
   // -1 as the index: more matches than are highlighted.
   finder.onDidChangeResults(({ resultIndex, resultCount }) => live.onResults({ index: resultIndex, count: resultCount }))
   session = createConsoleSession({
-    // Each line starts with the time it was read (the backend's own stamp for the backlog, the clock for what arrives): the
-    // question "when did the board say this" comes up on every log, and the time of day is all a console needs. A
-    // person can turn it off for this browser (the console's toolbar), and then the stream is shown as it came.
+    // The stream is shown as the board sent it unless a person asked otherwise (the console's toolbar): a stamp of ours
+    // now and then is what broke a firmware's own screen (EDK2's shell, a boot menu), and the time of most lines is in the
+    // log panel rather than needed on the console itself.
     board, die, time: live.time,
     // A firmware's full-screen status display is covered (console-cover.ts) against the rows this console really shows: an
     // erase is kept only when what follows it addresses a row the person can see.
@@ -279,10 +279,15 @@ export function reconnectConsole(board: string, die?: string) {
 /** Clear a board's console (a frontend's 清屏 button): the screen and its scrollback, without disconnecting. */
 export function clearConsole(board: string, die?: string) { lives.get(`${board}\0${die ?? ''}`)?.clear() }
 
+// A stored value is a person's own click, so it wins; only the absent key changed, from on to off.
 const TIME_KEY = 'boardlab.console.time'
-/** Whether this browser's consoles show each line's time. Kept per browser (not per console): it is a reader's choice. */
+/**
+ * Whether this browser's consoles show each line's time; off unless this browser turned it on. A firmware that paints its
+ * own screen (EDK2's shell, a boot menu) is what a console is mostly looked at for, and a stamp of ours written into the
+ * stream is what breaks such a screen, so the reader's stamp is the opt-in. Kept per browser (not per console).
+ */
 export function savedConsoleTime(): boolean {
-  try { return localStorage.getItem(TIME_KEY) !== 'off' } catch { return true }
+  try { return localStorage.getItem(TIME_KEY) === 'on' } catch { return false }
 }
 function rememberConsoleTime(on: boolean) { try { localStorage.setItem(TIME_KEY, on ? 'on' : 'off') } catch {} }
 /** Show each new line with the time it was read, or the stream as it came (a frontend's 时间 button). */

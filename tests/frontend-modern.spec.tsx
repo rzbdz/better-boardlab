@@ -11,7 +11,7 @@ import { calls, FakeEventSource, resetMock, state, toolsFor, uploadGate } from '
 import { marketHas } from './public-market.ts'
 
 const consoleProps = vi.hoisted(() => ({ last: null as null | { onSearchHistory?: (text: string, regex: boolean) => void } }))
-vi.mock('../src/ui/console.tsx', () => ({ SerialConsole: (props: { onSearchHistory?: (text: string, regex: boolean) => void }) => { consoleProps.last = props; return null }, reconnectConsole: () => {}, clearConsole: vi.fn(), searchConsole: vi.fn(), savedConsoleTime: () => true, setConsoleTime: vi.fn(), STATUS_TEXT: { connecting: '连接中', live: '实时', closed: '已断开，重连中', retry: '重连中' } }))
+vi.mock('../src/ui/console.tsx', () => ({ SerialConsole: (props: { onSearchHistory?: (text: string, regex: boolean) => void }) => { consoleProps.last = props; return null }, reconnectConsole: () => {}, clearConsole: vi.fn(), searchConsole: vi.fn(), savedConsoleTime: () => false, setConsoleTime: vi.fn(), STATUS_TEXT: { connecting: '连接中', live: '实时', closed: '已断开，重连中', retry: '重连中' } }))
 
 const wait = { timeout: 4000 }
 const card = async (board: string) => { await waitFor(() => expect(document.querySelector(`[data-board="${board}"]`)).toBeTruthy(), wait); return document.querySelector(`[data-board="${board}"]`) as HTMLElement }
@@ -143,17 +143,18 @@ describe('Modern frontend', () => {
     await waitFor(() => expect(document.querySelector('[data-board="boardctrl-k1-cm1"]')!.className).not.toContain('by-agent'), wait)
   })
 
-  it('turns the console\'s time off from the toolbar, and the page remembers it for this browser', async () => {
+  it('shows the board\'s own output until the toolbar turns the time on, and remembers that for this browser', async () => {
     localStorage.removeItem('boardlab.console.time')
     go('#/board/boardctrl-k1-pico')
     await waitFor(() => expect(document.querySelector('button[aria-label="时间戳"]')).toBeTruthy(), wait)
     const clock = () => document.querySelector('button[aria-label="时间戳"]') as HTMLButtonElement
-    expect(clock().getAttribute('aria-pressed')).toBe('true')
-    fireEvent.click(clock())
+    // Off unless asked for: a firmware's own screen (EDK2's shell) is what a console is mostly looked at for.
     expect(clock().getAttribute('aria-pressed')).toBe('false')
-    // The console (mocked in this test) is told to stop drawing the time; the choice itself is kept by console.tsx.
+    fireEvent.click(clock())
+    expect(clock().getAttribute('aria-pressed')).toBe('true')
+    // The console (mocked in this test) is told to draw the time; the choice itself is kept by console.tsx.
     const consoleUi = await import('../src/ui/console.tsx')
-    expect(consoleUi.setConsoleTime).toHaveBeenCalledWith('boardctrl-k1-pico', 'die0', false)
+    expect(consoleUi.setConsoleTime).toHaveBeenCalledWith('boardctrl-k1-pico', 'die0', true)
     go('#/')
   })
 

@@ -90,7 +90,7 @@ for (const [property, value] of [['clientWidth', 816], ['clientHeight', 616]] as
   Object.defineProperty(HTMLElement.prototype, property, { get: () => value, configurable: true })
 }
 
-const { SerialConsole, searchConsole } = await import('../src/ui/console.tsx')
+const { SerialConsole, searchConsole, savedConsoleTime } = await import('../src/ui/console.tsx')
 const emit = (list: Array<() => void>) => act(() => { list.forEach(fn => fn()) })
 
 describe('the console\'s place in its output', () => {
@@ -212,6 +212,19 @@ describe('the console\'s jump-to-bottom button', () => {
     expect(term.scrollToBottom.mock.calls.length).toBe(before)
     expect(JSON.parse(localStorage.getItem('boardlab.console.jump')!)).toEqual({ x: 0.5, y: 0.5 })
     expect((container.querySelector('.jump') as HTMLElement).style.left).toContain('0.5')
+  })
+})
+
+describe('the console\'s time', () => {
+  // The board's own output unless a person asks for the time: a stamp of ours written into the stream broke a firmware's
+  // own screen (EDK2's shell, a boot menu), which is what the console is mostly looked at for.
+  it('is off until this browser turns it on, and a click that turned it off is remembered as such', () => {
+    localStorage.clear()
+    expect(savedConsoleTime()).toBe(false)
+    localStorage.setItem('boardlab.console.time', 'on')
+    expect(savedConsoleTime()).toBe(true)
+    localStorage.setItem('boardlab.console.time', 'off')
+    expect(savedConsoleTime()).toBe(false)
   })
 })
 

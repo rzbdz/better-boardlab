@@ -74,8 +74,8 @@ export function BoardPage({ state, name, full, setFull, watched }: { state: Page
   const [status, setStatus] = useState<ConsoleStatus>('connecting')
   const [reason, setReason] = useState<string | null>(null)
   const [die, setDie] = useState<string | undefined>()
-  // Whether each new line is drawn with the time it was read: a reader's choice, kept for this browser. Turning it off
-  // shows a firmware's own screen (EDK2's shell, a boot menu) exactly as it painted it.
+  // Whether each new line is drawn with the time it was read: a reader's choice, kept for this browser, off unless asked
+  // for. Off is the board's own output, which is what a firmware's own screen (EDK2's shell, a boot menu) needs.
   const [clockOn, setClockOn] = useState(savedConsoleTime)
   const ui = useUI()
   if (!board) return <div className="page"><section className="hero"><h1>没有这块板子</h1><p>可能被移除了。<a href="#/">回到板子</a></p></section></div>
