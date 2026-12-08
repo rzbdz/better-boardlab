@@ -221,9 +221,9 @@ describe('the console\'s time', () => {
   it('is off until this browser turns it on, and a click that turned it off is remembered as such', () => {
     localStorage.clear()
     expect(savedConsoleTime()).toBe(false)
-    localStorage.setItem('boardlab.console.time', 'on')
+    localStorage.setItem('boardlab.console.time.opt-in', 'on')
     expect(savedConsoleTime()).toBe(true)
-    localStorage.setItem('boardlab.console.time', 'off')
+    localStorage.setItem('boardlab.console.time.opt-in', 'off')
     expect(savedConsoleTime()).toBe(false)
   })
 })

@@ -144,7 +144,7 @@ describe('Modern frontend', () => {
   })
 
   it('shows the board\'s own output until the toolbar turns the time on, and remembers that for this browser', async () => {
-    localStorage.removeItem('boardlab.console.time')
+    localStorage.removeItem('boardlab.console.time.opt-in')
     go('#/board/boardctrl-k1-pico')
     await waitFor(() => expect(document.querySelector('button[aria-label="时间戳"]')).toBeTruthy(), wait)
     const clock = () => document.querySelector('button[aria-label="时间戳"]') as HTMLButtonElement

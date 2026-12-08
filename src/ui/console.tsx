@@ -279,8 +279,10 @@ export function reconnectConsole(board: string, die?: string) {
 /** Clear a board's console (a frontend's 清屏 button): the screen and its scrollback, without disconnecting. */
 export function clearConsole(board: string, die?: string) { lives.get(`${board}\0${die ?? ''}`)?.clear() }
 
-// A stored value is a person's own click, so it wins; only the absent key changed, from on to off.
-const TIME_KEY = 'boardlab.console.time'
+// A new key, not the one the first switch wrote: that switch was on by default, and its key only ever marked "a person
+// turned it off", so its `off` is not a choice made against this default either. Every browser starts off, and clicks
+// from here are kept under this key.
+const TIME_KEY = 'boardlab.console.time.opt-in'
 /**
  * Whether this browser's consoles show each line's time; off unless this browser turned it on. A firmware that paints its
  * own screen (EDK2's shell, a boot menu) is what a console is mostly looked at for, and a stamp of ours written into the
