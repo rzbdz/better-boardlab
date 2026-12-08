@@ -67,12 +67,17 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
   const [current, setCurrent] = useState(-1)
   const [source, setSource] = useState<LogResult['source'] | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // Whether the first read is in AND the lines in view have been read: the veil stays until the person has text to
+  // read, not just the log's size — the size arrives first, and the lines are a second read after it.
+  const [sized, setSized] = useState(false)
   const [loaded, setLoaded] = useState(false)
   const [follow, setFollow] = useState(true)
   const [view, setView] = useState({ top: 0, height: 400 })
   const [marks, setMarks] = useState<BootMark[]>([])
   const [boots, setBoots] = useState<BootLine[]>([])
-  const [, redraw] = useReducer((n: number) => n + 1, 0)
+  // Bumped when a page of lines is read: what the veil waits for is a page arriving, which changes nothing else the
+  // view is drawn from.
+  const [revision, redraw] = useReducer((n: number) => n + 1, 0)
   const box = useRef<HTMLDivElement>(null)
   const pages = useMemo(() => new LogPages((at, before, after) => logs.window({ board, die, at, before, after }), redraw), [board, die])
   const span = useMemo(() => range === 'custom' ? { since: asStamp(since), until: asStamp(until) } : rangeOf(range === 'all' ? null : Number(range)), [range, since, until])
@@ -123,8 +128,8 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
       setSource(end.source)
       setError(null)
     } catch (failure) { if (key === keyRef.current) setError((failure as Error).message) }
-    // Whether boardd has answered the first read at all: until it has, the panel is loading, not empty.
-    finally { if (key === keyRef.current) setLoaded(true) }
+    // Boardd has said how long the log is: the rows exist now, and the page that fills them is asked for next.
+    finally { if (key === keyRef.current) setSized(true) }
   }, [pages, board, die])
 
   // A time range: where its lines are, asked once and drawn as those rows.
@@ -133,13 +138,15 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
     rangeBase.current = null
     rangeEmpty.current = false
     if (!ranged) { void readEnd(); return () => { live = false } }
-    // A range is read by `readRange`, which tells of its answer through the pages it draws; the veil comes off with it.
-    void readRange().finally(() => { if (live) setLoaded(true) })
+    // A range is read by `readRange`, which tells of its answer through the pages it draws; the veil comes off once
+    // those rows' lines are read too (the effect below).
+    void readRange().finally(() => { if (live) setSized(true) })
     return () => { live = false }
   }, [board, die, span.since, span.until, pages, readEnd, readRange, ranged])
 
-  // Another board's log is another first read: the veil comes back until boardd has said how long it is.
-  useEffect(() => { setLoaded(false) }, [board, die])
+  // Another board's log is another first read: the veil comes back until boardd has said how long it is and the lines
+  // in view are read.
+  useEffect(() => { setSized(false); setLoaded(false) }, [board, die])
 
   // Every boot line in the log, read once; then only what is new, as the end is read again. A read that fails as a
   // whole (an answer too large for boardd to carry, say) is not tried again every few seconds: the rail keeps what it
@@ -186,6 +193,16 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
   const rowAt = (top: number) => top / (ROW * scale)
   const shown = inView(rowAt(view.top) * ROW, view.height, ROW, pages.base, rows)
   useEffect(() => { pages.need(shown.from, shown.to).catch(failure => setError((failure as Error).message)) }, [pages, shown.from, shown.to])
+  // The rows the view shows are read: a log with no rows has nothing to read, so it is loaded once its size is known.
+  // Until both are true the veil covers the list, so a person never sees the row numbers with blank text beside them.
+  useEffect(() => {
+    if (loaded || !sized) return
+    // No rows at all (an empty log, an empty range): nothing to read, and the panel says so itself.
+    if (pages.total <= 0) { setLoaded(true); return }
+    // The view has text once every page it spans is read: a page boardd answers short at a log's edge leaves its last
+    // rows empty and they stay empty, so the veil waits for the pages, not for a row that will never come.
+    if (pages.have(shown.from, shown.to)) setLoaded(true)
+  }, [loaded, sized, pages, revision, shown.from, shown.to, view.top, view.height])
 
   // Following: the newest line stays in view as the log grows. The bottom is where the rows say it is, not where the
   // browser measured it last.

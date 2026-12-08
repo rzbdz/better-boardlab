@@ -33,6 +33,23 @@ describe('the pages of a log', () => {
     expect(fake.asked.at(-1)).toBe(`line:${PAGE * 19}`)
   })
 
+  it('says whether the pages in view are read, which is what the veil waits for', async () => {
+    const fake = log(PAGE * 6)
+    const pages = new LogPages(fake.read)
+    // Nothing to show yet: nothing to read either, so the view counts as read.
+    expect(pages.have(0, 100)).toBe(true)
+    pages.show(0, PAGE * 6)
+    expect(pages.have(0, 100)).toBe(false)
+    await pages.need(0, 100)
+    expect(pages.have(0, 100)).toBe(true)
+    // A range spanning two pages is read only when both are.
+    expect(pages.have(PAGE - 10, PAGE + 10)).toBe(false)
+    await pages.need(PAGE - 10, PAGE + 10)
+    expect(pages.have(PAGE - 10, PAGE + 10)).toBe(true)
+    // Beyond the list: nothing there to read.
+    expect(pages.have(PAGE * 6, PAGE * 7)).toBe(true)
+  })
+
   it('keeps showing a time range when a page it reads answers with the whole log\'s size', async () => {
     const state = { base: 0, total: 50_000 }
     const read = async (at: string): Promise<LogResult> => {

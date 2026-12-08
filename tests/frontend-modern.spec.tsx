@@ -7,7 +7,7 @@
  */
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
-import { calls, FakeEventSource, resetMock, state, toolsFor, uploadGate } from './frontend-setup.ts'
+import { calls, FakeEventSource, logsGate, resetMock, state, toolsFor, uploadGate } from './frontend-setup.ts'
 import { marketHas } from './public-market.ts'
 
 const consoleProps = vi.hoisted(() => ({ last: null as null | { onSearchHistory?: (text: string, regex: boolean) => void } }))
@@ -397,12 +397,20 @@ describe('Modern frontend', () => {
     fireEvent.click(await button('日志'))
     // Until boardd's first answer, the panel says it is reading: an empty list would read as an empty log, or a hang.
     expect(document.querySelector('.logwrap .loading')?.textContent).toContain('正在读日志')
+    // The log's size arrives before its lines. The veil lifts on the lines, not on the size: held here with the size
+    // known, the panel must keep saying it is reading rather than show row numbers with blank text beside them, and
+    // the moment the lines land it must be gone with text under it.
+    let open!: () => void
+    logsGate.open = new Promise(resolve => { open = resolve })
+    await waitFor(() => expect(document.querySelector('.lfoot')?.textContent).toContain('这段时间 5,000 行'), wait)
+    expect(document.querySelector('.logwrap .loading')?.textContent).toContain('正在读日志')
+    await act(async () => { open(); await Promise.resolve() })
+    await waitFor(() => expect(document.querySelector('.logwrap .loading')).toBeNull(), wait)
+    expect(screen.getByTestId('log-lines').textContent).toContain('U-Boot SPL line 4999')
     // The panel opens on the last day, not on the whole log (which grows for months); this log is a day long, so all of
     // it is in the range. Choosing 全部 draws the whole log by its own size.
-    await waitFor(() => expect(document.querySelector('.lfoot')?.textContent).toContain('这段时间 5,000 行'), wait)
     fireEvent.change(document.querySelector('select[aria-label="搜索的时间范围"]') as HTMLSelectElement, { target: { value: 'all' } })
     await waitFor(() => expect(document.querySelector('.lfoot')?.textContent).toContain('共 5,000 行'), wait)
-    expect(document.querySelector('.logwrap .loading')).toBeNull()
     expect(calls.some(c => /^api\/logs\?board=boardctrl-k1-cm1&at=end/.test(c.path))).toBe(true)
     await waitFor(() => expect(screen.getByTestId('log-lines').textContent).toContain('U-Boot SPL line 4999'), wait)
     const reads = calls.filter(c => c.path.startsWith('api/logs?') && /at=line%3A/.test(c.path))

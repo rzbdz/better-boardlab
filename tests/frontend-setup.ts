@@ -12,7 +12,7 @@ const debugRunning = new Map<string, boolean>()
 
 export const calls: Array<{ method: string, path: string, body: unknown }> = []
 export let state = mockState()
-export function resetMock() { state = mockState(); calls.length = 0; debugRunning.clear(); toolsFor.value = null; document.cookie = 'boardlab-frontend=; max-age=0' }
+export function resetMock() { state = mockState(); calls.length = 0; debugRunning.clear(); toolsFor.value = null; logsGate.open = null; document.cookie = 'boardlab-frontend=; max-age=0' }
 /** Tools one test has the backend report instead of the default pair, per board ('*' for every board). */
 export const toolsFor: { value: Record<string, Array<{ id: string, title: string, ready?: boolean, why?: string }>> | null } = { value: null }
 
@@ -51,6 +51,8 @@ const labHosts = [
 const uploads = new Map<string, { size: number, received: number, name: string }>()
 /** A test sets this to keep an upload's pieces from landing (by its file name) until it lets them go. */
 let uploadCount = 0
+/** A test sets this to keep a log's lines from being read until it lets them go: the size arrives, the lines do not. */
+export const logsGate: { open: Promise<void> | null } = { open: null }
 export const uploadGate: { name: string | null, open: Promise<void> | null } = { name: null, open: null }
 const sole = (items: Array<{ id: string }>) => items.length === 1 ? items[0]!.id : null
 
@@ -204,6 +206,8 @@ globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestIni
     const stampOf = (n: number) => `2026-11-10 ${String(8 + Math.floor(n / 3600)).padStart(2, '0')}:${String(Math.floor(n / 60) % 60).padStart(2, '0')}:${String(n % 60).padStart(2, '0')}`
     const text = (n: number) => n === 1 ? `[${stampOf(n)}] ERROR: mmc0 timeout` : n === 4200 ? `[${stampOf(n)}] mmc0: retry` : `[${stampOf(n)}] U-Boot SPL line ${n}`
     const at = url.searchParams.get('at'), grep = url.searchParams.get('grep')?.toLowerCase()
+    // The lines of the log held back, so a page that lifted its veil on the size alone is caught showing blanks.
+    if (at?.startsWith('line:') && logsGate.open) await logsGate.open
     if (at) {
       // A window around a row: `line:<n>`, `start` or `end`.
       const n = at === 'end' ? total - 1 : at === 'start' ? 0 : Number(at.slice('line:'.length))

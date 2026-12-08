@@ -95,6 +95,14 @@ export class LogPages {
   /** Forget every line read: the next `need` reads them again. */
   forget(): void { this.pages.clear(); this.bytesOf.clear(); this.bytes = 0; this.reading.clear(); this.generation++ }
 
+  /** Whether every page covering `from` to `to` is read (nothing to read counts as read). */
+  have(from: number, to: number): boolean {
+    const lo = Math.max(from, this.base), hi = Math.min(to, this.end)
+    if (hi <= lo) return true
+    for (let page = this.pageOf(lo); page <= this.pageOf(hi - 1); page++) if (!this.pages.has(page)) return false
+    return true
+  }
+
   line(number: number): LogLine | null {
     const key = this.pageOf(number)
     const page = this.pages.get(key)
