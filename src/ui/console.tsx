@@ -13,6 +13,7 @@ import { Terminal } from '@xterm/xterm'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { BootRail } from './bootrail.tsx'
 import { BootMarksAddon, bootMarks, forgetBootMarks, type BootLine, type BootMark } from './boots.ts'
+import { clockOf, createGutter, nowClock } from './console-time.ts'
 import { CONSOLE_WORDS, consoleErrorText, createConsoleSession, type ConsoleSession } from './console-session.ts'
 
 import type { ConsoleStatus } from './console-session.ts'
@@ -66,10 +67,12 @@ interface Live {
   onView: Set<() => void>
   /** Draw it in another of the console's schemes (see CONSOLE_THEMES), without touching what it holds. */
   theme(name: string): void
-  /** Whether each new line is drawn with the time it was read (see `savedConsoleTime`). */
+  /** Whether each new line is drawn with the time it was read (see `savedConsoleTime`), beside the row, not in it. */
   time: boolean
-  /** Draw each new line with the time it was read, or the stream as it came; the choice is kept for this browser. */
+  /** Draw each new line's time beside it, or stop; the choice is kept for this browser. The stream is never touched. */
   setTime(on: boolean): void
+  /** The page placed the console's box: remember its inset and put the margin the times need back on top of it. */
+  place(inset: string): void
   dispose(): void
 }
 
@@ -114,6 +117,23 @@ function open(board: string, die: string | undefined): Live {
   // Where each boot starts in what the console holds, found as output is written.
   const boots = new BootMarksAddon()
   term.loadAddon(boots)
+  // The time each line was read, drawn beside its row: a marker and a decoration, never a byte in the board's stream
+  // (console-time.ts). The theme's own colours flow into it through the page's CSS.
+  const gutter = createGutter(term)
+  // Room for the time in the console's left margin: the terminal's box is moved right by the width of a time plus a
+  // gap, so the decoration drawn at `right: 100%` lands in that margin and never over the board's first cell. With the
+  // times off the box is the whole console again. Applied before a fit, which then measures the new box.
+  let hostInset = ''
+  const inset = (on: boolean) => {
+    if (!opened) return
+    const cell = (term as unknown as { _core?: { _renderService?: { dimensions?: { css?: { cell?: { width?: number } } } } } })._core?._renderService?.dimensions?.css?.cell?.width
+    // The time is `HH:MM:SS` at `.82em`: eight-ish cells of this font, plus a 10 px gap. The box keeps the page's own
+    // inset and the time's margin is added to its left.
+    const room = on ? Math.max(60, Math.round((cell ?? 8) * 8.6) + 10) : 0
+    live.el.style.inset = hostInset
+    live.el.style.paddingLeft = `${room}px`
+    live.fit()
+  }
   // Ctrl+F (Cmd+F on a Mac) in the console opens its search instead of being typed to the board.
   term.attachCustomKeyEventHandler(event => {
     if (event.type === 'keydown' && (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'f') { event.preventDefault(); live.openSearch(); return false }
@@ -128,7 +148,8 @@ function open(board: string, die: string | undefined): Live {
     // Turning the time off leaves what is drawn as it is and shows what follows as the board sent it: a firmware that
     // paints its own screen (EDK2's shell, a boot menu) is then drawn exactly as it painted it.
     time: savedConsoleTime(),
-    setTime(on: boolean) { live.time = on; session.setTime(on); rememberConsoleTime(on) },
+    setTime(on: boolean) { live.time = on; gutter.setOn(on); rememberConsoleTime(on); inset(on) },
+    place(next: string) { hostInset = next; inset(live.time) },
     // At most once a frame, and only when the cell grid changes: resizing to the same rows and columns is what made
     // a maximised window shake (fit → reflow → resize event → fit …).
     fit() {
@@ -173,7 +194,7 @@ function open(board: string, die: string | undefined): Live {
       scrollViewport(viewport ?? el.querySelector('.xterm-viewport'), pixels)
     },
     onView: new Set(),
-    dispose() { session.dispose(); term.dispose(); el.remove(); lives.delete(key) },
+    dispose() { session.dispose(); gutter.dispose(); term.dispose(); el.remove(); lives.delete(key) },
   }
   // Whether the view follows the newest output. xterm has a flag of its own, but it only knows what the scrollbar
   // told it: a viewport whose scroll area is not measured yet reports every scroll as line 0 and calls it a person
@@ -246,14 +267,17 @@ function open(board: string, die: string | undefined): Live {
   term.onWriteParsed(arrival)
   // -1 as the index: more matches than are highlighted.
   finder.onDidChangeResults(({ resultIndex, resultCount }) => live.onResults({ index: resultIndex, count: resultCount }))
+  gutter.setOn(live.time)
+  inset(live.time)
   session = createConsoleSession({
-    // The stream is shown as the board sent it unless a person asked otherwise (the console's toolbar): a stamp of ours
-    // now and then is what broke a firmware's own screen (EDK2's shell, a boot menu), and the time of most lines is in the
-    // log panel rather than needed on the console itself.
-    board, die, time: live.time,
-    // A firmware's full-screen status display is covered (console-cover.ts) against the rows this console really shows: an
-    // erase is kept only when what follows it addresses a row the person can see.
-    rows: () => term.rows,
+    // The board's bytes reach the screen exactly as they came. Each line's time is drawn beside its row instead, off
+    // until a person asks for it (the toolbar): writing a stamp into the stream shifted every cursor the firmware
+    // moved and broke its own screen.
+    board, die,
+    onLine: line => {
+      const clock = line.at === 'stamp' ? clockOf(line.stamp) : null
+      gutter.stamp(clock ?? nowClock())
+    },
     onOutput: data => term.write(data),
     onStatus: (status, reason) => { live.status = status; live.reason = reason; live.onStatus(status, reason) },
     onError: error => live.onError(consoleErrorText(error)),
@@ -279,17 +303,17 @@ export function reconnectConsole(board: string, die?: string) {
 /** Clear a board's console (a frontend's 清屏 button): the screen and its scrollback, without disconnecting. */
 export function clearConsole(board: string, die?: string) { lives.get(`${board}\0${die ?? ''}`)?.clear() }
 
-// A new key, not the one the first switch wrote: that switch was on by default, and its key only ever marked "a person
-// turned it off", so its `off` is not a choice made against this default either. Every browser starts off, and clicks
-// from here are kept under this key.
-const TIME_KEY = 'boardlab.console.time.opt-in'
+// A new key, not the one the byte-stamping switch wrote: that switch's stored value was read against a design that
+// changed the stream, and this one draws the time beside the row (`console-time.ts`). Every browser starts with the
+// times on, and its own clicks from here are kept under this key.
+const TIME_KEY = 'boardlab.console.time.gutter'
 /**
- * Whether this browser's consoles show each line's time; off unless this browser turned it on. A firmware that paints its
- * own screen (EDK2's shell, a boot menu) is what a console is mostly looked at for, and a stamp of ours written into the
- * stream is what breaks such a screen, so the reader's stamp is the opt-in. Kept per browser (not per console).
+ * Whether this browser's consoles show each line's time. On unless this browser turned it off (the toolbar): the time is
+ * a column beside the board's output, never a byte in its stream, so it cannot break a firmware's own screen. Kept per
+ * browser (not per console).
  */
 export function savedConsoleTime(): boolean {
-  try { return localStorage.getItem(TIME_KEY) === 'on' } catch { return false }
+  try { return localStorage.getItem(TIME_KEY) !== 'off' } catch { return true }
 }
 function rememberConsoleTime(on: boolean) { try { localStorage.setItem(TIME_KEY, on ? 'on' : 'off') } catch {} }
 /** Show each new line with the time it was read, or the stream as it came (a frontend's 时间 button). */
@@ -436,10 +460,10 @@ export function SerialConsole({ board, die, onStatus, className = 'bl-terminal',
     const live = open(board, die)
     setCurrent(live)
     live.onStatus = (status, reason) => { setStatus(status); onStatus?.(status, reason) }
-    // Inside the box's padding, so a frontend still pads its console.
+    // Inside the box's padding, so a frontend still pads its console; the times' margin is added after it.
     const pad = getComputedStyle(host.current!)
-    live.el.style.inset = `${pad.paddingTop} ${pad.paddingRight} ${pad.paddingBottom} ${pad.paddingLeft}`
     host.current!.appendChild(live.el)
+    live.place(`${pad.paddingTop} ${pad.paddingRight} ${pad.paddingBottom} ${pad.paddingLeft}`)
     const observer = new ResizeObserver(() => live.fit())
     observer.observe(host.current!)
     live.fit(); live.show(); requestAnimationFrame(() => live.focus())

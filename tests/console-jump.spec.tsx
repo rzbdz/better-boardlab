@@ -218,13 +218,13 @@ describe('the console\'s jump-to-bottom button', () => {
 describe('the console\'s time', () => {
   // The board's own output unless a person asks for the time: a stamp of ours written into the stream broke a firmware's
   // own screen (EDK2's shell, a boot menu), which is what the console is mostly looked at for.
-  it('is off until this browser turns it on, and a click that turned it off is remembered as such', () => {
+  it('is on until this browser turns it off, and that choice is remembered', () => {
     localStorage.clear()
-    expect(savedConsoleTime()).toBe(false)
-    localStorage.setItem('boardlab.console.time.opt-in', 'on')
     expect(savedConsoleTime()).toBe(true)
-    localStorage.setItem('boardlab.console.time.opt-in', 'off')
+    localStorage.setItem('boardlab.console.time.gutter', 'off')
     expect(savedConsoleTime()).toBe(false)
+    localStorage.setItem('boardlab.console.time.gutter', 'on')
+    expect(savedConsoleTime()).toBe(true)
   })
 })
 

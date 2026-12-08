@@ -272,133 +272,66 @@ describe('console session streams', () => {
   })
 })
 
-describe('a firmware that repaints its status display while logging', () => {
-  /** One debug line of a K3 UEFI firmware: erase both halves of the display, clear the line, print where the cursor is. */
+
+describe('a firmware that paints its own screen', () => {
+  /** One debug line of a K3 UEFI firmware: erase both halves of the display, clear the line, print the text. */
   const frame = (text: string) => `\x1b[2J\x1b[04D\x1b[=3h\x1b[2J\x1b[09D${text}`
   /** The EFI shell's prompt, with its "go to the very bottom" address. */
   const shell = '\x1b[!p\x1b]104\x07\x1b[?7h\x1b[1G\x1b[0J\x1b[6n\x1b[32766;32766H\x1b[6n'
-  function timed() {
-    return createConsoleSession({
-      board: 'a board', die: 'die/0', time: true,
-      onOutput: text => output.push(text),
-      onStatus: (status, reason) => { statuses.push(status); reasons.push(reason) },
-      onError: error => errors.push(error),
-    })
-  }
-  beforeEach(() => { vi.setSystemTime(new Date(2026, 11, 7, 16, 9, 8)) })
 
-  it('shows the lines it logs as a log — no screen erased under them — and none of them lost', () => {
-    const session = timed()
-    for (const text of ['PROGRESS CODE: V01040001 I0', 'InstallProtocolInterface: X', 'Start : 20C00000']) streams[0]!.emit('output', frame(text) + '\r\n')
-    const shown = output.join('')
-    expect(shown).not.toContain('\x1b[2J')
-    expect(shown).toContain('PROGRESS CODE: V01040001 I0\r\n')
-    expect(shown).toContain('InstallProtocolInterface: X\r\n')
-    expect(shown).toContain('Start : 20C00000\r\n')
-    session.dispose()
-  })
-
-  it('does not let the shell\'s address beyond the screen take the printed line with it', () => {
-    const session = timed()
-    streams[0]!.emit('output', shell + 'Bianbu 4.0.8 k3 ttyS0\r\n')
-    expect(output.join('')).not.toContain('\x1b[32766;32766H')
-    expect(output.join('')).toContain('Bianbu 4.0.8 k3 ttyS0')
-    session.dispose()
-  })
-
-  it('keeps a menu the firmware draws on purpose — erase, then every element where the person can see it', () => {
-    const session = timed()
+  it('hands every byte of the stream to the screen, a status display and a menu included, and never writes a time into it', () => {
+    const session = open()
+    // A firmware repainting its display while it logs, then the shell drawing its prompt where it says: every byte is
+    // the board's. The page no longer folds an erase into a log line or stamps a line in front — both moved the
+    // firmware's own picture (`console-time.ts`).
+    const boot = frame('PROGRESS CODE: V01040001 I0') + '\r\n' + frame('Start : 20C00000') + '\r\n' + shell + 'UEFI Interactive Shell v2.2\r\n'
+    streams[0]!.emit('output', boot)
+    expect(output.join('')).toBe(boot)
+    // A menu drawn on purpose, and a progress bar redrawing its own row: untouched, byte for byte.
     const menu = '\x1b[2J\x1b[01;01H\x1b[02;30HGNU GRUB  version 2.14'
     streams[0]!.emit('output', menu)
-    // The screen is drawn, not logged: the erase is the menu's own, and no time of ours is written into it.
-    expect(output.join('')).toBe(menu)
+    streams[0]!.emit('output', '  50%\r 75%')
+    expect(output.join('')).toBe(boot + menu + '  50%\r 75%')
     session.dispose()
   })
 
-  it('covers the backlog the same way, so a boot drawn as a status display scrolls as a log', () => {
-    const session = timed()
+  it('tells the page where each line ends — after showing something, not for a blank row or a redraw of nothing', () => {
+    const lines: string[] = []
+    const session = createConsoleSession({
+      board: 'a board', die: 'die/0',
+      onLine: line => lines.push(line.at === 'stamp' ? line.stamp : 'now'),
+      onOutput: () => {},
+      onStatus: () => {}, onError: () => {},
+    })
+    streams[0]!.emit('output', 'first line\r\n\r\na blank line above is not timed\r\n', true)
+    // Two lines showed something, the empty row between them was left alone.
+    expect(lines).toEqual(['now', 'now'])
+    lines.length = 0
+    // A line written in several writes is timed once, by the write that ends it; a keystroke echo is not a line yet.
+    for (const chunk of ['U-Boot ', 'SPL 2022.10', '\r\n']) streams[0]!.emit('output', chunk, true)
+    expect(lines).toEqual(['now'])
+    lines.length = 0
+    // A progress bar redrawing its own row ends a line each time it redraws: a carriage return that redraws the row it
+    // is on ends that line, so each redraw was read now (there is no line feed: the row is drawn over).
+    streams[0]!.emit('output', ' 50%\r', true)
+    expect(lines).toEqual(['now'])
+    streams[0]!.emit('output', ' 75%\r', true)
+    expect(lines).toEqual(['now', 'now'])
+    session.dispose()
+  })
+
+  it('reads the backend\'s own stamp for a backlog line, and the stamped line\'s time for an unstamped one after it', () => {
+    const lines: string[] = []
+    const session = createConsoleSession({
+      board: 'a board', die: 'die/0',
+      onLine: line => lines.push(line.at === 'stamp' ? line.stamp : 'now'),
+      onOutput: () => {},
+      onStatus: () => {}, onError: () => {},
+    })
     streams[0]!.emit('hello', { boot: 'one', stamp: '^\\[\\d{4}-\\d\\d-\\d\\d (\\d\\d:\\d\\d:\\d\\d)\\] ?' })
-    streams[0]!.emit('history', [`[2026-12-07 16:09:08] ${frame('SetUefiImageMemoryAttributes - 0x1')}`, '[2026-12-07 16:09:09] plain'])
-    const shown = output.join('')
-    expect(shown).not.toContain('\x1b[2J')
-    expect(shown).toBe('\x1b[2m[16:09:08]\x1b[22m SetUefiImageMemoryAttributes - 0x1\r\n\x1b[2m[16:09:09]\x1b[22m plain\r\n')
-    session.dispose()
-  })
-
-  it('lets a screen\'s own redraw start past the time of the line before it', () => {
-    const session = timed()
-    streams[0]!.emit('output', 'Loading Linux 6.18.3\r\n')
-    output.length = 0
-    // A boot loader counting down redraws its own line with a bare carriage return: drawn as a picture, but starting
-    // past the stamp of the line above, or it erases that line's time along with it.
-    streams[0]!.emit('output', '\r  Boot in 3 second(s)')
-    expect(output.join('')).toBe('\r\x1b[11C\x1b[K  Boot in 3 second(s)')
-    session.dispose()
-  })
-
-  it('gives no time to a backlog line that shows nothing', () => {
-    const session = timed()
-    streams[0]!.emit('hello', { boot: 'one', stamp: '^\\[\\d{4}-\\d\\d-\\d\\d (\\d\\d:\\d\\d:\\d\\d)\\] ?' })
-    // A blank line and a firmware's redraw in the backlog: drawn as they are, never as an empty `[time]` row.
-    streams[0]!.emit('history', ['[2026-12-07 16:09:08] ', '[2026-12-07 16:09:09] \\x1b[2J\\x1b[04D', '[2026-12-07 16:09:10] kept'])
-    const shown = output.join('')
-    expect(shown).not.toMatch(/\x1b\[2m\[[0-9:]+\]\x1b\[22m\s*(\r\n|$)/)
-    expect(shown).toContain('\x1b[2m[16:09:10]\x1b[22m kept')
-    session.dispose()
-  })
-
-  it('colours a result word where it is, inside the time stamp the console draws', () => {
-    const session = timed()
-    streams[0]!.emit('output', 'mmc0: error -110 on read\r\n')
-    streams[0]!.emit('output', '[  OK  ] Started Serial Getty on ttyS0.\r\n')
-    const shown = output.join('')
-    // The line keeps its dim time (the highlight restores the foreground, not every attribute), and only the word is red.
-    expect(shown).toContain('\x1b[2m[16:09:08]\x1b[22m mmc0: \x1b[31merror\x1b[39m -110')
-    expect(shown).toContain('\x1b[32m[  OK  ]\x1b[39m Started Serial Getty')
-    session.dispose()
-  })
-
-  it('stops drawing the time when it is turned off, and the stream after it is the board\'s own', () => {
-    const session = timed()
-    streams[0]!.emit('output', 'first line\r\n')
-    session.setTime(false)
-    streams[0]!.emit('output', 'second line\r\n')
-    // What was drawn keeps its time; what follows is shown as it came (a firmware's own screen is then untouched).
-    expect(output.join('')).toBe('\x1b[2m[16:09:08]\x1b[22m first line\r\nsecond line\r\n')
-    session.dispose()
-  })
-
-  it('hands the board\'s stream to the screen untouched with the time off, a firmware\'s own screen included', () => {
-    const session = timed()
-    session.setTime(false)
-    // A full-screen UI: an alternate screen, an erase, addresses, colour, and a redraw over its own row. Every byte is
-    // the board's: the page adds no time, folds no display into log lines, and rewrites no carriage return.
-    const ui = '\x1b[?1049h\x1b[2J\x1b[01;01H\x1b[32mEDK2\x1b[0m\r\x1b[K\x1b[02;01H> '
-    streams[0]!.emit('output', ui)
-    expect(output.join('')).toBe(ui)
-    // The backlog is the lines boardd gave, as they are: the backend's own stamp stays in the text, not drawn as ours.
-    streams[0]!.emit('hello', { boot: 'one', stamp: '^\\[\\d{4}-\\d\\d-\\d\\d (\\d\\d:\\d\\d:\\d\\d)\\] ?' })
-    streams[0]!.emit('history', ['[2026-12-07 16:09:08] plain'])
-    expect(output.join('')).toContain('[2026-12-07 16:09:08] plain')
-    expect(output.join('')).not.toContain('\x1b[2m[16:09:08]')
-    session.dispose()
-  })
-
-  it('starts a fresh line when the time is switched, so neither mode reads the other\'s half-line', () => {
-    const session = timed()
-    streams[0]!.emit('output', 'half a line')
-    session.setTime(false)
-    streams[0]!.emit('output', 'done\r\n')
-    // The half-line drawn before the switch keeps its own time; the rest is the board's, with no stamp of ours.
-    expect(output.join('')).toBe('\x1b[2m[16:09:08]\x1b[22m half a linedone\r\n')
-    session.dispose()
-  })
-
-  it('reads a sequence the stream cut in two as one, so half an erase never reaches the screen', () => {
-    const session = timed()
-    streams[0]!.emit('output', '\x1b[2')
-    streams[0]!.emit('output', 'Jfirst line\r\n')
-    expect(output.join('')).toBe('\x1b[2m[16:09:08]\x1b[22m first line\r\n')
+    streams[0]!.emit('history', ['[2026-11-05 14:39:11] old', 'unstamped', '', 'kept'])
+    // A blank line in the backlog is drawn but not timed; a line without a stamp keeps the clock of the stamped one before.
+    expect(lines).toEqual(['14:39:11', '14:39:11', '14:39:11'])
     session.dispose()
   })
 })
@@ -406,12 +339,7 @@ describe('a firmware that repaints its status display while logging', () => {
 describe('console session backlog recovery', () => {
   it('draws the first line after a reconnect as a new line, not as the rest of one from the old stream', async () => {
     vi.setSystemTime(new Date(2026, 11, 7, 16, 9, 8))
-    const session = createConsoleSession({
-      board: 'a board', die: 'die/0', time: true,
-      onOutput: text => output.push(text),
-      onStatus: (status, reason) => { statuses.push(status); reasons.push(reason) },
-      onError: error => errors.push(error),
-    })
+    const session = open()
     streams[0]!.emit('history', ['boot'])
     // Half a line, and half an escape sequence, left when the stream dropped: neither belongs to the new stream.
     streams[0]!.emit('output', 'half a line')
@@ -422,8 +350,8 @@ describe('console session backlog recovery', () => {
     streams[1]!.emit('history', [])
     output.length = 0
     streams[1]!.emit('output', 'next line\r\n')
-    // The new line takes its own time and shows its result word coloured, exactly as it would have without the drop.
-    expect(output.join('')).toBe('\x1b[2m[16:09:09]\x1b[22m next line\r\n')
+    // The new line is the board's own bytes, exactly as it would have been without the drop.
+    expect(output.join('')).toBe('next line\r\n')
     session.dispose()
   })
 
@@ -472,58 +400,24 @@ describe('console session backlog recovery', () => {
     session.dispose()
   })
 
-  it('shows each line with the time it was read: the backlog\'s own stamp, and the clock for output as it arrives', () => {
-    // Local time, the same clock serial-mux reads its dates by.
-    vi.setSystemTime(new Date(2026, 10, 30, 10, 11, 12))
-    const session = createConsoleSession({
-      board: 'a board', die: 'die/0', time: true,
-      onOutput: text => output.push(text),
-      onStatus: (status, reason) => { statuses.push(status); reasons.push(reason) },
-      onError: error => errors.push(error),
-    })
-    // The backend says how it stamps a line (its hello): the date goes and the time of day stays at the line's start.
+  it('draws the stream as the board sent it, however it is cut into writes — the page writes no stamp and rewrites no byte', () => {
+    const session = open()
+    // A backlog line drawn as boardd gave it: its own backend stamp stays in the text, not drawn as a time of ours.
     streams[0]!.emit('hello', { boot: 'one', stamp: '^\\[\\d{4}-\\d\\d-\\d\\d (\\d\\d:\\d\\d:\\d\\d)\\] ?' })
-    // A backlog line's stamp is stripped and its group 1 (the time of day) drawn, dimmed, at the line's start. A line it did not stamp has no time of its own, so it shows the time of the stamped line before
-    // it (or, above the first stamped line, when the backlog arrived) rather than each line of a boot claiming it was
-    // read at the same second.
     streams[0]!.emit('history', ['[2026-11-05 14:39:11] old', 'unstamped'])
-    expect(output.join('')).toBe('\x1b[2m[14:39:11]\x1b[22m old\r\n\x1b[2m[14:39:11]\x1b[22m unstamped\r\n')
+    expect(output.join('')).toBe('[2026-11-05 14:39:11] old\r\nunstamped\r\n')
     output.length = 0
-    // Live output: a chunk cut mid-line continues its line, and a carriage return alone does not start one (a progress
-    // bar redraws one line rather than filling the screen). The redraw starts past the stamp, so it overwrites the
-    // line's own text instead of eating the stamp's cells, and the rest of what was drawn is cleared. A line with no
-    // visible text of its own (a blank one, a firmware's cursor moves) is never given a time.
-    vi.setSystemTime(new Date(2026, 10, 30, 10, 11, 13))
-    streams[0]!.emit('output', 'U-Boot \r\n')
-    vi.setSystemTime(new Date(2026, 10, 30, 10, 11, 14))
-    streams[0]!.emit('output', 'SPL 2022.10')
-    streams[0]!.emit('output', '\r\n')
-    vi.setSystemTime(new Date(2026, 10, 30, 10, 11, 15))
-    streams[0]!.emit('output', ' 50%\r 75%')
-    expect(output.join('')).toBe('\x1b[2m[10:11:13]\x1b[22m U-Boot \r\n\x1b[2m[10:11:14]\x1b[22m SPL 2022.10\r\n\x1b[2m[10:11:15]\x1b[22m  50%\r\x1b[11C\x1b[K 75%')
+    // A line written in pieces keeps every byte, in order; a carriage return redrawing a row (a progress bar) keeps its
+    // own carriage return; a CRLF written in two writes keeps both halves; and a blank line, or a lone screen erase, is
+    // drawn as it came (nothing is dropped).
+    for (const piece of ['U-Boot ', 'SPL 2022.10', '\r\n', ' 50%', '\r', ' 75%', '\r\n', '\r\n', '\x1b[2J\x1b[04D\r\n']) streams[0]!.emit('output', piece)
+    expect(output.join('')).toBe('U-Boot SPL 2022.10\r\n 50%\r 75%\r\n\r\n\x1b[2J\x1b[04D\r\n')
     output.length = 0
-    // A firmware's redraw, and a blank line: nothing is drawn, so nothing gets a time (the old console printed an empty
-    // `[time]` row for each of them).
-    vi.setSystemTime(new Date(2026, 10, 30, 10, 11, 16))
-    streams[0]!.emit('output', '\r\n')
-    // A lone screen erase draws nothing, and printing it to a real screen would wipe the scrollback: it is dropped, and
-    // only the line feed it came with is drawn.
-    streams[0]!.emit('output', '\x1b[2J\x1b[04D\r\n')
-    expect(output.join('')).toBe('\r\n\r\n')
-    output.length = 0
-    // A shell echoes each keystroke as its own write, and a backspace is a character like any other: the line takes the
-    // time once, at its start, and the rest of what it draws — every character, every erase — is drawn without one.
-    vi.setSystemTime(new Date(2026, 10, 30, 10, 11, 17))
-    for (const keystroke of ['l', 's', '\b', 'u', 's', 'b', '\r\n']) streams[0]!.emit('output', keystroke)
-    expect(output.join('')).toBe('\x1b[2m[10:11:17]\x1b[22m ls\busb\r\n')
-    output.length = 0
-    // A CRLF written in two pieces: the carriage return waits for the next write, and the line ends cleanly, the next
-    // line starting at column 0 with its own time — not indented as if the carriage return redrew the row.
-    vi.setSystemTime(new Date(2026, 10, 30, 10, 11, 18))
+    // A CRLF written in two pieces: each half is drawn as it came, and the screen gets the board's bytes exactly.
     streams[0]!.emit('output', 'one\r')
-    expect(output.join('')).toBe('\x1b[2m[10:11:18]\x1b[22m one')
+    expect(output.join('')).toBe('one\r')
     streams[0]!.emit('output', '\ntwo\r\n')
-    expect(output.join('')).toBe('\x1b[2m[10:11:18]\x1b[22m one\r\n\x1b[2m[10:11:18]\x1b[22m two\r\n')
+    expect(output.join('')).toBe('one\r\ntwo\r\n')
     session.dispose()
   })
 

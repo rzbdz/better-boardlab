@@ -96,7 +96,7 @@ export function BoardPage({ state, name, full, setFull, watched }: { state: Page
           <span className="gap" />
           <span className="st"><span className={`dot ${m.flags.gone || m.flags.offline ? 'bad' : status === 'live' ? 'live' : status === 'retry' || status === 'closed' ? 'warn' : ''}`} />{m.flags.gone ? '串口离线' : consoleStatusText(status, reason, STATUS_TEXT)}</span>
           {tab === 'tty' && <button className="ib" title="在串口里搜索（Ctrl+F）" aria-label="搜索" onClick={() => searchConsole(board.name, chosen)}><Icon name="search" /></button>}
-          {tab === 'tty' && <button className={`ib${clockOn ? ' on' : ''}`} aria-pressed={clockOn} title={clockOn ? '每行前面是读到它的时间；关掉就显示板子原样输出（固件自己画屏时用）' : '板子的原样输出；打开会在每行前面加读到它的时间'} aria-label="时间戳" onClick={() => { const next = !clockOn; setClockOn(next); setConsoleTime(board.name, chosen, next) }}><Icon name="clock" /></button>}
+          {tab === 'tty' && <button className={`ib${clockOn ? ' on' : ''}`} aria-pressed={clockOn} title={clockOn ? '每行旁边是读到它的时间（画在边上，不改进板子发来的数据）' : '关掉了时间；打开会在每行旁边显示读到它的时间'} aria-label="时间戳" onClick={() => { const next = !clockOn; setClockOn(next); setConsoleTime(board.name, chosen, next) }}><Icon name="clock" /></button>}
           {tab === 'tty' && <button className="ib" title="清屏（保留连接）" aria-label="清屏" onClick={() => clearConsole(board.name, chosen)}>清屏</button>}
           {tab === 'tty' && status !== 'live' && <button className="ib" title="现在重连串口" aria-label="重连" onClick={() => reconnectConsole(board.name, chosen)}>重连</button>}
           {dies.length > 1 && <span className="seg2">{dies.map(d => <button key={d} className={d === chosen ? 'on' : ''} onClick={() => setDie(d)}>{d}</button>)}</span>}

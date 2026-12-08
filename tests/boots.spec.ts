@@ -76,14 +76,15 @@ describe('the boot marks addon', () => {
     term.dispose()
   })
 
-  it('finds a boot line a console that shows times put its time in front of, even an anchored mark', async () => {
+  it('finds an anchored boot line at the row\'s first cell: the time is drawn beside the row, so the row holds only the board\'s words', async () => {
     const term = new Terminal({ cols: 80, rows: 5, scrollback: 20, allowProposedApi: true })
     term.open(document.createElement('div'))
     const addon = new BootMarksAddon()
     term.loadAddon(addon)
-    // `ROM v\d` is a mark that can match anywhere in a line; `^U-Boot SPL` is one written to be at the line's start.
+    // `ROM v\d` is a mark that can match anywhere in a line; `^U-Boot SPL` is one written to be at the line's start —
+    // and it is at cell 0, with no stamp of the page's in front (console-time.ts keeps the time out of the buffer).
     addon.setMarks([MARKS[0]!, ...MARKS.slice(2), { id: 'spl-start', title: 'U-Boot SPL', pattern: '^U-Boot SPL \\d{4}\\.\\d{2}', stage: 1, tone: 'spl' }])
-    await write(term, '\x1b[2m[10:11:12]\x1b[22m ROM v2.1\r\n\x1b[2m[10:11:13]\x1b[22m U-Boot SPL 2022.10 (Nov 10 2026)\r\n')
+    await write(term, 'first ROM v2.1\r\nU-Boot SPL 2022.10 (Nov 10 2026)\r\n')
     expect(addon.lines.map(line => line.id)).toEqual(['rom', 'spl-start'])
     term.dispose()
   })
