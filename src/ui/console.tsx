@@ -66,6 +66,10 @@ interface Live {
   onView: Set<() => void>
   /** Draw it in another of the console's schemes (see CONSOLE_THEMES), without touching what it holds. */
   theme(name: string): void
+  /** Whether each new line is drawn with the time it was read (see `savedConsoleTime`). */
+  time: boolean
+  /** Draw each new line with the time it was read, or the stream as it came; the choice is kept for this browser. */
+  setTime(on: boolean): void
   dispose(): void
 }
 
@@ -121,6 +125,10 @@ function open(board: string, die: string | undefined): Live {
     el, status: 'connecting', reason: null, onStatus: () => {}, onError: text => console.error(`Console input: ${text}`),
     // xterm takes a whole new theme when asked for one, and redraws what it holds with it.
     theme(name: string) { term.options.theme = CONSOLE_THEMES[consoleTheme(name)]!.theme },
+    // Turning the time off leaves what is drawn as it is and shows what follows as the board sent it: a firmware that
+    // paints its own screen (EDK2's shell, a boot menu) is then drawn exactly as it painted it.
+    time: savedConsoleTime(),
+    setTime(on: boolean) { live.time = on; session.setTime(on); rememberConsoleTime(on) },
     // At most once a frame, and only when the cell grid changes: resizing to the same rows and columns is what made
     // a maximised window shake (fit → reflow → resize event → fit …).
     fit() {
@@ -240,8 +248,9 @@ function open(board: string, die: string | undefined): Live {
   finder.onDidChangeResults(({ resultIndex, resultCount }) => live.onResults({ index: resultIndex, count: resultCount }))
   session = createConsoleSession({
     // Each line starts with the time it was read (the backend's own stamp for the backlog, the clock for what arrives): the
-    // question "when did the board say this" comes up on every log, and the time of day is all a console needs.
-    board, die, time: true,
+    // question "when did the board say this" comes up on every log, and the time of day is all a console needs. A
+    // person can turn it off for this browser (the console's toolbar), and then the stream is shown as it came.
+    board, die, time: live.time,
     // A firmware's full-screen status display is covered (console-cover.ts) against the rows this console really shows: an
     // erase is kept only when what follows it addresses a row the person can see.
     rows: () => term.rows,
@@ -269,6 +278,15 @@ export function reconnectConsole(board: string, die?: string) {
 
 /** Clear a board's console (a frontend's 清屏 button): the screen and its scrollback, without disconnecting. */
 export function clearConsole(board: string, die?: string) { lives.get(`${board}\0${die ?? ''}`)?.clear() }
+
+const TIME_KEY = 'boardlab.console.time'
+/** Whether this browser's consoles show each line's time. Kept per browser (not per console): it is a reader's choice. */
+export function savedConsoleTime(): boolean {
+  try { return localStorage.getItem(TIME_KEY) !== 'off' } catch { return true }
+}
+function rememberConsoleTime(on: boolean) { try { localStorage.setItem(TIME_KEY, on ? 'on' : 'off') } catch {} }
+/** Show each new line with the time it was read, or the stream as it came (a frontend's 时间 button). */
+export function setConsoleTime(board: string, die: string | undefined, on: boolean) { lives.get(`${board}\0${die ?? ''}`)?.setTime(on) }
 
 /** Open the search bar of a board's console (a frontend's 搜索 button). */
 export function searchConsole(board: string, die?: string) { lives.get(`${board}\0${die ?? ''}`)?.openSearch() }

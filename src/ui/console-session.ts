@@ -29,6 +29,9 @@ export interface ConsoleSession {
   readonly reason: string | null
   /** How the backend stamps a line with its time, as its hello said (ConsoleHello.stamp); null when it said none. */
   readonly stamp: string | null
+  /** Whether each line is drawn with the time it was read. Turning it off leaves the stream as the board sent it, so a
+   *  firmware that paints its own screen is shown exactly as it painted it. */
+  setTime(on: boolean): void
   /** Close a failed stream and connect again now; does nothing to a live or disposed session. */
   reconnect(): void
   /** Queue keyboard data for the next 8 ms batch. */
@@ -65,7 +68,10 @@ const utf8 = (value: string) => new TextEncoder().encode(value).length
 const hasText = (line: string) => line.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').replace(/[\r\n]/g, '').trim() !== ''
 
 export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSession {
-  const { board, die, onOutput, onStatus, onError, time } = options
+  const { board, die, onOutput, onStatus, onError } = options
+  // Whether each line is stamped where it is drawn; a person may turn it off on a live console (a firmware that paints
+  // its own screen is then shown exactly as it painted it), and what is already drawn stays as it was.
+  let time = !!options.time
   // What a firmware draws on a full-screen status display, as opposed to what it logs: see console-cover.ts. Each line
   // the stream sends through here is shown as a log — its screen erases covered — while a screen drawn on purpose is
   // kept as it is. The cover is per stream: it holds a sequence cut between two chunks.
@@ -340,6 +346,7 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
     get status() { return status },
     get reason() { return reason },
     get stamp() { return source_stamp },
+    setTime(on: boolean) { time = on },
     reconnect() { if (!disposed && status !== 'live') connect() },
     input(data) {
       if (disposed) return

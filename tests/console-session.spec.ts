@@ -358,6 +358,16 @@ describe('a firmware that repaints its status display while logging', () => {
     session.dispose()
   })
 
+  it('stops drawing the time when it is turned off, and the stream after it is the board\'s own', () => {
+    const session = timed()
+    streams[0]!.emit('output', 'first line\r\n')
+    session.setTime(false)
+    streams[0]!.emit('output', 'second line\r\n')
+    // What was drawn keeps its time; what follows is shown as it came (a firmware's own screen is then untouched).
+    expect(output.join('')).toBe('\x1b[2m[16:09:08]\x1b[22m first line\r\nsecond line\r\n')
+    session.dispose()
+  })
+
   it('reads a sequence the stream cut in two as one, so half an erase never reaches the screen', () => {
     const session = timed()
     streams[0]!.emit('output', '\x1b[2')

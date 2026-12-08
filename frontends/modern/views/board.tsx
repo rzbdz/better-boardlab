@@ -5,7 +5,7 @@
  */
 import { Fragment, useEffect, useState, type ReactNode } from 'react'
 import { api, type PageState } from '../../../src/ui/api.ts'
-import { clearConsole, reconnectConsole, searchConsole, SerialConsole, STATUS_TEXT, type ConsoleStatus } from '../../../src/ui/console.tsx'
+import { clearConsole, reconnectConsole, savedConsoleTime, searchConsole, SerialConsole, setConsoleTime, STATUS_TEXT, type ConsoleStatus } from '../../../src/ui/console.tsx'
 import { consoleStatusText } from '../../../src/ui/console-session.ts'
 import { actionTitle, lastRun, PURPOSES } from '../../../src/ui/format.ts'
 import { prefs } from '../../../src/ui/notify.ts'
@@ -74,6 +74,9 @@ export function BoardPage({ state, name, full, setFull, watched }: { state: Page
   const [status, setStatus] = useState<ConsoleStatus>('connecting')
   const [reason, setReason] = useState<string | null>(null)
   const [die, setDie] = useState<string | undefined>()
+  // Whether each new line is drawn with the time it was read: a reader's choice, kept for this browser. Turning it off
+  // shows a firmware's own screen (EDK2's shell, a boot menu) exactly as it painted it.
+  const [clockOn, setClockOn] = useState(savedConsoleTime)
   const ui = useUI()
   if (!board) return <div className="page"><section className="hero"><h1>没有这块板子</h1><p>可能被移除了。<a href="#/">回到板子</a></p></section></div>
   const m = model(board, state.you)
@@ -93,6 +96,7 @@ export function BoardPage({ state, name, full, setFull, watched }: { state: Page
           <span className="gap" />
           <span className="st"><span className={`dot ${m.flags.gone || m.flags.offline ? 'bad' : status === 'live' ? 'live' : status === 'retry' || status === 'closed' ? 'warn' : ''}`} />{m.flags.gone ? '串口离线' : consoleStatusText(status, reason, STATUS_TEXT)}</span>
           {tab === 'tty' && <button className="ib" title="在串口里搜索（Ctrl+F）" aria-label="搜索" onClick={() => searchConsole(board.name, chosen)}><Icon name="search" /></button>}
+          {tab === 'tty' && <button className={`ib${clockOn ? ' on' : ''}`} aria-pressed={clockOn} title={clockOn ? '每行前面是读到它的时间；关掉就显示板子原样输出（固件自己画屏时用）' : '板子的原样输出；打开会在每行前面加读到它的时间'} aria-label="时间戳" onClick={() => { const next = !clockOn; setClockOn(next); setConsoleTime(board.name, chosen, next) }}><Icon name="clock" /></button>}
           {tab === 'tty' && <button className="ib" title="清屏（保留连接）" aria-label="清屏" onClick={() => clearConsole(board.name, chosen)}>清屏</button>}
           {tab === 'tty' && status !== 'live' && <button className="ib" title="现在重连串口" aria-label="重连" onClick={() => reconnectConsole(board.name, chosen)}>重连</button>}
           {dies.length > 1 && <span className="seg2">{dies.map(d => <button key={d} className={d === chosen ? 'on' : ''} onClick={() => setDie(d)}>{d}</button>)}</span>}
