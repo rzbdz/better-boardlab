@@ -228,6 +228,9 @@ export function FlashDialog({ board, boards = [], close, onPackage, onSdk, initi
   const [whole, setWhole] = useState(true)
   const [chosen, setChosen] = useState<Set<string>>(new Set())
   const [reset, setReset] = useState(true)
+  // 高级配置, the plan and the choice: closed until asked for, so a plain flash stays two clicks. Opening it reads the
+  // plan if it is not read yet.
+  const [advanced, setAdvanced] = useState(false)
   useEffect(() => {
     if (!canPackage) { setMarkets([]); return }
     let live = true
@@ -288,9 +291,6 @@ export function FlashDialog({ board, boards = [], close, onPackage, onSdk, initi
   // Closing the dialog stops a file still being sent, and a plan still being read on the board host.
   useEffect(() => () => { sendStop.current?.abort(); planStop.current?.abort() }, [])
   // The package the plan shown belongs to, and the partitions chosen from it.
-  // `preset`: the plan's named selection (its medium) chosen instead of partitions one by one; `null` is the package
-  // whole, and a set of names is a choice of partitions.
-  const [preset, setPreset] = useState<string | null>(null)
   const plannedKey = useRef('')
   const tool = flasher.trim()
   // What the plan shown is of: the package, and the tool it would be written with (another tool writes other media). A
@@ -305,7 +305,7 @@ export function FlashDialog({ board, boards = [], close, onPackage, onSdk, initi
     // The same package again, with its plan read already: nothing to ask the board host for a second time.
     if (pkgKey === plannedKey.current && plan) return
     planStop.current?.abort(); planStop.current = null; plannedKey.current = pkgKey
-    setPlan(null); setPlanError(null); setPlanLine(null); setWhole(true); setChosen(new Set()); setPreset(null)
+    setPlan(null); setPlanError(null); setPlanLine(null); setWhole(true); setChosen(new Set())
     // A picked package is read at once; a link is read when asked (the host downloads it, and a link being typed is
     // not one yet). The tool goes with the read: typing it re-plans the package, not only the next one.
     if (board.lab?.canPlan) void readPlan()
@@ -321,21 +321,29 @@ export function FlashDialog({ board, boards = [], close, onPackage, onSdk, initi
     catch (error) { if (!stop.signal.aborted) { setPlanError((error as Error).message); setPlanLine(null) } }
     finally { if (planStop.current === stop) planStop.current = null }
   }
-  const selectable = plan ? plan.media.flatMap(medium => medium.partitions.filter(part => part.selectable && part.image).map(part => part.name)) : []
-  const partial = !!plan?.partial && selectable.length > 0
-  // The presets a plan names: a package whose layouts are for different media (a NOR flash and a disk) is chosen by
-  // which one the board boots from, not by reading two layouts' worth of names.
-  const presets = plan?.presets ?? []
-  const which = presets.find(item => item.id === preset) ?? null
-  const ready = source === 'sdk' ? !!sdk : !!pkg && (whole || !!which || chosen.size > 0)
+  // The partitions a person may pick, one entry per name: a package that places a partition on two media (the NOR
+  // flash and the disk) writes it on both when it is chosen — goflash's own unit — so it is one tile with both media
+  // said, not two tiles a person could pick apart into a flash the package never intends.
+  const pickable = useMemo(() => {
+    const byName = new Map<string, { name: string, hidden: boolean, media: string[], image: string | null }>()
+    for (const medium of plan?.media ?? []) for (const part of medium.partitions) {
+      if (!part.selectable || !part.image) continue
+      const seen = byName.get(part.name) ?? { name: part.name, hidden: !!part.hidden, media: [], image: part.image }
+      seen.hidden ||= !!part.hidden
+      seen.media.push(medium.id)
+      byName.set(part.name, seen)
+    }
+    return [...byName.values()]
+  }, [plan])
+  const partial = !!plan?.partial && pickable.length > 0
+  const ready = source === 'sdk' ? !!sdk : !!pkg && (whole || chosen.size > 0)
   const start = () => {
     if (source === 'sdk') { close(); return onSdk(sdk) }
     if (!pkg) return
     saveFlash(board.name, { source: source === 'file' ? 'market' : source, market, path: image ?? undefined, url: link || undefined, flasher: flasher.trim() || undefined })
     close()
     onPackage({ ...pkg, flasher: flasher.trim() || undefined,
-      ...(which ? { partitions: which.partitions, layout: which.layout } : !whole && chosen.size ? { partitions: [...chosen] } : {}),
-      ...(reset ? { reset: true } : {}) })
+      ...(!whole && chosen.size ? { partitions: [...chosen] } : {}), ...(reset ? { reset: true } : {}) })
   }
   const usable = (markets ?? []).filter(item => !item.error)
   const tabs: Array<[Source, string, string]> = [
@@ -419,34 +427,39 @@ export function FlashDialog({ board, boards = [], close, onPackage, onSdk, initi
               </select>
             : <input className='input' value={flasher} onChange={e => setFlasher(e.target.value)} placeholder='留空由后端按刷机包选' />}
         </label>
-        {pkg && board.lab?.canPlan && <div className='fl-plan' data-plan>
-          {!plan && !planLine && !planError && <button type='button' className='pill sm' onClick={() => void readPlan()}><Icon name='eye' />看看会写什么</button>}
-          {planLine && <div className='sub small'><span className='spin' /> {planLine}</div>}
-          {plan && <div className='sub small fl-plan-head'>这个包会写这些分区（按介质画出来{partial ? '；选「指定分区」后点分区名只刷它那一片' : ''}）</div>}
-          {planError && <div className='mv-note warn'>看不了这个包会写什么：{planError}<button type='button' className='pill sm inline-act' onClick={() => void readPlan()}>再试</button></div>}
-          {plan && <>
-            <PlanMap plan={plan} chosen={whole ? null : which ? new Set(which.partitions) : chosen} />
-            {plan.notes.map(note => <div key={note} className='mv-note'>{note}</div>)}
-            {(presets.length > 0 || partial) && <div className='field'>写哪些
-              <div className='chips' data-choices>
-                <button type='button' className={`chip${whole ? ' on' : ''}`} onClick={() => { setWhole(true); setPreset(null); setChosen(new Set()) }}>整包</button>
-                {presets.map(item => (
-                  <button type='button' key={item.id} className={`chip${preset === item.id ? ' on' : ''}`} aria-pressed={preset === item.id}
-                    title={item.about ?? undefined}
-                    onClick={() => { setWhole(false); setPreset(item.id); setChosen(new Set()) }}>{item.label}</button>
-                ))}
-                {partial && presets.length === 0 && <button type='button' className={`chip${!whole ? ' on' : ''}`} onClick={() => setWhole(false)}>指定分区</button>}
-              </div>
-              {which && <span className='sub small'>{which.about ?? `写 ${which.layout} 上的 ${which.partitions.length} 个分区`}</span>}
-              {/* The partitions one by one, as well as a preset: a package that names presets still lets a person
-                  choose single partitions, and a preset is only the starting point of that choice. */}
-              {!whole && (!which || preset === null) && <div className='chips'>{selectable.map(name => (
-                <button type='button' key={name} className={`chip${chosen.has(name) ? ' on' : ''}`} aria-pressed={chosen.has(name)}
-                  onClick={() => setChosen(now => { const next = new Set(now); if (next.has(name)) next.delete(name); else next.add(name); return next })}>{name}</button>
-              ))}</div>}
-            </div>}
-          </>}
-        </div>}
+        {pkg && board.lab?.canPlan && <section className='fl-plan fl-advanced' data-plan aria-expanded={advanced}>
+          <button type='button' className='fl-advanced-head' onClick={() => setAdvanced(open => { const next = !open; if (next && !plan && !planLine && !planError) void readPlan(); return next })} aria-controls='fl-advanced-body'>
+            <Icon name='expand' /><b>高级配置</b><span className='sub small'>看这个包会写哪些分区，只写其中几个，复位后从哪块启动</span>{plan && <span className='fl-advanced-state'>{whole ? '整包' : `已选 ${chosen.size} 个分区`}</span>}
+          </button>
+          {advanced && <div className='fl-advanced-body' id='fl-advanced-body'>
+            {!plan && !planLine && !planError && <button type='button' className='pill sm' onClick={() => void readPlan()}><Icon name='eye' />读取会写哪些分区</button>}
+            {planLine && <div className='sub small'><span className='spin' /> {planLine}</div>}
+            {plan && <div className='sub small fl-plan-head'>这个包会写这些分区。要写哪几个介质由刷机工具照板子自己决定，人这里挑的是分区。</div>}
+            {planError && <div className='mv-note warn'>读不了这个包会写什么：{planError}<button type='button' className='pill sm inline-act' onClick={() => void readPlan()}>再试</button></div>}
+            {plan && <>
+              <PlanMap plan={plan} chosen={whole ? null : chosen} />
+              {plan.notes.map(note => <div key={note} className='mv-note'>{note}</div>)}
+              {partial ? <div className='field'>写哪些
+                <div className='chips' data-choices>
+                  <button type='button' className={`chip${whole ? ' on' : ''}`} onClick={() => { setWhole(true); setChosen(new Set()) }}>整包</button>
+                  <button type='button' className={`chip${!whole ? ' on' : ''}`} data-choice='some' onClick={() => setWhole(false)}>指定分区</button>
+                </div>
+                {/* One tile per name: a partition the package places on two media is one choice, written on both;
+                    the boot chain's own (the vendor's `hidden`) says so and is choosable like any other. */}
+                <div className='chips fl-parts' hidden={whole} data-parts>
+                  {pickable.map(item => (
+                    <button type='button' key={item.name} className={`chip${chosen.has(item.name) ? ' on' : ''}`} aria-pressed={chosen.has(item.name)}
+                      title={item.hidden ? '启动链自己的分区（vendor 标记 hidden），和别的分区一样可以单独写' : undefined}
+                      onClick={() => setChosen(now => { const next = new Set(now); if (next.has(item.name)) next.delete(item.name); else next.add(item.name); return next })}>
+                      {item.name}{item.hidden && <em className='fl-sys'>系统</em>}{item.media.length > 1 && <span className='fl-tile-media'>{item.media.length} 个介质</span>}
+                    </button>
+                  ))}
+                </div>
+                {!whole && !chosen.size && <span className='sub small'>选一个或几个分区，或者回到「整包」。</span>}
+              </div> : <div className='sub small'>这个包只能整包写：它没有能单独挑的分区。</div>}
+            </>}
+          </div>}
+        </section>}
         <label className='check'><input type='checkbox' checked={reset} onChange={e => setReset(e.target.checked)} />刷完复位，从刚写的系统启动</label>
       </>}
     </>}

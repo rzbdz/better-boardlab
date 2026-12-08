@@ -681,6 +681,7 @@ describe('Modern frontend', () => {
 
   it('flashes an image of a market: the tree for the board\'s SoC, what it would write, chosen partitions and a reset', async () => {
     const dialog = () => document.querySelector('[role=dialog]') as HTMLElement
+    const advanced = () => dialog().querySelector('section.fl-advanced') as HTMLElement | null
     go('#/board/boardctrl-k1-deb1')
     await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K1-DEB1'), wait)
     fireEvent.click(await button(/^刷机/, document.querySelector('.controls') as HTMLElement))
@@ -698,25 +699,39 @@ describe('Modern frontend', () => {
     // Picking a package plans it at once, with the tool typed on this board before (the link test): its map is there
     // without asking for it.
     await waitFor(() => expect(plansOf().length).toBe(reads + 1), wait)
-    await waitFor(() => expect(dialog().querySelectorAll('.fl-map').length).toBe(1), wait)
+    // The plan is in 高级配置, closed until asked for: its summary says what it holds and the choice so far, and
+    // opening it draws both media's maps. Nothing offers a medium to choose: which of them the board gets is the
+    // flasher's own.
+    await waitFor(() => expect(advanced()).toBeTruthy(), wait)
+    expect(advanced()!.textContent).toContain('高级配置')
+    expect(advanced()!.querySelector('.fl-map')).toBeNull()
+    expect(advanced()!.querySelector('.fl-advanced-state')?.textContent).toBe('整包')
+    fireEvent.click(advanced()!.querySelector('button.fl-advanced-head')!)
+    await waitFor(() => expect(dialog().querySelectorAll('.fl-map').length).toBe(2), wait)
+    expect(dialog().textContent).not.toContain('NOR 启动')
+    expect(advanced()!.querySelector('[data-choices]')?.textContent).toContain('整包')
     // A look at another tab and back to the same image is not another package: its plan is kept, not asked for again.
     const plans = () => plansOf().length
     const once = plans()
     fireEvent.click(await tab(/^链接/, dialog()))
     fireEvent.click(await tab(/^镜像市场/, dialog()))
-    await waitFor(() => expect(dialog().querySelectorAll('.fl-map').length).toBe(1), wait)
+    await waitFor(() => expect(advanced()?.querySelectorAll('.fl-map').length).toBe(2), wait)
     expect(plans()).toBe(once)
     // A tool chosen for this board goes with the plan: the package is planned again with it.
     await waitFor(() => expect(screen.getByLabelText('刷机工具')).toBeTruthy(), wait)
     fireEvent.change(screen.getByLabelText('刷机工具'), { target: { value: 'tool-b' } })
     await waitFor(() => expect(plansOf().at(-1)!.body).toEqual({ board: 'boardctrl-k1-deb1', image: { market: 'shelf', path: 'soc-a/new.zip' }, flasher: 'tool-b' }), wait)
-    await waitFor(() => expect(dialog().querySelectorAll('.fl-map').length).toBe(1), wait)
-    // The plan's preset is offered by name: choosing it writes that medium and its partitions, not one by one.
-    await waitFor(() => expect(dialog().querySelector('[data-choices]')?.textContent).toContain('NOR 启动'), wait)
-    const choices = dialog().querySelector('[data-choices]') as HTMLElement
-    fireEvent.click(await button(/^NOR\s*启动$/, choices))
+    // 指定分区: one tile per name, the boot chain's own marked (系统) and choosable like the rest; `env` is on both
+    // media, one choice, said so. Choosing it writes it and nothing else -- no medium is named.
+    fireEvent.click(await button(/^指定分区$/, advanced()!.querySelector('[data-choices]') as HTMLElement))
+    const parts = advanced()!.querySelector('[data-parts]') as HTMLElement
+    const env = await button(/^env/, parts)
+    expect(env.textContent).toContain('2 个介质')
+    const fsbl = await button(/^fsbl/, parts)
+    expect(fsbl.textContent).toContain('系统')
+    fireEvent.click(env)
     fireEvent.click(await button('开始刷机', dialog()))
-    await waitFor(() => expect(calls.filter(c => c.path === 'api/flash/package').at(-1)?.body).toEqual({ board: 'boardctrl-k1-deb1', image: { market: 'shelf', path: 'soc-a/new.zip' }, flasher: 'tool-b', partitions: ['boot'], layout: 'nor', reset: true }), wait)
+    await waitFor(() => expect(calls.filter(c => c.path === 'api/flash/package').at(-1)?.body).toEqual({ board: 'boardctrl-k1-deb1', image: { market: 'shelf', path: 'soc-a/new.zip' }, flasher: 'tool-b', partitions: ['env'], reset: true }), wait)
     go('#/')
   })
 
@@ -809,8 +824,8 @@ describe('Modern frontend', () => {
     await waitFor(() => expect(dialog()?.querySelector('h2')?.textContent).toBe('刷机'), wait)
     expect(dialog().textContent).toContain('BOARDCTRL-K1-PICO')
     expect(dialog().querySelector('.fl-picked')?.textContent).toContain('soc-a/new.zip')
-    // Its backend cannot say what a package would write, so that is not offered.
-    expect(dialog().textContent).not.toContain('看看会写什么')
+    // Its backend cannot say what a package would write, so 高级配置 (which holds that) is not offered.
+    expect(dialog().textContent).not.toContain('高级配置')
     expect(dialog().querySelector('.fl-plan')).toBeNull()
     fireEvent.click(await button('取消', dialog()))
     go('#/')

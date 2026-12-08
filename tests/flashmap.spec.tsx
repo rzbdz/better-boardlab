@@ -35,6 +35,33 @@ describe('partition map', () => {
     expect(maps[1]!.textContent).toContain('没有可以画出来的分区')
   })
 
+  it('marks the boot chain\'s own partitions, and puts a name too narrow for its block below it rather than over it', () => {
+    const thin: FlashPlan = {
+      package: 'k3.zip', partial: true, notes: [],
+      media: [{ id: 'nor', label: 'NOR (mtd) · partition_4M.json', size: 4 * MiB, kind: 'nor', partitions: [
+        { name: 'bootinfo', offset: 0, size: 128 * 1024, image: 'bootinfo.bin', payload: 4096, selectable: true, hidden: true },
+        { name: 'fsbl', offset: 128 * 1024, size: 512 * 1024, image: 'FSBL.bin', payload: 512 * 1024, selectable: true },
+        { name: 'esos', offset: 640 * 1024, size: MiB, image: 'esos.itb', payload: MiB, selectable: true },
+        { name: 'uboot', offset: 1640 * 1024, size: null, image: 'u-boot.itb', payload: 2 * MiB, selectable: true },
+      ] }],
+    }
+    const { container } = render(<PlanMap plan={thin} />)
+    // The medium says what it is (NOR) beside its size, and the vendor's hidden partition says 系统 in its block.
+    expect(container.querySelector('.fl-map-heading')!.textContent).toContain('NOR')
+    expect(container.querySelector('.fl-map-track [data-hidden="true"]')).toBeTruthy()
+    const legend = [...container.querySelectorAll('.fl-map-legend li')].map(item => item.textContent)
+    expect(legend.find(row => row?.startsWith('bootinfo'))).toContain('系统')
+    expect(legend.find(row => row?.startsWith('fsbl'))).not.toContain('系统')
+    // A name that cannot fit its block is not drawn in it; it is drawn below, and no two names below share a line when
+    // they would overlap. The lane's names are never both in a block and below it.
+    // Only the partition-table lane (the first): the written lane names its own blocks by the same rule.
+    const lane = container.querySelector('.fl-map-lane')!
+    const blocks = [...lane.querySelectorAll('.fl-map-track span')].map(block => block.textContent ?? '')
+    const below = [...lane.querySelectorAll('.fl-map-names span')].map(name => name.textContent ?? '')
+    expect(below.length + blocks.filter(Boolean).length).toBe(4)
+    for (const name of below) expect(blocks.some(block => block.startsWith(name))).toBe(false)
+  })
+
   it('narrows what is written to the chosen partitions, and lights a block from its legend row', () => {
     const { container } = render(<PlanMap plan={plan} chosen={new Set(['root'])} />)
     const lanes = container.querySelectorAll('.fl-map')[0]!.querySelectorAll('.fl-map-lane')

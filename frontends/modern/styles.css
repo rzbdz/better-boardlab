@@ -670,28 +670,54 @@ body.console-full .detail{flex:1}
 .first-steps .n svg{width:14px;height:14px}
 
 /* a package's partition map (flashmap.tsx): one box per medium, lanes at true scale, ticks at boundaries, a legend that lights its block */
-.fl-map{display:grid;gap:var(--gap-1);padding:var(--gap-3);border-radius:12px;background:var(--elev);box-shadow:inset 0 0 0 1px var(--line)}
-.fl-map-heading{display:flex;flex-wrap:wrap;justify-content:space-between;gap:var(--gap-1) var(--gap-4);margin:0;font-size:12.5px}
-.fl-map-heading span{color:var(--sub);font-variant-numeric:tabular-nums}
-.fl-map-lane{display:grid;grid-template-columns:5em minmax(0,1fr);align-items:start;gap:10px;margin:0}
+/* the partition maps: one card per medium, stacked and wrapping as the dialog narrows */
+.fl-maps{display:grid;gap:var(--gap-2);grid-template-columns:repeat(auto-fit,minmax(260px,1fr));align-items:start}
+.fl-maps .fl-map{min-width:0}
+.fl-map{display:grid;gap:var(--gap-2);padding:var(--gap-3);border-radius:12px;background:var(--elev);box-shadow:inset 0 0 0 1px var(--line);min-width:0}
+.fl-map-heading{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;margin:0;font-size:12.5px;min-width:0}
+.fl-map-title{overflow-wrap:anywhere;flex:1 1 12em;min-width:0}
+.fl-map-meta{display:flex;align-items:center;gap:8px;color:var(--sub);font-variant-numeric:tabular-nums;white-space:nowrap}
+.fl-map-lane{display:grid;grid-template-columns:3.6em minmax(0,1fr);align-items:start;gap:10px;margin:0;min-width:0}
 .fl-lane-label{font-size:11.5px;color:var(--sub);line-height:24px}
+.fl-map-body{min-width:0;display:grid;gap:4px}
 .fl-map-track{position:relative;isolation:isolate;height:24px;border-radius:6px;background:var(--tile);overflow:hidden;box-shadow:inset 0 0 0 1px var(--line)}
 .fl-map-track span{position:absolute;top:0;height:100%;display:flex;align-items:center;overflow:hidden;min-width:1px;transition:outline-color .12s}
-.fl-map-track b{flex:none;padding:0 3px;font-size:10px;font-weight:600;white-space:nowrap}
-.fl-map-names{position:relative;height:15px;margin:0;font-size:10px;line-height:15px;color:var(--fg);font-variant-numeric:tabular-nums}
-.fl-map-names span{position:absolute;white-space:nowrap;overflow:visible;max-width:min(9em,55%);padding-left:2px}
+.fl-map-track b{flex:none;display:inline-flex;align-items:center;gap:3px;padding:0 3px;font-size:10px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* names too wide for their block sit below at their own offset, one non-overlapping row at a time */
+.fl-map-names{position:relative;margin:0;font-size:10px;line-height:15px;color:var(--fg);font-variant-numeric:tabular-nums}
+.fl-map-names span{position:absolute;white-space:nowrap;padding-left:2px;border-left:1px solid var(--faint);margin-left:-1px}
 .fl-map-track [data-kind="partition"]{background:#c9d6e6;color:#1b2a3c}
 .fl-map-track [data-kind="write"]{background:#16806f;color:#fff}
+.fl-map-track [data-hidden="true"]{background-image:repeating-linear-gradient(135deg,transparent 0 5px,rgba(23,26,32,.14) 5px 7px)}
 .fl-map-track [data-highlight="true"]{outline:2px solid var(--fg);outline-offset:-2px;z-index:3;min-width:3px}
-.fl-map-lane>div{min-width:0}
-.fl-map-boundary{position:absolute;inset-block:0;z-index:2;width:1px;background:rgba(23,26,32,.55);box-shadow:1px 0 rgba(255,255,255,.7);pointer-events:none}
-.fl-map-legend{display:flex;flex-wrap:wrap;gap:var(--gap-1) 14px;list-style:none;padding:0;margin:0}
-.fl-map-legend li{display:flex;align-items:center;gap:5px;font-size:11px;font-variant-numeric:tabular-nums;border-radius:4px;padding:1px 3px;cursor:default}
+.fl-map-sys,.fl-sys{font-style:normal;font-size:9px;font-weight:600;line-height:1;padding:1px 3px;border-radius:3px;background:rgba(23,26,32,.12);color:inherit;flex:none}
+.fl-map-legend{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:2px 12px;list-style:none;padding:0;margin:0}
+.fl-map-legend li{display:flex;align-items:center;flex-wrap:wrap;gap:4px 6px;font-size:11px;font-variant-numeric:tabular-nums;border-radius:4px;padding:1px 3px;cursor:default;min-width:0}
 .fl-map-legend li::before{content:"";width:.65rem;height:.65rem;border-radius:2px;flex:none}
-.fl-map-legend li span{color:var(--sub)}
+.fl-map-legend li strong{overflow-wrap:anywhere}
+.fl-map-legend li span{color:var(--sub);white-space:nowrap}
 .fl-map-legend li:is(:hover,:focus){outline:1px solid var(--blue);outline-offset:1px}
 .fl-map-legend [data-kind="partition"]::before{background:#c9d6e6}
 .fl-map-legend [data-kind="write"]::before{background:#16806f}
+.fl-map-legend li[data-hidden="true"]::before{background-image:repeating-linear-gradient(135deg,#c9d6e6 0 3px,rgba(23,26,32,.35) 3px 4px)}
+.fl-measure{position:absolute;left:-9999px;top:0;visibility:hidden;white-space:nowrap;font-size:10px;font-weight:600;pointer-events:none}
+/* 高级配置: a disclosure that holds the plan and the choice, closed by default so a plain flash is two clicks */
+.fl-advanced{border-radius:12px;background:var(--tile);box-shadow:inset 0 0 0 1px var(--line)}
+.fl-advanced[open]{background:var(--tile)}
+.fl-advanced-head{display:flex;align-items:center;gap:8px;padding:10px 12px;cursor:pointer;list-style:none;font-size:12.5px;flex-wrap:wrap}
+.fl-advanced-head::-webkit-details-marker{display:none}
+.fl-advanced-head svg.i{width:15px;height:15px;color:var(--sub);transition:transform .15s}
+.fl-advanced[open] .fl-advanced-head svg.i{transform:rotate(90deg)}
+.fl-advanced-head b{font-weight:600}
+.fl-advanced-head .sub{flex:1 1 12em;min-width:0}
+.fl-advanced-state{font-size:11.5px;font-weight:600;padding:2px 8px;border-radius:999px;background:var(--elev);box-shadow:inset 0 0 0 1px var(--line);white-space:nowrap}
+.fl-advanced-body{display:grid;gap:var(--gap-2);padding:0 12px 12px}
+.fl-advanced-body>.pill{justify-self:start}
+.fl-parts[hidden]{display:none}
+.fl-parts .chip{height:auto;min-height:26px;padding:3px 10px}
+.fl-tile-media{font-size:10px;color:var(--sub);margin-left:2px}
+.chip.on .fl-tile-media,.chip.on .fl-sys{color:color-mix(in srgb,var(--primary-fg) 75%,transparent)}
+.chip.on .fl-sys{background:rgba(255,255,255,.18)}
 :root.dark .fl-map-track [data-kind="partition"]{background:#33465e;color:#dce6f2}
 :root.dark .fl-map-legend [data-kind="partition"]::before{background:#33465e}
 :root.dark .fl-map-track [data-kind="write"]{background:#1f9d88}
