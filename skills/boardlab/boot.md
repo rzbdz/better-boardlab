@@ -54,10 +54,10 @@ boardd 管下载口，不要直接跑 `fastboot`，也不要跑别的加载脚�
 才会生效）——哪个产物、哪个构建目标，在这个 SDK 自己的 skill 里（`boardlab guidance --sdk <sdk>`）。
 
 1. SDK 构建产物不要拷回 workstation 再传：用上面的 `--sdk`，由板端主机按配方 scp 拉取。只有确实在本机生成、SDK 配方拿不到的自定义文件，才让 CLI 用 scp 送过去。此时把文件放在本机一个新目录，算 sha256；boardd 自带的固件不用拷，直接写名字，boardd 自己核对 sha256。
-2. 拿锁，让板子进下载模式，确认这颗芯片的下载口在：
+2. 拿锁，让板子进下载模式（`download` 保证停在下载模式；`reset` 只是尽力启动，不要用它等下载口），确认这颗芯片的下载口在：
    ```sh
    boardlab lock <板子> --for "内存启动 <内核版本>"
-   boardlab fastboot <板子>
+   boardlab download <板子>
    boardlab show <板子> --json
    ```
 3. 按顺序加载。参数是固件名或文件路径；boardd 每加载一个就等下载口重新出现再加载下一个（FSBL 后先等 8 秒，之后等 3 秒，最多再等 20 秒），每个文件的路径和 sha256 记进操作记录：
@@ -67,8 +67,8 @@ boardd 管下载口，不要直接跑 `fastboot`，也不要跑别的加载脚�
    ```
    某一步失败就停下，报告是第几个文件、输出和串口日志，不要无限重试。板子在第一个文件后停在 SPL 的 fastboot
    （串口 `U-Boot SPL`，下载口上显示 `Android Fastboot` 而不是下载模式）时，它已经不在 boardd 复位进的下载模式里：
-   用 `boardlab boot <板子> --no-reset <剩下的文件>` 接着加载，不要先 `fastboot` 复位。反过来，不加 `--no-reset`
-   的命令会先复位板子进下载模式，所以板子并没有停在等待态时不要加它。
+   用 `boardlab boot <板子> --no-reset <剩下的文件>` 接着加载，不要先 `download` 复位。反过来，不加 `--no-reset`
+   的命令会先用 `download` 复位板子进下载模式，所以板子并没有停在等待态时不要加它。
 4. 看串口确认真的起来了：`boardlab log <板子> --lines 300`。加载命令成功不算启动成功。
 5. 用完放锁；本机兜底目录用完删掉（结论和 sha256 已经在报告和操作记录里）。
 

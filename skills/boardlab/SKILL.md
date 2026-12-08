@@ -1,6 +1,6 @@
 ---
 name: boardlab
-description: 通过 boardlab CLI 使用实验室开发板和 SDK：先拿锁，再复位、fastboot、看串口、发命令；在构建服务器上租 SDK 源码树、编译、改代码（boardlab sdk）；用 SDK 的产物或本机文件内存启动、刷机，或用镜像市场里的镜像、刷机包（链接或文件）刷机，可以只刷几个分区；用完放锁。要操作开发板、编译并在板子上验证内核或固件、看板子串口输出、找新接上的板子时使用。
+description: 通过 boardlab CLI 使用实验室开发板和 SDK：先拿锁，再复位、进下载模式、看串口、发命令；在构建服务器上租 SDK 源码树、编译、改代码（boardlab sdk）；用 SDK 的产物或本机文件内存启动、刷机，或用镜像市场里的镜像、刷机包（链接或文件）刷机，可以只刷几个分区；用完放锁。要操作开发板、编译并在板子上验证内核或固件、看板子串口输出、找新接上的板子时使用。
 ---
 
 # 开发板（boardlab）
@@ -9,7 +9,7 @@ description: 通过 boardlab CLI 使用实验室开发板和 SDK：先拿锁，�
 
 ```sh
 boardlab lock <板子> --for "调试 U-Boot 网络"   # 被占用时退出码 3
-boardlab reset <板子>                          # 或 fastboot / boot --sdk / flash
+boardlab reset <板子>                          # 或 download / boot --sdk / flash
 boardlab log <板子> --lines 200                # 串口；send 可以发命令并等结果
 boardlab unlock <板子>                         # 锁没有时间限制，用完一定放
 ```
@@ -53,9 +53,9 @@ boardlab help --json [<命令>] # 同样内容给程序：{groups:[{id,title,com
 - 几个槽位放同一类板子时，用备注区分它们现在在做什么：`note <板> <一句话>`（如「对照用的板子」，最多 500 字），`note <板>` 看现在的，`note <板> --clear` 清掉。备注只给人看，不改名字；`list` 和 Modern 网页上都会显示。
 - 「空槽位」是还没登记板子的串口：`lab methods boardctrl --slot <主机>/s4` 看发现方式，`lab discover boardctrl --method <方式> --slot <主机>/s4 --yes` 在上面找板（会复位没登记的线）。
 - 板子识别不出来（`show <板> --json` 里 `soc` 为空、没有下载口、`lab.sdks` 为空）：拿锁后 `set <板> --soc <soc> --usb usb:<x-y> --fdl button` 补齐（也能改 `--model`、`--sdks`、`--reset-pin`、`--fdl-pin`）。boardd 用你锁上的租约去改。
-- `reset` 是让板子启动它自己的系统。`list` 写「复位：经 … 从介质启动」时复位会从板载介质启动；写「停在下载模式」时复位后停在下载模式，要用 `boot` 从内存启动。自定义槽位没有 fastboot 脚本的板子只能复位（`fastboot` 报「只能复位」），不要改槽位脚本。
+- `reset` 只是复位并**尽力**让板子启动它自己的系统：不保证进得去，复位后自己看串口（`log`、`console`）确认。需要板子**一定停在下载/刷机模式**时用 `download`（旧名 `fastboot`），不要拿 `reset` 代替；`boot`、`flash` 默认也会先复位进下载模式。`list` 的「复位：…」只写尽力启动还是停在下载模式，后端具体用什么办法（例如 `show <板> --json` 里的 `lab.mediaBoot.method`）是实现细节，不是保证。自定义槽位没有下载脚本的板子只能复位（`download` 报「只能复位」），不要改槽位脚本。
 - `lab.attention` 不为空：板子在等人按 RESET 之类的操作。复位、boot 放后台，把提示原样告诉用户，用户说做完了再 `confirm <board> --request <lab.attentionRequest>`。`lab.heldBy` 不为空：有人直接在 boardctrl 里租着，拿锁会失败，要等就 `queue`。
-- 后端能单独控制继电器时（`relay <board>` 会说不说）：`relay <board>` 列出通道，`relay <board> power pulse --ms 3000` 断电重启。复位和下载模式仍用 `reset`、`fastboot`；只在用户要求或它们做不到时才动线，并说明动了哪根。
+- 后端能单独控制继电器时（`relay <board>` 会说不说）：`relay <board>` 列出通道，`relay <board> power pulse --ms 3000` 断电重启。复位和下载模式仍用 `reset`、`download`；只在用户要求或它们做不到时才动线，并说明动了哪根。
 - 认板子只看 `list` 和扫描结果，不要猜 `/dev/ttyUSBn`。板子在哪台主机、怎么连，只有 boardd 知道，不要绕过它直接配置（boardlab 没覆盖的底层操作才用 `boardlab boardctrl …`，见下）。
 
 ## 测休眠和唤醒：用墙钟和状态，不用内核时间戳
