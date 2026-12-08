@@ -322,7 +322,9 @@ function LockBox({ state, board, m, act }: { state: PageState, board: Board, m: 
 
 function Facts({ board }: { board: Board }) {
   const { host, slot } = slotOf(board), mb = board.lab?.mediaBoot
-  const after = !mb ? null : mb.method === 'reset' ? '从介质启动' : mb.available ? `经 ${mb.method} 从介质启动` : `停在下载模式（${mb.why}）`
+  // What a reset guarantees, not the lab's own way of getting there: the method is the backend's mechanism (it is in
+  // the API state), while a reset only tries to boot the board's own system. Downloading leaves it in download mode.
+  const after = !mb ? null : mb.method === 'reset' ? '从介质启动' : mb.available ? '尽力从板载介质启动（不保证进系统）' : `停在下载模式（${mb.why}）`
   const rows: Array<[string, ReactNode]> = [
     ['主机', host], ['槽位', slot.toUpperCase()], ['SoC', board.soc?.toUpperCase()], ['型号', <ModelPicker key={board.name} name={board.name} product={board.product} saved={() => void refreshNow().catch(() => {})} />],
     ['串口', board.chips.map(c => `${c.die}${c.serialPath ? ` ${c.serialPath}` : ''} · ${c.baud}${c.online ? '' : '（不在线）'}`).join('\n') || null],

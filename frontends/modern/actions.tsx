@@ -131,7 +131,9 @@ export function useBoardActions(board: Board) {
         .catch(error => ui.fail(`没能接管 ${name}`, error))
         .finally(() => { void refreshNow().catch(() => {}); setAsked(board.name, 'force-take', false) })
     }} />),
-    reset: () => ask('复位', <>复位 <b>{name}</b>，板子会立即重启。{mb && !mb.available && <><br /><span className="warn-t">复位后它会停在下载模式：{mb.why}</span></>}</>, '复位', () => void run('reset', '复位', () => api.reset(board.name))),
+    reset: () => ask('复位', <>复位 <b>{name}</b>，板子会立即重启。{mb && (!mb.available
+      ? <><br /><span className="warn-t">复位后它会停在下载模式：{mb.why}</span></>
+      : mb.method !== 'reset' && <><br /><span className="warn-t">复位只是尽力从板载介质启动，进没进系统看串口；要保证停在下载模式用「进下载模式」。</span></>)}</>, '复位', () => void run('reset', '复位', () => api.reset(board.name))),
     download: () => ask('进下载模式', <>让 <b>{name}</b> 重启进 boot ROM，停在那里等下载文件。</>, '进下载模式', () => void run('download', '进下载模式', () => api.download(board.name))),
     /** The old action name, for a keyboard or a module view written before it. */
 

@@ -412,6 +412,19 @@ describe('Modern frontend', () => {
     go('#/')
   })
 
+  it('says what a reset guarantees, not the lab\'s mechanism, on the board page', async () => {
+    // This board's lab reports its own way around a strapped download mode (the mock calls it `rom-handoff`). The
+    // mechanism is the lab's, and a reset that takes it only tries the board's own boot: the row says that instead of
+    // presenting the mechanism as a promise (feedback #60).
+    go('#/board/boardctrl-k1-deb1')
+    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K1-DEB1'), wait)
+    await waitFor(() => expect(document.querySelector('.facts')?.textContent).toContain('复位后'), wait)
+    const facts = document.querySelector('.facts') as HTMLElement
+    expect(facts.textContent).toContain('尽力从板载介质启动')
+    expect(facts.textContent).not.toContain('rom-handoff')
+    go('#/')
+  })
+
   it('draws a log of just the time range asked for, and keeps drawing it as its pages are read', async () => {
     go('#/board/boardctrl-k1-cm1')
     await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K1-CM1'), wait)
