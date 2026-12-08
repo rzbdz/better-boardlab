@@ -8,8 +8,11 @@ function boardPlace(board: Board): string {
 
 function boardDetails(board: Board): string {
   const slot = board.lab && board.slotRef ? `  槽位 ${board.slotRef.split('/').slice(1).join('/')}` : ''
+  // What a reset guarantees, not how the lab does it: the backend's way around a strapped download mode is its own
+  // mechanism (it stays in `show --json`'s `lab.mediaBoot.method`), and a reset that takes it only tries to boot
+  // the board's own system. A person who needs the board left in its download mode uses `download`.
   const media = board.lab?.mediaBoot && board.lab.mediaBoot.method !== 'reset'
-    ? `  复位：${board.lab.mediaBoot.available ? `经 ${board.lab.mediaBoot.method} 从介质启动` : '停在下载模式'}` : ''
+    ? `  复位：${board.lab.mediaBoot.available ? '尽力从板载介质启动（不保证进系统，看串口）' : '停在下载模式'}` : ''
   // What someone wrote on the board (`boardlab note`), on the line that names it: how same kinds of boards tell apart.
   // One line, whatever was typed: the list keeps one line per board.
   const note = board.notes ? `  「${board.notes.replace(/\s+/g, ' ').trim()}」` : ''

@@ -85,3 +85,34 @@ describe('the skill on rescuing a board that will not boot', () => {
     expect(text).not.toMatch(/\/dev\/sd[a-z]/)
   })
 })
+
+/**
+ * The skill on what a reset guarantees (feedback #60): an agent reset a board and waited for a download device, which a
+ * reset never promised. A reset only tries the board's own boot, and whether it got there is read on the console; a
+ * board that must stop in its download mode is put there with download (fastboot is that command's old name), never
+ * with reset. The lab's own mechanism for booting a strapped board's media is not a guarantee and stays out of it.
+ */
+const guarantees = () => {
+  const part = skill.split('\n').find(text => text.startsWith('- `reset`'))
+  expect(part, 'the skill has a line on what reset does').toBeDefined()
+  return part!
+}
+
+describe('the skill on what a reset guarantees', () => {
+  it("says a reset only tries the board's own boot, and that the console says whether it got there", () => {
+    const text = guarantees()
+    expect(text).toMatch(/尽力/)
+    expect(text).toMatch(/不保证/)
+    expect(text).toMatch(/串口/)
+  })
+
+  it('sends a board that must stop in download mode to download, not reset', () => {
+    const text = guarantees()
+    expect(text).toMatch(/一定停在下载/)
+    expect(text).toMatch(/`download`/)
+    expect(text).toMatch(/不要拿 `reset` 代替/)
+    // The lab's way around a strapped download mode is a mechanism, not a promise: the skill names where to read it,
+    // and keeps any one lab's name for it out.
+    expect(text).not.toMatch(/brom|rom-handoff|media-handoff/)
+  })
+})
