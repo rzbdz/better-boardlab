@@ -33,6 +33,8 @@ class FakeEventSource {
 const streams = FakeEventSource.instances
 const input = vi.mocked(api.input)
 let output: string[]
+/** Each line the stream ended, in order: its shown text and the clock it was read at ('now' when the page read it). */
+let timedLines: Array<[string, string]>
 let statuses: ConsoleStatus[]
 let reasons: Array<string | null>
 let errors: unknown[]
@@ -40,7 +42,7 @@ let errors: unknown[]
 function open() {
   return createConsoleSession({
     board: 'a board', die: 'die/0',
-    onOutput: text => output.push(text),
+    onOutput: piece => { output.push(piece.text); for (const line of piece.lines) timedLines.push([line.show, line.clock.at === 'stamp' ? line.clock.stamp : 'now']) },
     onStatus: (status, reason) => { statuses.push(status); reasons.push(reason) },
     onError: error => errors.push(error),
   })
@@ -51,6 +53,7 @@ beforeEach(() => {
   vi.useFakeTimers()
   streams.length = 0
   output = []
+  timedLines = []
   statuses = []
   reasons = []
   errors = []
@@ -295,43 +298,31 @@ describe('a firmware that paints its own screen', () => {
     session.dispose()
   })
 
-  it('tells the page where each line ends — after showing something, not for a blank row or a redraw of nothing', () => {
-    const lines: string[] = []
-    const session = createConsoleSession({
-      board: 'a board', die: 'die/0',
-      onLine: line => lines.push(line.at === 'stamp' ? line.stamp : 'now'),
-      onOutput: () => {},
-      onStatus: () => {}, onError: () => {},
-    })
+  it('reports each line a chunk ends, with its text, after showing something — not for a blank row or a redraw of nothing', () => {
+    const session = open()
     streams[0]!.emit('output', 'first line\r\n\r\na blank line above is not timed\r\n', true)
-    // Two lines showed something, the empty row between them was left alone.
-    expect(lines).toEqual(['now', 'now'])
-    lines.length = 0
+    // Two lines showed something, the empty row between them was left alone, and each report carries the line's text.
+    expect(timedLines).toEqual([['first line', 'now'], ['a blank line above is not timed', 'now']])
+    timedLines.length = 0
     // A line written in several writes is timed once, by the write that ends it; a keystroke echo is not a line yet.
     for (const chunk of ['U-Boot ', 'SPL 2022.10', '\r\n']) streams[0]!.emit('output', chunk, true)
-    expect(lines).toEqual(['now'])
-    lines.length = 0
+    expect(timedLines).toEqual([['U-Boot SPL 2022.10', 'now']])
+    timedLines.length = 0
     // A progress bar redrawing its own row ends a line each time it redraws: a carriage return that redraws the row it
     // is on ends that line, so each redraw was read now (there is no line feed: the row is drawn over).
     streams[0]!.emit('output', ' 50%\r', true)
-    expect(lines).toEqual(['now'])
+    expect(timedLines).toEqual([[' 50%', 'now']])
     streams[0]!.emit('output', ' 75%\r', true)
-    expect(lines).toEqual(['now', 'now'])
+    expect(timedLines).toEqual([[' 50%', 'now'], [' 75%', 'now']])
     session.dispose()
   })
 
   it('reads the backend\'s own stamp for a backlog line, and the stamped line\'s time for an unstamped one after it', () => {
-    const lines: string[] = []
-    const session = createConsoleSession({
-      board: 'a board', die: 'die/0',
-      onLine: line => lines.push(line.at === 'stamp' ? line.stamp : 'now'),
-      onOutput: () => {},
-      onStatus: () => {}, onError: () => {},
-    })
+    const session = open()
     streams[0]!.emit('hello', { boot: 'one', stamp: '^\\[\\d{4}-\\d\\d-\\d\\d (\\d\\d:\\d\\d:\\d\\d)\\] ?' })
     streams[0]!.emit('history', ['[2026-11-05 14:39:11] old', 'unstamped', '', 'kept'])
     // A blank line in the backlog is drawn but not timed; a line without a stamp keeps the clock of the stamped one before.
-    expect(lines).toEqual(['14:39:11', '14:39:11', '14:39:11'])
+    expect(timedLines).toEqual([['[2026-11-05 14:39:11] old', '14:39:11'], ['unstamped', '14:39:11'], ['kept', '14:39:11']])
     session.dispose()
   })
 })

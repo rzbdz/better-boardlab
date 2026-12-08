@@ -270,15 +270,19 @@ function open(board: string, die: string | undefined): Live {
   gutter.setOn(live.time)
   inset(live.time)
   session = createConsoleSession({
-    // The board's bytes reach the screen exactly as they came. Each line's time is drawn beside its row instead, off
-    // until a person asks for it (the toolbar): writing a stamp into the stream shifted every cursor the firmware
-    // moved and broke its own screen.
+    // The board's bytes reach the screen exactly as they came. Each piece the session gives is written, and the times of
+    // the lines it ended are placed once xterm has parsed it (the callback): before that the buffer does not yet hold the
+    // line, so a time would land on the row above it. Writing a stamp into the stream itself is what broke a firmware's
+    // own screen — see `console-time.ts`.
     board, die,
-    onLine: line => {
-      const clock = line.at === 'stamp' ? clockOf(line.stamp) : null
-      gutter.stamp(clock ?? nowClock())
-    },
-    onOutput: data => term.write(data),
+    onOutput: ({ text, lines }) => term.write(text, () => {
+      // A piece ends at most one line (the session cuts the bytes there): once it is parsed the cursor is on the row
+      // below that line, so the time goes on the row the cursor left.
+      const line = lines[0]
+      if (!line) return
+      const clock = line.clock.at === 'stamp' ? clockOf(line.clock.stamp) : null
+      gutter.stamp(clock ?? nowClock(), term.buffer.active.baseY + term.buffer.active.cursorY - 1)
+    }),
     onStatus: (status, reason) => { live.status = status; live.reason = reason; live.onStatus(status, reason) },
     onError: error => live.onError(consoleErrorText(error)),
   })

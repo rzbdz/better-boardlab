@@ -35,9 +35,9 @@ const CLASS = 'xtime'
 
 /** Times drawn beside the console's rows. */
 export interface Gutter {
-  /** A line just ended and was read at `clock` (the clock format is `HH:MM:SS`: `clockOf` reads one): draw it beside
-   *  the line's row. Called after the write that ended the line was parsed, so the cursor is on the row below it. */
-  stamp(clock: Clock): void
+  /** Draw a line's time (format `HH:MM:SS`, what `clockOf` and `nowClock` give) beside the row `row` of the current
+   *  buffer. Put it on the row the write that ended the line left: called after that write was parsed. */
+  stamp(clock: Clock, row: number): void
   /** Draw the times, or stop (what is drawn stays until its row scrolls away). */
   setOn(on: boolean): void
   readonly on: boolean
@@ -124,11 +124,12 @@ export function createGutter(term: Terminal, options: { className?: string } = {
       // Turning it off takes off what is drawn; turning it on again starts with the lines after, never with old ones.
       if (!next) { for (const item of drawn.splice(0)) forget(item) }
     },
-    stamp(clock: Clock) {
+    stamp(clock: Clock, row: number) {
       if (!on || !canMark) return
-      // `stamp` is called after the write that ended a line has been parsed, so the cursor already sits on the next row:
-      // the marker is put one row up, on the line the time belongs to.
-      const marker = term.registerMarker(-1)
+      // The row the line ended on is given by the console (it read the buffer after the write), so the marker is put
+      // there: it moves with that line as the console scrolls.
+      const buffer = term.buffer.active
+      const marker = term.registerMarker(row - (buffer.baseY + buffer.cursorY))
       if (!marker) return
       let decoration: IDecoration
       try { decoration = decorate(marker, clock) } catch { return }

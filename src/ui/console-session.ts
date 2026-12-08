@@ -2,19 +2,28 @@
 import { api } from './api.ts'
 export type ConsoleStatus = 'connecting' | 'live' | 'closed' | 'retry'
 
+/** One piece of what the screen gets: the board's bytes, and the lines they ended (with the clock each was read at). */
+export interface ConsoleOutput {
+  /** The bytes, exactly as the board sent them. */
+  text: string
+  /**
+   * A line the bytes ended, and the clock it was read at — the backend's own stamp when its hello said how to read one,
+   * else the clock the page read the bytes. The page draws it beside the line's row once the bytes are parsed
+   * (`console-time.ts`), never into them. A blank line, or a redraw of nothing, is not here.
+   */
+  lines: Array<{ clock: { at: 'now' } | { at: 'stamp', stamp: string }, show: string }>
+}
 export interface ConsoleSessionOptions {
   board: string
   die?: string
-  onOutput: (text: string) => void
+  /**
+   * The screen's next piece: the board's bytes exactly as they came, cut at line ends so that each line's time can be
+   * placed once the bytes that ended it are parsed (the console writes the text, then stamps its lines).
+   */
+  onOutput: (piece: ConsoleOutput) => void
   /** `reason` says why a stream that is not live dropped, when boardd said (or the page could tell). */
   onStatus: (status: ConsoleStatus, reason: string | null) => void
   onError: (error: unknown) => void
-  /**
-   * A line of the stream ended: the page draws the time it was read beside that line's row, and it is not written into
-   * the stream (`console-time.ts`). The backlog calls it once per line, in order, before the line is drawn; live output
-   * calls it for each line a chunk ends, before the chunk is drawn. The console's own output never carries a stamp.
-   */
-  onLine?(clock: { at: 'now' } | { at: 'stamp', stamp: string }): void
 }
 
 export interface ConsoleSession {
@@ -53,7 +62,7 @@ const hasText = (line: string) => line.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').re
 const REDRAW = /\r(?!\n)/
 
 export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSession {
-  const { board, die, onOutput, onStatus, onError, onLine } = options
+  const { board, die, onOutput, onStatus, onError } = options
   // Where boardd left this viewer: what its last stream said it had been given. A reconnect asks for what came after
   // it (`since=`), so output printed twice, or scrolled out of the backlog, cannot be repeated or missed.
   let place: { epoch: string, at: number } | null = null
@@ -76,8 +85,10 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
   let silence: ReturnType<typeof setTimeout> | undefined
   let pending = '', inputTimer: ReturnType<typeof setTimeout> | undefined
   let chain = Promise.resolve()
-  // Whether the line being drawn has already shown something (one time per line, however many writes it arrives in).
+  // Whether the line being drawn has already shown something (one time per line, however many writes it arrives in),
+  // and the text of that unfinished line (for the backend's own stamp, which frames the whole line).
   let inLine = false
+  let inLineText = ''
 
   const report = (error: unknown) => {
     if (disposed) return
@@ -123,57 +134,58 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
     clearTimeout(silence)
     silence = setTimeout(() => { if (source === stream && !disposed) dropped('retry', '连接没有回应') }, SILENCE_MS)
   }
-  /** Tell the page a line ended here, once per line it shows: the page draws the time beside it (`console-time.ts`). */
-  const timed = (stamp: string | null) => {
-    if (!onLine) return
-    try { stamp === null ? onLine({ at: 'now' }) : onLine({ at: 'stamp', stamp }) }
-    catch (error) { report(error) }
-  }
   /**
-   * The board's output, drawn exactly as the board sent it. The page writes nothing of its own into the stream and folds
-   * no screen: a stamp written in front of a line moves every cursor address the firmware issues after it, and an EDK2
-   * boot paints its shell on the bottom row and its progress lines on the top — a page that edited the stream broke
-   * both (a verified failure, see `console-time.ts`). A line's time is a note to the page (`onLine`), drawn beside the
-   * row. Each line a chunk ends is timed once, after what it shows has been decided.
+   * The board's output, drawn exactly as the board sent it: the page writes nothing of its own into the stream and folds
+   * no screen. A stamp written in front of a line moves every cursor address the firmware issues after it, and a cover
+   * that folded a status display into log lines erased a screen the firmware painted — both broke an EDK2 boot in a way
+   * a real terminal showed (see `console-time.ts`). A line's time travels with the bytes that ended it, as a note the
+   * page draws beside the line once those bytes are parsed (`onOutput`), never into them.
+   *
+   * The bytes are cut at each line end, so the console writes a piece and then places the time of the line it ended: a
+   * line written in several writes is timed by the write that ends it, and a blank line or a redraw of nothing is drawn
+   * without one. `inLine` is a line already begun (it showed something in an earlier write).
    */
-  const draw = (data: string): string => {
-    if (!data) return ''
-    // Nothing is held back: everything a chunk says is drawn, in the order it came, so the screen gets every byte. A
-    // CRLF the board writes in two chunks comes as they arrive (`\r` ends the line, `\n` ends an empty one) — a line
-    // end either way, and what the screen draws is the board's own bytes either way.
+  const draw = (data: string): ConsoleOutput[] => {
+    if (!data) return []
+    const pieces: ConsoleOutput[] = []
     let out = ''
+    let lines: ConsoleOutput['lines'] = []
     let at = 0
-    // A line that shows something takes its time where it ends: a line written in several writes is timed once, by the
-    // write that ends it, and a blank line or a redraw of nothing is drawn without one. `inLine` is a line already
-    // begun (it showed something in an earlier write).
     let shows = inLine
+    let text = inLineText
     const flush = (piece: string, ends: boolean) => {
       out += piece
       // Whether this piece shows anything: an escape sequence, a carriage return or a line feed does not.
+      text += piece.replace(/[\r\n]/g, '')
       if (hasText(piece.replace(/[\r\n]/g, ''))) shows = true
       if (!ends) return
-      if (shows) timed(backendStamp(piece))
+      if (shows) lines.push({ clock: stampOf(text), show: text })
+      // Each line end closes a piece: what the screen gets next is written after this one's time is placed.
+      pieces.push({ text: out, lines })
+      out = ''
+      lines = []
       shows = false
       inLine = false
+      text = ''
     }
-    // The stream is drawn as it came: no erase folded into a line, no cursor rewrite. Each line end a chunk shows is
-    // timed once, where it is.
+    // The stream is drawn as it came: no erase folded into a line, no cursor rewrite. Each line end is timed once.
     for (const match of data.matchAll(/\r\n|\r(?!\n)|\n/g)) {
       const end = match.index! + match[0].length
       flush(data.slice(at, end), true)
       at = end
     }
     flush(data.slice(at), false)
+    if (out) pieces.push({ text: out, lines })
     // A line the write leaves unfinished is still being written only if it already shows something; a blank partial
     // line (no more than escape sequences so far) is still a blank row, not a line begun.
-    if (!/[\r\n]$/.test(out)) inLine = shows
-    return out
+    if (!/[\r\n]$/.test(data)) inLine = shows
+    inLineText = text
+    return pieces
   }
-  /** The time the backend stamped a line with, read off the line as it ends: its first group where the hello said it is. */
-  function backendStamp(piece: string): string | null {
-    if (!LOG_STAMP) return null
-    const match = LOG_STAMP.exec(piece)
-    return match?.[1] ?? null
+  /** The clock a line was read at: the backend's own stamp where the hello said how it stamps, else the clock now. */
+  function stampOf(line: string): ConsoleOutput['lines'][number]['clock'] {
+    const match = LOG_STAMP?.exec(line)
+    return match?.[1] ? { at: 'stamp', stamp: match[1] } : { at: 'now' }
   }
   /**
    * The backlog, drawn as it is: boardd's lines are what the board printed (a live journal is line by line, a boot log
@@ -181,20 +193,21 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
    * time of the stamped line before it, so a boot shows the clock of its reads rather than the second the page
    * happened to reconnect. A line that shows nothing is drawn and not timed.
    */
-  const backfill = (lines: readonly string[]) => {
+  const backfill = (lines: readonly string[]): ConsoleOutput => {
     let clock: string | null = null
+    const out: ConsoleOutput['lines'] = []
     for (const line of lines) {
       const match = LOG_STAMP?.exec(line)
       if (match) clock = match[1] ?? clock
-      if (line && hasText(line)) timed(clock)
+      if (line && hasText(line)) out.push({ clock: clock ? { at: 'stamp', stamp: clock } : { at: 'now' }, show: line })
     }
-    return lines.join('\r\n')
+    return { text: lines.join('\r\n'), lines: out }
   }
-  /** Text on the screen: the page's notice as it is; a line of the board's as the board sent it. */
+  /** Text on the screen: the page's notice as it is; a line of the board's, cut at its line ends so each is timed. */
   const write = (data: string, ofBoard = true) => {
     if (!data) return
-    if (!ofBoard) { onOutput(data); return }
-    onOutput(draw(data))
+    if (!ofBoard) { onOutput({ text: data, lines: [] }); return }
+    for (const piece of draw(data)) onOutput(piece)
   }
   /** A notice of the page's own: why the stream ended, a console brought up to date. */
   const note = (said: string) => write(said, false)
@@ -211,11 +224,13 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
     const missed = lines.length > 0 && lines[lines.length - 1] === '' ? lines.slice(0, -1) : lines
     if (!shown) {
       const body = backfill(missed)
-      note(body + (missed.length ? '\r\n' : ''))
+      // Every line the backlog holds is timed; the trailing carriage return that ends the last one is not a line.
+      onOutput({ text: body.text + (missed.length ? '\r\n' : ''), lines: body.lines })
       shown = true
     } else {
       const body = backfill(missed)
-      note(`\r\n\x1b[2m[${restarted ? `${RESTART_REASON}，` : ''}串口重新连接${missed.length ? `，补上断开期间的 ${missed.length} 行` : ''}]\x1b[0m\r\n` + (missed.length ? body + '\r\n' : ''))
+      note(`\r\n\x1b[2m[${restarted ? `${RESTART_REASON}，` : ''}串口重新连接${missed.length ? `，补上断开期间的 ${missed.length} 行` : ''}]\x1b[0m\r\n`)
+      if (missed.length) onOutput({ text: body.text + '\r\n', lines: body.lines })
     }
     attempts = 0
     restarted = false
@@ -230,6 +245,7 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
     closeSource()
     // A new stream is a new screen: a line the last one left half-said is not this one's.
     inLine = false
+    inLineText = ''
     setStatus(shown ? 'retry' : 'connecting')
     const stream = new EventSource(address())
     source = stream

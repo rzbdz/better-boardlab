@@ -28,8 +28,8 @@ describe('the console\'s times', () => {
     const term = new Term({ cols: 40, rows: 6, scrollback: 100, allowProposedApi: true })
     term.open(document.createElement('div'))
     const gutter = createGutter(term)
-    await write(term, 'alpha\r\n'); gutter.stamp('10:00:01')
-    await write(term, 'beta\r\n'); gutter.stamp('10:00:02')
+    await write(term, 'alpha\r\n'); gutter.stamp('10:00:01', 0)
+    await write(term, 'beta\r\n'); gutter.stamp('10:00:02', 1)
     await write(term, 'gamma\r\n')
     // Each time is on the line it was read for — not the line after it, and not the line before it.
     expect(drawn(term)).toEqual([{ line: 0, text: 'alpha' }, { line: 1, text: 'beta' }])
@@ -43,7 +43,7 @@ describe('the console\'s times', () => {
     const term = new Term({ cols: 40, rows: 4, scrollback: 10, allowProposedApi: true })
     term.open(document.createElement('div'))
     const gutter = createGutter(term)
-    await write(term, 'the line to keep\r\n'); gutter.stamp('09:00:00')
+    await write(term, 'the line to keep\r\n'); gutter.stamp('09:00:00', 0)
     await write(term, 'next\r\n')
     for (let i = 0; i < 10; i++) await write(term, `filler ${i}\r\n`)
     // Once the line is trimmed out of the scrollback its marker is gone and so is its time: nothing points at a row
@@ -53,7 +53,7 @@ describe('the console\'s times', () => {
     expect(gutter.on).toBe(false)
     expect(drawn(term)).toEqual([])
     // With it off, a stamp is a no-op.
-    expect(() => gutter.stamp('11:11:11')).not.toThrow()
+    expect(() => gutter.stamp('11:11:11', 0)).not.toThrow()
     expect(drawn(term)).toEqual([])
     gutter.dispose()
     term.dispose()
@@ -63,14 +63,14 @@ describe('the console\'s times', () => {
     const term = new Term({ cols: 40, rows: 6, scrollback: 100, allowProposedApi: true })
     term.open(document.createElement('div'))
     const gutter = createGutter(term)
-    await write(term, 'boot line one\r\n'); gutter.stamp('10:00:01')
-    await write(term, 'boot line two\r\n'); gutter.stamp('10:00:02')
+    await write(term, 'boot line one\r\n'); gutter.stamp('10:00:01', 0)
+    await write(term, 'boot line two\r\n'); gutter.stamp('10:00:02', 1)
     // A boot menu clears the display and paints at the top (EDK2, GRUB): the rows above are erased in place and xterm
     // takes their markers. Nothing may be left drawn at row -1 (above the screen); the times on those lines are gone.
     await write(term, '\x1b[2J\x1b[01;01Hmenu row one\r\nmenu row two\r\n')
     expect(drawn(term)).toEqual([])
     // Drawing goes on: the next lines are timed again, on their own rows.
-    await write(term, 'after the menu\r\n'); gutter.stamp('10:00:03')
+    await write(term, 'after the menu\r\n'); gutter.stamp('10:00:03', 2)
     await write(term, 'end\r\n')
     expect(drawn(term)).toEqual([{ line: 2, text: 'after the menu' }])
     gutter.dispose()
@@ -82,9 +82,9 @@ describe('the console\'s times', () => {
     term.open(document.createElement('div'))
     const gutter = createGutter(term)
     gutter.setOn(false)
-    await write(term, 'while off\r\n'); gutter.stamp('08:00:00')
+    await write(term, 'while off\r\n'); gutter.stamp('08:00:00', 0)
     gutter.setOn(true)
-    await write(term, 'while on\r\n'); gutter.stamp('08:00:01')
+    await write(term, 'while on\r\n'); gutter.stamp('08:00:01', 1)
     await write(term, 'end\r\n')
     expect(drawn(term)).toEqual([{ line: 1, text: 'while on' }])
     gutter.dispose()
