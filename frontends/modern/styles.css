@@ -359,10 +359,10 @@ body.console-full .detail{flex:1}
 .terminal{flex:1;min-height:0;padding:8px 4px 6px 18px;background:var(--console-bg,var(--term))}
 .terminal .xterm{height:100%}
 /* The time each line was read, drawn in the console's left margin beside its row (console-time.ts): a decoration, never
-   a byte in the board's stream. It takes the renderer's row height from the decoration element (kept one row tall), and
-   the console's dim foreground, so it reads as a margin and never covers the board's first cell — the console's box is
-   inset by its width while the times are on. */
-.terminal .xtime{color:color-mix(in srgb,var(--console-fg,var(--term-fg)) 45%,transparent);font-family:inherit;font-size:.82em;line-height:inherit;letter-spacing:.02em;font-variant-numeric:tabular-nums;user-select:none}
+   a byte in the board's stream. Its font family and size are set on the element itself (measured against the terminal's
+   own font, so the margin the console keeps clear is exactly the column the times take); this rule carries only the
+   look — the dim foreground, the small letter spacing that makes the digits line up, and no selection. */
+.terminal .xtime{color:color-mix(in srgb,var(--console-fg,var(--term-fg)) 45%,transparent);font-variant-numeric:tabular-nums;letter-spacing:.02em;white-space:nowrap;user-select:none}
 /* the floating "to the newest output" button: the console toolbar's pill, draggable, shown only when scrolled up */
 .terminal .jump{height:36px;min-width:36px;padding:0 11px;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;gap:6px;background:color-mix(in srgb,var(--console-fg,var(--term-fg)) 14%,var(--console-bg,var(--term)));color:var(--console-fg,var(--term-fg));font:600 12px var(--font);white-space:nowrap;box-shadow:0 0 0 1px rgba(255,255,255,.15),0 8px 24px rgba(0,0,0,.45);cursor:grab;user-select:none;animation:jump-in .18s cubic-bezier(.2,.8,.2,1)}
 .terminal .jump svg{width:15px;height:15px;flex:none}

@@ -23,6 +23,8 @@ const finder = vi.hoisted(() => ({
 vi.mock('@xterm/xterm', () => ({
   Terminal: class {
     cols = 80; rows = 24
+    // What xterm exposes of its own options: the console reads the time's font from here to size its margin.
+    options: Record<string, unknown> = { fontSize: 13, fontFamily: 'monospace' }
     get buffer() { return term.buffer }
     loadAddon() {} write() {} clear() {} dispose() {} onData() {}
     open(parent: HTMLElement) {
@@ -90,7 +92,7 @@ for (const [property, value] of [['clientWidth', 816], ['clientHeight', 616]] as
   Object.defineProperty(HTMLElement.prototype, property, { get: () => value, configurable: true })
 }
 
-const { SerialConsole, searchConsole, savedConsoleTime } = await import('../src/ui/console.tsx')
+const { SerialConsole, searchConsole, savedConsoleTime, setConsoleTime } = await import('../src/ui/console.tsx')
 const emit = (list: Array<() => void>) => act(() => { list.forEach(fn => fn()) })
 
 describe('the console\'s place in its output', () => {
@@ -225,6 +227,23 @@ describe('the console\'s time', () => {
     expect(savedConsoleTime()).toBe(false)
     localStorage.setItem('boardlab.console.time.gutter', 'on')
     expect(savedConsoleTime()).toBe(true)
+  })
+
+  // The margin the times are drawn in has to exist from the first paint: the times hang to the left of the grid, and
+  // a console whose box has no left padding clips them at its edge (a sliver of "00:00:00", which reads as a column
+  // too narrow). jsdom measures no canvas, so the measured width is 0 here — what this pins is that the box is padded
+  // on open at all, and by nothing once the time is off; the width itself is measured in a browser (console-time.spec).
+  it('pads the console\'s box for the time column as soon as it opens, and not while the time is off', async () => {
+    localStorage.clear()
+    const { container } = render(<SerialConsole board="time-a" dark={false} />)
+    await act(async () => {})
+    // The console's own box (the one xterm was opened into) is the only child of the host the page renders.
+    const box = container.firstElementChild!.firstElementChild as HTMLElement
+    expect(box.style.paddingLeft).toMatch(/^\d+px$/)
+    setConsoleTime('time-a', undefined, false)
+    expect(box.style.paddingLeft).toBe('0px')
+    setConsoleTime('time-a', undefined, true)
+    expect(box.style.paddingLeft).toMatch(/px$/)
   })
 })
 

@@ -30,14 +30,23 @@ export function nowClock(): Clock {
 
 /** How many of the most recent lines keep a time: beyond it, scrolling further back shows the output without one. */
 const MAX_TIMES = 20_000
-/** What a time is drawn in: `font-size` follows the terminal's own cell height, set as a style, so it stays one row. */
+/** The class a time is drawn with: the page's rule gives it the look, `style()` gives it the font and the column. */
 const CLASS = 'xtime'
+/** The size a time is drawn at, relative to the terminal's own text: one smaller step, still a full row. */
+const SIZE = 0.82
+/** The space between a time and the console's first column, so the two are not read as one word. */
+export const GAP = 12
+/** The widest a time gets: what it is measured for, and what the console's margin is made of. */
+const SAMPLE = '00:00:00'
 
 /** Times drawn beside the console's rows. */
 export interface Gutter {
   /** Draw a line's time (format `HH:MM:SS`, what `clockOf` and `nowClock` give) beside the row `row` of the current
    *  buffer. Put it on the row the write that ended the line left: called after that write was parsed. */
   stamp(clock: Clock, row: number): void
+  /** How wide a time is in this terminal's own font, in px: what the console keeps clear of its first column. A page
+   *  that cannot measure text (a test's jsdom) gets a worst-case estimate instead of nothing. */
+  width(): number
   /** Draw the times, or stop (what is drawn stays until its row scrolls away). */
   setOn(on: boolean): void
   readonly on: boolean
@@ -63,13 +72,47 @@ export function createGutter(term: Terminal, options: { className?: string } = {
     // right-aligned against it, so it reads as a margin and never covers the board's own first cell.
     element.textContent = clock
     element.classList.add(options.className ?? CLASS)
+    // The font is set here, not inherited: the margin the console keeps clear is measured in the terminal's own font,
+    // so the time must be drawn in that same font and size, or the measurement and the glyphs disagree.
+    const font = fontOf()
+    element.style.fontFamily = font.family
+    element.style.fontSize = `${font.size}px`
     element.style.left = 'auto'
     element.style.right = '100%'
     element.style.width = 'auto'
     element.style.whiteSpace = 'nowrap'
     element.style.textAlign = 'right'
-    element.style.paddingRight = '10px'
+    element.style.paddingRight = `${GAP}px`
     element.style.pointerEvents = 'none'
+  }
+  // What a time is drawn in: the terminal's own family at one size step down. A resize or another scheme that changes
+  // the font is picked up on the next measure (the font string changes).
+  let measured: { font: string, width: number } | null = null
+  const fontOf = (): { family: string, size: number } => {
+    const options = (term as unknown as { options?: { fontSize?: number, fontFamily?: string } }).options
+    return { family: options?.fontFamily ?? 'monospace', size: Math.round((options?.fontSize ?? 13) * SIZE * 10) / 10 }
+  }
+  const width = (): number => {
+    try {
+      const font = fontOf()
+      const spec = `${font.size}px ${font.family}`
+      if (measured?.font === spec) return measured.width
+      // Measured through the terminal's own window: boardd serves one page per document, but a test (jsdom) and the
+      // page agree on this only if the canvas comes from the document the terminal is in.
+      const doc = (term as unknown as { element?: { ownerDocument?: Document } }).element?.ownerDocument ?? document
+      const canvas = doc.createElement('canvas').getContext('2d')
+      if (canvas) {
+        canvas.font = spec
+        // A pixel of slack, and one more: the page's own rule adds `letter-spacing: .02em`, and a column a hair too
+        // narrow clips the leading digit.
+        measured = { font: spec, width: Math.ceil(canvas.measureText(SAMPLE).width) + 2 }
+      } else {
+        // No canvas to measure with (jsdom): a worst-case cell count, so a console opened in a test still reserves a
+        // column rather than none. Real browsers always have one.
+        measured = { font: spec, width: Math.ceil(font.size * 5) }
+      }
+      return measured.width
+    } catch { return 0 }
   }
   const decorate = (marker: IMarker, clock: Clock): IDecoration => {
     const decoration = term.registerDecoration({ marker, anchor: 'left', x: 0, width: 1, height: 1, layer: 'top' })
@@ -118,6 +161,7 @@ export function createGutter(term: Terminal, options: { className?: string } = {
   const offParsed = term.onWriteParsed(prune)
   return {
     get on() { return on },
+    width,
     setOn(next: boolean) {
       if (on === next) return
       on = next

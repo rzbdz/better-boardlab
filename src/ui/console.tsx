@@ -13,7 +13,7 @@ import { Terminal } from '@xterm/xterm'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { BootRail } from './bootrail.tsx'
 import { BootMarksAddon, bootMarks, forgetBootMarks, type BootLine, type BootMark } from './boots.ts'
-import { clockOf, createGutter, nowClock } from './console-time.ts'
+import { clockOf, createGutter, GAP, nowClock } from './console-time.ts'
 import { CONSOLE_WORDS, consoleErrorText, createConsoleSession, type ConsoleSession } from './console-session.ts'
 
 import type { ConsoleStatus } from './console-session.ts'
@@ -122,16 +122,20 @@ function open(board: string, die: string | undefined): Live {
   const gutter = createGutter(term)
   // Room for the time in the console's left margin: the terminal's box is moved right by the width of a time plus a
   // gap, so the decoration drawn at `right: 100%` lands in that margin and never over the board's first cell. With the
-  // times off the box is the whole console again. Applied before a fit, which then measures the new box.
+  // times off the box is the whole console again. The padding goes on the box itself and is set again whenever xterm
+  // opens, because a console opened for the first time has not measured a font yet — a margin applied only after the
+  // first fit left a fresh console clipping its times at its left edge.
   let hostInset = ''
+  const paint = () => {
+    const room = live.time ? gutter.width() + GAP : 0
+    // The page's own padding is the box's inset when it said one; until it does, the creation's `inset: 0` stays.
+    if (hostInset) live.el.style.inset = hostInset
+    live.el.style.paddingLeft = `${room}px`
+  }
   const inset = (on: boolean) => {
     if (!opened) return
-    const cell = (term as unknown as { _core?: { _renderService?: { dimensions?: { css?: { cell?: { width?: number } } } } } })._core?._renderService?.dimensions?.css?.cell?.width
-    // The time is `HH:MM:SS` at `.82em`: eight-ish cells of this font, plus a 10 px gap. The box keeps the page's own
-    // inset and the time's margin is added to its left.
-    const room = on ? Math.max(60, Math.round((cell ?? 8) * 8.6) + 10) : 0
-    live.el.style.inset = hostInset
-    live.el.style.paddingLeft = `${room}px`
+    live.time = on
+    paint()
     live.fit()
   }
   // Ctrl+F (Cmd+F on a Mac) in the console opens its search instead of being typed to the board.
@@ -149,11 +153,14 @@ function open(board: string, die: string | undefined): Live {
     // paints its own screen (EDK2's shell, a boot menu) is then drawn exactly as it painted it.
     time: savedConsoleTime(),
     setTime(on: boolean) { live.time = on; gutter.setOn(on); rememberConsoleTime(on); inset(on) },
-    place(next: string) { hostInset = next; inset(live.time) },
+    place(next: string) { hostInset = next; paint(); if (opened) live.fit() },
     // At most once a frame, and only when the cell grid changes: resizing to the same rows and columns is what made
     // a maximised window shake (fit → reflow → resize event → fit …).
     fit() {
       if (!opened) { term.open(el); opened = true; el.querySelector('.xterm-viewport')?.addEventListener('scroll', () => look(), { passive: true }) }
+      // The terminal's own font is now known (a resize or another scheme may have changed it): the time's margin is
+      // measured against it again before the grid is proposed, so the margin and the columns it leaves agree.
+      paint()
       cancelAnimationFrame(frame)
       frame = requestAnimationFrame(() => {
         if (!el.isConnected || !el.clientWidth || !el.clientHeight) return
