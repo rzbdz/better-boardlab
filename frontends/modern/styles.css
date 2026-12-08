@@ -352,6 +352,7 @@ body.console-full .detail{flex:1}
 .ctb .st{display:flex;align-items:center;gap:6px;color:color-mix(in srgb,var(--console-fg,var(--term-fg)) 60%,transparent);margin-right:4px}
 .ctb .ib{height:28px;min-width:28px;padding:0 8px;border-radius:999px;display:grid;place-items:center;color:color-mix(in srgb,var(--console-fg,var(--term-fg)) 80%,transparent);font-weight:600}
 .ctb .ib:hover{background:color-mix(in srgb,var(--console-fg,var(--term-fg)) 12%,transparent)}
+.ctb .ib.on{background:color-mix(in srgb,var(--console-fg,var(--term-fg)) 14%,transparent);color:var(--console-fg,var(--term-fg))}
 .ctb .gap{flex:1}
 .seg2{display:inline-flex;padding:2px;border-radius:999px;background:color-mix(in srgb,var(--console-fg,var(--term-fg)) 10%,transparent)}
 .seg2 button{height:22px;padding:0 9px;border-radius:999px;color:color-mix(in srgb,var(--console-fg,var(--term-fg)) 60%,transparent);font-size:11.5px}.seg2 button.on{background:var(--console-fg,var(--term-fg));color:var(--console-bg,var(--term))}

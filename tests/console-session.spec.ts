@@ -358,6 +358,42 @@ describe('a firmware that repaints its status display while logging', () => {
     session.dispose()
   })
 
+  it('stops drawing the time when it is turned off, and the stream after it is the board\'s own', () => {
+    const session = timed()
+    streams[0]!.emit('output', 'first line\r\n')
+    session.setTime(false)
+    streams[0]!.emit('output', 'second line\r\n')
+    // What was drawn keeps its time; what follows is shown as it came (a firmware's own screen is then untouched).
+    expect(output.join('')).toBe('\x1b[2m[16:09:08]\x1b[22m first line\r\nsecond line\r\n')
+    session.dispose()
+  })
+
+  it('hands the board\'s stream to the screen untouched with the time off, a firmware\'s own screen included', () => {
+    const session = timed()
+    session.setTime(false)
+    // A full-screen UI: an alternate screen, an erase, addresses, colour, and a redraw over its own row. Every byte is
+    // the board's: the page adds no time, folds no display into log lines, and rewrites no carriage return.
+    const ui = '\x1b[?1049h\x1b[2J\x1b[01;01H\x1b[32mEDK2\x1b[0m\r\x1b[K\x1b[02;01H> '
+    streams[0]!.emit('output', ui)
+    expect(output.join('')).toBe(ui)
+    // The backlog is the lines boardd gave, as they are: the backend's own stamp stays in the text, not drawn as ours.
+    streams[0]!.emit('hello', { boot: 'one', stamp: '^\\[\\d{4}-\\d\\d-\\d\\d (\\d\\d:\\d\\d:\\d\\d)\\] ?' })
+    streams[0]!.emit('history', ['[2026-12-07 16:09:08] plain'])
+    expect(output.join('')).toContain('[2026-12-07 16:09:08] plain')
+    expect(output.join('')).not.toContain('\x1b[2m[16:09:08]')
+    session.dispose()
+  })
+
+  it('starts a fresh line when the time is switched, so neither mode reads the other\'s half-line', () => {
+    const session = timed()
+    streams[0]!.emit('output', 'half a line')
+    session.setTime(false)
+    streams[0]!.emit('output', 'done\r\n')
+    // The half-line drawn before the switch keeps its own time; the rest is the board's, with no stamp of ours.
+    expect(output.join('')).toBe('\x1b[2m[16:09:08]\x1b[22m half a linedone\r\n')
+    session.dispose()
+  })
+
   it('reads a sequence the stream cut in two as one, so half an erase never reaches the screen', () => {
     const session = timed()
     streams[0]!.emit('output', '\x1b[2')
