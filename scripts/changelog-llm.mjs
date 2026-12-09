@@ -15,34 +15,51 @@ const [since, to = 'HEAD'] = process.argv.slice(2)
 if (!since) { console.error('usage: changelog-llm.mjs <since> [to]'); process.exit(2) }
 const log = execFileSync('git', ['log', '--no-merges', '--reverse', '--pretty=format:%h %s%n%b', `${since}..${to}`], { encoding: 'utf8', maxBuffer: 1 << 28 }).trim()
 
-const system = `You write boardlab's release changelog from its commit log. Output English markdown only: no title,
-no heading of your own, no preamble, no closing line, no code fences.
+const system = `You write boardlab's release changelog from its commit log. Output English prose only: no title,
+no heading, no preamble, no code fences, no bullet list.
 
 boardlab is a control plane for shared development-board labs: boards, slots, locks, consoles, boot, flash, SDKs,
 markets, modules and web frontends. This repository is the generic distribution; a vendor or site module market is a
 different repository, so its commands and firmware are not this release's changes even when a commit mentions them.
 
 ## Shape
-A flat list of "- " bullets, each one line, most important first. No sections, no paragraphs. A release with three
-changes is three lines. Say the change first, in the words a user of boardlab would use ("Remove the Modules tab, which
-the market page duplicates", "Add bpi-f3 and Muse-Card board drawings", "Rewrite the README as a product page"), then
-the reason after "because" or a dash only if it is not obvious.
+A few short paragraphs separated by a blank line, most important first. Each paragraph is exactly ONE short
+sentence — one user-facing change, named in the words a person would use. Start with a plain verb (Add, Improve,
+Optimize, Fix, Remove) and name the thing, not the mechanism: "Optimize the console timestamp display effect." /
+"Add bpi-f3 and Muse-Card board drawings." / "Clarify what a reset guarantees." About a dozen words; the reader
+cares what changed for them, not which row, font or edge case was involved. Never lead with a label — no
+"Feature:", "Fix:", "UI:" or any tag.
+
+At most five paragraphs, then one closing line on its own: a single general sentence that folds in every other
+user-visible change without naming any of them, such as "Plus other fixes and improvements." Write it whenever
+anything visible is left out — which is most releases — and omit it only when the paragraphs already say
+everything.
+
+Aim low. Most releases are ONE short sentence and the closing line. A second sentence is only for a second,
+unrelated change of the same weight — never for a small fix that merely happens to be in the same range. A long
+range (a stable release covers a whole line) does not earn a longer list. A tweak to how something already works —
+loading, a veil, alignment, scroll, spacing, a corner of a panel, a fix to a fix — never gets its own sentence; it
+goes in the closing line. When unsure a change is a highlight, it is not.
+
+## Cluster, do not enumerate
+A sentence is one change, not one commit. Group the commits by the surface a person meets them on — the console,
+the log panel, the board page, the flash plan, a command, a setting — and give each group one short name. A feature
+and every commit that fixes, tunes or re-defaults it are that one group: ten commits about how a console line's time
+is drawn are the one sentence "Optimize the console timestamp display effect.", not ten. If two sentences would be
+about the same surface, they are one sentence. Never let one change expand into several sentences, and never write
+the same sentence twice.
 
 ## Choosing
-- One bullet per change a person using boardlab can see or feel: a page, a command, a behaviour, a default.
-- Merge the commits that are one change: a feature and its fixes, a rename and its call sites, a picture and its rule.
-- Leave out commit mechanics (tests, typos, refactors, dependency bumps, doc-only edits), release marker commits,
-  and anything the commits do not say. Do not invent.
-- Leave out work a module market owns: a command, firmware, page or board list that lives in a vendor's or a site's
-  market module is not a change to this distribution.
+- Keep what a person using boardlab can see or feel: a page, a command, a behaviour, a default.
+- Mind a change's kind — feature, fix, performance, UI — only to judge whether it is worth naming; never write the
+  kind as a label.
+- Leave out commit mechanics (tests, typos, refactors, dependency bumps, doc-only edits, bare "core: <version>"
+  bumps), release marker commits, and anything the commits do not say. Do not invent.
+- Leave out work a module market owns: a command, firmware, page or board list in a vendor's or site's market
+  module is not a change to this distribution.
 - Do not name internal hosts, addresses, credentials, machines or teams.
-- Every change appears exactly once: never write the same bullet twice, and never let one change expand into several
-  bullets that say the same thing.
 
-A long range (a stable release covers a whole line) still gets one line per change: at most 20 bullets, prefer the
-most important changes and leave the small ones out, rather than making the list long.
-
-Do not write an introduction. If nothing user-visible changed, output nothing.`
+If nothing user-visible changed, output nothing.`
 
 const base = (process.env.CHANGELOG_LLM_URL ?? '').replace(/\/$/, '')
 const model = process.env.CHANGELOG_LLM_MODEL
@@ -55,7 +72,7 @@ if (process.env.CHANGELOG_LLM_KEY) headers.Authorization = `Bearer ${process.env
 let response
 try {
   response = await fetch(`${base}/chat/completions`, { method: 'POST', headers, signal: AbortSignal.timeout(timeoutMs),
-    body: JSON.stringify({ model, temperature: 0.2, max_tokens: 2000,
+    body: JSON.stringify({ model, temperature: 0.2, max_tokens: 8000,
       messages: [{ role: 'system', content: system }, { role: 'user', content: `Commits ${since}..${to}, oldest first:\n\n${log}` }] }) })
 } catch (error) { console.error(`${base}/chat/completions: ${error.message}`); process.exit(1) }
 if (!response.ok) { console.error(`${base}/chat/completions: ${response.status} ${await response.text()}`); process.exit(1) }

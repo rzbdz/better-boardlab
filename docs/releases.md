@@ -43,7 +43,11 @@ The output directory contains:
 - `release.json`, recording the distribution version, full source revision, tarball filename, SHA-256 digest, and the tagged core version and full revision;
 - `CHANGELOG.md`, the release notes: written by a model from the commits since the previous release (an OpenAI-compatible
   endpoint named by `CHANGELOG_LLM_URL`/`CHANGELOG_LLM_MODEL`/`CHANGELOG_LLM_KEY`, else `OPENAI_BASE_URL`/`OPENAI_API_KEY`),
-  or the commit subjects when no endpoint is set or the model does not answer — which the build says on stderr.
+  or the commit subjects when no endpoint is set or the model does not answer — which the build says on stderr. The notes
+  are highlight prose, not a list: at most five short paragraphs (one sentence each), one per user-facing change, with a
+  feature and all its follow-up fixes clustered into a single sentence, then one general line such as "Plus other fixes and
+  improvements." for everything else. An RC counts from the previous RC; a stable release counts from the previous stable
+  release.
 
 The tarball also contains `VERSION`, `REVISION`, `CORE_VERSION`, `CORE_REVISION` and `CHANGELOG.md`, so an installed
 machine's page can show what the release changed. Before archiving, the staged CLI must report the same distribution

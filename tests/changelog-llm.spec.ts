@@ -55,6 +55,30 @@ describe('release notes from the commits', () => {
     } finally { api.close() }
   })
 
+  it('asks for a few short highlights clustered by change, then one general closing line', async () => {
+    let asked: { messages?: Array<{ role: string, content: string }> } = {}
+    const api = await endpoint(body => {
+      asked = JSON.parse(body)
+      return {}
+    })
+    try {
+      await run(api.url)
+      const system = asked.messages?.[0]?.content ?? ''
+      // The shape the owner asked for: a handful of one-change sentences, not a bullet per commit and not a wall.
+      expect(system).toMatch(/at most five paragraphs/i)
+      expect(system).toMatch(/exactly ONE short\s+sentence/i)
+      // The leftover changes fold into one broad closing line, never an enumeration.
+      expect(system).toMatch(/plus other fixes and improvements/i)
+      expect(system).toMatch(/folds in every other\s+user-visible change without naming any of them/i)
+      // A feature and its follow-up fixes are one paragraph: the timestamp cluster is the worked example.
+      expect(system).toMatch(/ten commits about how a console line's time/)
+      expect(system).toMatch(/Optimize the console timestamp display effect/)
+      // No category tag in the output.
+      expect(system).toMatch(/no bullet list/i)
+      expect(system).toMatch(/Never lead with a label[^\n]*\n"Feature:", "Fix:", "UI:"/)
+    } finally { api.close() }
+  })
+
   it('fails in time on an endpoint that never answers, rather than hanging the release', async () => {
     const api = await endpoint(() => 'never')
     try {
