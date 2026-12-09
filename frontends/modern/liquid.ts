@@ -50,7 +50,11 @@ export interface Glass {
   ground: number
   /** How much of a content surface (a panel, a card) is the page's own tile colour: 100% at strength 0 (the flat page). */
   surface: number
-  /** How much of a console's surface is its scheme's own background: never below ~86%, or the terminal's colours lose. */
+  /**
+   * How much of a console's surface is its scheme's own background: from 100% at strength 0 down to ~86% at full
+   * strength. The rest is the wallpaper, blurred once behind everything; the scheme keeps well over four fifths of the
+   * surface, so its chosen foreground still reads. Below that floor a photo would fight the glyphs.
+   */
   console: number
   /** The pane's corner radius in px, grown a little with strength (a fuller pane reads rounder). */
   radius: number
@@ -71,7 +75,9 @@ export function glassOf(strength: number): Glass {
     // palette's own at every strength. The glass the eye reads comes from the rim, the sheen and the shadow around it,
     // and from the wallpaper through the gaps between cards — never from words over a photograph.
     surface: Math.round(100 - c * 6),
-    console: Math.round(100 - c * 8),
+    // The console keeps its scheme's colour, thinned so the wallpaper behind it is felt (feedback #88): 100% at strength
+    // 0, ~86% at full strength. It never takes a backdrop-filter; the wallpaper is already blurred once behind it.
+    console: Math.round(100 - c * 14),
     radius: 12 + c * 12,
     strength: s,
   }

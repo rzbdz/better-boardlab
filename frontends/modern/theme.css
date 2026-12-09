@@ -103,9 +103,14 @@ body{min-height:100vh;background:color-mix(in srgb,var(--bg) var(--lg-ground),tr
 /* ---- the console: the scheme's own surface, slightly glassed ---- */
 /* A terminal's colours are a person's chosen scheme; xterm draws text with them and, on this page, no background of its
    own (`allowTransparency`, set on <html> before any console exists). The box behind it is the scheme's background, let
-   down only a little (never below ~86%) so the wallpaper is felt around the console but never under its glyphs. The
-   console never takes a backdrop-filter. */
+   down so the wallpaper is felt behind the console but never under its glyphs: 100% at strength 0, ~86% at full
+   strength. The console never takes a backdrop-filter. */
 .terminal,.term-main,.term-screen,.con,.term-none,.lboots,.logs,.lq{background-color:color-mix(in srgb,var(--console-bg,var(--term)) var(--lg-console),transparent)}
+/* xterm's own layers carry no fill of their own here, so the thinned box above is what a person sees through: its
+   stylesheet paints the viewport an opaque black by default, which would hide the glass the page put behind it. (xterm
+   sets the viewport to the theme's background too; with a transparent theme that is no fill, and this keeps the base
+   stylesheet's black from showing before the theme applies.) */
+.terminal .xterm-viewport,.terminal .xterm-screen,.terminal .xterm-rows{background-color:transparent!important}
 .loading{background-color:color-mix(in srgb,var(--console-bg,var(--bg)) 94%,transparent)}
 
 /* A person who asked for less transparency or more contrast gets Modern's flat page: no wallpaper, no film, no blur. */

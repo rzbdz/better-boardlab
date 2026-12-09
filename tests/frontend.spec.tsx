@@ -1523,8 +1523,11 @@ describe('liquid glass', () => {
     expect(full.ground).toBeGreaterThan(off.ground)
     expect(full.surface).toBeLessThan(off.surface)
     expect(full.surface).toBeGreaterThanOrEqual(92)
-    // A console keeps nearly all of its scheme's own background: its glyph colours are a person's chosen scheme.
-    expect(full.console).toBeGreaterThanOrEqual(90)
+    // A console keeps most of its scheme's own background — its glyph colours are a person's chosen scheme — but thins
+    // toward the ~86% floor so the wallpaper is felt behind it (feedback #88); the scheme still owns over four fifths.
+    expect(full.console).toBeGreaterThanOrEqual(85)
+    expect(full.console).toBeLessThan(off.console)
+    expect(off.console).toBe(100)
     // A strength outside the range is held at the ends, not extrapolated.
     expect(glassOf(-20).surface).toBe(off.surface)
     expect(glassOf(400).surface).toBe(full.surface)
@@ -1725,5 +1728,35 @@ describe('the console on a glass page', () => {
     expect(avatarOf('alice')).toBeNull()
     // Anything that is not an image is refused rather than stored as a broken picture.
     expect(await avatarFromFile(new File(['not an image'], 'notes.txt', { type: 'text/plain' }))).toBeNull()
+  })
+
+  it('lets the wallpaper show through the console: the glass page asks xterm for no fill and thins the box', async () => {
+    // Feedback #88: the console had no transparency at all. Two things carry it — xterm draws no background (the page
+    // sets `data-console-transparent` before any console exists), and the box behind it is the scheme's colour let down
+    // by `--lg-console`. The surface thins as the glass strengthens, and xterm's own base layers carry no fill.
+    const { readFileSync } = await import('node:fs')
+    const { transparentConsole, xtermTheme } = await import('../src/ui/console-themes.ts')
+    const { glassOf } = await import('../frontends/modern/liquid.ts')
+    const root = document.documentElement
+    // The page's own module sets the flag at load (frontends/modern/main.tsx).
+    const main = readFileSync(`${process.cwd()}/frontends/modern/main.tsx`, 'utf8')
+    expect(main).toMatch(/dataset\.consoleTransparent\s*=\s*'true'/)
+    const before = root.dataset.consoleTransparent
+    try {
+      root.dataset.consoleTransparent = 'true'
+      expect(transparentConsole()).toBe(true)
+      expect(xtermTheme('auto').background).toBe('rgba(0,0,0,0)')
+      // The box is the scheme's colour at `--lg-console`; it thins as the strength rises, down to its ~86% floor.
+      expect(glassOf(0).console).toBe(100)
+      expect(glassOf(62).console).toBeLessThan(100)
+      expect(glassOf(100).console).toBeLessThan(glassOf(62).console)
+      expect(glassOf(100).console).toBeGreaterThanOrEqual(85)
+      // xterm's base stylesheet paints the viewport opaque black; the glass page overrides it so the thinned box shows.
+      const css = readFileSync(`${process.cwd()}/frontends/modern/theme.css`, 'utf8')
+      expect(css).toMatch(/\.xterm-viewport[^{]*\{[^}]*background-color:transparent/)
+    } finally {
+      if (before === undefined) delete root.dataset.consoleTransparent
+      else root.dataset.consoleTransparent = before
+    }
   })
 })
