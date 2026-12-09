@@ -360,7 +360,10 @@ export function SettingsPage({ state, theme, onTheme, onIdentity, focus = '' }: 
     for (const item of sections) { const el = document.getElementById(`s-${item.id}`); if (el) seen.observe(el) }
     return () => seen.disconnect()
   }, [sections.map(item => item.id).join()])
-  const go = (id: string) => { document.getElementById(`s-${id}`)?.scrollIntoView?.({ behavior: 'smooth', block: 'start' }); setCurrent(id) }
+  // A jump is instant, not an animated scroll: the sections are a settings list, not a showcase, and a smooth scroll
+  // across a long page takes a visible second or more before the person can read. The browser's own jump still respects
+  // `scroll-margin-top` (the sticky bar), so no offset is computed here.
+  const go = (id: string) => { document.getElementById(`s-${id}`)?.scrollIntoView?.({ behavior: 'instant' as ScrollBehavior, block: 'start' }); setCurrent(id) }
   // `#/settings/<section>`: a module view by its id (`<module>-<part>`) or a section's own id (notify).
   useEffect(() => {
     if (!focus) return

@@ -13,6 +13,7 @@ import { inView, isHit, LogPages, nextHit, PAGE } from '../../../src/ui/logview.
 import { segments } from '../../../src/ui/highlight.ts'
 import { BootRail } from '../../../src/ui/bootrail.tsx'
 import { bootMarks, type BootLine, type BootMark } from '../../../src/ui/boots.ts'
+import { logCopy, onLogCopy } from '../../../src/ui/logcache.ts'
 import { copyText, Icon, useUI } from '../kit.tsx'
 
 const STAMP = /^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\] ?/
@@ -51,9 +52,10 @@ function LogText({ text, rx }: { text: string, rx: RegExp | null }) {
     : <Marked key={index} text={part.text} rx={rx} />)}</>
 }
 
-export interface LogQuery { grep: string, regex: boolean }
+/** What the log opens on: a search handed over from the console, or a line to go to (a boot the console's rail picked). */
+export interface LogQuery { grep: string, regex: boolean, line?: number }
 
-export function LogPanel({ board, die, query }: { board: string, die?: string, query?: LogQuery | null }) {
+export function LogPanel({ board, die, query, at }: { board: string, die?: string, query?: LogQuery | null, at?: number | null }) {
   const ui = useUI()
   // The log opens on the last day, not on all of it: a console's log grows for months, and reading all of it is a
   // wait and a half-scrolled page before anything is seen. A person who wants older lines picks a range or 全部.
@@ -79,7 +81,14 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
   // view is drawn from.
   const [revision, redraw] = useReducer((n: number) => n + 1, 0)
   const box = useRef<HTMLDivElement>(null)
-  const pages = useMemo(() => new LogPages((at, before, after) => logs.window({ board, die, at, before, after }), redraw), [board, die])
+  // The board's page read the last day of this log as it opened (`logcache.ts`): the pages it holds are served from
+  // there, so the log and a jump to a boot are drawn without a read as long as that copy covers them.
+  const pages = useMemo(() => {
+    const copy = logCopy(board, die)
+    const found = new LogPages((where, before, after) => logs.window({ board, die, at: where, before, after }), redraw, page => logCopy(board, die)?.page(page) ?? null)
+    if (copy) found.copyOf(copy.base, copy.total)
+    return found
+  }, [board, die])
   const span = useMemo(() => range === 'custom' ? { since: asStamp(since), until: asStamp(until) } : rangeOf(range === 'all' ? null : Number(range)), [range, since, until])
   const ranged = !!(span.since || span.until)
   const text = grep.trim(), rx = pattern(text, regex)
@@ -177,8 +186,19 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
     let live = true
     setBoots([]); bootsRead.current = { key: '', next: 0 }; bootsFailed.current = false
     void bootMarks(board, die).then(found => { if (live) setMarks(found) }, () => {})
+    // The board's page read the log's boot lines as it opened (`logcache.ts`): the rail has them at once, and boardd is
+    // asked only for what came after them.
+    const take = () => {
+      const copy = logCopy(board, die)
+      if (!live || !copy?.boots.length) return
+      // The rail is drawn with these while boardd answers for the whole log (`readBoots`): a boot in the copy is there
+      // at once, and the answer's own list replaces it when it comes.
+      setBoots(now => now.length ? now : [...copy.boots])
+    }
+    take()
+    const off = onLogCopy((who, chip) => { if (who === board && (chip ?? '') === (die ?? '')) take() })
     void readBoots()
-    return () => { live = false }
+    return () => { live = false; off() }
   }, [board, die, readBoots])
   useEffect(() => { void readEnd() }, [readEnd])
   useEffect(() => {
@@ -278,6 +298,17 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
     pages.prefetch(row - PAGE / 2, row + PAGE / 2)
     pages.need(row - PAGE / 2, row + PAGE / 2).then(move, move)
   }
+  // A line to open on (a boot the console's rail picked): the log goes to it once the rows are there, at its top — a
+  // boot is read from where it starts. The page it lands on is asked for first, so the jump arrives on lines; a copy of
+  // the log the board's page read (`logcache.ts`) answers that without a read.
+  const wanted = useRef<number | null>(null)
+  useEffect(() => { wanted.current = at ?? null }, [at])
+  useEffect(() => {
+    const line = wanted.current
+    if (line == null || !sized) return
+    wanted.current = null
+    goTo(line, 'top')
+  }, [at, sized, pages.base, pages.total])
   const step = (direction: 'next' | 'previous') => {
     if (!hits.length) return
     const from = current >= 0 ? hits[current]! : pages.base + Math.floor(rowAt(view.top + view.height / 2))
