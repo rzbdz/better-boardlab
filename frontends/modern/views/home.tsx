@@ -165,14 +165,23 @@ function Card({ board, m, you, watched, open }: { board: Board, m: Model, you: s
   )
 }
 
+/**
+ * A board in the list: one line when the window is wide, two when it is not. The state and the holder are what a person
+ * scans for, so they stay at every width; where the board sits and how long it has been held fold under the name, and
+ * the purpose (or what waits on a person) folds under the state — nothing is dropped, it moves (feedback #85).
+ */
 function Row({ board, m, you, watched, open }: { board: Board, m: Model, you: string, watched: string[], open: (board: string) => void }) {
   const { host, slot } = slotOf(board)
+  const sub = m.flags.attn ?? m.purpose ?? board.notes ?? ''
   return (
     <div className={`lrow ${m.key}`} tabIndex={0} role="button" data-board={board.name} onClick={e => { if (!(e.target as HTMLElement).closest('button')) open(board.name) }} onKeyDown={e => { if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) { e.preventDefault(); open(board.name) } }}>
-      <span className={`dot ${m.tone}`} /><span className="nm" title={upper(board.name)}><ArtIcon board={board} />{m.lock === 'empty' ? `${host} / ${slot}`.toUpperCase() : upper(board.name)}</span>
-      <span className="mono sub">{host} · {slot}</span><span>{m.flags.busy && <span className="spin" />}{m.word}{m.flags.pct != null ? ` ${m.flags.pct}%` : ''}</span>
-      <span>{m.holder ? <Who id={m.holder} you={you} max={18} /> : <span className="faint">—</span>}</span>
-      <span className="sub">{m.since ? <Ticking fn={() => age(m.since)} /> : ''}</span><span className="sub">{m.flags.attn ?? m.purpose ?? board.notes ?? ''}</span>
+      <span className={`dot ${m.tone}`} />
+      <span className="lwho"><span className="nm" title={upper(board.name)}><ArtIcon board={board} />{m.lock === 'empty' ? `${host} / ${slot}`.toUpperCase() : upper(board.name)}</span>
+        <span className="lsub mono sub">{host} · {slot}</span></span>
+      <span className="lstate">{m.flags.busy && <span className="spin" />}{m.word}{m.flags.pct != null ? ` ${m.flags.pct}%` : ''}
+        {sub && <span className="lsub sub ell" title={sub}>{sub}</span>}</span>
+      <span className="lhold">{m.holder ? <><Who id={m.holder} you={you} max={16} />{m.since && <span className="lsub sub"><Ticking fn={() => age(m.since)} /></span>}</> : <span className="faint">—</span>}</span>
+      <span className="lmore sub">{sub}</span>
       <span className="ft"><Actions board={board} m={m} watched={watched} open={open} /></span>
     </div>
   )

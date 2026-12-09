@@ -219,14 +219,29 @@ body.console-full .detail{flex:1}
 
 /* list */
 .list{display:grid;border-radius:var(--r);background:var(--tile);overflow:hidden}
-.lrow{display:grid;grid-template-columns:8px minmax(0,280px) 160px 92px 190px 92px minmax(0,1fr) 210px;gap:12px;align-items:center;padding:7px 14px;border-bottom:1px solid var(--line);cursor:pointer;min-height:46px}
+/* One line for the wide window: dot, name, state, holder, how long, purpose, actions. */
+.lrow{display:grid;grid-template-columns:8px minmax(0,280px) max-content minmax(0,190px) max-content minmax(0,1fr) 210px;gap:12px;align-items:center;padding:7px 14px;border-bottom:1px solid var(--line);cursor:pointer;min-height:46px}
 .lrow:last-child{border-bottom:0}
 .lrow>*{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .lrow:hover,.lrow:focus-visible{background:var(--tile-2)}
 .lrow .nm{font-weight:650;text-transform:uppercase;display:flex;align-items:center;gap:8px}
+/* The folded text (where the board sits, how long the lock is held, the purpose) is a second line inside its cell: the
+   wide row has one line per cell, so it is hidden there and shown only when the row stacks. */
+.lrow .lsub{display:none;font-size:11.5px;line-height:1.35;margin-top:1px}
+.lrow .lwho,.lrow .lstate,.lrow .lhold{display:flex;align-items:center;gap:5px;min-width:0}
 .lrow .ft{display:flex;gap:5px;justify-content:flex-end;overflow:visible}
 .lrow .ft .sp{display:none}
 .lrow .pill,.lrow .queued{height:28px;font-size:12px}.lrow .pill.icon{width:28px}
+/* Narrower windows keep every fact but fold the two quieter ones under the line they belong to: where/how long under
+   the name and the holder, the purpose under the state. The actions never leave. */
+@media (max-width:1100px){
+  .lrow{grid-template-columns:8px minmax(0,1fr) max-content max-content;grid-template-areas:"dot who state actions" "dot hold hold actions";row-gap:3px;padding:8px 14px;align-items:center}
+  .lrow>.dot{grid-area:dot;align-self:start;margin-top:7px}.lrow .lwho{grid-area:who}.lrow .lstate{grid-area:state;justify-self:start}.lrow .lhold{grid-area:hold;color:var(--sub)}.lrow .ft{grid-area:actions}
+  .lrow .lmore{display:none}
+  .lrow .lsub{display:block}
+  .lrow .lwho{flex-direction:column;align-items:flex-start;gap:0}
+  .lrow .lhold{font-size:12px}
+}
 
 /* The page as a column: the top bar, any banners, then the page. On a board page the column is exactly the window,
    and the page inside it takes what is left — so the document never scrolls; only the console and the controls do,
@@ -603,7 +618,7 @@ body.console-full .detail{flex:1}
 .fw{display:grid;grid-template-columns:200px 1fr auto;gap:var(--gap-3);align-items:center;padding:8px 12px;border-radius:10px;background:var(--elev);font-size:12.5px}
 .fw code{font:11.5px var(--mono);color:var(--sub)}
 
-@media (max-width:1100px){.find{flex:1 1 100%;width:auto;margin-left:0}.lrow{grid-template-columns:8px minmax(0,1fr) 92px 160px 200px}.lrow>:nth-child(3),.lrow>:nth-child(6),.lrow>:nth-child(7){display:none}}
+@media (max-width:1100px){.find{flex:1 1 100%;width:auto;margin-left:0}}
 @media (max-width:900px){
   /* Portrait: the console sits on top at a share of the window's height and the controls fill the rest, so the page
      itself does not scroll. Scrolling the console scrolls the terminal; scrolling the panel stays inside the panel
@@ -621,7 +636,9 @@ body.console-full .detail{flex:1}
   .top .in{padding:0 12px;gap:10px}.brand,.me .nmx{display:none}.page{padding:var(--gap-4) var(--gap-3) 70px}.banner{padding:0 12px}
   .wall,.lane .row{grid-template-columns:minmax(0,1fr)}
   .banner .b{flex-wrap:wrap}.banner .b .msg{flex-basis:100%;order:3}.banner .b .acts{order:4;margin-left:0}
-  .lrow{grid-template-columns:8px minmax(0,1fr) auto}.lrow>:nth-child(n+3):not(.ft){display:none}
+  /* A phone still shows the state and the holder; the actions go under them, where a thumb reaches them. */
+  .lrow{grid-template-columns:8px minmax(0,1fr) max-content;grid-template-areas:"dot who state" "dot hold hold" "dot actions actions";row-gap:4px}
+  .lrow .ft{justify-content:flex-start;flex-wrap:wrap}
 }
 
 /* module pages; the terminal page fills the window below the top bar */
