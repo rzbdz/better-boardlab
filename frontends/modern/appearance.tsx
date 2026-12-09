@@ -1,5 +1,5 @@
 /**
- * The 外观 controls the `liquid-modern` module asks for: the glass's strength and the wallpaper. They are a
+ * The 外观 controls the `modern` module asks for: the glass's strength and the wallpaper. They are a
  * `modern.appearance` element — the custom type this page knows, the way it knows `terminal.page` — carrying
  * `{ defaults }` from the module; every other frontend draws that element's fallback instead, so the module is safe
  * anywhere.
@@ -9,7 +9,7 @@
  */
 import { useEffect, useRef, useSyncExternalStore } from 'react'
 import { useUI } from './kit.tsx'
-import { EVEREST_SOFT } from './liquid.ts'
+import { EVEREST_SOFT, glassOf } from './liquid.ts'
 import { EVEREST_CREDIT } from './credits.ts'
 import { adoptDefaults, look, setLook, subscribeLook } from './look.ts'
 import { defaultsOf, prepare, type LiquidSettings } from './settings.ts'
@@ -49,6 +49,15 @@ export function AppearanceControls() {
         <span className="lg-num">{value.glass}</span>
       </div>
       <p className="lead">0 是平的（没有玻璃和壁纸），越大玻璃越厚、背后的壁纸越模糊。只在你的浏览器里生效。</p>
+      <div className="lg-row">
+        <span>串口透明</span>
+        <input className="lg-range" type="range" min={0} max={100} step={1} value={value.console ?? Math.round(100 - glassOf(value.glass).console)}
+          style={fill(value.console ?? Math.round(100 - glassOf(value.glass).console))}
+          aria-label="串口透明度" onChange={e => setLook({ ...value, console: Number(e.target.value) })} />
+        <span className="lg-num">{value.console ?? Math.round(100 - glassOf(value.glass).console)}</span>
+      </div>
+      <p className="lead">串口背后露出多少壁纸：0 是串口自己的配色完全不透，越大越透明（字符仍然清晰）。默认跟随玻璃强度，也可以单独定。</p>
+      {value.console !== null && <button className="lg-wall-pick" onClick={() => setLook({ ...value, console: null })}>跟随玻璃强度</button>}
       <div className="lg-walls">
         <button className={`lg-wall-pick${value.wall === 'everest' ? ' on' : ''}`} onClick={() => setLook({ ...value, wall: 'everest' })}>
           <span className="lg-thumb" style={{ backgroundImage: `url("${EVEREST_SOFT}")` }} />珠穆朗玛峰</button>

@@ -8,7 +8,7 @@
  *
  * The module has no server behaviour of its own: what a person picks is kept in this browser (as the page's own theme
  * and console scheme are). The view is a `custom` element (`modern.appearance`) carrying the defaults; the
- * liquid-modern page knows that type and draws its controls, and every other frontend renders the fallback it carries,
+ * modern page knows that type and draws its controls, and every other frontend renders the fallback it carries,
  * so the module never breaks a page that is not its own.
  */
 import { custom, text } from '../../ui/contract.ts'
@@ -22,9 +22,11 @@ export interface LiquidSettings {
   wall: 'everest' | 'custom' | 'none'
   /** The picture a person brought, as a data URL, or null. */
   custom: string | null
+  /** The console's own transparency (0..100), or null to follow the glass strength. */
+  console?: number | null
 }
 
-export const DEFAULTS: LiquidSettings = { glass: 62, wall: 'everest', custom: null }
+export const DEFAULTS: LiquidSettings = { glass: 62, wall: 'everest', custom: null, console: null }
 
 export const ui: ModuleUi = {
   module: 'modern',

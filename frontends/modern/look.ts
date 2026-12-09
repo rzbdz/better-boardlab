@@ -17,7 +17,7 @@ function hasKept(): boolean { try { return localStorage.getItem('boardlab.modern
 
 /** Draw a look: the properties every pane reads, and the wallpaper behind them. */
 function draw(value: LiquidSettings): void {
-  applyGlass(document.documentElement, value.glass)
+  applyGlass(document.documentElement, value.glass, value.console)
   setWallpaper(wallpaperFor(value), softFor(value))
 }
 

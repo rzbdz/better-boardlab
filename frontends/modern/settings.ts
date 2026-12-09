@@ -1,5 +1,5 @@
 /**
- * The liquid-modern page's own settings, kept in this browser the way the page's theme and console scheme are.
+ * The modern page's own settings, kept in this browser the way the page's theme and console scheme are.
  *
  * A theme is a look, not a setting of boardd: which glass strength and which wallpaper a person wants is theirs, on
  * their machine, and changing it must not ask boardd anything or touch anyone else's page. The `modern` module
@@ -14,6 +14,8 @@ export interface LiquidSettings {
   wall: 'everest' | 'custom' | 'none'
   /** The picture a person brought, as a data URL, or null. */
   custom: string | null
+  /** The console's own transparency, 0..100 (how much wallpaper shows through), or null to follow the glass strength. */
+  console: number | null
 }
 
 const KEY = 'boardlab.modern.look'
@@ -21,7 +23,7 @@ const KEY = 'boardlab.modern.look'
 export const CUSTOM_LIMIT = 3_000_000
 
 /** What the theme shows before a person chooses, and the last resort should the module offer no defaults at all. */
-export const FALLBACK: LiquidSettings = { glass: 62, wall: 'everest', custom: null }
+export const FALLBACK: LiquidSettings = { glass: 62, wall: 'everest', custom: null, console: null }
 
 /** Keep a settings object, reading it back forgivingly: a value from an older page or a hand-edited store is repaired. */
 export function normalize(raw: unknown, defaults: LiquidSettings = FALLBACK): LiquidSettings {
@@ -29,8 +31,10 @@ export function normalize(raw: unknown, defaults: LiquidSettings = FALLBACK): Li
   const glass = typeof value.glass === 'number' && Number.isFinite(value.glass) ? Math.round(Math.max(0, Math.min(100, value.glass))) : defaults.glass
   const wall = value.wall === 'everest' || value.wall === 'custom' || value.wall === 'none' ? value.wall : defaults.wall
   const custom = typeof value.custom === 'string' && value.custom ? value.custom : null
+  // A console transparency is a person's own choice; anything else (absent, out of range) follows the glass strength.
+  const console_ = typeof value.console === 'number' && Number.isFinite(value.console) ? Math.round(Math.max(0, Math.min(100, value.console))) : defaults.console
   // A custom wallpaper with no picture is the shipped one: the choice says "my picture" and there is none to show.
-  return { glass, wall: wall === 'custom' && !custom ? 'everest' : wall, custom }
+  return { glass, wall: wall === 'custom' && !custom ? 'everest' : wall, custom, console: console_ }
 }
 
 /** The defaults a module's `modern.appearance` element carries, if the element is shaped as this page expects. */

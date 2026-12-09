@@ -20,7 +20,7 @@
 :root{
   /* liquid.ts sets these on <html>; these are the defaults (strength 62) so the first paint is already the look. */
   --lg-strength:62;--lg-s:.62;--lg-blur:15px;--lg-bar-blur:13px;--lg-rim:.42;
-  --lg-ground:84%;--lg-surface:96%;--lg-console:95%;--lg-radius:19px;
+  --lg-ground:84%;--lg-surface:96%;--lg-console:78%;--lg-console-clear:22%;--lg-radius:19px;
   --lg-wall-base:#0b1020;
   color-scheme:light;
   /* The wallpaper's own ground colour, light and dark: what the page falls back to where the picture has not loaded. */
@@ -110,7 +110,7 @@ body{min-height:100vh;background:color-mix(in srgb,var(--bg) var(--lg-ground),tr
    stylesheet paints the viewport an opaque black by default, which would hide the glass the page put behind it. (xterm
    sets the viewport to the theme's background too; with a transparent theme that is no fill, and this keeps the base
    stylesheet's black from showing before the theme applies.) */
-.terminal .xterm-viewport,.terminal .xterm-screen,.terminal .xterm-rows{background-color:transparent!important}
+.terminal .xterm-viewport,.terminal .xterm-screen,.terminal .xterm-rows,.term-screen .xterm-viewport,.term-screen .xterm-screen,.term-screen .xterm-rows,.float-shell .xterm-viewport,.float-shell .xterm-screen,.float-shell .xterm-rows{background-color:transparent!important}
 .loading{background-color:color-mix(in srgb,var(--console-bg,var(--bg)) 94%,transparent)}
 
 /* A person who asked for less transparency or more contrast gets Modern's flat page: no wallpaper, no film, no blur. */

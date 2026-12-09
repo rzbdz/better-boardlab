@@ -51,20 +51,27 @@ export interface Glass {
   /** How much of a content surface (a panel, a card) is the page's own tile colour: 100% at strength 0 (the flat page). */
   surface: number
   /**
-   * How much of a console's surface is its scheme's own background: from 100% at strength 0 down to ~86% at full
-   * strength. The rest is the wallpaper, blurred once behind everything; the scheme keeps well over four fifths of the
-   * surface, so its chosen foreground still reads. Below that floor a photo would fight the glyphs.
+   * How much of a console's surface is its scheme's own background. A person can set it apart from the glass strength
+   * (设置 → 外观 → 控制台透明度): `consoleOpacity` overrides the strength's own curve when it is not null. The rest is
+   * the wallpaper, blurred once behind everything; the scheme keeps a readable share of the surface, so its chosen
+   * foreground still reads. Below ~55% a photo would fight the glyphs — the floor is a warning, not a hard block.
    */
   console: number
+  /** The person's own console transparency (0..100, 0 = the wallpaper fully shows), or null to follow the strength. */
+  consoleOpacity: number | null
   /** The pane's corner radius in px, grown a little with strength (a fuller pane reads rounder). */
   radius: number
   /** The strength 0..1, which `theme.css` reads where a rule wants it directly. */
   strength: number
 }
-export function glassOf(strength: number): Glass {
+export function glassOf(strength: number, consoleOpacity: number | null = null): Glass {
   const s = Math.max(0, Math.min(100, strength)) / 100
   // A gentle curve: the low half is where the difference between "off" and "a hint" is felt, the top is the full pane.
   const c = s ** 0.85
+  // The console's own share of its scheme: the strength's curve (100% flat → ~80% at full strength) unless a person set
+  // their own transparency. A transparency of `t` means the scheme's own background is `100 - t` percent of the box.
+  const byStrength = Math.round(100 - c * 32)
+  const console_ = consoleOpacity === null ? byStrength : Math.round(100 - Math.max(0, Math.min(100, consoleOpacity)))
   return {
     blur: Math.round(c * 24),
     rim: 0.12 + c * 0.55,
@@ -76,8 +83,10 @@ export function glassOf(strength: number): Glass {
     // and from the wallpaper through the gaps between cards — never from words over a photograph.
     surface: Math.round(100 - c * 6),
     // The console keeps its scheme's colour, thinned so the wallpaper behind it is felt (feedback #88): 100% at strength
-    // 0, ~86% at full strength. It never takes a backdrop-filter; the wallpaper is already blurred once behind it.
-    console: Math.round(100 - c * 14),
+    // 0, ~80% at full strength, or exactly what a person set. It never takes a backdrop-filter; the wallpaper is already
+    // blurred once behind it.
+    console: console_,
+    consoleOpacity: consoleOpacity === null ? null : Math.max(0, Math.min(100, consoleOpacity)),
     radius: 12 + c * 12,
     strength: s,
   }
@@ -87,8 +96,8 @@ export function glassOf(strength: number): Glass {
 export const barBlur = (strength: number): number => Math.round(Math.min(22, glassOf(strength).blur * 0.9))
 
 /** Draw the strength as the CSS custom properties `theme.css` reads; a strength of 0 is the flat, opaque page. */
-export function applyGlass(root: HTMLElement, strength: number): void {
-  const g = glassOf(strength)
+export function applyGlass(root: HTMLElement, strength: number, consoleOpacity: number | null = null): void {
+  const g = glassOf(strength, consoleOpacity)
   const set = (name: string, value: string) => root.style.setProperty(name, value)
   set('--lg-strength', String(Math.round(strength)))
   set('--lg-s', g.strength.toFixed(3))
@@ -99,6 +108,9 @@ export function applyGlass(root: HTMLElement, strength: number): void {
   set('--lg-ground', `${100 - g.ground}%`)
   set('--lg-surface', `${g.surface}%`)
   set('--lg-console', `${g.console}%`)
+  // The person's own console transparency, as the wallpaper's share: what the scheme's background lets through. A frontend
+  // with a control can set it; 0 means the scheme's colour is fully opaque (the default, no override).
+  set('--lg-console-clear', g.consoleOpacity === null ? '0%' : `${g.consoleOpacity}%`)
   set('--lg-radius', `${g.radius}px`)
 }
 
