@@ -30,6 +30,7 @@ export const MARKET_PAGES = [
   { id: 'boardctrl', ui: 'boardctrl/ui.js' },
   { id: 'home-assistant', ui: 'home-assistant/ui.js' },
   { id: 'script-slots', ui: 'script-slots/ui.js' },
+  { id: 'chat', ui: 'chat/ui.js' },
 ]
 
 /**
