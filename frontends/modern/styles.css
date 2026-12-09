@@ -958,3 +958,18 @@ button.wide,.pill.wide{justify-content:center}
 .side,.detail>.side,.side-top{flex-shrink:0}
 .bswitch{flex:0 0 auto}
 .bswitch .pop{position:absolute;left:0;right:0;top:calc(100% + 6px);z-index:30}
+
+/* An agent-held card's holder line: a stronger row than the quiet detail lines — a 20px avatar, the name and the kind
+   chip at readable sizes, so who is on the board is not just a colour (feedback #86). */
+.card .who-line{gap:7px;font-size:13px;color:var(--fg);font-weight:500}
+.card .who-line .who .av{width:20px;height:20px;font-size:10px}
+.card .who-line .who .nm2{font-weight:600}
+.card .who-line .who .kind{font-size:11px}
+.card .ln-dot{color:var(--faint)}
+/* The settings rail is a content surface of its own, not text floating on the wallpaper: a standard-material panel with
+   the palette's own ink, so its group titles and links keep their contrast (feedback #84). */
+.settings-nav{padding:var(--gap-2);border-radius:var(--r);background:var(--tile);box-shadow:inset 0 0 0 1px var(--line)}
+.settings-nav button{color:var(--sub)}
+.settings-nav button.on{background:var(--elev);color:var(--fg);box-shadow:0 1px 2px rgba(0,0,0,.06)}
+.settings-group{color:var(--sub)}
+@media (max-width:900px){.settings-nav{background:transparent;box-shadow:none;padding:0}}

@@ -135,6 +135,11 @@ function lines(board: Board, m: Model, you: string): [JSX.Element | null, JSX.El
   return [first, second]
 }
 
+/** The holder of a card as a strong line: a 20px avatar, the name at 13px and the kind as a chip — legible at a glance. */
+function holderLine(m: Model, you: string) {
+  return m.holder ? <><Who id={m.holder} you={you} max={18} tag /><span className="ln-dot">·</span><span className="mono">{m.since ? age(m.since) : ''}</span></> : null
+}
+
 function Card({ board, m, you, watched, open }: { board: Board, m: Model, you: string, watched: string[], open: (board: string) => void }) {
   const { host, slot } = slotOf(board), [l1, l2] = lines(board, m, you)
   const name = m.lock === 'empty' ? `${host} / ${slot}`.toUpperCase() : upper(board.name)
@@ -150,7 +155,10 @@ function Card({ board, m, you, watched, open }: { board: Board, m: Model, you: s
       <div className="hd"><div><div className="wh">{host} · {slot}{product}</div>
         <div className={`nm${name.length > 18 ? ' long' : ''}`} title={name}>{name}</div></div>
         {board.soc && <span className="soc">{board.soc.toUpperCase()}</span>}</div>
-      <div className="mid"><div className="st">{m.flags.busy && <span className="spin" />}{m.word}{m.flags.pct != null && <span className="pct">{m.flags.pct}%</span>}</div><div className="ln">{l1}</div><div className="ln">{l2}</div></div>
+      <div className="mid"><div className="st">{m.flags.busy && <span className="spin" />}{m.word}{m.flags.pct != null && <span className="pct">{m.flags.pct}%</span>}</div>
+        {/* Who has it reads as a real line, not a footnote: on an agent-held card that is the whole point of the card. */}
+        {by ? <div className="ln who-line">{holderLine(m, you)}</div> : <div className="ln">{l1}</div>}
+        <div className="ln">{by ? (m.purpose ?? l2) : l2}</div></div>
       <div className="ft"><Actions board={board} m={m} watched={watched} open={open} /></div>
       {m.flags.pct != null && <div className="meter"><i style={{ width: `${m.flags.pct}%` }} /></div>}
     </article>
