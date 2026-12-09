@@ -29,7 +29,7 @@ export function mockState(you = 'user:alice'): State {
     yields: [{ id: 'y1', board: 'boardctrl-k1-musecard', holder: 'claude:kernel-bisect-mmc', purpose: 'bisect the mmc0 timeout', owner: you, at: now, until: now }],
     // What waits for a person, as boardd reports it (the page shows it and answers it; it reads no module's fields).
     attention: [{ target: 'boardctrl-k1-pico', message: '请按一下 k1-pico 的 RESET 键，然后点「我已完成」', request: 'req-pico' }],
-    modules: [{ id: 'local', title: '本机' }, { id: 'home-assistant', title: 'Home Assistant' }, { id: 'script-slots', title: '脚本槽位' }, { id: 'boardctrl', title: 'boardctrl 板卡主机' }, { id: 'clients', title: '客户端配置' }, { id: 'liquid-modern', title: 'Liquid Modern' }, { id: 'system', title: '系统' },
+    modules: [{ id: 'local', title: '本机' }, { id: 'home-assistant', title: 'Home Assistant' }, { id: 'script-slots', title: '脚本槽位' }, { id: 'boardctrl', title: 'boardctrl 板卡主机' }, { id: 'clients', title: '客户端配置' }, { id: 'modern', title: 'Modern' }, { id: 'system', title: '系统' },
       // The modules with a page of their own (not a settings section): the market, the notification bus, the watchers.
       { id: 'market', title: '模块市场' }, { id: 'alerts', title: '通知' }, { id: 'console-watch', title: '串口监控' }, { id: 'human', title: '人工请求' }],
     boards: [

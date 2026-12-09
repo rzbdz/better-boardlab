@@ -252,8 +252,8 @@ function One({ element, ctx, onDone }: { element: Element, ctx: Ctx, onDone?: ()
       : <div className="mv-group">{element.title && <div className="mv-title">{element.title}{badge(element.status)}{element.help && <HelpButtons view={{ title: element.title, help: element.help }} ai={false} />}</div>}<Elements body={element.body} ctx={ctx} onDone={onDone} /></div>
     case 'custom':
       if (element.type === 'terminal.page') return <TerminalWithToasts api={String((element.data as { api?: string }).api ?? 'api/terminals')} />
-      // The liquid-modern module's 外观 controls: this page knows the element and draws it in place of its fallback.
-      if (element.type === 'liquid-modern.appearance') return <AppearanceElement data={element.data} />
+      // The modern module's 外观 controls: this page knows the element and draws it in place of its fallback.
+      if (element.type === 'modern.appearance') return <AppearanceElement data={element.data} />
       // A module's floating panel is a page-level thing, not an element of a board's panel: a body that happens to be
       // rendered here only registers it, and the page draws it once, in <PanelLayer /> (see main.tsx).
       if (isPanel(element)) return <PanelSlot element={element} />

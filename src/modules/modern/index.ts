@@ -5,10 +5,10 @@
  */
 import type { Module } from 'boardlab-core/core/module.ts'
 
-export function liquidModern(): Module {
+export function modern(): Module {
   return {
-    id: 'liquid-modern',
-    title: 'Liquid Modern',
+    id: 'modern',
+    title: 'Modern',
     setup() {
       return {}
     },

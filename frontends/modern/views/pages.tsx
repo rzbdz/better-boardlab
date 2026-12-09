@@ -159,13 +159,14 @@ export function HistoryPage({ state, refreshKey, initialBoard }: { state: PageSt
           <select className="select" style={{ width: 'auto', height: 34 }} value={board} onChange={e => setBoard(e.target.value)} aria-label="板子"><option value="">全部板子</option>{boards.map(n => <option key={n} value={n}>{slotRefFor(n, state.boards)}</option>)}</select></>}
         <label className="find"><Icon name="search" /><input value={query} onChange={e => setQuery(e.target.value)} placeholder="人、板子、操作、消息" /></label>
       </div>
-      {!history ? <div className="empty-state"><span className="spin" /></div>
+      {!history ? <div className="hist skeleton" aria-busy="true" aria-label="正在读历史">{[0, 1, 2, 3, 4].map(i => <div key={i} className="hrow sk"><span className="sk-1" /><span className="sk-2" /><span className="sk-3" /></div>)}</div>
         : tab === 'actions' ? <>
           <div className="hist">{rows.slice(0, limit).map(({ a, n }) => (
             <div key={a.id} className="hrow"><time>{fmtAt(a.at)}</time><div><Who id={a.actor} you={state.you} max={22} /></div>
               <div className="what">{!a.ok && <><span className="tag bad">失败</span> </>}<b>{actionTitle(a)}</b>{/* A history row leads with the slot, the way a person finds a board at the bench; the name it had is the tooltip. */}{a.board && <> <span className="bd" title={upper(a.board)}>{slotRefFor(a.board, state.boards)}</span></>}{a.detail ? ` · ${a.detail}` : ''}{n > 1 && <> <span className="tag">×{n}</span></>}
                 {a.message && <div className={`m${open === a.id ? ' open' : ''}`} title="点开看全文" onClick={() => setOpen(open === a.id ? null : a.id)}>{a.message}</div>}</div></div>
-          ))}{!rows.length && <div className="empty-state"><p>没有记录</p></div>}</div>
+          ))}{!rows.length && (history.actions.length ? <div className="empty-state"><p>没有符合这个筛选的记录</p><button className="pill sm" onClick={() => { setKind('all'); setBoard(''); setQuery('') }}>清掉筛选</button></div>
+            : <div className="empty-state"><Icon name="doc" /><p>还没有操作。先拿一块空闲的板子试试。</p><button className="pill sm dark" onClick={() => { location.hash = '#/' }}>去看板子</button></div>)}</div>
           {rows.length > limit && <div className="more-row"><button className="pill sm" onClick={() => setLimit(limit + 200)}>显示更多（还有 {rows.length - limit} 条）</button></div>}
         </>
         : tab === 'leases' ? <div className="hist">{history.leases.filter(l => !q || [l.board, l.holder, l.purpose].join(' ').toLowerCase().includes(q)).slice(0, 200).map(l => (

@@ -17,7 +17,7 @@ describe('serial logs', () => {
 
   it('open on the last day, not on the whole log: all of it is a wait and a half-scrolled page before anything is seen', () => {
     // The log view's own first range; a person who wants older lines picks another or 全部.
-    const view = readFileSync(new URL('../frontends/liquid-modern/views/logs.tsx', import.meta.url), 'utf8')
+    const view = readFileSync(new URL('../frontends/modern/views/logs.tsx', import.meta.url), 'utf8')
     expect(view).toMatch(/const \[range, setRange\] = useState\(String\(24 \* 60\)\)/)
   })
 

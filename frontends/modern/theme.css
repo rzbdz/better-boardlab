@@ -1,4 +1,4 @@
-/* boardlab · Liquid Modern: the modern page over a wallpaper, with Apple's two layers.
+/* boardlab · Modern: the modern page over a wallpaper, with Apple's two layers.
 
    Look at this after `styles.css`: the layout is Modern's (this frontend copies it, so a change to Modern's layout is a
    change here too). This file says what makes it *liquid*, following Apple's Materials guidance
@@ -20,7 +20,7 @@
 :root{
   /* liquid.ts sets these on <html>; these are the defaults (strength 62) so the first paint is already the look. */
   --lg-strength:62;--lg-s:.62;--lg-blur:15px;--lg-bar-blur:13px;--lg-rim:.42;
-  --lg-ground:70%;--lg-surface:96%;--lg-console:93%;--lg-radius:19px;
+  --lg-ground:84%;--lg-surface:96%;--lg-console:95%;--lg-radius:19px;
   --lg-wall-base:#0b1020;
   color-scheme:light;
   /* The wallpaper's own ground colour, light and dark: what the page falls back to where the picture has not loaded. */
@@ -50,6 +50,13 @@ body{min-height:100vh;background:color-mix(in srgb,var(--bg) var(--lg-ground),tr
   background-color:color-mix(in srgb,var(--tile) var(--lg-surface),transparent);
   -webkit-backdrop-filter:none;backdrop-filter:none;
 }
+/* A content surface carries the glass's own light: a soft highlight along its top edge, the pane catching the sky. The
+   blur is not repeated per pane (the wallpaper is already blurred); this is the rim and the edge, paint only. */
+.panel::before,.card:not(.mine):not(.by-agent):not(.attn)::before{
+  content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:0;
+  background:linear-gradient(180deg,color-mix(in srgb,var(--fg) calc(var(--lg-rim) * 6%),transparent),transparent 26%);
+}
+.panel>*, .card>*{position:relative;z-index:1}
 /* A panel and a card keep a fine edge so they read as one surface over the wallpaper: the palette's line, not a glow. */
 .panel,.card:not(.mine):not(.by-agent):not(.attn),.slot,.tilebox,.dialog,.drawer,.party-card,.mk-detail,.usage,.mv-table{
   border-radius:var(--lg-radius);
@@ -66,15 +73,17 @@ body{min-height:100vh;background:color-mix(in srgb,var(--bg) var(--lg-ground),tr
 
 /* ---- the functional layer: the glass ---- */
 /* Only what floats above the content: the top bar, dialogs, drawers, popovers. It blurs what scrolls beneath it (a
-   real backdrop-filter, small and capped) and carries a rim and a hairline. `backdrop-filter` here re-blurs whatever is
-   under these few surfaces — never the console, which lives in the content layer. */
+   real backdrop-filter, small and capped). Never change a surface's *positioning* here: styles.css owns it (the top bar
+   sticky, a dialog and a drawer fixed, a popover absolute), and overriding it once put the notification drawer at the
+   end of the document instead of over it (feedback #69). */
 .top,.dialog,.drawer,.pop,.menu .pop,.bswitch .pop,.party-card{
-  position:relative;isolation:isolate;
-  background-color:color-mix(in srgb,var(--bg) 72%,transparent)!important;
-  -webkit-backdrop-filter:blur(var(--lg-bar-blur)) saturate(1.35);
-  backdrop-filter:blur(var(--lg-bar-blur)) saturate(1.35);
+  background-color:color-mix(in srgb,var(--bg) 94%,transparent)!important;
+  -webkit-backdrop-filter:blur(var(--lg-bar-blur)) saturate(1.3);
+  backdrop-filter:blur(var(--lg-bar-blur)) saturate(1.3);
 }
-/* The dialog, drawer and popover take a thin light rim along their top edge: the pane catching the sky. */
+/* A dialog, a drawer and a popover take a thin light rim along their top edge: the pane catching the sky. `isolation`
+   here contains the pseudo-element's blend without touching the box's own placement. */
+.dialog,.drawer,.pop,.menu .pop,.bswitch .pop,.party-card{isolation:isolate}
 .dialog::before,.drawer::before,.pop::before,.menu .pop::before,.bswitch .pop::before,.party-card::before{
   content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:0;
   background:linear-gradient(180deg,color-mix(in srgb,var(--fg) calc(var(--lg-rim) * 9%),transparent),transparent 30%);
@@ -83,8 +92,12 @@ body{min-height:100vh;background:color-mix(in srgb,var(--bg) var(--lg-ground),tr
 .top{box-shadow:0 1px 0 color-mix(in srgb,var(--line) 80%,transparent),0 10px 30px -24px rgba(0,0,0,.5)}
 /* The bar's ground is the page's own, so it reads the same whichever way the appearance goes; a top bar never sits on a
    bright picture alone. */
+/* The top bar takes no live blur: it sits over the console, which writes all the time, and re-blurring a full-width
+   strip on every written line is what makes a glass bar expensive. A near-opaque ground reads the same over the
+   wallpaper (feedback #67; the same reasoning styles.css already gives for its own bar). */
+.top{-webkit-backdrop-filter:none!important;backdrop-filter:none!important;background-color:color-mix(in srgb,var(--bg) 90%,transparent)!important}
 @supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
-  .top,.dialog,.drawer,.pop,.menu .pop,.bswitch .pop,.party-card{background-color:color-mix(in srgb,var(--bg) 96%,transparent)!important}
+  .dialog,.drawer,.pop,.menu .pop,.bswitch .pop,.party-card{background-color:color-mix(in srgb,var(--bg) 97%,transparent)!important}
 }
 
 /* ---- the console: the scheme's own surface, slightly glassed ---- */
@@ -104,7 +117,7 @@ body{min-height:100vh;background:color-mix(in srgb,var(--bg) var(--lg-ground),tr
   .dialog::before,.drawer::before,.pop::before,.menu .pop::before,.bswitch .pop::before,.party-card::before{display:none}
 }
 
-/* ---- the 外观 controls (the module's `liquid-modern.appearance` element) ---- */
+/* ---- the 外观 controls (the module's `modern.appearance` element) ---- */
 .lg-ctl{display:grid;gap:var(--gap-3)}
 .lg-row{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:var(--gap-3)}
 .lg-row>span:first-child{font-size:12px;color:var(--sub);font-weight:600}
@@ -131,10 +144,10 @@ body{min-height:100vh;background:color-mix(in srgb,var(--bg) var(--lg-ground),tr
 .card{background:color-mix(in srgb,var(--tile) var(--lg-surface),transparent)}
 .card.mine{background:color-mix(in srgb,var(--primary) 88%,transparent);color:var(--primary-fg)}
 :root.dark .card.mine{background:color-mix(in srgb,#24262b var(--lg-surface),transparent);color:var(--fg)}
-.card.by-agent{--ag:#d97757;--ag-ink:#b4532a;background:color-mix(in srgb,color-mix(in srgb,var(--ag) 22%,var(--tile)) var(--lg-surface),transparent)}
-.card.by-agent:hover,.card.by-agent:focus-visible{background:color-mix(in srgb,color-mix(in srgb,var(--ag) 27%,var(--tile)) var(--lg-surface),transparent)}
-:root.dark .card.by-agent{--ag-ink:#f0a07c;background:color-mix(in srgb,color-mix(in srgb,var(--ag) 20%,var(--tile)) var(--lg-surface),transparent)}
-:root.dark .card.by-agent:hover,:root.dark .card.by-agent:focus-visible{background:color-mix(in srgb,color-mix(in srgb,var(--ag) 25%,var(--tile)) var(--lg-surface),transparent)}
+.card.by-agent{--ag:#d97757;--ag-ink:#b4532a;background:color-mix(in srgb,color-mix(in srgb,var(--ag) 12%,var(--tile)) var(--lg-surface),transparent)}
+.card.by-agent:hover,.card.by-agent:focus-visible{background:color-mix(in srgb,color-mix(in srgb,var(--ag) 17%,var(--tile)) var(--lg-surface),transparent)}
+:root.dark .card.by-agent{--ag-ink:#f0a07c;background:color-mix(in srgb,color-mix(in srgb,var(--ag) 14%,var(--tile)) var(--lg-surface),transparent)}
+:root.dark .card.by-agent:hover,:root.dark .card.by-agent:focus-visible{background:color-mix(in srgb,color-mix(in srgb,var(--ag) 19%,var(--tile)) var(--lg-surface),transparent)}
 .card.attn{background:color-mix(in srgb,var(--attn-b) var(--lg-surface),transparent)}
 .card.empty,.card.proposal{background:transparent}
 /* The drawing is the board's own: on a coloured card it keeps its hue, a little stronger so the colour behind does not
@@ -144,3 +157,9 @@ body{min-height:100vh;background:color-mix(in srgb,var(--bg) var(--lg-ground),tr
 .card.mine .art{opacity:.38}
 .card.free .art{opacity:.38}
 .card.gone .art{opacity:.18;filter:grayscale(.7)}
+
+/* A reduced-motion preference reaches the glass too: no pane morphs, and a wallpaper change is a cut, not a fade. */
+@media (prefers-reduced-motion: reduce){.lg-wall,.lg-wall-img{transition:none!important;animation:none!important}}
+
+/* The rim pseudo-element needs its box to be a containing block and its own stacking context. */
+.panel,.card{position:relative;isolation:isolate}

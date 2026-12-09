@@ -8,7 +8,7 @@
     }
   ],
   "modules": [
-    "liquid-modern",
+    "modern",
     "system",
     "boardtoolset",
     "tunnel",

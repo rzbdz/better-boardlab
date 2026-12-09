@@ -1,10 +1,10 @@
 {
   "$comment": "This distribution's web frontends: each is a whole page of its own in frontends/<name>/ (entry page.tsx, index.html, styles.css). The boardd settings page selects the frontend served to every browser.",
-  "default": "liquid-modern",
+  "default": "modern",
   "frontends": [
     {
-      "name": "liquid-modern",
-      "title": "Liquid Glass"
+      "name": "modern",
+      "title": "Modern"
     }
   ]
 }

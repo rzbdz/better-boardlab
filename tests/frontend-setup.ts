@@ -88,7 +88,7 @@ globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestIni
     }
     return reply({ board: state.boards.find(b => b.name === url.searchParams.get('name')), actions: [], leases: [] })
   }
-  if (path === '/api/frontends') return reply({ default: 'liquid-modern', current: 'liquid-modern', frontends: [{ name: 'liquid-modern', title: 'Liquid Glass' }] })
+  if (path === '/api/frontends') return reply({ default: 'liquid-modern', current: 'liquid-modern', frontends: [{ name: 'liquid-modern', title: 'Modern' }] })
   if (path === '/api/boardctrl/site') return reply(site)
   // A board's debug path, as its backend reports it; starting the session makes it live until it is stopped, so a
   // page that re-reads the path after either sees what the host would say.

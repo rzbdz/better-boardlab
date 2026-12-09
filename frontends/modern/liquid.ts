@@ -1,7 +1,7 @@
 /**
  * Liquid-modern's look: the wallpaper, the glass settings, and what "liquid glass" means here.
  *
- * The look is a page of its own (`frontends/liquid-modern`): the flat layout, drawn as glass over a wallpaper.
+ * The look is a page of its own (`frontends/modern`): the flat layout, drawn as glass over a wallpaper.
  * this page draws every surface as a pane of liquid glass over a wallpaper. Two ideas carry it, chosen for what a
  * browser does well rather than what one screenshot looks like:
  *
@@ -64,13 +64,14 @@ export function glassOf(strength: number): Glass {
   return {
     blur: Math.round(c * 24),
     rim: 0.12 + c * 0.55,
-    // How much of the wallpaper the page's ground lets through. At 62 a fourth of the picture is felt; at 100 nearly half.
-    // At 0 it is 0: the page is flat and opaque.
-    ground: Math.round(c * 45),
-    // A content surface keeps at least 92% of the palette's own colour: the wallpaper is felt in the gaps between
-    // cards, never under the words on one, so text contrast is the palette's own at every strength.
-    surface: Math.round(100 - c * 8),
-    console: Math.round(100 - c * 10),
+    // How much of the wallpaper the page's ground lets through: at 62 a fifth of the picture is felt at the edges; the
+    // ground is what a sentence sits on, so it stays near-opaque (Apple: content is a standard material, not a window).
+    ground: Math.round(c * 26),
+    // A content surface is a standard material: it keeps the palette's own tile at 94% or more, so text contrast is the
+    // palette's own at every strength. The glass the eye reads comes from the rim, the sheen and the shadow around it,
+    // and from the wallpaper through the gaps between cards — never from words over a photograph.
+    surface: Math.round(100 - c * 6),
+    console: Math.round(100 - c * 8),
     radius: 12 + c * 12,
     strength: s,
   }

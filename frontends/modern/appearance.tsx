@@ -1,6 +1,6 @@
 /**
  * The 外观 controls the `liquid-modern` module asks for: the glass's strength and the wallpaper. They are a
- * `liquid-modern.appearance` element — the custom type this page knows, the way it knows `terminal.page` — carrying
+ * `modern.appearance` element — the custom type this page knows, the way it knows `terminal.page` — carrying
  * `{ defaults }` from the module; every other frontend draws that element's fallback instead, so the module is safe
  * anywhere.
  *

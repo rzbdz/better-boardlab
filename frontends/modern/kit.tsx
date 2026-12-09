@@ -199,6 +199,12 @@ export const useUI = () => useContext(Ctx)
 export const FORCE_TAKEN = '强制接管'
 let seq = 0
 let noteListener: ((note: { topic: 'failed', board: string, title: string, body: string, at: string }) => void) | null = null
+/** What Tab may move through inside a layer: its links, buttons, inputs and anything else focusable, in document order. */
+function focusables(root: HTMLElement): HTMLElement[] {
+  return [...root.querySelectorAll<HTMLElement>('a[href],button:not([disabled]),input:not([disabled]):not([type=hidden]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])')]
+    .filter(el => el.offsetParent !== null || el === document.activeElement)
+}
+
 export function UIProvider({ children }: { children: ReactNode }) {
   const [toasts, setToasts] = useState<Toast[]>([])
   const [layer, setLayer] = useState<{ render: (close: () => void) => ReactNode, kind: string } | null>(null)
@@ -233,11 +239,45 @@ export function UIProvider({ children }: { children: ReactNode }) {
     celebrate(node) { setParty(node) },
     stopCelebrating() { setParty(null) },
   }
-  useEffect(() => { const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && layer) { e.stopPropagation(); setLayer(null) } }; window.addEventListener('keydown', onKey, true); return () => window.removeEventListener('keydown', onKey, true) }, [layer])
+  const layerEl = useRef<HTMLDivElement | null>(null)
+  // What had focus before a layer opened, so closing it puts focus back where a person left it.
+  const restore = useRef<HTMLElement | null>(null)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && layer) { e.stopPropagation(); setLayer(null) } }
+    window.addEventListener('keydown', onKey, true)
+    // A dialog is modal: Tab keeps moving inside it, never out to the page behind (accessibility: focus never leaves a
+    // modal). The search for the first control is a moment after mount, because the dialog's body renders with it.
+    const trap = (e: KeyboardEvent) => {
+      if (e.key !== 'Tab' || !layer || !layerEl.current) return
+      const focusable = focusables(layerEl.current)
+      if (!focusable.length) return
+      const first = focusable[0]!, last = focusable[focusable.length - 1]!
+      const active = document.activeElement as HTMLElement | null
+      const inside = !!active && layerEl.current.contains(active)
+      if (e.shiftKey && (!inside || active === first)) { e.preventDefault(); last.focus() }
+      else if (!e.shiftKey && (!inside || active === last)) { e.preventDefault(); first.focus() }
+    }
+    window.addEventListener('keydown', trap, true)
+    return () => { window.removeEventListener('keydown', onKey, true); window.removeEventListener('keydown', trap, true) }
+  }, [layer])
+  // Focus goes into the layer when it opens and back to what had it when it closes.
+  useEffect(() => {
+    if (!layer) return
+    restore.current = document.activeElement as HTMLElement | null
+    const id = window.setTimeout(() => {
+      const el = layerEl.current
+      if (!el) return
+      // The dialog's own title names it for a screen reader: its first h2 becomes the layer's accessible name.
+      const title = el.querySelector('h2')
+      if (title) { if (!title.id) title.id = `layer-title-${(seq = seq + 1)}`; el.setAttribute('aria-labelledby', title.id) }
+      if (!el.contains(document.activeElement)) focusables(el)[0]?.focus()
+    }, 0)
+    return () => { window.clearTimeout(id); if (restore.current && restore.current.isConnected) restore.current.focus() }
+  }, [layer])
   return (
     <Ctx.Provider value={ui}>
       {children}
-      {layer && <><div className="scrim" onClick={() => setLayer(null)} /><div className={layer.kind === 'drawer' ? 'drawer' : `dialog${layer.kind === 'wide' ? ' wide' : ''}`} role="dialog" aria-modal="true">{layer.render(() => setLayer(null))}</div></>}
+      {layer && <><div className="scrim" onClick={() => setLayer(null)} /><div ref={layerEl} className={layer.kind === 'drawer' ? 'drawer' : `dialog${layer.kind === 'wide' ? ' wide' : ''}`} role="dialog" aria-modal="true">{layer.render(() => setLayer(null))}</div></>}
       {party}
       <div className="toasts" aria-live="polite">{toasts.map(t => (
         <div key={t.id} className={`toast${t.error ? ' error' : ''}`}>

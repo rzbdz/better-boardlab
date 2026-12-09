@@ -1,5 +1,5 @@
 /**
- * The photograph the liquid-modern theme ships as its wallpaper.
+ * The photograph the Modern page ships as its wallpaper.
  *
  * "Mount Everest as seen from Drukair2", a view north-west to Everest, Lhotse and Nuptse from a Drukair flight over
  * Bhutan. Photographed by shrimpo1967 (Flickr), edited by Papa Lima Whiskey 2; the file on Wikimedia Commons is

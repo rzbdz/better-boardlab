@@ -17,7 +17,7 @@ let resetDone: (() => void) | null = null
 beforeAll(async () => {
   document.body.innerHTML = '<div id="root"></div>'
   // The shared mock answers `api/module-markets`; a market the page would import is not what is under test.
-  const { registerModuleUis } = await import('../frontends/liquid-modern/render.tsx')
+  const { registerModuleUis } = await import('../frontends/modern/render.tsx')
   void registerModuleUis
   const real = globalThis.fetch as unknown as (input: string | URL | Request, init?: RequestInit) => Promise<Response>
   globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
@@ -51,11 +51,11 @@ beforeAll(async () => {
   // debugger to the state, then mounts with its page part.
   const setup = await import('./frontend-setup.ts') as unknown as { state: { modules: Array<{ id: string, title: string }> } }
   setup.state.modules.push({ id: 'jtag-debugger', title: 'JTAG 调试' })
-  const { mountPage } = await import('../frontends/liquid-modern/main.tsx')
+  const { mountPage } = await import('../frontends/modern/main.tsx')
   mountPage([...MODULE_UIS, ui] as never, { loadMarket: false })
   mounted = true
   setTimeout(() => {
-    import('../frontends/liquid-modern/render.tsx').then(({ viewsFor }) => {
+    import('../frontends/modern/render.tsx').then(({ viewsFor }) => {
       import('./mock-boardd.ts').then(() => {})
     })
   }, 500)

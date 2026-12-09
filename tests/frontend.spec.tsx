@@ -49,7 +49,7 @@ beforeAll(async () => {
   // The tabs the market brings are the market's own page parts, as a machine loads them (see public-market.ts).
   const { marketModuleUis } = await import('./public-market.ts')
   fromMarket = await marketModuleUis()
-  const { mountPage } = await import('../frontends/liquid-modern/main.tsx')
+  const { mountPage } = await import('../frontends/modern/main.tsx')
   mountPage([...MODULE_UIS, ...fromMarket])
 })
 
@@ -322,7 +322,7 @@ describe('the frontend', () => {
   })
 
   it('spins the boot control for a boot only, and shows every other operation as the board\'s state', async () => {
-    const { model } = await import('../frontends/liquid-modern/kit.tsx')
+    const { model } = await import('../frontends/modern/kit.tsx')
     const { mockState } = await import('./mock-boardd.ts')
     const flash = mockState().boards.find(b => b.name === 'boardctrl-k1-flash')!
     const doing = (kind: string, label: string) => model({ ...flash, busy: { ...flash.busy!, kind, label, line: null } }, flash.lease!.holder).flags
@@ -341,8 +341,8 @@ describe('the frontend', () => {
 
   it('keeps each pending call of a board apart: a confirm sent while a reset waits ends neither early', async () => {
     const { renderHook, act } = await import('@testing-library/react')
-    const { useBoardActions } = await import('../frontends/liquid-modern/actions.tsx')
-    const { setAsked } = await import('../frontends/liquid-modern/kit.tsx')
+    const { useBoardActions } = await import('../frontends/modern/actions.tsx')
+    const { setAsked } = await import('../frontends/modern/kit.tsx')
     const { mockState } = await import('./mock-boardd.ts')
     const board = { ...mockState().boards.find(b => b.name === 'boardctrl-k1-flash')!, busy: null }
     const { result, unmount } = renderHook(() => useBoardActions(board))
@@ -572,7 +572,7 @@ describe('the frontend', () => {
   })
 
   it('offers the ten newest flashes that named a link, this board first', async () => {
-    const { flashRecords } = await import('../frontends/liquid-modern/flash.tsx')
+    const { flashRecords } = await import('../frontends/modern/flash.tsx')
     const at = '2026-12-02T10:00:00.000Z'
     const action = (id: number, board: string, data: Record<string, unknown> | null, ok = true, detail = '刷机包') =>
       ({ id, at, actor: 'user:bob', board, kind: 'flash', detail, ok, message: null, data })
@@ -599,7 +599,7 @@ describe('the frontend', () => {
   })
 
   it('folds the same package flashed again into one row, with every time on it', async () => {
-    const { flashRecords } = await import('../frontends/liquid-modern/flash.tsx')
+    const { flashRecords } = await import('../frontends/modern/flash.tsx')
     const action = (id: number, board: string, at: string, url: string, ok = true) =>
       ({ id, at, actor: 'user:bob', board, kind: 'flash', detail: '刷机包', ok, message: null, data: { package: { url } } })
     // The picker is for packages: one link flashed three times is one row (its newest flash, saying 等 3 次), while a
@@ -1082,7 +1082,7 @@ describe('the frontend', () => {
 
   it.skipIf(!marketHas('boardctrl'))('walks a boardlab with no boards through its first steps', async () => {
     const { render } = await import('@testing-library/react')
-    const { FirstSteps } = await import('../frontends/liquid-modern/views/home.tsx')
+    const { FirstSteps } = await import('../frontends/modern/views/home.tsx')
     const { mockState } = await import('./mock-boardd.ts')
     const empty = { ...mockState(), boards: [], labs: [] }
     const { container, unmount } = render(<FirstSteps state={empty as never} />)
@@ -1100,7 +1100,7 @@ describe('the frontend', () => {
     // A module reports its own `done`: a view that is set up but carries a warning ("installed, needs attention") is
     // still a finished step, and a view whose badge says ok for something half set up is not. A step's badge alone
     // never decides.
-    const { settingSteps } = await import('../frontends/liquid-modern/views/home.tsx')
+    const { settingSteps } = await import('../frontends/modern/views/home.tsx')
     const view = (id: string, order: number, extra: Record<string, unknown>) => ({ id, slot: 'settings' as const, title: id, order, summary: '', body: [], ...extra })
     const steps = settingSteps([
       view('warned', 10, { status: { tone: 'warn', text: '1 台' }, done: true }),
@@ -1255,7 +1255,7 @@ describe('the frontend', () => {
 
   it('renders help pages as plain elements, and builds the AI hint from the page, boardd\'s address and the setup', async () => {
     const { render } = await import('@testing-library/react')
-    const { Markdown } = await import('../frontends/liquid-modern/markdown.tsx')
+    const { Markdown } = await import('../frontends/modern/markdown.tsx')
     const { hintPrompt } = await import('../src/ui/help.ts')
     const { container, unmount } = render(<Markdown text={'# 标题\n\n<b>不是标签</b> 和 [好](https://example.com) [坏](javascript:alert(1))\n\n- 一\n- 二'} />)
     expect(container.querySelector('h2')?.textContent).toBe('标题')
@@ -1505,7 +1505,7 @@ describe('the frontend', () => {
 // The glass and the wallpaper: what this page adds over the layout every test above already covers.
 describe('liquid glass', () => {
   it('keeps a content surface the palette’s colour at every strength, and turns the glass off at zero', async () => {
-    const { glassOf } = await import('../frontends/liquid-modern/liquid.ts')
+    const { glassOf } = await import('../frontends/modern/liquid.ts')
     const off = glassOf(0), mid = glassOf(62), full = glassOf(100)
     // At zero the page is Modern: no blur, a fully opaque ground, a fully opaque surface, no roundness growth.
     expect(off.blur).toBe(0)
@@ -1518,23 +1518,23 @@ describe('liquid glass', () => {
     // drops below 70% of the palette's own colour, which is what keeps text contrast readable at every strength.
     expect(full.ground).toBeGreaterThan(off.ground)
     expect(full.surface).toBeLessThan(off.surface)
-    expect(full.surface).toBeGreaterThanOrEqual(70)
+    expect(full.surface).toBeGreaterThanOrEqual(92)
     // A console keeps nearly all of its scheme's own background: its glyph colours are a person's chosen scheme.
-    expect(full.console).toBeGreaterThanOrEqual(86)
+    expect(full.console).toBeGreaterThanOrEqual(90)
     // A strength outside the range is held at the ends, not extrapolated.
     expect(glassOf(-20).surface).toBe(off.surface)
     expect(glassOf(400).surface).toBe(full.surface)
   })
 
   it('draws the strength as custom properties the page reads, and the top bar’s live blur follows it', async () => {
-    const { applyGlass, barBlur } = await import('../frontends/liquid-modern/liquid.ts')
+    const { applyGlass, barBlur } = await import('../frontends/modern/liquid.ts')
     const root = document.createElement('div')
     applyGlass(root, 80)
     expect(root.style.getPropertyValue('--lg-strength')).toBe('80')
     expect(root.style.getPropertyValue('--lg-blur')).toMatch(/^\d+px$/)
     expect(root.style.getPropertyValue('--lg-bar-blur')).toBe(`${barBlur(80)}px`)
     // The surface weights are percentages for `color-mix`: a content surface is most of the palette's colour.
-    expect(Number(root.style.getPropertyValue('--lg-surface').replace('%', ''))).toBeGreaterThanOrEqual(70)
+    expect(Number(root.style.getPropertyValue('--lg-surface').replace('%', ''))).toBeGreaterThanOrEqual(92)
     // At zero there is no blur for the bar to borrow either: the look can be turned off entirely.
     expect(barBlur(0)).toBe(0)
     applyGlass(root, 0)
@@ -1543,7 +1543,7 @@ describe('liquid glass', () => {
   })
 
   it('paints the wallpaper once behind the page, blurred there rather than by every pane', async () => {
-    const { setWallpaper } = await import('../frontends/liquid-modern/liquid.ts')
+    const { setWallpaper } = await import('../frontends/modern/liquid.ts')
     setWallpaper('assets/everest.webp', 'assets/everest-blur.webp')
     const wall = document.querySelector('.lg-wall') as HTMLElement
     expect(wall).toBeTruthy()
@@ -1561,7 +1561,7 @@ describe('liquid glass', () => {
   })
 
   it('repairs a stored look: a bad strength is clamped, an unknown wallpaper becomes the shipped one, a missing picture the same', async () => {
-    const { normalize } = await import('../frontends/liquid-modern/settings.ts')
+    const { normalize } = await import('../frontends/modern/settings.ts')
     expect(normalize({ glass: 400, wall: 'everest', custom: null })).toEqual({ glass: 100, wall: 'everest', custom: null })
     expect(normalize({ glass: -9, wall: 'lava', custom: null })).toEqual({ glass: 0, wall: 'everest', custom: null })
     // "My picture" with nothing kept is the shipped photograph: the choice needs something to show.
@@ -1570,7 +1570,7 @@ describe('liquid glass', () => {
   })
 
   it('reads the module’s defaults from the element it offers, so a module upgrade can move the default look', async () => {
-    const { defaultsOf } = await import('../frontends/liquid-modern/settings.ts')
+    const { defaultsOf } = await import('../frontends/modern/settings.ts')
     expect(defaultsOf({ defaults: { glass: 35, wall: 'none', custom: null } })).toEqual({ glass: 35, wall: 'none', custom: null })
     // A module that says nothing useful leaves the page's own defaults.
     expect(defaultsOf(undefined)).toEqual({ glass: 62, wall: 'everest', custom: null })
@@ -1578,11 +1578,11 @@ describe('liquid glass', () => {
   })
 
   it('offers the glass strength and the wallpaper in 外观, applies them at once, and keeps them in this browser', async () => {
-    const stored = () => { try { return JSON.parse(localStorage.getItem('boardlab.liquid-modern.look') ?? 'null') } catch { return null } }
+    const stored = () => { try { return JSON.parse(localStorage.getItem('boardlab.modern.look') ?? 'null') } catch { return null } }
     resetMock()
-    const { UIProvider } = await import('../frontends/liquid-modern/kit.tsx')
-    const { AppearanceElement } = await import('../frontends/liquid-modern/appearance.tsx')
-    const { startLook } = await import('../frontends/liquid-modern/look.ts')
+    const { UIProvider } = await import('../frontends/modern/kit.tsx')
+    const { AppearanceElement } = await import('../frontends/modern/appearance.tsx')
+    const { startLook } = await import('../frontends/modern/look.ts')
     const { render } = await import('@testing-library/react')
     startLook()
     render(<UIProvider><AppearanceElement data={{ defaults: { glass: 62, wall: 'everest', custom: null } }} /></UIProvider>)
@@ -1608,18 +1608,18 @@ describe('the glass page', () => {
     const { readFileSync } = await import('node:fs')
     const root = process.cwd()
     const list = JSON.parse(readFileSync(`${root}/frontends/frontends.json`, 'utf8'))
-    expect(list.frontends.map((f: { name: string }) => f.name)).toEqual(['liquid-modern'])
-    expect(list.default).toBe('liquid-modern')
+    expect(list.frontends.map((f: { name: string }) => f.name)).toEqual(['modern'])
+    expect(list.default).toBe('modern')
     // Its own stylesheet, after the page's: the look is added over the layout this frontend carries.
-    const html = readFileSync(`${root}/frontends/liquid-modern/index.html`, 'utf8')
+    const html = readFileSync(`${root}/frontends/modern/index.html`, 'utf8')
     expect(html.indexOf('styles.css')).toBeLessThan(html.indexOf('theme.css'))
   })
 
   it('draws the module’s appearance element where the module puts its view, and a page that does not know it draws its fallback', async () => {
     const { custom, text } = await import('../src/ui/contract.ts')
-    const element = custom('liquid-modern.appearance', { defaults: { glass: 62, wall: 'everest', custom: null } }, [text('去 liquid-modern 页面调', 'neutral')])
+    const element = custom('modern.appearance', { defaults: { glass: 62, wall: 'everest', custom: null } }, [text('去 modern 页面调', 'neutral')])
     // This page knows the element and draws its controls.
-    const { AppearanceElement } = await import('../frontends/liquid-modern/appearance.tsx')
+    const { AppearanceElement } = await import('../frontends/modern/appearance.tsx')
     expect(AppearanceElement).toBeTypeOf('function')
     // Every other frontend draws what the element carries for them: its fallback, never blank.
     expect(element.fallback.length).toBe(1)
@@ -1630,7 +1630,7 @@ describe('the glass page', () => {
     // A fresh load of the page, not the store an earlier test in this file already changed.
     try { localStorage.clear() } catch { /* this test's storage */ }
     vi.resetModules()
-    const { startLook, look } = await import('../frontends/liquid-modern/look.ts')
+    const { startLook, look } = await import('../frontends/modern/look.ts')
     startLook()
     expect(look()).toEqual({ glass: 62, wall: 'everest', custom: null })
     expect(document.documentElement.style.getPropertyValue('--lg-strength')).toBe('62')
@@ -1663,7 +1663,7 @@ describe('the console on a glass page', () => {
 
   it('ships a glass page whose ground and surfaces come from the palette, not a fixed white film', async () => {
     const { readFileSync } = await import('node:fs')
-    const css = readFileSync(`${process.cwd()}/frontends/liquid-modern/theme.css`, 'utf8')
+    const css = readFileSync(`${process.cwd()}/frontends/modern/theme.css`, 'utf8')
     // Content surfaces mix the page's own tile colour; nothing paints a hard-coded white film over the whole page.
     expect(css).toMatch(/--lg-surface/)
     expect(css).toMatch(/color-mix\(in srgb,var\(--tile\) var\(--lg-surface\)/)

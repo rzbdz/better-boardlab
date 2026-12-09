@@ -142,8 +142,8 @@ function Card({ board, m, you, watched, open }: { board: Board, m: Model, you: s
   // A board an agent holds wears that agent's colour, so who is on it reads at a glance.
   const by = m.holder && m.key === 'busy' ? holder(m.holder) : null
   return (
-    <article className={`card ${m.key}${m.mine ? ' is-mine' : ''}${by?.agent ? ` by-agent k-${by.kind}` : ''}`} tabIndex={0} data-board={board.name} aria-label={`${name}，${m.word}`}
-      onClick={e => { if (!(e.target as HTMLElement).closest('button')) open(board.name) }} onKeyDown={e => { if (e.key === 'Enter' && e.target === e.currentTarget) open(board.name) }}>
+    <article className={`card ${m.key}${m.mine ? ' is-mine' : ''}${by?.agent ? ` by-agent k-${by.kind}` : ''}`} tabIndex={0} data-board={board.name} role="button" aria-label={`${name}，${m.word}`}
+      onClick={e => { if (!(e.target as HTMLElement).closest('button')) open(board.name) }} onKeyDown={e => { if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) { e.preventDefault(); open(board.name) } }}>
       <CardArt board={board} />
       {/* Where the board is, above the name: the small, quiet line reads first, and the name below it gets two lines
           to say a long one whole instead of cutting it. */}
@@ -160,7 +160,7 @@ function Card({ board, m, you, watched, open }: { board: Board, m: Model, you: s
 function Row({ board, m, you, watched, open }: { board: Board, m: Model, you: string, watched: string[], open: (board: string) => void }) {
   const { host, slot } = slotOf(board)
   return (
-    <div className={`lrow ${m.key}`} tabIndex={0} data-board={board.name} onClick={e => { if (!(e.target as HTMLElement).closest('button')) open(board.name) }} onKeyDown={e => { if (e.key === 'Enter' && e.target === e.currentTarget) open(board.name) }}>
+    <div className={`lrow ${m.key}`} tabIndex={0} role="button" data-board={board.name} onClick={e => { if (!(e.target as HTMLElement).closest('button')) open(board.name) }} onKeyDown={e => { if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) { e.preventDefault(); open(board.name) } }}>
       <span className={`dot ${m.tone}`} /><span className="nm" title={upper(board.name)}><ArtIcon board={board} />{m.lock === 'empty' ? `${host} / ${slot}`.toUpperCase() : upper(board.name)}</span>
       <span className="mono sub">{host} · {slot}</span><span>{m.flags.busy && <span className="spin" />}{m.word}{m.flags.pct != null ? ` ${m.flags.pct}%` : ''}</span>
       <span>{m.holder ? <Who id={m.holder} you={you} max={18} /> : <span className="faint">—</span>}</span>

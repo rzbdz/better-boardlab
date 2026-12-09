@@ -1,8 +1,8 @@
 /* boardlab · Modern: minimal and monochrome. Large type and rounded tiles, pills for actions, colour only for state
    (green free, ink yours, amber needs a person, red fault), a dark console. Sized for density: as much as fits. */
 :root{
-  --bg:#fff;--fg:#171a20;--sub:#5c5e62;--faint:#8e8e93;--line:#e6e6e9;--tile:#f4f4f5;--tile-2:#ebebee;--elev:#fff;
-  --primary:#171a20;--primary-fg:#fff;--blue:#3e6ae1;--ok:#12a150;--warn:#c27c0e;--bad:#d93025;--me:#171a20;
+  --bg:#fff;--fg:#171a20;--sub:#4f5157;--faint:#5f6067;--line:#e6e6e9;--tile:#f4f4f5;--tile-2:#ebebee;--elev:#fff;
+  --primary:#171a20;--primary-fg:#fff;--blue:#3e6ae1;--ok:#0a6b34;--warn:#8a5500;--bad:#b3261e;--me:#171a20;
   --attn-a:#fff4dc;--attn-b:#ffe4a8;--attn-fg:#7a4a00;--term:#0b0c0e;--term-fg:#d6d7da;
   --shadow:0 1px 2px rgba(0,0,0,.04),0 6px 20px rgba(0,0,0,.06);--r:16px;
   /* One spacing scale for the whole page: every gap and pad below comes from these, so sections, cards and bars keep
@@ -13,7 +13,7 @@
   color-scheme:light;
 }
 :root.dark{
-  --bg:#0f1012;--fg:#f2f2f3;--sub:#a3a5aa;--faint:#6e7076;--line:#25272b;--tile:#18191c;--tile-2:#212226;--elev:#1d1e21;
+  --bg:#0f1012;--fg:#f2f2f3;--sub:#b4b7bd;--faint:#9a9ca2;--ok:#5bd68f;--warn:#f0b447;--bad:#ff7b72;--line:#25272b;--tile:#18191c;--tile-2:#212226;--elev:#1d1e21;
   --primary:#f2f2f3;--primary-fg:#111;--me:#f2f2f3;--attn-a:#3a2a0a;--attn-b:#56380a;--attn-fg:#ffd98a;--term:#060607;
   --shadow:0 1px 2px rgba(0,0,0,.4);color-scheme:dark;
 }
@@ -39,7 +39,7 @@ kbd{font:500 10px var(--mono);border:1px solid var(--line);border-bottom-width:2
 .pill{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0 15px;border-radius:999px;font-weight:600;font-size:12.5px;white-space:nowrap;background:var(--elev);color:var(--fg);box-shadow:inset 0 0 0 1px var(--line);transition:transform .12s,background .15s,opacity .15s}
 .pill:hover:not(:disabled){background:var(--tile-2)}
 .pill:active:not(:disabled){transform:scale(.97)}
-.pill:disabled{opacity:.4}
+.pill:disabled{opacity:.55}.card.mine .pill:disabled,.card.by-agent .pill:disabled{opacity:.55;background:color-mix(in srgb,currentColor 14%,transparent)!important;color:inherit!important}
 .pill.dark{background:var(--primary);color:var(--primary-fg);box-shadow:none}
 .pill.dark:hover:not(:disabled){opacity:.88;background:var(--primary)}
 .pill.danger{background:var(--bad);color:#fff;box-shadow:none}
@@ -71,7 +71,7 @@ kbd{font:500 10px var(--mono);border:1px solid var(--line);border-bottom-width:2
 .textarea{height:auto;padding:8px 11px;font:12px/1.5 var(--mono);resize:vertical}
 .panel .input,.panel .select,.panel .textarea{background:var(--elev)}
 .select{appearance:none;padding-right:30px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238e8e93' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 11px center}
-.tag{display:inline-flex;align-items:center;gap:4px;font-size:10.5px;font-weight:600;padding:1px 7px;border-radius:999px;background:var(--tile);color:var(--sub);white-space:nowrap}
+.tag{display:inline-flex;align-items:center;gap:4px;font-size:11.5px;font-weight:600;padding:1px 7px;border-radius:999px;background:var(--tile);color:var(--sub);white-space:nowrap}
 .tag.bad{background:color-mix(in srgb,var(--bad) 12%,transparent);color:var(--bad)}
 .tag.ok{background:color-mix(in srgb,var(--ok) 12%,transparent);color:var(--ok)}
 .tag.warn{background:color-mix(in srgb,var(--warn) 14%,transparent);color:var(--warn)}
@@ -83,7 +83,7 @@ kbd{font:500 10px var(--mono);border:1px solid var(--line);border-bottom-width:2
 .who .av.agent{background:linear-gradient(135deg,#d97757,#c15f3c)}
 .who .av.agent svg{width:10px;height:10px;stroke:#fff}
 .who .nm2{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.who .kind{font-size:9px;font-weight:600;padding:0 5px;border-radius:999px;background:color-mix(in srgb,#d97757 16%,transparent);color:#b4532a;letter-spacing:.03em}
+.who .kind{font-size:11px;font-weight:600;padding:0 5px;border-radius:999px;background:color-mix(in srgb,#d97757 16%,transparent);color:#b4532a;letter-spacing:.03em}
 :root.dark .who .kind{color:#f0a07c}
 /* each agent kind its own hue: Claude clay, Codex ink, OpenCode teal, dsh violet; others neutral */
 .who .av.agent.k-codex{background:linear-gradient(135deg,#3f3f46,#18181b)}.who .kind.k-codex{background:color-mix(in srgb,#52525b 16%,transparent);color:#3f3f46}
@@ -147,15 +147,15 @@ body.console-full .detail{flex:1}
 .card .hd{display:flex;align-items:flex-start;gap:8px}
 .card .hd>div{min-width:0;flex:1}
 /* the name takes up to two lines and wraps a long one, so a board is never called by a cut-off name */
-.card .nm{font-size:14px;font-weight:650;letter-spacing:.02em;line-height:1.22;text-transform:uppercase;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;margin-top:2px}
+.card .nm{font-size:13.5px;font-weight:650;letter-spacing:.02em;line-height:1.22;text-transform:uppercase;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere;margin-top:2px}
 .card .nm.long{font-size:12.5px}
 /* the quiet line above it: where the board is, in small mono, trimmed to one line if it is very long */
-.card .wh{font:500 10.5px var(--mono);letter-spacing:.05em;color:var(--sub);text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.card .soc{font:600 10px var(--mono);letter-spacing:.05em;padding:2px 7px;border-radius:999px;background:var(--elev);color:var(--sub)}
+ .card .wh{font:500 11.5px var(--mono);letter-spacing:.05em;color:var(--sub);text-transform:uppercase;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.card .soc{font:600 11px var(--mono);letter-spacing:.05em;padding:2px 7px;border-radius:999px;background:var(--elev);color:var(--sub)}
 .card .mid{align-self:end;display:grid;grid-template-rows:auto 18px 18px;row-gap:var(--gap-1);padding-bottom:var(--gap-3)}
-.card .st{font-size:22px;font-weight:600;letter-spacing:-.01em;line-height:1.15}
+.card .st{font-size:19px;font-weight:600;letter-spacing:-.01em;line-height:1.2}
 .card .st .pct{font:500 13px var(--mono);opacity:.55;margin-left:6px}
-.card .ln{font-size:12px;color:var(--sub);display:flex;align-items:center;gap:5px;white-space:nowrap;overflow:hidden;min-width:0}
+.card .ln{font-size:13px;color:var(--sub);display:flex;align-items:center;gap:5px;white-space:nowrap;overflow:hidden;min-width:0}
 .card .ft{display:flex;align-items:center;gap:6px}
 .card .ft .sp{flex:1}
 .card .meter{position:absolute;left:14px;right:14px;bottom:8px;height:3px;border-radius:2px;background:color-mix(in srgb,currentColor 12%,transparent)}
@@ -171,18 +171,18 @@ body.console-full .detail{flex:1}
 :root.dark .card.mine .wh,:root.dark .card.mine .ln{color:var(--sub)}
 :root.dark .card.mine .pill.dark{background:var(--fg);color:#111}
 /* A board an agent holds wears that agent's colour as one flat, half-transparent mask over the card itself — no gradient,
-   no stripe along the top. The hue is the card's whole surface, so the state reads at a glance from across the wall while
-   the text stays the page's own ink (the mask is light enough to keep it). The ring is the same hue, a little stronger. */
-.card.by-agent{--ag:#d97757;--ag-ink:#b4532a;background:color-mix(in srgb,var(--ag) 22%,var(--tile));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ag) 34%,transparent)}
+   no stripe along the top. One hue at ~12%, page ink for the text, a 1px ring in the same hue: it reads across the wall
+   and stays legible, and the board's own drawing still shows through it. */
+.card.by-agent{--ag:#d97757;--ag-ink:#b4532a;background:color-mix(in srgb,var(--ag) 12%,var(--tile));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ag) 32%,transparent)}
 .card.by-agent .st{color:var(--ag-ink)}
 .card.by-agent .soc{background:color-mix(in srgb,var(--ag) 16%,var(--elev));color:var(--ag-ink)}
-.card.by-agent:hover,.card.by-agent:focus-visible{background:color-mix(in srgb,var(--ag) 27%,var(--tile));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ag) 42%,transparent),var(--shadow)}
+.card.by-agent:hover,.card.by-agent:focus-visible{background:color-mix(in srgb,var(--ag) 17%,var(--tile));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ag) 44%,transparent),var(--shadow)}
 .card.by-agent.k-codex{--ag:#52525b;--ag-ink:#3f3f46}
 .card.by-agent.k-opencode{--ag:#14b8a6;--ag-ink:#0f766e}
 .card.by-agent.k-dsh{--ag:#8b5cf6;--ag-ink:#6d28d9}
 .card.by-agent:not(.k-claude):not(.k-codex):not(.k-opencode):not(.k-dsh){--ag:#71717a;--ag-ink:#52525b}
-:root.dark .card.by-agent{--ag-ink:#f0a07c;background:color-mix(in srgb,var(--ag) 20%,var(--tile))}
-:root.dark .card.by-agent:hover,:root.dark .card.by-agent:focus-visible{background:color-mix(in srgb,var(--ag) 25%,var(--tile))}
+:root.dark .card.by-agent{--ag-ink:#f0a07c;background:color-mix(in srgb,var(--ag) 14%,var(--tile))}
+:root.dark .card.by-agent:hover,:root.dark .card.by-agent:focus-visible{background:color-mix(in srgb,var(--ag) 19%,var(--tile))}
 :root.dark .card.by-agent.k-codex{--ag:#a1a1aa;--ag-ink:#d4d4d8}
 :root.dark .card.by-agent.k-opencode{--ag-ink:#5eead4}
 :root.dark .card.by-agent.k-dsh{--ag-ink:#c4b5fd}
@@ -920,3 +920,22 @@ button.wide,.pill.wide{justify-content:center}
 /* A slim highlight at the top of the terminal, where the tab row's shadow falls. */
 .float-shell-cover{position:absolute;left:0;right:0;top:0;height:1px;background:rgba(255,255,255,.06);pointer-events:none}
 .float-shell .term-screen{flex:1;min-height:0;background:#15171c}
+
+/* Someone who asked the system to reduce motion gets no movement: hover lifts, entry animations and spinners go still.
+   The state is always conveyed by colour and text too, never by the motion alone (accessibility.md). */
+@media (prefers-reduced-motion: reduce){
+  *,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important;scroll-behavior:auto!important}
+  .card:hover,.card:focus-visible,.card.by-agent:hover,.card.by-agent:focus-visible{transform:none}
+  .spin{border-right-color:currentColor;opacity:.7;animation:none}
+  @keyframes spin{to{transform:none}}
+}
+
+/* A list read for the first time shows its shape, not a lone spinner (feedback #71): a few rows at the height of the
+   rows they stand for, so the page does not jump when the data lands. */
+.skeleton{cursor:default;pointer-events:none}
+.skeleton .sk{display:grid;grid-template-columns:70px 120px 1fr;gap:12px;align-items:center;animation:none}
+.skeleton .sk span{height:12px;border-radius:6px;background:color-mix(in srgb,var(--fg) 9%,transparent)}
+.skeleton .sk .sk-1{width:60px}.skeleton .sk .sk-2{width:110px}.skeleton .sk .sk-3{width:min(100%,520px)}
+.skeleton .sk:nth-child(2) .sk-3{width:min(70%,360px)}.skeleton .sk:nth-child(3) .sk-3{width:min(85%,440px)}
+.skeleton .sk:nth-child(4) .sk-3{width:min(50%,260px)}.skeleton .sk:nth-child(5) .sk-3{width:min(78%,400px)}
+@media (prefers-reduced-motion: reduce){.skeleton .sk span{animation:none}}

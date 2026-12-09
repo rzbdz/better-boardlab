@@ -13,7 +13,7 @@ let current: LiquidSettings = read()
 let kept = hasKept()
 const listeners = new Set<(value: LiquidSettings) => void>()
 /** Whether this browser has a look of its own; before that, the module's defaults are the look. */
-function hasKept(): boolean { try { return localStorage.getItem('boardlab.liquid-modern.look') !== null } catch { return true } }
+function hasKept(): boolean { try { return localStorage.getItem('boardlab.modern.look') !== null } catch { return true } }
 
 /** Draw a look: the properties every pane reads, and the wallpaper behind them. */
 function draw(value: LiquidSettings): void {

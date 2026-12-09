@@ -2,8 +2,8 @@
  * The liquid-modern page's own settings, kept in this browser the way the page's theme and console scheme are.
  *
  * A theme is a look, not a setting of boardd: which glass strength and which wallpaper a person wants is theirs, on
- * their machine, and changing it must not ask boardd anything or touch anyone else's page. The `liquid-modern` module
- * offers a view carrying the defaults (a `liquid-modern.appearance` element with `{ defaults }`); this page reads them
+ * their machine, and changing it must not ask boardd anything or touch anyone else's page. The `modern` module
+ * offers a view carrying the defaults (a `modern.appearance` element with `{ defaults }`); this page reads them
  * from that element and keeps what the person picks here. The shape below is what the page understands of that element's
  * payload — the page knows this one element type the way it knows `terminal.page`, and no module's code.
  */
@@ -16,7 +16,7 @@ export interface LiquidSettings {
   custom: string | null
 }
 
-const KEY = 'boardlab.liquid-modern.look'
+const KEY = 'boardlab.modern.look'
 /** The most a picture a person brings may be, in characters of its data URL; larger is refused, not stored. */
 export const CUSTOM_LIMIT = 3_000_000
 
@@ -33,7 +33,7 @@ export function normalize(raw: unknown, defaults: LiquidSettings = FALLBACK): Li
   return { glass, wall: wall === 'custom' && !custom ? 'everest' : wall, custom }
 }
 
-/** The defaults a module's `liquid-modern.appearance` element carries, if the element is shaped as this page expects. */
+/** The defaults a module's `modern.appearance` element carries, if the element is shaped as this page expects. */
 export function defaultsOf(data: unknown): LiquidSettings {
   const carried = (data as { defaults?: unknown } | null)?.defaults
   return normalize({ ...FALLBACK, ...(carried && typeof carried === 'object' ? carried : {}) }, FALLBACK)
