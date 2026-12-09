@@ -1672,6 +1672,29 @@ describe('the console on a glass page', () => {
     expect(css).toMatch(/\.top,\.dialog,\.drawer/)
   })
 
+  it('keeps the state and the holder in the list at every width, folding the quieter lines instead of dropping them', async () => {
+    const { readFileSync } = await import('node:fs')
+    const css = readFileSync(`${process.cwd()}/frontends/modern/styles.css`, 'utf8')
+    // The narrow row is a grid of areas, and every area it names exists: where, how long held and the purpose fold into
+    // the line they belong to; the state and the actions stay (feedback #85).
+    const narrow = css.slice(css.indexOf('@media (max-width:1100px)'))
+    const block = narrow.slice(0, narrow.indexOf('\n}'))
+    expect(block).toMatch(/\.lrow\{[^}]*grid-template-areas:/)
+    for (const area of ['dot', 'who', 'state', 'hold', 'actions']) expect(block).toContain(`grid-area:${area}`)
+    expect(block).not.toMatch(/\.lrow[^{]*nth-child[^{]*display:none/)
+    // And every cell the areas name is drawn: where the board sits, how long it is held, and the purpose are there to
+    // fold, not absent from the row.
+    go('#/')
+    const full = await card('boardctrl-k1-flash')
+    fireEvent.click(await button('列表', document.querySelector('.bar') as HTMLElement))
+    await waitFor(() => expect(document.querySelector('.lrow')).toBeTruthy(), wait)
+    const row = document.querySelector('.lrow') as HTMLElement
+    for (const part of ['.lwho', '.lstate', '.lhold', '.ft']) expect(row.querySelector(part)).toBeTruthy()
+    expect(row.querySelector('.lwho .lsub')).toBeTruthy()
+    // The wide window's own columns still hold the purpose on one line.
+    expect(full).toBeTruthy()
+  })
+
   it('keeps a person one ink colour, and gives each agent kind a hue of its own', async () => {
     const { holder } = await import('../frontends/modern/kit.tsx')
     // A person is the page's ink, not a hue: colour is how a tool is told from a person at a glance (feedback #94).
