@@ -39,11 +39,13 @@ let statuses: ConsoleStatus[]
 let reasons: Array<string | null>
 let errors: unknown[]
 
+let resets = 0
 function open() {
   return createConsoleSession({
     board: 'a board', die: 'die/0',
     onOutput: piece => { output.push(piece.text); for (const line of piece.lines) timedLines.push([line.show, line.clock.at === 'stamp' ? line.clock.stamp : 'now']) },
     onStatus: (status, reason) => { statuses.push(status); reasons.push(reason) },
+    onReset: () => { resets++ },
     onError: error => errors.push(error),
   })
 }
@@ -57,6 +59,7 @@ beforeEach(() => {
   statuses = []
   reasons = []
   errors = []
+  resets = 0
   // The full backoff, unless a test asks for the jitter.
   vi.spyOn(Math, 'random').mockReturnValue(1)
   input.mockReset()
@@ -238,6 +241,8 @@ describe('console session streams', () => {
   it('says boardd restarted, when it says it is stopping or the next stream comes from another boardd', async () => {
     const session = open()
     streams[0]!.emit('hello', { boot: 'one' })
+    // boardd always names its watch (place) just before the history that is that watch's replay.
+    streams[0]!.emit('place', { epoch: 'a1', at: 10, lost: null })
     streams[0]!.emit('history', ['boot'])
     output.length = 0
     streams[0]!.emit('restart', { reason: '服务重启' })
@@ -254,10 +259,12 @@ describe('console session streams', () => {
     output.length = 0
     streams[2]!.emit('hello', { boot: 'two' })
     expect([session.status, session.reason]).toEqual(['retry', '服务重启'])
-    // The new boardd's watch is another one (another place): what it sends is what the page draws from here on.
+    // The new boardd's watch is another one (another place): its history is its whole log, not "what came after".
+    // The screen is cleared before it is drawn, so the log is not shown twice and the view goes to the newest line.
     streams[2]!.emit('place', { epoch: 'b2', at: 20, lost: null })
     streams[2]!.emit('history', ['after'])
-    expect(output.join('')).toContain('[服务重启，串口重新连接，补上断开期间的 1 行]')
+    expect(resets).toBe(1)
+    expect(output.join('')).toContain('[服务重启，串口重新连接，从头重画了最近的 1 行]')
     expect(output.join('')).toContain('after\r\n')
     expect(session.status).toBe('live')
     session.dispose()

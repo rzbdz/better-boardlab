@@ -27,6 +27,9 @@ export interface ConsoleSessionOptions {
   onOutput: (piece: ConsoleOutput) => void
   /** `reason` says why a stream that is not live dropped, when boardd said (or the page could tell). */
   onStatus: (status: ConsoleStatus, reason: string | null) => void
+  /** The screen is no longer this watch's (a reconnect landed on a new watch, whose history is the whole log): clear it
+   *  before the replay that follows is drawn, so the log is not shown twice and the view goes to the newest line. */
+  onReset: () => void
   onError: (error: unknown) => void
 }
 
@@ -66,7 +69,7 @@ const hasText = (line: string) => line.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').re
 const REDRAW = /\r(?!\n)/
 
 export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSession {
-  const { board, die, onOutput, onStatus, onError } = options
+  const { board, die, onOutput, onStatus, onError, onReset } = options
   // Where boardd left this viewer: what its last stream said it had been given. A reconnect asks for what came after
   // it (`since=`), so output printed twice, or scrolled out of the backlog, cannot be repeated or missed.
   let place: { epoch: string, at: number } | null = null
@@ -80,6 +83,10 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
   let marked: string | null = null
   // The boardd process the last stream came from (its `hello`): another one on reconnect means boardd restarted.
   let boot: string | null = null, restarted = false
+  // The watch this viewer has been drawing (`place.epoch`), and the one the stream being opened just named: a different
+  // watch after a reconnect means the screen on hand is another watch's replay, and must be cleared rather than added to.
+  let handed: string | null = null
+  let pendingPlace: { epoch: string, at: number } | null = null
   // How the backend prefixes a line with the time it was read, as its hello says (a console's own stamp, say): the
   // page draws that time beside the line instead of the prefix. No backend stamp, no reading of one.
   let LOG_STAMP: RegExp | null = null
@@ -238,13 +245,26 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
     const missed = lines.length > 0 && lines[lines.length - 1] === '' ? lines.slice(0, -1) : lines
     // Each line of the backlog is a piece of its own, timed where its line end was parsed.
     const body = backfill(missed)
+    // The watch this stream came from. A boardd restart, or a watch dropped and made again, gives the viewer a new place:
+    // that watch replayed its whole log, not "what came after where you were". Drawing the replay after the screen
+    // already on hand repeated the log — the same day of lines a second time, and the view left hours behind the newest
+    // line (a person had to clear the screen to see live output again). A new watch is a new screen: clear, draw the
+    // replay once, and the console goes to its end. A reconnect to the same watch still appends what was missed.
+    const epoch = pendingPlace?.epoch ?? null
+    const fresh = shown && epoch !== null && handed !== null && epoch !== handed
     if (!shown) {
       for (const piece of body) onOutput(piece)
       shown = true
+    } else if (fresh) {
+      onReset()
+      note(`\x1b[2m[${restarted ? `${RESTART_REASON}，` : ''}串口重新连接，从头重画了最近的 ${missed.length} 行]\x1b[0m\r\n`)
+      for (const piece of body) onOutput(piece)
     } else {
       note(`\r\n\x1b[2m[${restarted ? `${RESTART_REASON}，` : ''}串口重新连接${missed.length ? `，补上断开期间的 ${missed.length} 行` : ''}]\x1b[0m\r\n`)
       for (const piece of body) onOutput(piece)
     }
+    if (epoch !== null) handed = epoch
+    pendingPlace = null
     attempts = 0
     restarted = false
     marked = null
@@ -287,6 +307,8 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
       // Where boardd has given this viewer to: what a reconnect asks for. What could not be filled in (a console that
       // printed more than it keeps, or one whose boardd went away and whose watch started over) is said on screen.
       place = { epoch: value.epoch, at: value.at }
+      // `place` comes just before `history` on the same stream: it names the watch that history is the replay of.
+      pendingPlace = place
       if (typeof value.lost === 'number' && value.lost > 0) note(`\r\n\x1b[2m[断开的这段时间里有约 ${value.lost} 行没能补上：串口输出得比留着的多]\x1b[0m\r\n`)
     })
     stream.addEventListener('history', event => { if (active()) { heard(stream); opened = true; history(event) } })
