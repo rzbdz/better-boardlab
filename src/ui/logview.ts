@@ -31,6 +31,11 @@ export interface LogLine { number: number, text: string, position: string | null
 /** Reads a window of the log: `before` lines before line `at`, the line, and `after` past it. */
 export type ReadWindow = (at: string, before: number, after: number) => Promise<LogResult>
 
+/** A page the browser already holds (`logcache.ts`): its lines by number, and how big the log was when they were read. */
+export interface LocalPage { base: number, total: number, lines: LogLine[] }
+/** A page read from the browser's own copy instead of boardd, or null when this copy does not hold it. */
+export type ReadLocal = (page: number) => LocalPage | null
+
 /** A line as the page keeps it: cut to `LINE_MAX` characters, with a mark saying so. */
 function kept(text: string): string {
   return text.length > LINE_MAX ? `${text.slice(0, LINE_MAX)} …` : text
@@ -39,7 +44,8 @@ function kept(text: string): string {
 /**
  * The lines of a log read so far, by page, and how big the log is. `need` reads the pages a range of line numbers
  * covers (each once, however often it is asked); `prefetch` starts them without waiting; `line` gives a line read
- * already, or null while it is not.
+ * already, or null while it is not. A page the browser holds a copy of (`logcache.ts`, `prime`) is taken from there,
+ * so a log the page has already prefetched costs no read at all.
  */
 export class LogPages {
   /** What the list shows: line numbers `base` to `base + total - 1` — the whole log, or a time range of it. */
@@ -48,17 +54,27 @@ export class LogPages {
   /** What the log itself is, as its last window answer said: a window says how big the log is, not what the list shows. */
   private logBase = 0
   private logTotal = 0
+  /** Where a page the page's own copy holds comes from, when the frontend gave one (a prefetched log). */
+  private readonly local: ReadLocal | null
   private readonly pages = new Map<number, LogLine[]>()
   private readonly bytesOf = new Map<number, number>()
   private bytes = 0
   private readonly reading = new Map<number, Promise<void>>()
   /** Bumped when what was read no longer holds (the log was cut, or read again): reads begun before are dropped. */
   private generation = 0
+  /** What the browser's copy of the log is (`logcache.ts`, `local`), as its view said it when it was given: its pages
+   *  are of this log, and a view whose size says otherwise is not served from it. */
+  private copy: { base: number, total: number } | null = null
 
-  constructor(private readonly read: ReadWindow, private readonly onChange: () => void = () => {}) {}
+  constructor(private readonly read: ReadWindow, private readonly onChange: () => void = () => {}, local: ReadLocal | null = null) {
+    this.local = local
+  }
 
   /** The first and one past the last line number the list shows. */
   get end(): number { return this.base + this.total }
+
+  /** The browser's copy the view reads from is this one (`logcache.ts`): pages of it are served where they are the log's. */
+  copyOf(base: number, total: number): void { this.copy = { base, total } }
 
   /**
    * Show these lines: `total` of them from `base`. Only a page that draws a time range says this — a window answer
@@ -146,6 +162,47 @@ export class LogPages {
 
   private pageOf(number: number): number { return Math.floor(number / PAGE) }
 
+  /** Whether page `page` has been read (the browser's copy counts, it is a read without a request). */
+  holds(page: number): boolean {
+    if (this.pages.has(page)) return true
+    const copy = this.local?.(page)
+    return !!copy && this.matches(copy)
+  }
+
+  /**
+   * Whether a page of the browser's copy is still the log's: its lines reach the page at all, and the log's first line
+   * and size are what they were when the copy was read (a log that dropped its oldest lines, or was cut, renumbers
+   * every line after them, so a page read before is a page of other lines now).
+   */
+  private matches(copy: LocalPage): boolean {
+    const known = this.copy
+    if (!known) return true
+    return copy.base === known.base && copy.base + copy.total === known.base + known.total
+  }
+
+  /**
+   * Take a page the browser already holds (`logcache.ts`): put its lines where `need` and `line` look, without asking
+   * boardd. `at` is the page's first line number in the log; the log's size that came with it is told as usual, so the
+   * list and its last page follow the log growing exactly as a read would make them. Returns whether it was taken (the
+   * page read already, or the copy no longer matches the log, is not).
+   */
+  prime(page: number, at: LocalPage): boolean {
+    if (this.pages.has(page)) return false
+    const lines: LogLine[] = []
+    for (const line of at.lines) if (this.pageOf(line.number) === page) lines.push({ number: line.number, text: kept(line.text), position: line.position ?? null })
+    if (!lines.length) return false
+    // The copy's page is a page, kept in the slots its numbers give it, so `line(n)` finds line `n` where it is.
+    const slots: Array<LogLine | null> = new Array(PAGE).fill(null)
+    for (const line of lines) slots[line.number - page * PAGE] = line
+    this.pages.set(page, slots as LogLine[])
+    this.bytesOf.set(page, lines.reduce((sum, line) => sum + 2 * line.text.length, 0))
+    this.bytes += this.bytesOf.get(page) ?? 0
+    this.trim(page)
+    this.size({ base: at.base, total: at.total })
+    this.onChange()
+    return true
+  }
+
   /** Drop a page read, and the bytes it held. */
   private drop(page: number): void {
     if (!this.pages.delete(page)) return
@@ -163,6 +220,16 @@ export class LogPages {
   }
 
   private readPage(page: number): Promise<void> {
+    const copy = this.local?.(page)
+    // A page the browser already holds is a read that costs nothing: its lines go in as boardd's answer would have.
+    if (copy && !this.pages.has(page) && this.matches(copy)) {
+      const done = Promise.resolve().then(() => {
+        if (!this.reading.get(page) || this.reading.get(page) === done) this.prime(page, copy)
+      })
+      this.reading.set(page, done)
+      done.finally(() => { if (this.reading.get(page) === done) this.reading.delete(page) })
+      return done
+    }
     const generation = this.generation
     const start = page * PAGE
     const reading = this.read(`line:${start}`, 0, PAGE - 1).then(result => {

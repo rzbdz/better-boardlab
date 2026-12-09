@@ -4,10 +4,16 @@
  * list of the boots to pick one from and of the kinds of line to show, which is remembered for the console.
  *
  * It knows lines and counts only: a console gives it the lines its buffer holds, the log view the lines of the whole
- * log, each with how to go to a line. Every frontend can use it, styled by its `className`.
+ * log, each with how to go to a line. A view that shows only part of the log (the live console, whose buffer holds its
+ * recent output) also gives the log's own boots and `openLog`: a boot of the log is opened there, at its line, since
+ * the view has no line of it to scroll to. Every frontend can use it, styled by its `className`.
+ *
+ * A line is numbered as its view numbers it (`first`..`first + count - 1`) unless the caller says it is the whole
+ * log's (`part`): those are numbered `logFirst`..`logFirst + logCount - 1`, and the two sets may overlap, so `part`
+ * says which is which. A caller without `part` numbers every line by the view, as it always did.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { type Boot, type BootLine, type BootMark, bootNear, groupBoots, hiddenMarks, setHiddenMarks } from './boots.ts'
+import { type Boot, type BootLine, type BootMark, bootLineKey, bootNear, groupBoots, hiddenMarks, setHiddenMarks } from './boots.ts'
 
 export interface BootRailProps {
   board: string
@@ -17,9 +23,21 @@ export interface BootRailProps {
   lines: readonly BootLine[]
   first: number
   count: number
-  /** The line in the middle of the view, which says which boot is shown and is where both buttons step from. */
-  current: number
+  /** The line in the middle of the view, which says which boot is shown and is where both buttons step from; `null`:
+   *  a view that holds none of the log's lines (a console showing only the log's boots) is at the newest boot. */
+  current: number | null
   go: (line: number) => void
+  /**
+   * `go` was handed a line of the whole log rather than of a view's own numbering, with whether it is a boot's first
+   * line: a view that shows only part of the log (the live console, whose buffer holds its recent output) opens the log
+   * at that line instead of scrolling its own. The rail draws such a line on the log's place, not on the view's.
+   */
+  openLog?: (line: number, boot: boolean) => void
+  /** The log's size (line `first`..`first + count - 1`), for a line addressed through `openLog`: where its tick falls. */
+  logFirst?: number
+  logCount?: number
+  /** Which lines are the whole log's (`openLog`) and which the view's (`go`); absent, every line is the view's. */
+  part?: LinePart
   /** How the console prefixes a line with the time, as its backend reported it (ConsoleHello.stamp): read for a boot's
    *  date. Absent: the common `[YYYY-MM-DD HH:MM:SS]` form, if the lines carry it. */
   stamp?: string
@@ -33,8 +51,10 @@ export interface BootRailProps {
 
 /** The most ticks drawn: more boot lines than this share ticks by position, so the rail costs the same however many. */
 const MAX_TICKS = 400
+/** Whether a line of `lines` belongs to the whole log, addressed through `openLog` (numbered from `logFirst`). */
+export type LinePart = (line: BootLine) => 'log' | 'view'
 
-export function BootRail({ board, die, marks, lines, first, count, current, go, stamp, spin, className = 'bl-boots' }: BootRailProps) {
+export function BootRail({ board, die, marks, lines, first, count, current, go, openLog, logFirst = 0, logCount = 0, part, stamp, spin, className = 'bl-boots' }: BootRailProps) {
   const [hidden, setHidden] = useState(() => hiddenMarks(board, die))
   const [open, setOpen] = useState(false)
   const panel = useRef<HTMLDivElement>(null)
@@ -47,6 +67,11 @@ export function BootRail({ board, die, marks, lines, first, count, current, go, 
     return () => { document.removeEventListener('mousedown', away); document.removeEventListener('keydown', key) }
   }, [open])
   const byId = useMemo(() => new Map(marks.map(mark => [mark.id, mark])), [marks])
+  // Which lines are the whole log's (a console hands it the log's boots, numbered as the log numbers them) and which the
+  // view's own: a log line is opened where it is in the log (`openLog`), a view line is scrolled to in the view (`go`). A
+  // view that gave no `part` has only its own lines; one whose `openLog` nobody gave has only its own to go to.
+  const belongs: LinePart = part ?? (() => 'view')
+  const external = useCallback((line: BootLine) => belongs(line) === 'log' && !!openLog, [belongs, openLog])
   const shown = useMemo(() => hidden.length ? lines.filter(line => !hidden.includes(line.id)) : lines, [lines, hidden])
   const boots = useMemo(() => groupBoots(lines, marks), [lines, marks])
   // The boots a person can go to: those with a stage they show, each named by its first such stage — as the panel lists
@@ -57,23 +82,21 @@ export function BootRail({ board, die, marks, lines, first, count, current, go, 
   // the boot the counter names, so the counter and the buttons always agree however the view is scrolled. The wheel
   // over the strip steps the same way.
   const starts = visible.map(stages => stages[0]!)
-  const here = bootNear(starts, current + 1, 'previous')
+  // Where the view is among the boots: a view that names no line (a console that holds only the log's boots) is at the
+  // newest boot. A console's `current` is a line of the log (its buffer is the log's tail), so both numberings agree.
+  const here = current === null ? (starts.at(-1) ?? null) : bootNear(starts, current + 1, 'previous')
   const step = (direction: 'next' | 'previous'): boolean => {
     if (!starts.length) return false
     // From the boot's own first line: the last start before it is the boot before, and the first after it the next.
-    // At either end there is nowhere to go, and the wheel is the log's again.
-    const to = bootNear(starts, here ? here.line : current, direction)
+    // At either end there is nowhere to go, and the wheel is the log's again. A log line steps boot by boot in the log
+    // (`openLog`), which is where it is shown; one the view holds is scrolled to here.
+    const from = here ? here.line : (current ?? (first + count))
+    const to = bootNear(starts, from, direction)
     if (!to) return false
-    go(to.line)
+    if (external(to)) openLog!(to.line, to === starts.find(start => start.line === to.line))
+    else go(to.line)
     return true
   }
-  // The strip is a few pixels wide; a pointer on it lifts the whole rail (a frontend's `[data-hot]` style) for as long
-  // as it is there. A wheel on it steps the boot the view is in, the way the ‹ › buttons before it and after it do:
-  // without this, a wheel over the strip would scroll nothing or, worse, the log behind a `pointer-events:none` rail.
-  // `preventDefault` keeps the log from also scrolling under the step; React's own `onWheel` is passive, so it is taken
-  // as a listener. Every hook is before the empty return below, so the count is the same on every render — and the
-  // listener is attached through a ref callback rather than an effect: the first render of a console has no boot lines
-  // yet and returns nothing, so an effect that ran once would have found no element and never run again.
   const [hot, setHot] = useState(false)
   const stepping = useRef(0)
   const stepNow = useRef(step)
@@ -103,8 +126,17 @@ export function BootRail({ board, die, marks, lines, first, count, current, go, 
     element.addEventListener('wheel', wheel, { passive: false })
     attached.current = { element, wheel }
   }, [])
-  if (!lines.length || count <= 0) return null
-  const place = (line: number) => Math.min(1, Math.max(0, (line - first + 0.5) / count))
+  // No lines, nothing to draw; a view that shows none of its own (the log's boots only) is still drawn, on the log's place.
+  const logOnly = logCount > 0 && lines.some(line => belongs(line) === 'log')
+  if (!lines.length || (count <= 0 && !logOnly)) return null
+  /** Where a tick of a line goes: a log line into the log, a view line into the view. */
+  const visit = (line: BootLine) => { if (external(line)) openLog!(line.line, false); else go(line.line) }
+  // Every line is in the one numbering the caller gave (`first`..`first + count - 1`): a console hands the log's boots
+  // and its own in the log's numbering, a log view its rows in the log's.
+  const place = (line: number) => count > 0
+    ? Math.min(1, Math.max(0, (line - first + 0.5) / count))
+    // A view that is not laid out yet (a console whose xterm has no rows): the log's own scale says where a boot is.
+    : (logCount > 0 ? Math.min(1, Math.max(0, (line - logFirst + 0.5) / logCount)) : 0)
   // One tick per pixel row's worth of the log at most: the rail stays light on a log with thousands of boots.
   const ticks: BootLine[] = []
   let last = -1
@@ -126,7 +158,7 @@ export function BootRail({ board, die, marks, lines, first, count, current, go, 
         {ticks.map(line => {
           const mark = byId.get(line.id)
           return <button key={line.line} type="button" className={`tick t-${mark?.tone ?? 'loader'}${now?.stages.some(stage => stage.line === line.line) ? ' now' : ''}`}
-            style={{ top: `${place(line.line) * 100}%` }} title={`${mark?.title ?? line.id} · 第 ${line.line + 1} 行\n${line.text}`} aria-label={`${mark?.title ?? line.id}，第 ${line.line + 1} 行`} onClick={() => go(line.line)} />
+            style={{ top: `${place(line.line) * 100}%` }} title={`${mark?.title ?? line.id} · 第 ${line.line + 1} 行\n${line.text}`} aria-label={`${mark?.title ?? line.id}，第 ${line.line + 1} 行`} onClick={() => visit(line)} />
         })}
       </div>
       <div className="knob" ref={panel}>
@@ -139,7 +171,7 @@ export function BootRail({ board, die, marks, lines, first, count, current, go, 
           <div className="kinds">{present.map(mark => (
             <button key={mark.id} type="button" className={`kind t-${mark.tone}${hidden.includes(mark.id) ? '' : ' on'}`} aria-pressed={!hidden.includes(mark.id)} onClick={() => toggle(mark.id)}>{mark.title}</button>
           ))}</div>
-          <div className="blist">{[...boots].reverse().slice(0, 200).map(boot => <BootRow key={boot.line} boot={boot} byId={byId} hidden={hidden} now={boot === now} stamp={stamp} go={line => { go(line); setOpen(false) }} />)}</div>
+          <div className="blist">{[...boots].reverse().slice(0, 200).map(boot => <BootRow key={boot.line} boot={boot} byId={byId} hidden={hidden} now={boot === now} stamp={stamp} go={line => { const hit = lines.find(item => item.line === line); if (hit) visit(hit); else if (openLog && logCount && line < logCount) openLog(line, true); else go(line); setOpen(false) }} />)}</div>
           {boots.length > 200 && <div className="more">只列了最近 200 次</div>}
         </div>}
       </div>

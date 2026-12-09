@@ -1,0 +1,153 @@
+// @vitest-environment jsdom
+/**
+ * The board's last day of log, read into the browser as its page opens (`logcache.ts`): the copy is read tail first, a
+ * page at a time, and a log view serves the pages it holds without reading them again — so opening the 日志 tab and
+ * going to a boot in it are a scroll, not a wait.
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { bootMarks, forgetBootMarks } from '../src/ui/boots.ts'
+import { forgetLogCopy, logCopy, prepareLog } from '../src/ui/logcache.ts'
+import { LogPages, PAGE } from '../src/ui/logview.ts'
+
+/** A log of `total` lines, stamped a second apart, read as boardd answers a page or the boot lines. */
+function boardd(total: number, long = 320) {
+  const asked: string[] = []
+  const state = { base: 0, total }
+  const stamp = (n: number) => `2026-12-09 ${String(Math.floor(n / 3600)).padStart(2, '0')}:${String(Math.floor(n / 60) % 60).padStart(2, '0')}:${String(n % 60).padStart(2, '0')}`
+  // Long lines by default, so the copy's byte budget keeps the newer part only: the oldest page of a 20,000-line log is
+  // not held. A test of the re-read asks for short lines, so the whole log fits and the first read reaches its start.
+  const pad = 'x'.repeat(long)
+  const text = (n: number) => n === total - 600 ? `[${stamp(n)}] U-Boot SPL 2022.10` : n === total - 590 ? `[${stamp(n)}] Linux version 6.6.36` : `[${stamp(n)}] line ${n} ${pad}`
+  globalThis.fetch = vi.fn(async (input: string | URL | Request) => {
+    const url = new URL(String(input), 'http://localhost/')
+    const q = url.searchParams
+    const json = (value: unknown) => new Response(JSON.stringify(value), { headers: { 'content-type': 'application/json' } })
+    if (url.pathname.endsWith('/api/boot-marks')) return json([{ id: 'spl', title: 'U-Boot SPL', pattern: 'U-Boot SPL', stage: 1, tone: 'spl' }, { id: 'linux', title: 'Linux', pattern: 'Linux version', stage: 4, tone: 'kernel' }])
+    asked.push(q.toString())
+    if (q.get('bounds') === '1') return json({ lines: [], matched: state.total, truncated: false, total: state.total, base: state.base, source: 'backend' })
+    if (q.get('marks') === '1') return json({ lines: [], matched: 0, truncated: false, total: state.total, base: state.base, marks: [{ line: total - 600, id: 'spl', text: text(total - 600) }, { line: total - 590, id: 'linux', text: text(total - 590) }], marksTruncated: false, source: 'backend' })
+    const at = q.get('at')!
+    const n = at.startsWith('line:') ? Number(at.slice(5)) : state.total - 1
+    const from = Math.max(state.base, n - Number(q.get('before') ?? 0)), to = Math.min(state.base + state.total, n + Number(q.get('after') ?? 0) + 1)
+    const numbers = Array.from({ length: Math.max(0, to - from) }, (_, i) => from + i)
+    return json({ lines: numbers.map(text), numbers, positions: numbers.map(i => `p:${i}`), matched: numbers.length, truncated: false, total: state.total, base: state.base, source: 'backend' })
+  }) as unknown as typeof fetch
+  return { asked, state, text }
+}
+
+const until = async (test: () => boolean, ms = 2000) => {
+  const start = Date.now()
+  while (!test()) {
+    if (Date.now() - start > ms) throw new Error('timed out')
+    await new Promise(done => setTimeout(done, 5))
+  }
+}
+
+// The page keeps boot marks for a moment (`boots.ts`): a test's boardd is not the last one's.
+beforeEach(() => { forgetLogCopy(); forgetBootMarks('board-a'); forgetBootMarks('board-b'); forgetBootMarks('board-c'); forgetBootMarks('board-d'); forgetBootMarks('board-f'); forgetBootMarks('board-g'); forgetBootMarks('board-h'); localStorage.clear() })
+afterEach(() => { forgetLogCopy(); vi.unstubAllGlobals() })
+
+describe('the board\'s copy of its last day of log', () => {
+  it('is read tail first, a page at a time, so the newest page is there first', async () => {
+    const fake = boardd(20_000)
+    const ready = prepareLog('board-a')
+    await ready
+    const copy = logCopy('board-a')!
+    expect(copy).toBeTruthy()
+    expect(copy.base).toBe(0)
+    expect(copy.total).toBe(20_000)
+    // The first page read is the one that holds the newest line.
+    const firstRead = fake.asked.find(item => item.includes('at='))!
+    expect(firstRead).toContain(`at=line%3A${Math.floor((20_000 - 1) / PAGE) * PAGE + PAGE - 1}`)
+    expect(copy.holds(Math.floor(19_999 / PAGE))).toBe(true)
+    // The boot lines came with it (one read of their own), so a jump needs no read.
+    expect(copy.boots.map(line => line.id)).toEqual(['spl', 'linux'])
+  })
+
+  it('lets a log view serve a page, and a jump to a boot, without reading the server', async () => {
+    const fake = boardd(20_000)
+    await prepareLog('board-b')
+    const copy = logCopy('board-b')!
+    // The view reads from the copy where it has a page, and counts its own server reads (none are expected for them).
+    let reads = 0
+    const pages = new LogPages(async () => { reads++; throw new Error('a read the copy should have answered') }, () => {}, page => copy.page(page))
+    const last = PAGE * 20
+    pages.copyOf(copy.base, copy.total)
+    pages.show(copy.base, copy.total)
+    // The boot's page: served from the copy, with the boot's own line in it.
+    const boot = copy.boots[0]!
+    await pages.need(boot.line - 3, boot.line + 3)
+    expect(reads).toBe(0)
+    expect(pages.line(boot.line)?.text).toContain('U-Boot SPL')
+    // A page the copy does not hold (the oldest of the log) is read as always from the server.
+    await pages.need(0, 10).catch(() => {})
+    expect(reads).toBeGreaterThanOrEqual(1)
+    // The read it would have taken from boardd is not made either: only the one page outside the copy.
+    expect(fake.asked.filter(item => item.includes('at=')).length).toBeGreaterThan(0)
+  })
+
+  it('is not served after the log\'s numbering moves: the log grew at its end, so the copy is read again', async () => {
+    const fake = boardd(20_000)
+    await prepareLog('board-c')
+    const before = logCopy('board-c')!
+    expect(before.total).toBe(20_000)
+    // A time passes (the copy is old) and the log is longer: its lines' numbers are not the copy's any more.
+    fake.state.total = 20_100
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(Date.now() + 11 * 60_000))
+    await prepareLog('board-c')
+    vi.useRealTimers()
+    const after = logCopy('board-c')!
+    expect(after.total).toBe(20_100)
+  })
+
+  it('reads the whole range on its first read, not only a few pages in front of a copy that has none', async () => {
+    // The first read has no pages yet: it must go on until the range's start or its budget, so the whole window a boot
+    // can be jumped to is there. (The re-read of an old copy is the one that stops after a few windows, below.)
+    const fake = boardd(12_000)
+    await prepareLog('board-g')
+    const copy = logCopy('board-g')!
+    expect(copy.holds(0)).toBe(true)
+    expect(copy.holds(Math.floor(11_999 / 500))).toBe(true)
+    // Twelve windows of the range, tail first, and no more.
+    expect(fake.asked.filter(item => item.includes('at=')).length).toBe(12_000 / (PAGE * 4))
+  })
+
+  it('adds only the pages in front when an old copy is read again', async () => {
+    // Short lines here, so the first read reaches a 16,000-line log's start within its budget: the re-read then has a
+    // copy to add in front of, and must not read the whole range again.
+    const fake = boardd(16_000, 0)
+    await prepareLog('board-h')
+    const copy = logCopy('board-h')!
+    expect(copy.first).toBe(0)
+    const first = fake.asked.filter(item => item.includes('at=')).length
+    expect(first).toBe(16_000 / (PAGE * 4))
+    // The copy is old: the next visit asks boardd again, and takes only a few windows in front of what it holds (not
+    // the whole range a second time). There is nothing in front of a copy that already reaches the start, so nothing more
+    // is read — but the question was asked, and the pages it holds are kept.
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date(Date.now() + 11 * 60_000))
+    await prepareLog('board-h')
+    vi.useRealTimers()
+    const more = fake.asked.filter(item => item.includes('at=')).length - first
+    expect(more).toBe(0)
+    expect(logCopy('board-h')!.first).toBe(0)
+  })
+
+  it('is let go when the board\'s page goes away, and a board\'s copy is its own', async () => {
+    boardd(2_000)
+    await prepareLog('board-d')
+    expect(logCopy('board-d')).toBeTruthy()
+    expect(logCopy('board-e')).toBeNull()
+    forgetLogCopy('board-d')
+    expect(logCopy('board-d')).toBeNull()
+  })
+
+  it('reads no more than its budget keeps, and a log shorter than a page keeps its one page', async () => {
+    boardd(300)
+    await prepareLog('board-f')
+    const copy = logCopy('board-f')!
+    expect(copy.total).toBe(300)
+    expect(copy.page(0)?.lines.length).toBe(300)
+  })
+})

@@ -145,6 +145,35 @@ describe('the pages of a log', () => {
     pages.show(PAGE, PAGE * 2)
     expect(pages.line(PAGE + 50)).toBeNull()
   })
+
+  it('serves a page the browser holds a copy of without reading it, and a boot jump lands on it', async () => {
+    // The board's page prefetched the last day of the log (`logcache.ts`): the pages it holds are answered from the copy,
+    // so opening the log and going to a boot in it are a scroll, not a read.
+    const fake = log(PAGE * 20)
+    const held = new Map<number, { base: number, total: number, lines: Array<{ number: number, text: string, position: string | null }> }>()
+    const last = 20 - 1
+    const lines = Array.from({ length: PAGE }, (_, i) => ({ number: last * PAGE + i, text: `copied ${last * PAGE + i}`, position: `c${last * PAGE + i}` }))
+    held.set(last, { base: 0, total: PAGE * 20, lines })
+    const pages = new LogPages(fake.read, () => {}, page => held.get(page) ?? null)
+    pages.copyOf(0, PAGE * 20)
+    pages.show(0, PAGE * 20)
+    // (The copy's page is the last one; `need` asks for the pages the range covers, and only that one is held.)
+    // The lines of the copy: no read at all, and the line the boot jump asks for is there.
+    await pages.need(PAGE * 19, PAGE * 20)
+    expect(fake.asked).toEqual([])
+    expect(pages.line(PAGE * 19 + 3)?.text).toBe(`copied ${PAGE * 19 + 3}`)
+    expect(pages.have(PAGE * 19, PAGE * 20)).toBe(true)
+    // A page the copy does not hold is read as always.
+    await pages.need(0, 10)
+    expect(fake.asked).toEqual(['line:0'])
+    // A copy of a log that has since grown is not served: its lines may no longer be at those numbers.
+    held.set(0, { base: 0, total: PAGE * 10, lines: [{ number: 0, text: 'old', position: null }] })
+    const late = new LogPages(fake.read, () => {}, page => held.get(page) ?? null)
+    late.copyOf(PAGE * 10, PAGE * 20 - PAGE * 10)
+    late.show(0, PAGE * 20)
+    await late.need(PAGE * 19, PAGE * 20)
+    expect(fake.asked.at(-1)).toBe(`line:${PAGE * 19}`)
+  })
 })
 
 describe('the lines in view and the matches', () => {

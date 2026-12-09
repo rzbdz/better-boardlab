@@ -49,6 +49,9 @@ export function groupBoots(lines: readonly BootLine[], marks: readonly BootMark[
   return boots
 }
 
+/** A boot line's identity for a set: its place, its kind and its text, so two lines are one only when all three agree. */
+export function bootLineKey(line: { line: number, id: string, text: string }): string { return `${line.line}\0${line.id}\0${line.text}` }
+
 /** The boot line to go to: the last one before line `from` (`previous`) or the first after it, or null. Binary search. */
 export function bootNear(lines: readonly BootLine[], from: number, direction: 'next' | 'previous'): BootLine | null {
   let lo = 0, hi = lines.length
