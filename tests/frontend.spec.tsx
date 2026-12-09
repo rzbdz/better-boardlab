@@ -1671,4 +1671,32 @@ describe('the console on a glass page', () => {
     // The glass is on the functional layer, which is where Apple puts it, and nowhere near the console.
     expect(css).toMatch(/\.top,\.dialog,\.drawer/)
   })
+
+  it('keeps a person one ink colour, and gives each agent kind a hue of its own', async () => {
+    const { holder } = await import('../frontends/modern/kit.tsx')
+    // A person is the page's ink, not a hue: colour is how a tool is told from a person at a glance (feedback #94).
+    expect(holder('user:alice').agent).toBe(false)
+    // Each agent kind has its own hue, and no two share one; none of them is a grey.
+    const kinds = ['claude', 'codex', 'copilot', 'opencode', 'dsh', 'gemini', 'cursor', 'boardlab']
+    const hues = kinds.map(kind => holder(`${kind}:task`).hue)
+    expect(new Set(hues).size).toBe(kinds.length)
+    for (const hue of hues) expect(hue).toMatch(/^#[0-9a-f]{6}$/i)
+    // An agent kind nobody listed still stands apart: it gets a hue derived from its name, never the ink fallback.
+    expect(holder('some-new-agent:task').hue).toMatch(/^hsl\(/)
+  })
+
+  it('keeps an avatar for the name this browser acts under, cropped square and small, and only on this browser', async () => {
+    const { avatarOf, avatarFromFile, setAvatar } = await import('../frontends/modern/avatars.ts')
+    localStorage.clear()
+    expect(avatarOf('alice')).toBeNull()
+    // A picture is kept per name; removing it leaves the initials to stand in again.
+    const tiny = 'data:image/webp;base64,UklGRtA'
+    setAvatar('alice', tiny)
+    expect(avatarOf('alice')).toBe(tiny)
+    expect(avatarOf('bob')).toBeNull()
+    setAvatar('alice', null)
+    expect(avatarOf('alice')).toBeNull()
+    // Anything that is not an image is refused rather than stored as a broken picture.
+    expect(await avatarFromFile(new File(['not an image'], 'notes.txt', { type: 'text/plain' }))).toBeNull()
+  })
 })

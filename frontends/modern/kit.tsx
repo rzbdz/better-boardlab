@@ -2,8 +2,9 @@
  * The page's building blocks: icons, names, a board's state as the page shows it, and the toasts and layers (dialogs,
  * the drawer) every view uses. Plain React with the page's own CSS (styles.css), no component library.
  */
-import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useReducer, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { Attention, Board, Busy } from 'boardlab-core/shared/types.ts'
+import { avatarOf, onAvatars } from './avatars.ts'
 import { boardArt } from './art.ts'
 import { insecureHelp, show } from '../../src/ui/notify.ts'
 
@@ -34,7 +35,8 @@ const P: Record<string, string> = {
   warn: '<path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/><path d="M12 9v4M12 17h.01"/>',
   more: '<circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/>',
   doc: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5M9 13h6M9 17h4"/>',
-  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>', link: '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',
+  user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+  camera: '<path d="M4 8a2 2 0 0 1 2-2h1.6l1.2-1.8a1 1 0 0 1 .8-.4h4.8a1 1 0 0 1 .8.4L16.4 6H18a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z"/><circle cx="12" cy="12.5" r="3.3"/>', link: '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7"/><path d="M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',
 }
 export function Icon({ name, className = '' }: { name: string, className?: string }) {
   return <svg className={`i ${className}`} viewBox="0 0 24 24" aria-hidden="true" dangerouslySetInnerHTML={{ __html: P[name] ?? '' }} />
@@ -67,10 +69,15 @@ export function holder(id: string) {
 function agentHue(s: string) { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) % 360; return `hsl(${h} 52% 46%)` }
 export function Who({ id, you, full = false, max = 18, tag = true }: { id: string, you: string, full?: boolean, max?: number, tag?: boolean }) {
   const h = holder(id)
+  // A person's own picture is kept for the name this browser acts under; anyone else's initials stand in.
+  const [, redraw] = useReducer(n => n + 1, 0)
+  useEffect(() => onAvatars(redraw), [])
+  const picture = !h.agent && h.name === holder(you).name ? avatarOf(h.name) : null
   return (
     <span className="who" title={id} style={h.agent ? { ['--ag' as string]: h.hue } : undefined}>
       {/* A person is the page's ink — colour is the agents' own, so a card's hue says who is a person and who is a tool. */}
-      {h.agent ? <span className={`av agent k-${h.kind}`}><Icon name="spark" /></span> : <span className="av">{h.name[0]}</span>}
+      {h.agent ? <span className={`av agent k-${h.kind}`}><Icon name="spark" /></span>
+        : picture ? <img className="av pic" src={picture} alt="" /> : <span className="av">{h.name[0]}</span>}
       <span className="nm2">{id === you ? '你' : full ? h.name : middle(h.name, max)}</span>
       {h.agent && tag && <span className={`kind k-${h.kind}`}>{h.label}</span>}
     </span>

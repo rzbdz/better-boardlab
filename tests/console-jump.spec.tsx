@@ -210,7 +210,11 @@ describe('the console\'s jump-to-bottom button', () => {
     button.getBoundingClientRect = () => ({ left: 0, top: 0, width: 0, height: 0, right: 0, bottom: 0, x: 0, y: 0, toJSON() {} })
     fireEvent.pointerDown(button, { button: 0, pointerId: 2, clientX: 700, clientY: 500 })
     fireEvent.pointerMove(button, { pointerId: 2, clientX: 408, clientY: 308 })
+    // While the press moves, the pointer says it is dragging one; a button that only reads "drag" is what made people
+    // think the button could not be clicked (feedback #98).
+    expect((container.querySelector('.jump') as HTMLElement).className).toContain('dragging')
     fireEvent.pointerUp(button, { button: 0, pointerId: 2, clientX: 408, clientY: 308 })
+    expect((container.querySelector('.jump') as HTMLElement).className).not.toContain('dragging')
     expect(term.scrollToBottom.mock.calls.length).toBe(before)
     expect(JSON.parse(localStorage.getItem('boardlab.console.jump')!)).toEqual({ x: 0.5, y: 0.5 })
     expect((container.querySelector('.jump') as HTMLElement).style.left).toContain('0.5')

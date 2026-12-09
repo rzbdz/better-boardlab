@@ -81,6 +81,7 @@ kbd{font:500 10px var(--mono);border:1px solid var(--line);border-bottom-width:2
    kind: a solid disc in the tool's colour, and a chip whose ink stays readable on both appearances. */
 .who{display:inline-flex;align-items:center;gap:5px;min-width:0;max-width:100%;font-weight:500}
 .who .av{width:17px;height:17px;border-radius:50%;flex:none;display:grid;place-items:center;font:700 9px var(--font);color:var(--primary-fg);background:var(--primary);text-transform:uppercase}
+.who .av.pic{object-fit:cover;display:block;background:var(--tile-2)}
 .who .av.agent{background:var(--ag,#d97757)}
 .who .av.agent svg{width:10px;height:10px;stroke:#fff}
 .who .nm2{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -364,10 +365,11 @@ body.console-full .detail{flex:1}
    look — the dim foreground, the small letter spacing that makes the digits line up, and no selection. */
 .terminal .xtime{color:color-mix(in srgb,var(--console-fg,var(--term-fg)) 45%,transparent);font-variant-numeric:tabular-nums;letter-spacing:.02em;white-space:nowrap;user-select:none}
 /* the floating "to the newest output" button: the console toolbar's pill, draggable, shown only when scrolled up */
-.terminal .jump{height:36px;min-width:36px;padding:0 11px;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;gap:6px;background:color-mix(in srgb,var(--console-fg,var(--term-fg)) 14%,var(--console-bg,var(--term)));color:var(--console-fg,var(--term-fg));font:600 12px var(--font);white-space:nowrap;box-shadow:0 0 0 1px rgba(255,255,255,.15),0 8px 24px rgba(0,0,0,.45);cursor:grab;user-select:none;animation:jump-in .18s cubic-bezier(.2,.8,.2,1)}
+.terminal .jump{height:36px;min-width:36px;padding:0 11px;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;gap:6px;background:color-mix(in srgb,var(--console-fg,var(--term-fg)) 14%,var(--console-bg,var(--term)));color:var(--console-fg,var(--term-fg));font:600 12px var(--font);white-space:nowrap;box-shadow:0 0 0 1px rgba(255,255,255,.15),0 8px 24px rgba(0,0,0,.45);cursor:pointer;user-select:none;animation:jump-in .18s cubic-bezier(.2,.8,.2,1)}
 .terminal .jump svg{width:15px;height:15px;flex:none}
 .terminal .jump:hover{background:color-mix(in srgb,var(--console-fg,var(--term-fg)) 24%,var(--console-bg,var(--term)));color:var(--console-fg,var(--term-fg))}
-.terminal .jump:active{cursor:grabbing}
+.terminal .jump:active{transform:scale(.96)}
+.terminal .jump.dragging{cursor:grabbing;transition:none}
 .terminal .jump:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
 .terminal .jump.has-new{background:var(--blue);color:#fff;box-shadow:0 0 0 1px rgba(255,255,255,.15),0 8px 24px rgba(0,0,0,.45)}
 .terminal .jump.has-new:hover{background:var(--blue);color:#fff;filter:brightness(1.1)}
@@ -963,6 +965,14 @@ button.wide,.pill.wide{justify-content:center}
 .card .who-line .who .nm2{font-weight:600}
 .card .who-line .who .kind{font-size:11px}
 .card .ln-dot{color:var(--faint)}
+/* 我是谁: the picture is one control with the name beside it, and the whole picture is the button that replaces it. */
+.me-row{display:flex;gap:var(--gap-4);align-items:flex-start}
+.me-av{position:relative;width:64px;height:64px;flex:none;border-radius:50%;background:var(--primary);color:var(--primary-fg);font:700 26px var(--font);display:grid;place-items:center;overflow:hidden;box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--fg) 10%,transparent);text-transform:uppercase}
+.me-av img{width:100%;height:100%;object-fit:cover}
+.me-av i{position:absolute;inset:auto 0 0;height:22px;background:rgba(0,0,0,.55);color:#fff;display:grid;place-items:center;opacity:0;transition:opacity .15s}
+.me-av i svg{width:12px;height:12px}
+.me-av:hover i,.me-av:focus-visible i{opacity:1}
+.me-txt{display:grid;gap:var(--gap-1);min-width:0}
 /* The settings rail is a content surface of its own, not text floating on the wallpaper: a standard-material panel with
    the palette's own ink, so its group titles and links keep their contrast (feedback #84). */
 .settings-nav{padding:var(--gap-2);border-radius:var(--r);background:var(--tile);box-shadow:inset 0 0 0 1px var(--line)}

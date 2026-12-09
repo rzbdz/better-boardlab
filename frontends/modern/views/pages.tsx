@@ -1,10 +1,11 @@
 /** Discover, history and settings. */
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { api, frontends, identity, type FilesUsage, type FrontendList, type History, type PageState } from '../../../src/ui/api.ts'
+import { avatarFromFile, avatarOf, onAvatars, setAvatar } from '../avatars.ts'
 import { actionTitle } from '../../../src/ui/format.ts'
 import { ask, insecureHelp, onPrefs, permission, prefs, support, NOTE_TOPICS, type Topic } from '../../../src/ui/notify.ts'
 import type { Board, LabSettings, Proposal } from 'boardlab-core/shared/types.ts'
-import { age, Confirm, copyText, fmtAt, Icon, model, slotOf, slotRefFor, upper, useUI, Who } from '../kit.tsx'
+import { age, Confirm, copyText, fmtAt, holder, Icon, model, slotOf, slotRefFor, upper, useUI, Who } from '../kit.tsx'
 import { AddDevicePanel, DiscoverBoardDialog, DiscoverLabDialog } from '../discover.tsx'
 import { sizeText } from '../flashmap.tsx'
 import { ViewPanel, viewsFor } from '../render.tsx'
@@ -188,11 +189,32 @@ function Seg<T extends string>({ value, options, onChange }: { value: T, options
 function Identity({ you, onSaved }: { you: string, onSaved: () => void }) {
   const ui = useUI()
   const [name, setName] = useState(identity.get())
+  const mine = holder(you).name
+  const [picture, setPicture] = useState(() => avatarOf(mine))
+  useEffect(() => onAvatars(() => setPicture(avatarOf(holder(you).name))), [you])
+  const pick = useRef<HTMLInputElement>(null)
+  const choose = async (file: File | undefined) => {
+    if (!file) return
+    const made = await avatarFromFile(file)
+    if (!made) return ui.fail('这张图读不了', '选一张图片（png、jpg、webp 都行）', true)
+    setAvatar(holder(you).name, made); setPicture(made); ui.toast('换好了头像', '只存在这个浏览器里，不会上传')
+  }
   const save = () => { if (name && !/^[A-Za-z0-9_.@-]{1,40}$/.test(name)) return ui.fail('名字不对', '只能用字母、数字和 . _ - @', true); identity.set(name.trim()); ui.toast(name.trim() ? `现在是 ${name.trim()}` : '用回 boardd 本机的用户'); onSaved() }
   return (
     <section className="panel"><h2><Icon name="user" />我是谁</h2>
-      <p className="lead">锁和排队按名字区分。现在是 <Who id={you} you="" full />。几个人用同一个页面时，各自填自己的名字；留空用 boardd 所在机器的用户。</p>
-      <div className="row-acts"><input className="input" style={{ maxWidth: 260 }} value={name} onChange={e => setName(e.target.value)} placeholder="字母、数字、. _ - @" onKeyDown={e => { if (e.key === 'Enter') save() }} /><button className="pill sm dark" onClick={save}>保存</button></div>
+      <div className="me-row">
+        <button type="button" className="me-av" title="换头像" aria-label="换头像" onClick={() => pick.current?.click()}>
+          {picture ? <img src={picture} alt="" /> : <span>{mine[0] ?? '?'}</span>}
+          <i><Icon name="camera" /></i>
+        </button>
+        <input ref={pick} type="file" accept="image/*" hidden onChange={e => { void choose(e.target.files?.[0]); e.target.value = '' }} />
+        <div className="me-txt">
+          <p className="lead">锁和排队按名字区分。现在是 <Who id={you} you="" full />。</p>
+          <p className="lead small">头像是你自己的一个记号，只留在这个浏览器里；不设就用名字的第一个字。几个人用同一个页面时，各自填自己的名字；留空用 boardd 所在机器的用户。</p>
+        </div>
+      </div>
+      <div className="row-acts"><input className="input" style={{ maxWidth: 260 }} value={name} onChange={e => setName(e.target.value)} placeholder="字母、数字、. _ - @" onKeyDown={e => { if (e.key === 'Enter') save() }} /><button className="pill sm dark" onClick={save}>保存</button>
+        {picture && <button className="pill sm" onClick={() => { setAvatar(holder(you).name, null); setPicture(null) }}>去掉头像</button>}</div>
     </section>
   )
 }

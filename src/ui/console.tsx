@@ -350,6 +350,7 @@ function savedSpot(): { x: number, y: number } | null {
  */
 function JumpToBottom({ live, box, className }: { live: Live, box: HTMLDivElement | null, className: string }) {
   const [away, setAway] = useState(live.away)
+  const [moving, setMoving] = useState(false)
   const [spot, setSpot] = useState(savedSpot)
   const drag = useRef<{ id: number, x: number, y: number, moved: boolean } | null>(null)
   const self = useRef<HTMLButtonElement>(null)
@@ -366,22 +367,22 @@ function JumpToBottom({ live, box, className }: { live: Live, box: HTMLDivElemen
   // Unmoved, it sits bottom centre, clear of the scrollbar and the boot rail beside it.
   const at = spot ?? { x: 0.5, y: 1 }
   return (
-    <button ref={self} type="button" className={`${className}${away.unseen ? ' has-new' : ''}`} aria-label="滚到最新输出" title="滚到最新输出（可拖动）"
+    <button ref={self} type="button" className={`${className}${away.unseen ? ' has-new' : ''}${moving ? ' dragging' : ''}`} aria-label="滚到最新输出" title="滚到最新输出（可拖动）"
       style={{ position: 'absolute', zIndex: 4, touchAction: 'none', left: `calc(8px + (100% - 16px) * ${at.x})`, top: `calc(8px + (100% - 16px) * ${at.y})`, transform: `translate(${-at.x * 100}%, ${-at.y * 100}%)` }}
       onPointerDown={event => { if (event.button > 0) return; drag.current = { id: event.pointerId ?? 0, x: event.clientX, y: event.clientY, moved: false }; try { event.currentTarget.setPointerCapture(event.pointerId) } catch {} }}
       onPointerMove={event => {
         const d = drag.current
         if (!d || d.id !== (event.pointerId ?? 0)) return
         if (!d.moved && Math.hypot(event.clientX - d.x, event.clientY - d.y) < 4) return
-        d.moved = true; place(event.clientX, event.clientY)
+        d.moved = true; setMoving(true); place(event.clientX, event.clientY)
       }}
       onPointerUp={event => {
-        const d = drag.current; drag.current = null
+        const d = drag.current; drag.current = null; setMoving(false)
         if (!d || d.id !== (event.pointerId ?? 0)) return
         if (d.moved) { setSpot(current => { try { if (current) localStorage.setItem(SPOT_KEY, JSON.stringify(current)) } catch {} return current }) }
         else live.bottom()
       }}
-      onPointerCancel={() => { drag.current = null }}
+      onPointerCancel={() => { drag.current = null; setMoving(false) }}
       onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); live.bottom() } }}
     >
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>
