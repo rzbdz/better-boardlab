@@ -324,15 +324,14 @@ describe('a firmware that paints its own screen', () => {
     session.dispose()
   })
 
-  it('reads the backend\'s own stamp for a backlog line, and the stamped line\'s time for an unstamped one after it', () => {
+  it('draws the backlog once as boardd gave it, with no per-line time of ours', () => {
     const session = open()
     streams[0]!.emit('hello', { boot: 'one', stamp: '^\\[\\d{4}-\\d\\d-\\d\\d (\\d\\d:\\d\\d:\\d\\d)\\] ?' })
     streams[0]!.emit('history', ['[2026-11-05 14:39:11] old', 'unstamped', '', 'kept'])
-    // A blank line in the backlog is drawn but not timed; a line without a stamp keeps the clock of the stamped one before.
-    expect(timedLines).toEqual([['[2026-11-05 14:39:11] old', '14:39:11'], ['unstamped', '14:39:11'], ['kept', '14:39:11']])
-    // Every line is a piece of its own, so each line end places its own time once the bytes are parsed (console.tsx):
-    // handed over as one piece, only the first line of a backlog had a time beside it (the screenshot's blank column).
-    expect(output).toEqual(['[2026-11-05 14:39:11] old\r\n', 'unstamped\r\n', '\r\n', 'kept\r\n'])
+    // History is one piece, drawn once: a busy log's replay is thousands of lines, and a piece per line (a write and a
+    // time decoration each) made a page load look like it streamed for ever. The board's own stamps stay in its text.
+    expect(timedLines).toEqual([])
+    expect(output).toEqual(['[2026-11-05 14:39:11] old\r\nunstamped\r\n\r\nkept\r\n'])
     session.dispose()
   })
 })

@@ -208,21 +208,12 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
    * is a piece of its own and gets its own time. Handing the whole backlog as one piece timed only its first line, and
    * every other line of what a person opens a busy console on had no time beside it.
    */
-  const backfill = (lines: readonly string[]): ConsoleOutput[] => {
-    const pieces: ConsoleOutput[] = []
-    let clock: string | null = null
-    for (const line of lines) {
-      const match = LOG_STAMP?.exec(line)
-      if (match) clock = match[1] ?? clock
-      // A line without a stamp of its own keeps the clock of the stamped line before it (a boot read line by line).
-      const shown = line && hasText(line) ? (clock ? { clock: { at: 'stamp' as const, stamp: clock } } : { clock: { at: 'now' as const } }) : null
-      // The line as the board printed it, with the line end that makes it a line a piece of its own sees.
-      const drawn = draw(`${line}\r\n`)
-      const piece = drawn.at(-1)
-      if (piece) piece.lines = shown ? [{ ...shown, show: line }] : []
-      pieces.push(...drawn)
-    }
-    return pieces
+  const backfill = (lines: readonly string[]): ConsoleOutput => {
+    // The whole backlog is one piece, written once: a busy log's replay is thousands of lines, and cutting it into a
+    // piece per line (one xterm write and one decoration each) made a page load look like the console was streaming
+    // forever. History is drawn as it is; the times are for what is read live (`draw`), where a piece is a line.
+    const out: ConsoleOutput['lines'] = []
+    return { text: lines.join('\r\n') + (lines.length ? '\r\n' : ''), lines: out }
   }
   /** Text on the screen: the page's notice as it is; a line of the board's, cut at its line ends so each is timed. */
   const write = (data: string, ofBoard = true) => {
@@ -243,7 +234,7 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
     // What boardd sent is exactly what came after this viewer's place — nothing when nothing did — and `place` (the
     // `place` event, which comes with it) is where it leaves the viewer: none of it is guessed from the text.
     const missed = lines.length > 0 && lines[lines.length - 1] === '' ? lines.slice(0, -1) : lines
-    // Each line of the backlog is a piece of its own, timed where its line end was parsed.
+    // The backlog is one piece, drawn once (see `backfill`): history keeps no per-line time, so it costs one write.
     const body = backfill(missed)
     // The watch this stream came from. A boardd restart, or a watch dropped and made again, gives the viewer a new place:
     // that watch replayed its whole log, not "what came after where you were". Drawing the replay after the screen
@@ -253,15 +244,15 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
     const epoch = pendingPlace?.epoch ?? null
     const fresh = shown && epoch !== null && handed !== null && epoch !== handed
     if (!shown) {
-      for (const piece of body) onOutput(piece)
+      if (body.text) onOutput(body)
       shown = true
     } else if (fresh) {
       onReset()
       note(`\x1b[2m[${restarted ? `${RESTART_REASON}，` : ''}串口重新连接，从头重画了最近的 ${missed.length} 行]\x1b[0m\r\n`)
-      for (const piece of body) onOutput(piece)
+      if (body.text) onOutput(body)
     } else {
       note(`\r\n\x1b[2m[${restarted ? `${RESTART_REASON}，` : ''}串口重新连接${missed.length ? `，补上断开期间的 ${missed.length} 行` : ''}]\x1b[0m\r\n`)
-      for (const piece of body) onOutput(piece)
+      if (body.text) onOutput(body)
     }
     if (epoch !== null) handed = epoch
     pendingPlace = null
