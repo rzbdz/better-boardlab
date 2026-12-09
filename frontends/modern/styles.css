@@ -939,3 +939,22 @@ button.wide,.pill.wide{justify-content:center}
 .skeleton .sk:nth-child(2) .sk-3{width:min(70%,360px)}.skeleton .sk:nth-child(3) .sk-3{width:min(85%,440px)}
 .skeleton .sk:nth-child(4) .sk-3{width:min(50%,260px)}.skeleton .sk:nth-child(5) .sk-3{width:min(78%,400px)}
 @media (prefers-reduced-motion: reduce){.skeleton .sk span{animation:none}}
+
+/* A card is a control: it carries a visible focus ring, not just a hover shadow, so a keyboard reaches it as a button. */
+.card:focus-visible{outline:2px solid var(--fg);outline-offset:2px}
+.lrow:focus-visible{outline:2px solid var(--fg);outline-offset:-2px}
+/* A hover on a wall of twenty cards only answers "this one": no lift (frequent motion), just a light surface shift. */
+@media (hover:hover){.card:hover{transform:none}}
+/* Scrollbars: the system's own is heavy next to this page. Thin, rounded, and quiet until a person scrolls over it —
+   the thumb is a faint line, a stronger one on hover, so the content, not the bar, is what the eye lands on (#81). */
+*{scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--fg) 18%,transparent) transparent}
+*::-webkit-scrollbar{width:10px;height:10px}
+*::-webkit-scrollbar-track{background:transparent}
+*::-webkit-scrollbar-thumb{border-radius:999px;background:color-mix(in srgb,var(--fg) 16%,transparent);border:3px solid transparent;background-clip:content-box}
+*::-webkit-scrollbar-thumb:hover{background:color-mix(in srgb,var(--fg) 34%,transparent);background-clip:content-box}
+*::-webkit-scrollbar-corner{background:transparent}
+/* The board title's switcher is a floating panel: it overlays the controls below it, never pushes them down (a popup in
+   a flex column otherwise takes its height in the flow and leaves a gap, feedback #77). */
+.side,.detail>.side,.side-top{flex-shrink:0}
+.bswitch{flex:0 0 auto}
+.bswitch .pop{position:absolute;left:0;right:0;top:calc(100% + 6px);z-index:30}
