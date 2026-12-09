@@ -401,6 +401,9 @@ body.console-full .detail{flex:1}
 .terminal .tsearch button:disabled{opacity:.35}
 @media (max-width:640px){.terminal .tsearch{left:8px}.terminal .tsearch input{width:auto;flex:1;min-width:0}}
 .ro{align-self:flex-end;margin:8px 14px 10px;max-width:calc(100% - 28px);display:flex;align-items:center;gap:8px;padding:6px 6px 6px 12px;border-radius:999px;background:color-mix(in srgb,var(--console-fg,var(--term-fg)) 14%,var(--console-bg,var(--term)));color:var(--console-fg,var(--term-fg));font-size:12px;box-shadow:0 8px 24px rgba(0,0,0,.3)}
+/* Narrow: the hint is a quiet line under the console, not a floating pill — it must not sit over the input row (a
+   thumb-scrolled console on a phone, feedback #87). It is still read out when it appears (role=status). */
+@media (max-width:900px){.ro{align-self:stretch;margin:6px 0 0;max-width:none;border-radius:0;background:transparent;box-shadow:none;padding:0 2px;color:color-mix(in srgb,var(--console-fg,var(--term-fg)) 75%,transparent)}}
 .ro .pill{height:26px;font-size:12px;padding:0 11px;background:var(--console-fg,var(--term-fg));color:var(--console-bg,var(--term));box-shadow:none}
 .terminal .term-empty,.logs .term-empty{flex:1;display:grid;place-items:center;color:color-mix(in srgb,var(--console-fg,var(--term-fg)) 55%,transparent);font-size:13px}
 .lq{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:9px 10px 9px 20px;border-bottom:1px solid color-mix(in srgb,var(--console-fg,var(--term-fg)) 14%,transparent)}

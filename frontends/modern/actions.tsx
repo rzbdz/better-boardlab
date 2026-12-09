@@ -93,6 +93,19 @@ export function useBoardActions(board: Board) {
   const ask = (title: string, body: ReactNode, ok: string, go: (reason: string) => void, opts: { danger?: boolean, reason?: string } = {}) =>
     ui.layer(close => <Confirm title={title} ok={ok} danger={opts.danger} reason={opts.reason} close={close} onOk={go}>{body}</Confirm>)
   const mb = board.lab?.mediaBoot
+  const release = async () => {
+    setAsked(board.name, 'unlock', true)
+    try {
+      const out = await api.unlock(board.name)
+      const done = board.waiters[0] ? `释放了 ${name}，锁交给了 ${holder(board.waiters[0].holder).name}` : `释放了 ${name}`
+      const lines = [
+        out.leaseErrors?.length ? `实验室的租约没能还回去（${out.leaseErrors.join('；')}）：boardd 会在下一次同步再试` : null,
+        out.sessions?.length ? `实验室的租约还回去时结束了：${out.sessions.join('、')}` : null,
+      ].filter(Boolean)
+      ui.toast(done, lines.length ? lines.join(' ') : undefined)
+    } catch (error) { ui.fail(`释放 ${name}失败`, error) }
+    finally { await refreshNow().catch(() => {}); setAsked(board.name, 'unlock', false) }
+  }
 
   return {
     busy, has,
@@ -109,19 +122,14 @@ export function useBoardActions(board: Board) {
     // The lock goes at once; the lab's own lease follows in the background, and what could not be given back is said
     // here instead of waiting for the next poll to show it on the card (`lab.leaseError`). What the lease stopped as it
     // went back comes with the answer too: the event says it, and this says it even if that is heard late.
-    unlock: async () => {
-      setAsked(board.name, 'unlock', true)
-      try {
-        const out = await api.unlock(board.name)
-        const done = board.waiters[0] ? `释放了 ${name}，锁交给了 ${holder(board.waiters[0].holder).name}` : `释放了 ${name}`
-        const lines = [
-          out.leaseErrors?.length ? `实验室的租约没能还回去（${out.leaseErrors.join('；')}）：boardd 会在下一次同步再试` : null,
-          out.sessions?.length ? `实验室的租约还回去时结束了：${out.sessions.join('、')}` : null,
-        ].filter(Boolean)
-        ui.toast(done, lines.length ? lines.join(' ') : undefined)
-      } catch (error) { ui.fail(`释放 ${name}失败`, error) }
-      finally { await refreshNow().catch(() => {}); setAsked(board.name, 'unlock', false) }
-    },
+    // Releasing asks once, wherever it is pressed: the card, the list row and the board page all go through here, and
+    // it is the same question in each (a lock handed to a waiting person is as worth confirming as one let go bare).
+    unlock: () => ask(board.waiters[0] ? `释放 ${name}，交给排队的人？` : `释放 ${name}？`,
+      board.waiters[0]
+        ? <><Who id={board.waiters[0].holder} you={current.you} full /> 在排队（{board.waiters[0].purpose}）。释放后锁马上交给它，别人就抢不到中间这一下。</>
+        : <>板子会空出来，别人马上可以拿。正在跑的动作不受影响，但做完就没人替你看着了。</>,
+      board.waiters[0] ? '释放并交给它' : '释放锁', () => void release(), { danger: true }),
+    unlockNow: release,
     steal: () => ask(`抢 ${name} 的锁`, <>现在由 <Who id={board.lease?.holder ?? ''} you={current.you} full /> 使用（{board.lease?.purpose}）。对方会收到通知，Claude 会在命令行里看到理由。只在对方确实不用了的时候抢。</>,
       '抢锁', reason => void run('steal', '抢锁', () => api.steal(board.name, reason), `抢到了 ${name}`), { danger: true, reason: '理由（对方会看到）' }),
     forceTake: () => ui.layer(close => <ForceTake board={board} close={close} onTake={() => {

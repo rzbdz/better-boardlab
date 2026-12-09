@@ -106,7 +106,7 @@ export function BoardPage({ state, name, full, setFull, watched }: { state: Page
           : dies.length || board.lab ? <>
             <SerialConsole key={`${board.name}:${chosen ?? ''}`} board={board.name} die={chosen} onStatus={(next, why) => { setStatus(next); setReason(why) }} className="terminal" jumpClassName="jump" searchClassName="tsearch" bootsClassName="tboots"
               onSearchHistory={(grep, regex) => { setLogQuery({ grep, regex }); setTab('log') }} />
-            {!m.mine && <div className="ro"><Icon name="eye" />{m.holder ? `${holder(m.holder).name} 拿着锁，你的输入会和他们的混在一起` : '没拿锁也能输入；长时间用请拿锁'}</div>}
+            {!m.mine && <div className="ro" role="status" aria-live="polite"><Icon name="eye" />{m.holder ? `${holder(m.holder).name} 拿着锁，你的输入会和他们的混在一起` : '没拿锁也能输入；长时间用请拿锁'}</div>}
           </> : <div className="term-empty">这块板子没有在线的串口</div>}
       </section>
     </div>
@@ -295,7 +295,7 @@ function LockBox({ state, board, m, act }: { state: PageState, board: Board, m: 
   if (m.forced) return (
     <div className="tilebox dark"><div className="lbl"><span className="dot yours" />强制接管中</div>
       <div className="sub">你现在操作 {holder(m.holder ?? '').name} 用的这块板子，<b>只限一个动作</b>；做完自动交回，它的锁一直是它的。</div>
-      <div className="acts"><button className="pill dark" disabled={!!act.busy} onClick={act.unlock}>{act.busy === 'unlock' ? <span className="spin" /> : <Icon name="unlock" />}现在交回（不必等动作做完）</button></div></div>
+      <div className="acts"><button className="pill dark" disabled={!!act.busy} onClick={act.unlockNow}>{act.busy === 'unlock' ? <span className="spin" /> : <Icon name="unlock" />}现在交回（不必等动作做完）</button></div></div>
   )
   if (m.lock === 'mine') return (
     <div className="tilebox dark"><div className="lbl"><span className="dot yours" />你持有锁</div><div className="big"><Ticking fn={() => clock(m.since!)} /></div>

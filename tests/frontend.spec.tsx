@@ -1127,6 +1127,10 @@ describe('the frontend', () => {
     go('#/board/boardctrl-k1-deb1')
     await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K1-DEB1'), wait)
     fireEvent.click(await button(/释放锁/))
+    // Releasing asks once, in a dialog, wherever it is pressed (feedback #87): confirm there before anything is sent.
+    const dialog = await waitFor(() => document.querySelector('[role=dialog]') as HTMLElement, wait)
+    expect(dialog.textContent).toContain('释放')
+    fireEvent.click(await button('释放锁', dialog))
     await waitFor(() => expect(calls.find(c => c.method === 'POST' && c.path === 'api/unlock')?.body).toEqual({ board: 'boardctrl-k1-deb1' }), wait)
     await waitFor(() => expect(document.querySelector('.toast')?.textContent).toContain('实验室的租约还回去时结束了：console、debug'), wait)
     go('#/')
