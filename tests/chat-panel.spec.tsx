@@ -12,6 +12,8 @@ import { join } from 'node:path'
 import { beforeAll, expect, it as test, vi } from 'vitest'
 
 let mounted = false
+/** Set when the chat part is not beside this checkout, so a skip is a stated one rather than a quiet pass. */
+const skipChat = !existsSync(join(process.env.BOARDLAB_PUB_MARKET ?? join(process.cwd(), '..', 'boardlab-modules-pub'), 'chat', 'ui.js'))
 /** The conversation the mocked boardd keeps: what a person sees after the agent's last words. */
 let messages: Array<{ id: number, at: string, by: 'agent' | 'person', holder: string, text: string }> = []
 let closed = false
@@ -80,7 +82,8 @@ const plug = () => waitFor(() => {
 }, { timeout: 20_000 })
 
 test('a conversation started in the page opens as a floating window over a board\'s page, and says who is listening', async () => {
-  if (!mounted) return
+  // The chat part is the public market's; a machine without that market skips (see beforeAll).
+  if (!mounted) return expect(skipChat).toBe(true)
   // The window is a floating view: one plug button over the page, the same shape a debugger's takes.
   const button = await plug()
   expect(button.className).toContain('float-btn')
@@ -103,7 +106,7 @@ test('a conversation started in the page opens as a floating window over a board
 })
 
 test('a Markdown answer is drawn as rich text, and saying something reaches the agent', async () => {
-  if (!mounted) return
+  if (!mounted) return expect(skipChat).toBe(true)
   messages = [{ id: nextId++, at: '2026-12-09T10:02:00.000Z', by: 'agent', holder: 'claude:abc', text: '看 `pc` 和 **mcause**\n```\nboardlab jtag regs k3\n```\n<script>alert(1)</script>' }]
   // The conversation is still open (only the window was closed): the plug opens it again.
   const button = await plug()
