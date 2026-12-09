@@ -1,5 +1,5 @@
 /**
- * Modern: the page shell. The top bar, a pinned banner for every board waiting for a person, and the pages (boards,
+ * The page shell. The top bar, a pinned banner for every board waiting for a person, and the pages (boards,
  * a board, discover, history, settings) by the address's hash. boardd's events keep the state current; changes worth
  * telling go to the operating system when allowed, else to the page's toasts and the bell's list.
  */

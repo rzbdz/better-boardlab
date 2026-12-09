@@ -1,12 +1,12 @@
 /**
  * Liquid-modern's look: the wallpaper, the glass settings, and what "liquid glass" means here.
  *
- * The look is a whole page (`frontends/liquid-modern`), not the standard one repainted: Modern's surfaces are flat, and
+ * The look is a page of its own (`frontends/liquid-modern`): the flat layout, drawn as glass over a wallpaper.
  * this page draws every surface as a pane of liquid glass over a wallpaper. Two ideas carry it, chosen for what a
  * browser does well rather than what one screenshot looks like:
  *
  * 1. **Blur comes from the wallpaper, not from `backdrop-filter` everywhere.** `backdrop-filter` re-reads and re-blurs
- *    what is beneath a surface on every frame that surface or its backdrop changes — Modern already avoids it on the
+ *    what is beneath a surface on every frame that surface or its backdrop changes — this page already avoids it on the
  *    header for exactly this reason (it sits over a console that writes constantly). A page of blurred panes would
  *    re-blur the wallpaper under every card on every scroll, hover and console line. So the blur is put on the wallpaper
  *    itself: one static layer, painted once and cached by the compositor, and every pane above it is a translucent film
@@ -48,7 +48,7 @@ export interface Glass {
   rim: number
   /** How much of the page's ground shows the wallpaper through it: 0 at strength 0 (a flat, opaque page), more as it rises. */
   ground: number
-  /** How much of a content surface (a panel, a card) is the page's own tile colour: 100% at strength 0 (Modern exactly). */
+  /** How much of a content surface (a panel, a card) is the page's own tile colour: 100% at strength 0 (the flat page). */
   surface: number
   /** How much of a console's surface is its scheme's own background: never below ~86%, or the terminal's colours lose. */
   console: number
@@ -65,7 +65,7 @@ export function glassOf(strength: number): Glass {
     blur: Math.round(c * 24),
     rim: 0.12 + c * 0.55,
     // How much of the wallpaper the page's ground lets through. At 62 a fourth of the picture is felt; at 100 nearly half.
-    // At 0 it is 0: the page is Modern, opaque.
+    // At 0 it is 0: the page is flat and opaque.
     ground: Math.round(c * 45),
     // A content surface keeps at least 92% of the palette's own colour: the wallpaper is felt in the gaps between
     // cards, never under the words on one, so text contrast is the palette's own at every strength.
@@ -76,10 +76,10 @@ export function glassOf(strength: number): Glass {
   }
 }
 
-/** How strong the functional layer's backdrop blur may be: capped by the strength, so strength 0 is Modern's flat bar. */
+/** How strong the functional layer's backdrop blur may be: capped by the strength, so strength 0 is a flat bar. */
 export const barBlur = (strength: number): number => Math.round(Math.min(22, glassOf(strength).blur * 0.9))
 
-/** Draw the strength as the CSS custom properties `theme.css` reads; a strength of 0 is Modern's flat, opaque page. */
+/** Draw the strength as the CSS custom properties `theme.css` reads; a strength of 0 is the flat, opaque page. */
 export function applyGlass(root: HTMLElement, strength: number): void {
   const g = glassOf(strength)
   const set = (name: string, value: string) => root.style.setProperty(name, value)

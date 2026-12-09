@@ -48,7 +48,7 @@ export function AppearanceControls() {
           aria-label="玻璃强度" onChange={e => setLook({ ...value, glass: Number(e.target.value) })} />
         <span className="lg-num">{value.glass}</span>
       </div>
-      <p className="lead">0 是平的（和 Modern 一样），越大玻璃越厚、背后的壁纸越模糊。只在你的浏览器里生效。</p>
+      <p className="lead">0 是平的（没有玻璃和壁纸），越大玻璃越厚、背后的壁纸越模糊。只在你的浏览器里生效。</p>
       <div className="lg-walls">
         <button className={`lg-wall-pick${value.wall === 'everest' ? ' on' : ''}`} onClick={() => setLook({ ...value, wall: 'everest' })}>
           <span className="lg-thumb" style={{ backgroundImage: `url("${EVEREST_SOFT}")` }} />珠穆朗玛峰</button>

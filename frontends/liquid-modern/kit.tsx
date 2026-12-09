@@ -1,5 +1,5 @@
 /**
- * Modern's building blocks: icons, names, a board's state as the page shows it, and the toasts and layers (dialogs,
+ * The page's building blocks: icons, names, a board's state as the page shows it, and the toasts and layers (dialogs,
  * the drawer) every view uses. Plain React with the page's own CSS (styles.css), no component library.
  */
 import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'

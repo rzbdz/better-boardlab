@@ -1,5 +1,5 @@
 /**
- * Modern's renderer for module views (src/ui/contract.ts). Actions spin and toast, jobs show their lines and progress
+ * The page's renderer for module views (src/ui/contract.ts). Actions spin and toast, jobs show their lines and progress
  * under their button, `open` operations a dialog, confirmations ask first. A view is a panel.
  */
 import { Component, createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ErrorInfo, type ReactNode } from 'react'
