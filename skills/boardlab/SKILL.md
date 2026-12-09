@@ -70,8 +70,9 @@ boardlab help --json [<命令>] # 同样内容给程序：{groups:[{id,title,com
 ```
 
 - **睡了多久**用墙钟：板子系统里 `journalctl -b -o short-precise` 的 `PM: suspend entry` 与 `PM: suspend exit`
-  两行的时间差；或用串口日志在**主机侧**收到这两行的时间差（`boardlab logs <板>` 的 `--since`/`--until` 按主机收行
-  的时间筛，见 `boardlab help logs`）。
+  两行的时间差；或用串口日志在**主机侧**收到这两行的时间差。`boardlab log <板> --timestamps`（或 `console <板> --timestamps`）
+  在每行前面写 boardd 收到它的绝对时间（`--json` 每行带 `ts`，`--since <ISO 时间>` 只看这以后收到的行，见 `boardlab help log`）；
+  `boardlab logs <板>` 的 `--since`/`--until` 按行自己的时间筛，见 `boardlab help logs`。
 - **有没有真的进 D2/D3** 看寄存器或状态，不看 dmesg 的打印间隔；具体读哪个、怎么读，问它那一层：
   `boardlab guidance --soc <soc>`、`boardlab guidance --sdk <sdk>`（有的 DUT 镜像没有 `devmem`/`busybox`，读 `/dev/mem`
   要按它笔记里的方式来）。
