@@ -33,8 +33,8 @@ function waitingJob(cancellable = true) {
 
 describe('a module job can be cancelled', () => {
   it('in Modern: 取消 aborts the signal the job was started with', async () => {
-    const { ViewPanel } = await import('../frontends/modern/render.tsx')
-    const { UIProvider } = await import('../frontends/modern/kit.tsx')
+    const { ViewPanel } = await import('../frontends/liquid-modern/render.tsx')
+    const { UIProvider } = await import('../frontends/liquid-modern/kit.tsx')
     const { view, seen } = waitingJob()
     render(createElement(UIProvider, null, createElement(ViewPanel, { view })))
     fireEvent.click(await screen.findByRole('button', { name: /开始/ }, wait))
@@ -49,8 +49,8 @@ describe('a module job can be cancelled', () => {
 
 describe('a job that cannot be stopped is not offered as one', () => {
   it('in Modern: no 取消, and a failure is told as a failure, not as cancelled', async () => {
-    const { ViewPanel } = await import('../frontends/modern/render.tsx')
-    const { UIProvider } = await import('../frontends/modern/kit.tsx')
+    const { ViewPanel } = await import('../frontends/liquid-modern/render.tsx')
+    const { UIProvider } = await import('../frontends/liquid-modern/kit.tsx')
     const { view, seen } = waitingJob(false)
     render(createElement(UIProvider, null, createElement(ViewPanel, { view })))
     fireEvent.click(await screen.findByRole('button', { name: /开始/ }, wait))
@@ -124,8 +124,8 @@ describe('a board operation boardd cancelled', () => {
   })
 
   it('in Modern: a neutral 已取消 toast, and the stop button says it is stopping, in boardd\'s words', async () => {
-    const { useBoardActions } = await import('../frontends/modern/actions.tsx')
-    const { UIProvider } = await import('../frontends/modern/kit.tsx')
+    const { useBoardActions } = await import('../frontends/liquid-modern/actions.tsx')
+    const { UIProvider } = await import('../frontends/liquid-modern/kit.tsx')
     const board = state.boards.find(item => item.name === 'boardctrl-k1-flash')!
     const original = globalThis.fetch
     globalThis.fetch = (async (input: string | URL | Request) => {
@@ -153,8 +153,8 @@ describe('a board operation boardd cancelled', () => {
 
 describe('a busy board has a stop button when what runs can be stopped', () => {
   it('in Modern: a cancellable busy entry of any kind offers 取消 to its holder, and none otherwise', async () => {
-    const { canStop } = await import('../frontends/modern/views/board.tsx')
-    const { model } = await import('../frontends/modern/kit.tsx')
+    const { canStop } = await import('../frontends/liquid-modern/views/board.tsx')
+    const { model } = await import('../frontends/liquid-modern/kit.tsx')
     const flash = state.boards.find(board => board.name === 'boardctrl-k1-flash')!
     const as = (busy: typeof flash.busy, lease = flash.lease, you = flash.lease!.holder) => { const board = { ...flash, busy, lease }; return canStop(board, model(board, you)) }
     for (const kind of ['boot', 'reset', 'download', 'refresh', 'discover', 'install']) expect(as({ ...flash.busy!, kind, cancellable: true })).toBe(true)

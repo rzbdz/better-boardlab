@@ -8,7 +8,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { custom, type Element } from '../src/ui/contract.ts'
-import { Elements, markPanel, PanelLayer } from '../frontends/modern/render.tsx'
+import { Elements, markPanel, PanelLayer } from '../frontends/liquid-modern/render.tsx'
 
 const ctx = { selections: {} as Record<string, string[]>, setSelection: () => {}, defaults: {} as Record<string, string[]> }
 const body: Element[] = [{ kind: 'text', text: '内容' }]

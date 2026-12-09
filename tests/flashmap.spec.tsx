@@ -3,7 +3,7 @@
 import { fireEvent, render } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
 import type { FlashPlan } from 'boardlab-core/shared/types.ts'
-import { placeNames, PlanMap, sizeText, type Block } from '../frontends/modern/flashmap.tsx'
+import { placeNames, PlanMap, sizeText, type Block } from '../frontends/liquid-modern/flashmap.tsx'
 
 const MiB = 2 ** 20
 const plan: FlashPlan = {

@@ -1,10 +1,10 @@
 /**
- * Which drawing a board's model gets (frontends/modern/art.ts): the rules ignore case, spaces and symbols, and a drawing
+ * Which drawing a board's model gets (frontends/liquid-modern/art.ts): the rules ignore case, spaces and symbols, and a drawing
  * that names a SoC takes only that SoC's boards. No drawing here is read from disk: what matters is the choice, and a
  * distribution that ships no drawings carries the file with no rules at all.
  */
 import { describe, expect, it } from 'vitest'
-import { boardArt } from '../frontends/modern/art.ts'
+import { boardArt } from '../frontends/liquid-modern/art.ts'
 
 describe("a board's drawing", () => {
   it('does not care how a model spells its spaces, dashes or underscores', () => {

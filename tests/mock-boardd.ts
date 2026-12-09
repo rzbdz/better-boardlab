@@ -56,7 +56,7 @@ export function mockState(you = 'user:alice'): State {
       // A lab a person added by its kind rather than one boardd ships: its settings have a section of their own.
       id: 'shelf', kind: '货架', about: '从货架上取板子。', fields: {
         url: { label: '地址', placeholder: 'http://shelf:8080', required: false },
-        // A setting the lab's own driver declares beyond the four: drawn and saved like the rest (tests/frontend-modern.spec.tsx).
+        // A setting the lab's own driver declares beyond the four: drawn and saved like the rest (tests/frontend.spec.tsx).
         site: { label: '站点名', placeholder: 'lab-a', required: false, custom: true },
       }, values: { site: 'lab-a' },
       canDiscover: false, canRebuild: false, canRediscover: false, canRemove: true, canListPorts: false, canRelay: false, hosts: [],

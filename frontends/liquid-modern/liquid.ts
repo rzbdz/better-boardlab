@@ -32,52 +32,67 @@ export const EVEREST = asset('everest.webp')
 export const EVEREST_SOFT = asset('everest-blur.webp')
 
 /**
- * The glass's strength 0..100, as the numbers a pane is drawn with. Strength moves all of them together: at 0 there is
- * no film, no rim, no blur (Modern's flat page); at 100 the strongest the theme offers. Tuning the look is tuning this.
+ * The glass's strength 0..100, as what the page is drawn with.
+ *
+ * The numbers follow Apple's two layers (`materials.md`): the *content* layer (panels, cards, rows) is never glass — it
+ * is a standard material, the page's own surface colour let down a little so the wallpaper breathes through it. The
+ * *functional* layer (the top bar, dialogs, drawers, popovers) is the only place with real glass: a backdrop blur,
+ * capped by the strength. Text keeps the contrast the page's own palette gives it, in light and dark alike, because a
+ * content surface is `var(--tile)` — a light grey where text is dark, a near-black where text is light — not a fixed
+ * white film, which is what made the first cut unreadable on a dark page.
  */
 export interface Glass {
-  /** The film's opacity over the wallpaper (0..1). */
-  film: number
-  /** The rim's brightness and the hairline's opacity (0..1). */
-  rim: number
-  /** The specular sheen's opacity (0..1). */
-  sheen: number
-  /** The wallpaper's blur radius in px, and the cap of the top bar's live blur. */
+  /** The wallpaper's blur radius in px, and the functional layer's backdrop blur. */
   blur: number
-  /** The page's own ground under the film (0..1): enough that text over a busy picture stays readable. */
+  /** The rim's brightness and the hairline's opacity (0..1), on the functional layer only. */
+  rim: number
+  /** How much of the page's ground shows the wallpaper through it: 0 at strength 0 (a flat, opaque page), more as it rises. */
   ground: number
+  /** How much of a content surface (a panel, a card) is the page's own tile colour: 100% at strength 0 (Modern exactly). */
+  surface: number
+  /** How much of a console's surface is its scheme's own background: never below ~86%, or the terminal's colours lose. */
+  console: number
   /** The pane's corner radius in px, grown a little with strength (a fuller pane reads rounder). */
   radius: number
+  /** The strength 0..1, which `theme.css` reads where a rule wants it directly. */
+  strength: number
 }
 export function glassOf(strength: number): Glass {
   const s = Math.max(0, Math.min(100, strength)) / 100
   // A gentle curve: the low half is where the difference between "off" and "a hint" is felt, the top is the full pane.
   const c = s ** 0.85
   return {
-    film: 0.10 + c * 0.42,
-    rim: 0.10 + c * 0.55,
-    sheen: 0.04 + c * 0.16,
-    blur: Math.round(c * 26),
-    ground: 0.80 - c * 0.28,
+    blur: Math.round(c * 24),
+    rim: 0.12 + c * 0.55,
+    // How much of the wallpaper the page's ground lets through. At 62 a fourth of the picture is felt; at 100 nearly half.
+    // At 0 it is 0: the page is Modern, opaque.
+    ground: Math.round(c * 45),
+    // A content surface keeps at least 92% of the palette's own colour: the wallpaper is felt in the gaps between
+    // cards, never under the words on one, so text contrast is the palette's own at every strength.
+    surface: Math.round(100 - c * 8),
+    console: Math.round(100 - c * 10),
     radius: 12 + c * 12,
+    strength: s,
   }
 }
 
-/** How strong the top bar's live backdrop blur may be: small, capped by the strength, so the console under it is cheap. */
-export const barBlur = (strength: number): number => Math.round(Math.min(9, glassOf(strength).blur * 0.42))
+/** How strong the functional layer's backdrop blur may be: capped by the strength, so strength 0 is Modern's flat bar. */
+export const barBlur = (strength: number): number => Math.round(Math.min(22, glassOf(strength).blur * 0.9))
 
-/** Draw the strength as the CSS custom properties `theme.css` reads; a strength of 0 removes the look's traces. */
+/** Draw the strength as the CSS custom properties `theme.css` reads; a strength of 0 is Modern's flat, opaque page. */
 export function applyGlass(root: HTMLElement, strength: number): void {
   const g = glassOf(strength)
   const set = (name: string, value: string) => root.style.setProperty(name, value)
   set('--lg-strength', String(Math.round(strength)))
-  set('--lg-film', g.film.toFixed(3))
+  set('--lg-s', g.strength.toFixed(3))
   set('--lg-rim', g.rim.toFixed(3))
-  set('--lg-sheen', g.sheen.toFixed(3))
   set('--lg-blur', `${g.blur}px`)
-  set('--lg-ground', g.ground.toFixed(3))
-  set('--lg-radius', `${g.radius}px`)
   set('--lg-bar-blur', `${barBlur(strength)}px`)
+  // Percentages as `color-mix` weights: the ground under the page, a content surface, a console's surface.
+  set('--lg-ground', `${100 - g.ground}%`)
+  set('--lg-surface', `${g.surface}%`)
+  set('--lg-console', `${g.console}%`)
+  set('--lg-radius', `${g.radius}px`)
 }
 
 /**

@@ -38,6 +38,11 @@ applyConsoleSurface()
 
 startLook()
 
+// The console draws no background of its own on this page: its box (theme.css) is the scheme's colour, thinned so the
+// wallpaper is felt around it, and xterm paints text and selection over that. Set before any console exists — xterm takes
+// `allowTransparency` only at creation (console-themes.ts).
+document.documentElement.dataset.consoleTransparent = 'true'
+
 const route = () => { const [path, query = ''] = location.hash.replace(/^#\/?/, '').split('?'); const [page = 'boards', arg = ''] = path!.split('/'); return { page: page || 'boards', arg: decodeURIComponent(arg), query: new URLSearchParams(query) } }
 const go = (hash: string) => { location.hash = hash }
 

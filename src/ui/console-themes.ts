@@ -2,6 +2,11 @@
  * The console's colour schemes. Each family has a light and a dark palette, so every name here is a different scheme, not
  * the same one twice: a person picks one by name in the settings, and the page remembers it. `auto` is the dark scheme
  * the console has always drawn; a palette that leaves a colour out gets xterm's own.
+ *
+ * A scheme's background is what the console's *box* is painted with (`surface`) and, unless the page asks otherwise, what
+ * xterm fills its cells with. A frontend whose look is translucent (liquid-modern's glass) asks for `transparent`:
+ * then xterm draws no background at all — the page decides what is behind the text — and the box keeps the scheme's own
+ * colour as its fallback. Nothing else about the palette changes, so a person's scheme is the same either way.
  */
 export interface ConsoleTheme { title: string, dark: boolean, theme: Record<string, string> }
 const scheme = (title: string, dark: boolean, palette: Record<string, string>): ConsoleTheme => ({ title, dark, theme: palette })
@@ -73,6 +78,20 @@ export function consoleTheme(name?: string | null): string {
 /** The scheme this browser keeps, as a name `CONSOLE_THEMES` has. */
 export const savedConsoleTheme = (): string => consoleTheme()
 
+/**
+ * Whether xterm should draw no background of its own. The page sets it on <html> (`data-console-transparent`) before
+ * the first console is created, because xterm takes `allowTransparency` only at creation: every console on the page then
+ * paints text and selection over whatever the page put behind it. It is a page-level answer, not a per-console one, so a
+ * console that was already open when the page changed still matches the rest.
+ */
+export function transparentConsole(): boolean { return document.documentElement.dataset.consoleTransparent === 'true' }
+
+/** The theme xterm is given: the scheme's palette, with or without its background. */
+export function xtermTheme(name: string): Record<string, string> {
+  const scheme = CONSOLE_THEMES[consoleTheme(name)]!.theme
+  return transparentConsole() ? { ...scheme, background: 'rgba(0,0,0,0)' } : scheme
+}
+
 const THEME_EVENT = 'boardlab:console-theme'
 
 /** Someone picked a scheme: keep it, and tell every console on the page (the event is what an open terminal listens to). */
@@ -91,6 +110,8 @@ export function rememberConsoleTheme(name: string) {
 export function applyConsoleSurface(name = consoleTheme()) {
   const theme = CONSOLE_THEMES[name] ?? CONSOLE_THEMES.auto!
   const root = document.documentElement.style
+  // The box keeps the scheme's own background as its fallback even when xterm is transparent: a page that draws glass
+  // behind it may thin it, but a page that does not still gets the scheme's colour rather than the page's ground.
   root.setProperty('--console-bg', theme.theme.background ?? '')
   root.setProperty('--console-fg', theme.theme.foreground ?? '')
   // For the browser's own widgets in a console (a date picker, a scrollbar): they cannot be mixed, only told which side.

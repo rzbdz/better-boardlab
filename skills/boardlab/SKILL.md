@@ -50,7 +50,7 @@ boardlab help --json [<命令>] # 同样内容给程序：{groups:[{id,title,com
 - 抢锁只有人能做，agent 只能请用户处理。
 - `<板>.<die>` 指定多芯片板的芯片（`send evb.die1 …`）。所有命令都支持 `--json`，解析结果用它。
 - 槽位（`list` 里的「槽位 host1/s3」）可以当板名用：`lock host1/s3`、`console host1/s3`。槽位里换了板子：拿锁后 `refresh <槽位> [--name <新名字>|--rename]`，不要 remove 再发现，锁跟着槽位走。
-- 几个槽位放同一类板子时，用备注区分它们现在在做什么：`note <板> <一句话>`（如「对照用的板子」，最多 500 字），`note <板>` 看现在的，`note <板> --clear` 清掉。备注只给人看，不改名字；`list` 和 Modern 网页上都会显示。
+- 几个槽位放同一类板子时，用备注区分它们现在在做什么：`note <板> <一句话>`（如「对照用的板子」，最多 500 字），`note <板>` 看现在的，`note <板> --clear` 清掉。备注只给人看，不改名字；`list` 和网页上都会显示。
 - 「空槽位」是还没登记板子的串口：`lab methods boardctrl --slot <主机>/s4` 看发现方式，`lab discover boardctrl --method <方式> --slot <主机>/s4 --yes` 在上面找板（会复位没登记的线）。
 - 板子识别不出来（`show <板> --json` 里 `soc` 为空、没有下载口、`lab.sdks` 为空）：拿锁后 `set <板> --soc <soc> --usb usb:<x-y> --fdl button` 补齐（也能改 `--model`、`--sdks`、`--reset-pin`、`--fdl-pin`）。boardd 用你锁上的租约去改。
 - `reset` 只是复位并**尽力**让板子启动它自己的系统：不保证进得去，复位后自己看串口（`log`、`console`）确认。需要板子**一定停在下载/刷机模式**时用 `download`（旧名 `fastboot`），不要拿 `reset` 代替；`boot`、`flash` 默认也会先复位进下载模式。`list` 的「复位：…」只写尽力启动还是停在下载模式，后端具体用什么办法（例如 `show <板> --json` 里的 `lab.mediaBoot.method`）是实现细节，不是保证。自定义槽位没有下载脚本的板子只能复位（`download` 报「只能复位」），不要改槽位脚本。

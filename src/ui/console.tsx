@@ -94,7 +94,7 @@ export function scrollViewport(viewport: { scrollTop: number } | null, pixels: n
 const lives = new Map<string, Live>()
 const MAX = 4
 
-import { CONSOLE_THEMES, consoleTheme, onConsoleTheme } from './console-themes.ts'
+import { CONSOLE_THEMES, consoleTheme, onConsoleTheme, transparentConsole, xtermTheme } from './console-themes.ts'
 export { CONSOLE_THEMES, consoleTheme, savedConsoleTheme, rememberConsoleTheme, onConsoleTheme, type ConsoleTheme } from './console-themes.ts'
 
 function open(board: string, die: string | undefined): Live {
@@ -106,8 +106,12 @@ function open(board: string, die: string | undefined): Live {
   el.style.cssText = 'position:absolute;inset:0;overflow:hidden'
   const term = new Terminal({
     cursorBlink: true, fontSize: 13, lineHeight: 1.25, scrollback: 200_000, allowProposedApi: true,
+    // A look from a page that draws glass behind the console asks xterm for no background of its own (console-themes.ts):
+    // the page shows through, and the scheme's colours still draw the text. Taken only at creation, so a page that can
+    // change it sets it before any console exists.
+    allowTransparency: transparentConsole(),
     fontFamily: '"SF Mono", ui-monospace, "JetBrains Mono", Menlo, Consolas, monospace',
-    theme: CONSOLE_THEMES[consoleTheme()]!.theme,
+    theme: xtermTheme(consoleTheme()),
   })
   const fit = new FitAddon()
   term.loadAddon(fit)
@@ -148,7 +152,7 @@ function open(board: string, die: string | undefined): Live {
   const live: Live = {
     el, status: 'connecting', reason: null, onStatus: () => {}, onError: text => console.error(`Console input: ${text}`),
     // xterm takes a whole new theme when asked for one, and redraws what it holds with it.
-    theme(name: string) { term.options.theme = CONSOLE_THEMES[consoleTheme(name)]!.theme },
+    theme(name: string) { term.options.theme = xtermTheme(name) },
     // Turning the time off leaves what is drawn as it is and shows what follows as the board sent it: a firmware that
     // paints its own screen (EDK2's shell, a boot menu) is then drawn exactly as it painted it.
     time: savedConsoleTime(),

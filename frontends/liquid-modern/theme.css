@@ -1,96 +1,107 @@
-/* boardlab · Liquid Modern: the modern page, drawn as panes of glass over a wallpaper.
+/* boardlab · Liquid Modern: the modern page over a wallpaper, with Apple's two layers.
 
-   Look at this after `styles.css`: the page's own rules stay Modern's (this frontend is Modern copied, so a change to
-   Modern's layout is a change here too), and this file says what makes it *liquid* — the wallpaper behind, the panes of
-   glass the surfaces become, and the strength that turns all of it down to Modern's flat page.
+   Look at this after `styles.css`: the layout is Modern's (this frontend copies it, so a change to Modern's layout is a
+   change here too). This file says what makes it *liquid*, following Apple's Materials guidance
+   (`references/hig/materials.md`, `liquid-glass.md`):
 
-   The engine (`liquid.ts`) sets `--lg-*` on <html> from the person's strength; every rule below reads those and nothing
-   else, so "more or less glass" is one number. Two rules carry the performance story:
+   - **The content layer is not glass.** Panels, cards, list rows and tables are standard materials: the page's own
+     surface colour (`--tile`), let down by a little so the wallpaper shows through. That is why their text keeps the
+     contrast the palette gives it — dark text on a light grey, light text on a near-black — in both appearances.
+   - **The functional layer is glass.** The top bar, dialogs, drawers and popovers float above the content, blur what
+     scrolls beneath them, and take a rim and a hairline. `--lg-bar-blur` caps that blur and reaches 0 at strength 0.
+   - **The wallpaper** sits behind everything, blurred once on one static layer (never re-blurred per pane), and the
+     page's own ground is mixed over it. At strength 0 the ground is opaque and the page is Modern exactly.
+   - **Contrast first.** Under every text-bearing surface there is enough of the page's ground that small text keeps
+     its ratio; the wallpaper is felt at the edges of a pane, never where the words are. A person who asked for less
+     transparency (or more contrast) gets the flat, fully opaque page.
 
-   - **No `backdrop-filter` on the panes.** The blur is on the wallpaper itself — a static layer, painted once and cached
-     by the compositor — so a pane is a translucent film, a rim and a shadow: paint, not a per-frame re-blur of
-     everything under a card on every scroll, hover and console line.
-   - **Only the top bar keeps a live blur**, because it must show the page scrolling beneath it; its radius is capped by
-     the strength (0 at strength 0, so the look can be turned off entirely).
-   - **Nothing animates `filter` or `backdrop-filter`.** Transitions are limited to background, shadow and transform,
-     which the compositor repaints cheaply. */
+   Everything here is a function of the `--lg-*` properties `liquid.ts` sets from one strength. */
 
 :root{
-  /* Set by liquid.ts on every change of strength; these are the page's defaults, so the first paint is already the look
-     rather than a flash of the flat page (a test or a script-less page keeps this). */
-  --lg-strength:62;--lg-film:.30;--lg-rim:.42;--lg-sheen:.14;--lg-blur:17px;--lg-ground:.63;--lg-radius:20px;
-  --lg-bar-blur:7px;
-  /* The film's colour: a white catch of light, over whatever the wallpaper is. */
-  --lg-film-color:255,255,255;
-  --lg-rim-color:255,255,255;
+  /* liquid.ts sets these on <html>; these are the defaults (strength 62) so the first paint is already the look. */
+  --lg-strength:62;--lg-s:.62;--lg-blur:15px;--lg-bar-blur:13px;--lg-rim:.42;
+  --lg-ground:70%;--lg-surface:96%;--lg-console:93%;--lg-radius:19px;
   --lg-wall-base:#0b1020;
-  /* The ground a text-bearing pane mixes under its film, so text over a busy picture stays readable. */
-  --lg-veil:rgba(255,255,255,calc(var(--lg-ground) * .5));
+  color-scheme:light;
+  /* The wallpaper's own ground colour, light and dark: what the page falls back to where the picture has not loaded. */
 }
-:root.dark{--lg-film-color:255,255,255;--lg-rim-color:255,255,255;--lg-wall-base:#070a12;--lg-veil:rgba(10,12,18,calc(var(--lg-ground) * .62))}
+:root.dark{--lg-wall-base:#070a12}
 
-html{background:var(--lg-wall-base)}
-body{background:transparent!important}
+html{background:var(--lg-wall-base);min-height:100%}
+/* The page's ground, mixed over the wallpaper: no more transparent than the strength allows, so text never floats on a
+   picture. At strength 0 `--lg-ground` is 100% and this is exactly Modern's `--bg`. */
+body{min-height:100vh;background:color-mix(in srgb,var(--bg) var(--lg-ground),transparent)!important}
 
 /* ---- the wallpaper ---- */
-/* A fixed layer behind the page, carrying both the picture and the blur. `filter: blur` on a static layer is painted
-   once and reused; it is not re-applied while a person scrolls or while the console writes. `inset: -8%` keeps the
-   blur's soft edge off the window's rim. */
+/* One fixed layer, carrying the picture and the blur. A static layer's `filter: blur` is painted once and cached by the
+   compositor; nothing re-blurs it while a person scrolls or while a console writes. `inset: -8%` keeps the blur's soft
+   edge off the window's rim. */
 .lg-wall{position:fixed;inset:0;z-index:-1;pointer-events:none;overflow:hidden;background:var(--lg-wall-base);background-position:center;background-size:cover}
-.lg-wall-img{position:absolute;inset:-8%;background-position:center;background-size:cover;background-repeat:no-repeat;filter:blur(var(--lg-blur));transform:scale(1.04)}
+.lg-wall-img{position:absolute;inset:-8%;background-position:center;background-size:cover;background-repeat:no-repeat;filter:blur(var(--lg-blur));transform:scale(1.03)}
 
-/* ---- the panes ---- */
-/* Every surface the page draws as a card, a panel, a tile, a dialog or a popover becomes one pane: the film, a wide soft
-   light along its top edge (the rim catching the sky), a hairline, a specular sheen and a low shadow that lifts it off
-   the wallpaper. */
-.panel,.card,.tilebox,.slot,.slot-row,.prow,.mv-list>div,.mv-table,.mv-note,.fw,.first-steps li,.fl-map,
-.dialog,.drawer,.party-card,.mk-detail,.usage,.term-item.on,.fl-advanced-state,.queued,.seg,.find,
-.pill,.chip,.tag,.mk-pick label,.lboots .panel,.fl-src button.on{
-  background-color:rgba(var(--lg-film-color),var(--lg-film))!important;
-  background-image:none;
+/* ---- the content layer: standard materials, never glass ---- */
+/* A panel, a card, a row, a table: the page's own surface colour, only slightly let down, so whatever text sits on it
+   keeps the contrast the palette gives it. No backdrop-filter, no white film — the surface is the palette's. */
+/* The card is the board itself first: its state mask (below) is a wash over the palette's tile, never a replacement
+   for it, so a card keeps its own board drawing, its kind and its text. `--lg-card` is how much of the tile shows. */
+.panel,.tilebox,.slot,.slot-row,.prow,.mv-list>div,.mv-table,.mv-note,.fw,
+.first-steps li,.fl-map,.mk-detail,.usage,.term-item.on,.fl-advanced-state,.queued,.seg,.find,.mk-pick label,
+.lboots .panel,.fl-src button.on,.dialog,.drawer,.party-card,.pop,.menu .pop,.bswitch .pop{
+  background-color:color-mix(in srgb,var(--tile) var(--lg-surface),transparent);
   -webkit-backdrop-filter:none;backdrop-filter:none;
-  box-shadow:
-    inset 0 1px 0 rgba(var(--lg-rim-color),calc(var(--lg-rim) * .9)),
-    inset 0 0 0 1px rgba(var(--lg-rim-color),calc(var(--lg-rim) * .26)),
-    0 1px 2px rgba(0,0,0,.10),
-    0 10px 30px -14px rgba(0,0,0,.40);
 }
-.panel,.card,.tilebox,.slot,.dialog,.drawer,.party-card,.mk-detail,.usage{border-radius:var(--lg-radius)}
-/* Text-bearing panes mix the page's ground in under the film; a card's own art and colour are left to the card. */
-.panel,.tilebox,.dialog,.drawer,.party-card,.mk-detail,.usage,.mv-table,.mv-list>div,.mv-note,.prow,.fw,.first-steps li,.fl-map{
-  background-image:linear-gradient(var(--lg-veil),var(--lg-veil))!important}
-/* The rim, and the sheen across the top-left where a pane would catch a window. */
-.panel,.card,.dialog,.drawer,.party-card,.mk-detail,.slot,.tilebox{position:relative;isolation:isolate}
-.panel::before,.card::before,.dialog::before,.drawer::before,.party-card::before,.mk-detail::before,.slot::before,.tilebox::before{
-  content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:0;
-  background:
-    radial-gradient(120% 62% at 50% -10%,rgba(var(--lg-rim-color),calc(var(--lg-rim) * .55)),transparent 60%),
-    linear-gradient(180deg,rgba(var(--lg-rim-color),calc(var(--lg-rim) * .20)),transparent 34%);
-  mix-blend-mode:screen;
+/* A panel and a card keep a fine edge so they read as one surface over the wallpaper: the palette's line, not a glow. */
+.panel,.card:not(.mine):not(.by-agent):not(.attn),.slot,.tilebox,.dialog,.drawer,.party-card,.mk-detail,.usage,.mv-table{
+  border-radius:var(--lg-radius);
+  box-shadow:0 1px 2px rgba(0,0,0,.05),0 10px 30px -22px rgba(0,0,0,.35);
 }
-.panel::after,.card::after,.dialog::after,.mk-detail::after{
-  content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:0;
-  background:linear-gradient(118deg,rgba(255,255,255,calc(var(--lg-sheen) * 1.6)) 0%,rgba(255,255,255,calc(var(--lg-sheen) * .5)) 13%,transparent 29%);
-}
-:root:not(.dark) .panel::before,:root:not(.dark) .card::before,:root:not(.dark) .dialog::before{mix-blend-mode:normal}
-/* The panes' children sit above their own rim and sheen. */
-.panel>*,.card>*,.dialog>*,.drawer>*,.party-card>*,.mk-detail>*,.slot>*,.tilebox>*{position:relative;z-index:1}
-/* Small controls: a thinner film, the same hairline; legible on any wall. */
-.pill{background-color:rgba(var(--lg-film-color),calc(var(--lg-film) * 1.06))!important;box-shadow:inset 0 0 0 1px rgba(var(--lg-rim-color),calc(var(--lg-rim) * .34)),0 1px 2px rgba(0,0,0,.08)!important}
-.pill.dark{background-color:color-mix(in srgb,var(--primary) 92%,transparent)!important}
-.chip,.tag{background-color:rgba(var(--lg-film-color),calc(var(--lg-film) * .9))!important}
+:root.dark .panel,:root.dark .card,:root.dark .slot,:root.dark .tilebox,:root.dark .dialog,:root.dark .drawer,
+:root.dark .party-card,:root.dark .mk-detail,:root.dark .usage,:root.dark .mv-table{box-shadow:0 1px 2px rgba(0,0,0,.35),0 10px 30px -22px rgba(0,0,0,.6)}
+/* The line the palette draws inside a surface stays visible over the let-down fill: a hairline, not a shadow ring. */
+.panel,.card:not(.mine):not(.by-agent):not(.attn),.slot,.tilebox,.dialog,.drawer,.party-card,.mk-detail,.usage,.mv-table{outline:1px solid color-mix(in srgb,var(--line) 78%,transparent);outline-offset:-1px}
+/* Small controls keep the palette's own fill; the film is only for the floating layer. Nothing here overrides a pill:
+   a card's own state (mine, an agent's) styles its pills, and a blanket rule would flatten them. */
+/* The dialogs, drawers and popovers are the functional layer (below), but they must not be lighter than the page: their
+   own glass is drawn over the same ground. */
 
-/* The one live blur: the top bar, as it scrolls over the page. Capped by the strength — at strength 0 there is none —
-   and small, because the console under it can be writing while a person scrolls. */
-.top{background:rgba(var(--lg-film-color),calc(var(--lg-ground) * .78))!important;-webkit-backdrop-filter:blur(var(--lg-bar-blur));backdrop-filter:blur(var(--lg-bar-blur));box-shadow:0 1px 0 rgba(var(--lg-rim-color),calc(var(--lg-rim) * .18)),0 8px 30px -18px rgba(0,0,0,.5)}
-@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){.top{background:rgba(var(--lg-film-color),calc(var(--lg-ground) * .96))!important}}
+/* ---- the functional layer: the glass ---- */
+/* Only what floats above the content: the top bar, dialogs, drawers, popovers. It blurs what scrolls beneath it (a
+   real backdrop-filter, small and capped) and carries a rim and a hairline. `backdrop-filter` here re-blurs whatever is
+   under these few surfaces — never the console, which lives in the content layer. */
+.top,.dialog,.drawer,.pop,.menu .pop,.bswitch .pop,.party-card{
+  position:relative;isolation:isolate;
+  background-color:color-mix(in srgb,var(--bg) 72%,transparent)!important;
+  -webkit-backdrop-filter:blur(var(--lg-bar-blur)) saturate(1.35);
+  backdrop-filter:blur(var(--lg-bar-blur)) saturate(1.35);
+}
+/* The dialog, drawer and popover take a thin light rim along their top edge: the pane catching the sky. */
+.dialog::before,.drawer::before,.pop::before,.menu .pop::before,.bswitch .pop::before,.party-card::before{
+  content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:0;
+  background:linear-gradient(180deg,color-mix(in srgb,var(--fg) calc(var(--lg-rim) * 9%),transparent),transparent 30%);
+}
+.dialog>*,.drawer>*,.pop>*,.party-card>*{position:relative;z-index:1}
+.top{box-shadow:0 1px 0 color-mix(in srgb,var(--line) 80%,transparent),0 10px 30px -24px rgba(0,0,0,.5)}
+/* The bar's ground is the page's own, so it reads the same whichever way the appearance goes; a top bar never sits on a
+   bright picture alone. */
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
+  .top,.dialog,.drawer,.pop,.menu .pop,.bswitch .pop,.party-card{background-color:color-mix(in srgb,var(--bg) 96%,transparent)!important}
+}
 
-/* A person who asked the system for less transparency gets Modern's flat page: no wallpaper, no film, no blur. */
-@media (prefers-reduced-transparency:reduce){
+/* ---- the console: the scheme's own surface, slightly glassed ---- */
+/* A terminal's colours are a person's chosen scheme; xterm draws text with them and, on this page, no background of its
+   own (`allowTransparency`, set on <html> before any console exists). The box behind it is the scheme's background, let
+   down only a little (never below ~86%) so the wallpaper is felt around the console but never under its glyphs. The
+   console never takes a backdrop-filter. */
+.terminal,.term-main,.term-screen,.con,.term-none,.lboots,.logs,.lq{background-color:color-mix(in srgb,var(--console-bg,var(--term)) var(--lg-console),transparent)}
+.loading{background-color:color-mix(in srgb,var(--console-bg,var(--bg)) 94%,transparent)}
+
+/* A person who asked for less transparency or more contrast gets Modern's flat page: no wallpaper, no film, no blur. */
+@media (prefers-reduced-transparency:reduce), (prefers-contrast:more){
   .lg-wall{display:none}
   body{background:var(--bg)!important}
-  .panel,.card,.tilebox,.slot,.slot-row,.prow,.mv-list>div,.mv-table,.mv-note,.fw,.first-steps li,.fl-map,.dialog,.drawer,.party-card,.mk-detail,.usage,.pill,.chip,.tag,.seg,.find,.queued,.top{background:var(--tile)!important;background-image:none!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important;box-shadow:var(--shadow)!important}
-  .panel::before,.card::before,.dialog::before,.drawer::before,.party-card::before,.mk-detail::before,.slot::before,.tilebox::before,.panel::after,.card::after,.dialog::after,.mk-detail::after{display:none}
+  .panel,.card,.tilebox,.slot,.slot-row,.prow,.mv-list>div,.mv-table,.mv-note,.fw,.first-steps li,.fl-map,.dialog,.drawer,.party-card,.pop,.mk-detail,.usage,.pill,.chip,.tag,.seg,.find,.queued,.top,.terminal,.term-main,.term-screen,.con,.logs{background-color:revert!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
+  .panel,.card,.tilebox,.slot,.slot-row,.prow,.mv-list>div,.mv-table,.mv-note,.fw,.first-steps li,.fl-map,.dialog,.drawer,.party-card,.pop,.mk-detail,.usage,.queued,.top{box-shadow:var(--shadow)!important;outline:none}
+  .dialog::before,.drawer::before,.pop::before,.menu .pop::before,.bswitch .pop::before,.party-card::before{display:none}
 }
 
 /* ---- the 外观 controls (the module's `liquid-modern.appearance` element) ---- */
@@ -98,18 +109,38 @@ body{background:transparent!important}
 .lg-row{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:var(--gap-3)}
 .lg-row>span:first-child{font-size:12px;color:var(--sub);font-weight:600}
 .lg-range{appearance:none;-webkit-appearance:none;width:100%;height:26px;background:none;cursor:pointer}
-.lg-range::-webkit-slider-runnable-track{height:6px;border-radius:999px;background:linear-gradient(90deg,var(--fg) var(--lg-fill,60%),rgba(127,127,127,.3) var(--lg-fill,60%))}
+.lg-range::-webkit-slider-runnable-track{height:6px;border-radius:999px;background:linear-gradient(90deg,var(--fg) var(--lg-fill,60%),color-mix(in srgb,var(--fg) 18%,transparent) var(--lg-fill,60%))}
 .lg-range::-webkit-slider-thumb{-webkit-appearance:none;width:20px;height:20px;margin-top:-7px;border-radius:50%;background:var(--elev);box-shadow:0 1px 4px rgba(0,0,0,.35),inset 0 0 0 1px rgba(0,0,0,.06)}
-.lg-range::-moz-range-track{height:6px;border-radius:999px;background:rgba(127,127,127,.3)}
+.lg-range::-moz-range-track{height:6px;border-radius:999px;background:color-mix(in srgb,var(--fg) 18%,transparent)}
 .lg-range::-moz-range-progress{height:6px;border-radius:999px;background:var(--fg)}
 .lg-range::-moz-range-thumb{width:20px;height:20px;border:0;border-radius:50%;background:var(--elev);box-shadow:0 1px 4px rgba(0,0,0,.35)}
 .lg-num{font:600 12px var(--mono);color:var(--sub);min-width:34px;text-align:right}
 .lg-walls{display:grid;grid-template-columns:repeat(auto-fill,minmax(108px,1fr));gap:var(--gap-2)}
-.lg-wall-pick{position:relative;display:grid;gap:5px;justify-items:center;padding:6px;border-radius:12px;background-color:rgba(var(--lg-film-color),calc(var(--lg-film) * .8));box-shadow:inset 0 0 0 1px rgba(var(--lg-rim-color),calc(var(--lg-rim) * .24));font-size:11.5px;font-weight:600;color:var(--sub);cursor:pointer;transition:box-shadow .15s,transform .12s}
+.lg-wall-pick{position:relative;display:grid;gap:5px;justify-items:center;padding:6px;border-radius:12px;background-color:color-mix(in srgb,var(--tile) 88%,transparent);outline:1px solid color-mix(in srgb,var(--line) 80%,transparent);outline-offset:-1px;font-size:11.5px;font-weight:600;color:var(--sub);cursor:pointer;transition:outline-color .15s,transform .12s}
 .lg-wall-pick:hover{transform:translateY(-1px)}
-.lg-wall-pick.on{box-shadow:inset 0 0 0 2px var(--fg);color:var(--fg)}
-.lg-thumb{width:100%;aspect-ratio:16/10;border-radius:8px;background-position:center;background-size:cover;box-shadow:inset 0 0 0 1px rgba(0,0,0,.08)}
+.lg-wall-pick.on{outline:2px solid var(--fg);color:var(--fg)}
+.lg-thumb{width:100%;aspect-ratio:16/10;border-radius:8px;background-position:center;background-size:cover;outline:1px solid rgba(0,0,0,.12);outline-offset:-1px}
 .lg-thumb.none{display:grid;place-items:center;background:repeating-conic-gradient(rgba(127,127,127,.18) 0 25%,transparent 0 50%) 50%/12px 12px;color:var(--faint);font-size:16px}
 .lg-credit{font-size:11px;color:var(--faint);line-height:1.5}
 .lg-credit a{color:var(--sub);text-decoration:underline}
-.lg-note{font-size:11.5px;color:var(--warn)}
+
+/* ---- cards on a translucent page ---- */
+/* A card's surface is the tile let down by `--lg-surface`, then its state mask mixed on top at the same weight, so a
+   coloured card reads as one flat colour at half strength — and the board's own drawing (`.card .art`), which sits above
+   the surface and below the text, keeps showing through it. Nothing here paints over the picture. */
+.card{background:color-mix(in srgb,var(--tile) var(--lg-surface),transparent)}
+.card.mine{background:color-mix(in srgb,var(--primary) 88%,transparent);color:var(--primary-fg)}
+:root.dark .card.mine{background:color-mix(in srgb,#24262b var(--lg-surface),transparent);color:var(--fg)}
+.card.by-agent{--ag:#d97757;--ag-ink:#b4532a;background:color-mix(in srgb,color-mix(in srgb,var(--ag) 22%,var(--tile)) var(--lg-surface),transparent)}
+.card.by-agent:hover,.card.by-agent:focus-visible{background:color-mix(in srgb,color-mix(in srgb,var(--ag) 27%,var(--tile)) var(--lg-surface),transparent)}
+:root.dark .card.by-agent{--ag-ink:#f0a07c;background:color-mix(in srgb,color-mix(in srgb,var(--ag) 20%,var(--tile)) var(--lg-surface),transparent)}
+:root.dark .card.by-agent:hover,:root.dark .card.by-agent:focus-visible{background:color-mix(in srgb,color-mix(in srgb,var(--ag) 25%,var(--tile)) var(--lg-surface),transparent)}
+.card.attn{background:color-mix(in srgb,var(--attn-b) var(--lg-surface),transparent)}
+.card.empty,.card.proposal{background:transparent}
+/* The drawing is the board's own: on a coloured card it keeps its hue, a little stronger so the colour behind does not
+   eat it, and on a dark page it lightens rather than fades into the mask. */
+.card .art{opacity:.34;filter:saturate(1)}
+.card.by-agent .art,.card.attn .art{opacity:.42;filter:saturate(1.05)}
+.card.mine .art{opacity:.38}
+.card.free .art{opacity:.38}
+.card.gone .art{opacity:.18;filter:grayscale(.7)}
