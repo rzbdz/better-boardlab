@@ -17,10 +17,10 @@ import { forgetBoard, lastBoard, visitBoard } from '../../src/ui/nav.ts'
 import { setActionState, useBoardActions } from './actions.tsx'
 import { Celebration } from './celebrate.tsx'
 import { isUpdate, rememberRelease, seenRelease } from '../../src/ui/updates.ts'
-import { hhmm, holder, Icon, model, refreshNow, setAttention, setBoards, setRefresher, UIProvider, upper, useUI, where } from './kit.tsx'
+import { hhmm, holder, Icon, model, refreshNow, setAttention, setBoards, setRefresher, UIProvider, upper, useAvatar, useUI, where } from './kit.tsx'
 import { marketUis } from '../../src/ui/market-ui.ts'
 import { applyConsoleSurface } from '../../src/ui/console-themes.ts'
-import { FloatingViews, PanelLayer, registerModuleUis, ViewPage, viewsFor } from './render.tsx'
+import { FloatingViews, PanelLayer, registerModuleUis, useModuleUis, ViewPage, viewsFor } from './render.tsx'
 import { BoardPage } from './views/board.tsx'
 import { HomePage } from './views/home.tsx'
 import { canDiscover, DiscoverPage, HistoryPage, NotifyPrefs, SettingsPage, type Theme } from './views/pages.tsx'
@@ -91,8 +91,23 @@ function Banner({ item, state, fresh }: { item: Attention, state: PageState, fre
   )
 }
 
+/**
+ * The header's name button: this person's own picture where they picked one (the same source as the Who components,
+ * kept in this browser), else the first letter on its circle as before. A picture reaches the page from the settings
+ * page, so this follows `onAvatars` and gets it as soon as it is picked, without waiting for a state read.
+ */
+function HeaderMe({ name, you, onOpen }: { name: string, you: string, onOpen: () => void }) {
+  const picture = useAvatar(holder(you).name)
+  return <button className="me" title={you} onClick={onOpen}>
+    {picture ? <img src={picture} alt="" /> : <i>{name[0]?.toUpperCase()}</i>}<span className="nmx">{name}</span>
+  </button>
+}
+
 function Shell() {
   const ui = useUI()
+  // The page parts in play, subscribed: a market's part imported after the page is drawn re-renders the shell, so its
+  // tab appears now rather than at the next state read.
+  useModuleUis()
   const [state, setState] = useState<PageState | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [connected, setConnected] = useState(true)
@@ -330,7 +345,7 @@ function Shell() {
       <div className="right">
         {!connected && <span className="conn"><Icon name="warn" />与 boardd 断开，重试中…</span>}
         <button className="bell" aria-label="通知" onClick={openNotes}><Icon name="bell" />{unread ? <b>{unread}</b> : null}</button>
-        {me && <button className="me" title={state!.you} onClick={() => go('#/settings')}><i>{me.name[0]?.toUpperCase()}</i><span className="nmx">{me.name}</span></button>}
+        {me && <HeaderMe name={me.name} you={state!.you} onOpen={() => go('#/settings')} />}
       </div>
     </div></header>
     {state && restoreWarning(state.restored) && <div className="banner"><div className="b restored"><Icon name="warn" /><div className="msg"><b>{restoreWarning(state.restored)!.title}</b> <span className="sub">{restoreWarning(state.restored)!.body}</span></div>
@@ -382,8 +397,9 @@ class RootBoundary extends Component<{ children: ReactNode }, { error: Error | n
 /** Start the page with the distribution's module UIs. `loadMarket: false` for a test that passes the market's own. */
 export function mountPage(uis: ModuleUi[], options: { loadMarket?: boolean } = {}) {
   registerModuleUis(uis)
-  // Modules from a market bring their page parts at load; the page draws them with these once they are in. A part that
-  // arrives later needs a re-render, so the page is drawn again (its state is fetched again anyway).
+  // Modules from a market bring their page parts at load; the page draws them with these once they are in. The shell
+  // subscribes to the parts (`useModuleUis`), so one that arrives after the first draw redraws it: its tab appears, and
+  // a page opened straight at `#/p/<module>` is drawn once its part is there. Nothing waits for the next state read.
   if (options.loadMarket !== false) void marketUis().then(parts => { if (parts.length) registerModuleUis([...uis, ...parts.map(part => part.ui)]) })
   createRoot(document.getElementById('root')!).render(<RootBoundary><UIProvider><Shell /></UIProvider></RootBoundary>)
 }

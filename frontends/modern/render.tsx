@@ -6,7 +6,7 @@ import { Component, createContext, useContext, useEffect, useRef, useState, useS
 import { plain, type Badge, type Element, type Field, type Inline, type ModuleUi, type Operation, type PageState, type Rich, type Values, type View, type ViewContext } from '../../src/ui/contract.ts'
 import { stamp } from '../../src/ui/format.ts'
 import { TerminalPage, TerminalScreen } from '../../src/ui/terminal.tsx'
-import { isPanel, PanelBoundary, PanelButton, PanelOverlay } from './panel.tsx'
+import { clearButtonPlaces, isPanel, PanelBoundary, PanelButton, PanelOverlay } from './panel.tsx'
 import { HelpButtons } from './help.tsx'
 import { Confirm, Icon, refreshNow, useUI } from './kit.tsx'
 import { Celebration } from './celebrate.tsx'
@@ -26,15 +26,33 @@ class ViewBoundary extends Component<{ title: string, children: ReactNode }, { e
   }
 }
 
-let registered: ModuleUi[] = []
-export function registerModuleUis(uis: ModuleUi[]) { registered = uis }
+/**
+ * The page parts in play (the build's own, then the market's as it imports them). A part that arrives after the page is
+ * drawn changes these, so they are a store: the shell subscribes and is redrawn, and a market module's tab and page
+ * appear without waiting for the next state read (which may be a minute away). `viewsFor` reads the same list.
+ */
+const moduleUis = {
+  list: [] as ModuleUi[],
+  listeners: new Set<() => void>(),
+  subscribe(listener: () => void) { this.listeners.add(listener); return () => { this.listeners.delete(listener) } },
+  snapshot() { return this.list },
+}
+export function registerModuleUis(uis: ModuleUi[]) {
+  if (uis === moduleUis.list) return
+  moduleUis.list = uis
+  for (const fn of moduleUis.listeners) fn()
+}
+/** The page parts in play, as the page draws them: a change re-renders whoever asks (the shell draws the module tabs). */
+export function useModuleUis(): ModuleUi[] {
+  return useSyncExternalStore(moduleUis.subscribe.bind(moduleUis), moduleUis.snapshot.bind(moduleUis))
+}
 /**
  * The views one module offers for a slot. It is asked with the core state and the module's own part of boardd's state
  * (`api.state()` carries it under the module's id), read through the module's `own`; a module that offers no `own` has
  * none, and no other module's state is ever in front of it.
  */
 export function viewsFor(state: PageState, slot: View['slot'], context: ViewContext = {}): View[] {
-  return registered.filter(ui => state.modules.some(module => module.id === ui.module))
+  return moduleUis.list.filter(ui => state.modules.some(module => module.id === ui.module))
     .flatMap(ui => {
       try {
         const own = ui.own ? ui.own(state) : undefined
@@ -182,8 +200,9 @@ function Live({ element }: { element: Extract<Element, { kind: 'live' }> }) {
 }
 
 /**
- * "boardlab 0.5.2rc4（…）": clicking the version three times, when nothing newer is out, brings the celebration back —
- * a small thank-you for looking. Anywhere else the text is drawn as it is.
+ * "boardlab 0.5.2rc4（…）": clicking the version three times brings back the celebration for this release — the same card an
+ * update shows, with the version, revision and notes boardd carries (`api/system/version`, the tarball's changelog), not
+ * a text of its own. Anywhere else the text is drawn as it is.
  */
 function VersionText({ text, tone }: { text: Rich, tone?: string }) {
   const ui = useUI()
@@ -191,13 +210,22 @@ function VersionText({ text, tone }: { text: Rich, tone?: string }) {
   const body = tone && tone !== 'neutral' ? <div className={`mv-note ${tone === 'error' ? 'error' : tone === 'warn' ? 'warn' : ''}`}>{rich(text)}</div> : <p className="mv-text">{rich(text)}</p>
   const parts = typeof text === 'string' ? text.match(/^(boardlab\s+)([^\s（(]+)(.*)$/s) : null
   if (!parts) return body
+  const celebrate = async () => {
+    try {
+      const answer = await fetch('api/system/version')
+      if (!answer.ok) return
+      const v = await answer.json() as { version?: string, revision?: string, notes?: string | null }
+      if (!v?.version || !v.revision) return
+      ui.celebrate(<Celebration version={v.version} revision={v.revision} notes={v.notes} close={() => ui.stopCelebrating()} />)
+    } catch { /* boardd did not say: the version text stays, and nothing is shown in its place */ }
+  }
   return <p className="mv-text">{parts[1]}<button type='button' className='version-tag' title='点三下' onClick={() => {
     const now = Date.now()
     if (now - last.current > 1200) seen.current = 0
     last.current = now
     if (++seen.current < 3) return
     seen.current = 0
-    ui.celebrate(<Celebration version={parts[2]!} revision={''} notes={'已经是最新版了，为你重新弹出庆祝画面，请期待后续更新。'} close={() => ui.stopCelebrating()} />)
+    void celebrate()
   }}>{parts[2]}</button>{parts[3]}</p>
 }
 
@@ -330,6 +358,9 @@ export function FloatingViews({ state, board }: { state: PageState, board?: stri
 /** The page's panel buttons and windows, once, over everything (`main.tsx` renders it inside the shell). */
 export function PanelLayer() {
   const specs = useSyncExternalStore(panelStore.subscribe.bind(panelStore), panelStore.snapshot.bind(panelStore))
+  // The layer is the page's: when it goes (a test's page is thrown away, the whole app unmounts), the buttons' places
+  // go with it, so the next page's first panel is arranged from its own corner rather than where the last one's sat.
+  useEffect(() => () => clearButtonPlaces(), [])
   return (
     <div className="panel-stack">
       {[...specs.values()].map(spec => <PanelWindow key={spec.type} spec={spec} />)}
@@ -400,7 +431,7 @@ function PanelWindow({ spec }: { spec: PanelSpec }) {
     open={open}
     wide={!!spec.terminal}
     bodyClass={tab === 'shell' && spec.terminal ? 'shell-only' : undefined}
-    button={<PanelButton open={open} onClick={() => setOpen(value => !value)} label={spec.title} icon={spec.icon} />}
+    button={<PanelButton type={spec.type} open={open} onClick={() => setOpen(value => !value)} label={spec.title} icon={spec.icon} />}
     tools={spec.toolbar?.length ? <Elements body={spec.toolbar} ctx={{ selections: {}, setSelection: () => {}, defaults: {} }} /> : undefined}
     body={<PanelBoundary title={spec.title}>{body}</PanelBoundary>}
     veil={working ? <PanelVeil text={working} /> : undefined}

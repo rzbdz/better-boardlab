@@ -67,12 +67,21 @@ export function holder(id: string) {
 }
 /** A hue for an agent kind the map does not know, so it still stands apart from the greys. */
 function agentHue(s: string) { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) % 360; return `hsl(${h} 52% 46%)` }
+/**
+ * The picture kept for a person in this browser, redrawn whenever one is added or removed (`onAvatars`). The caller
+ * decides whose picture it may show: `Who` keeps it to the name this browser acts under, and the header shows this
+ * person's own.
+ */
+export function useAvatar(name: string): string | null {
+  const [, redraw] = useReducer(n => n + 1, 0)
+  useEffect(() => onAvatars(redraw), [])
+  return avatarOf(name)
+}
 export function Who({ id, you, full = false, max = 18, tag = true }: { id: string, you: string, full?: boolean, max?: number, tag?: boolean }) {
   const h = holder(id)
   // A person's own picture is kept for the name this browser acts under; anyone else's initials stand in.
-  const [, redraw] = useReducer(n => n + 1, 0)
-  useEffect(() => onAvatars(redraw), [])
-  const picture = !h.agent && h.name === holder(you).name ? avatarOf(h.name) : null
+  const avatar = useAvatar(h.name)
+  const picture = !h.agent && h.name === holder(you).name ? avatar : null
   return (
     <span className="who" title={id} style={h.agent ? { ['--ag' as string]: h.hue } : undefined}>
       {/* A person is the page's ink — colour is the agents' own, so a card's hue says who is a person and who is a tool. */}
