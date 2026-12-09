@@ -1,6 +1,6 @@
 /**
  * Offers the modern module to boardd. It has nothing to run: it carries the theme's view (the custom element
- * the liquid-modern page draws as its extra 外观 controls), so a boardd with it loaded has that part of the page. The
+ * the modern page draws as its extra 外观 controls), so a boardd with it loaded has that part of the page. The
  * page a person sees is the frontend, not this module — a module that needs no server keeps `setup` to registering
  * its view, which boardd does for every module with a `ui`.
  */
