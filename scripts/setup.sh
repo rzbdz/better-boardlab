@@ -327,7 +327,10 @@ EOF
     say "refreshing the module markets before boardd loads them"
     # `current` still links the previous release here, and that is enough: this only fetches a market's copy, it does
     # not load anything from it. The status is read before the output is indented, so a fetch that failed is said.
-    market_out=$("$NODE" $FLAGS "$PREFIX/current/dist/cli.js" market update --all --state-dir "$STATE" 2>&1); market_status=$?
+    # Never let this stop the install: the shell runs with `set -e`, and a bare assignment from a failing command would
+    # end the script here — after `current` was switched, before the handover — leaving the machine serving the old
+    # release and saying nothing (1.0.0rc20 met this on a host whose market fetch hit a TLS error).
+    if market_out=$("$NODE" $FLAGS "$PREFIX/current/dist/cli.js" market update --all --state-dir "$STATE" 2>&1); then market_status=0; else market_status=$?; fi
     printf '%s\n' "$market_out" | sed 's/^/    /'
     [ "$market_status" -eq 0 ] || say "a market could not be refreshed; the copy it has is used"
   fi

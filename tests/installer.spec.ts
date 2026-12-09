@@ -168,6 +168,19 @@ describe('install.sh', () => {
     expect(run({ FAIL: '1' })).toContain('a market could not be refreshed')
   })
 
+  it('does not let a failed market refresh end the install before the handover (setup.sh runs with set -eu)', () => {
+    // 1.0.0rc20 met this on sw1: the fetch failed under `set -e`, the bare assignment ended the script after `current`
+    // was switched and before the handover, and the host kept serving the old release while the install said nothing.
+    const step = /^  if \[ -f "\$PREFIX\/current\/dist\/cli\.js" \]; then\n[\s\S]*?^  fi\n/m.exec(readFileSync(setup, 'utf8'))![0]
+    const prefix = join(dir, 'prefix'), state = join(dir, 'state')
+    mkdirSync(join(prefix, 'current', 'dist'), { recursive: true }); mkdirSync(state, { recursive: true })
+    writeFileSync(join(prefix, 'current', 'dist', 'cli.js'), 'process.exit(4)\n')
+    // Run the step the way setup.sh runs it: with `set -e`. A failing refresh must be reported, not fatal.
+    const out = execFileSync('sh', ['-c', `set -e\nsay() { echo "==> $*"; }\n${step}\necho reached-after`], { env: { ...process.env, PREFIX: prefix, STATE: state, NODE: process.execPath, FLAGS: '' }, encoding: 'utf8' })
+    expect(out).toContain('a market could not be refreshed')
+    expect(out).toContain('reached-after')
+  })
+
   it('states the PATH boardd\'s service runs with, so a tool the machine has is found without a login shell', () => {
     // A service gets the service manager's compile-time PATH, not a login shell's: 1.0.0rc1 came up with every lab
     // failing `spawn boardctrl ENOENT` although the machine's boardctrl is in /usr/local/bin. The unit therefore states
