@@ -7,7 +7,7 @@
  * It knows no module: what a panel holds is the `fallback` the module gave — the same elements every frontend renders
  * inline — so this file is only the window.
  */
-import { Component, useEffect, useLayoutEffect, useRef, useState, type ErrorInfo, type ReactNode } from 'react'
+import { Component, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ErrorInfo, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type { Element } from '../../src/ui/contract.ts'
 import { Icon } from './kit.tsx'
@@ -65,56 +65,175 @@ export class PanelBoundary extends Component<{ title: string, children: ReactNod
   }
 }
 
+interface Spot { x: number, y: number }
+/**
+ * Where each panel's button was left when a person dragged it, by panel type. Before this was per type, every panel
+ * shared one key, so a second panel overwrote the first's place — and both landed on the console's corner, on top of
+ * each other. The old key is read by nobody and cleared on first use.
+ */
+const PLUG_KEY = (type: string) => `boardlab.panel.plug.${type}`
+const LEGACY_PLUG_KEY = 'boardlab.panel.plug'
+function recallPlug(type: string): (Spot & { moved: boolean }) | null {
+  try { localStorage.removeItem(LEGACY_PLUG_KEY) } catch { /* private window */ }
+  try {
+    const raw = localStorage.getItem(PLUG_KEY(type))
+    if (!raw) return null
+    const spot = JSON.parse(raw) as Partial<Spot & { moved: boolean }> | null
+    // A place saved by an older page or a hand-edited one: anything but two finite numbers is no place at all.
+    if (!spot || typeof spot !== 'object') return null
+    if (typeof spot.x !== 'number' || !Number.isFinite(spot.x) || typeof spot.y !== 'number' || !Number.isFinite(spot.y)) return null
+    return { x: spot.x, y: spot.y, moved: spot.moved === true }
+  } catch { return null }
+}
+function rememberPlug(type: string, spot: Spot) {
+  try { localStorage.setItem(PLUG_KEY(type), JSON.stringify({ ...spot, moved: true })) } catch { /* private window */ }
+}
+
+/** A button's box on the page, measured once it is drawn (`w`/`h` fall back to the pill's size before then). */
+interface Box { x: number, y: number, w: number, h: number }
+const BUTTON_H = 36
+const BUTTON_W = 120
+/** The gap between stacked buttons, a little more than the pill's own height. */
+const STACK = 44
+const PAD = 8
+
+/** Where an unmoved button is born: the console's lower-left corner, or the window's when there is no console. */
+function anchorSpot(): Spot {
+  const rect = document.querySelector('.con')?.getBoundingClientRect()
+  if (rect && rect.width > 0) return { x: rect.left + 16, y: rect.top + rect.height - 60 }
+  return { x: 24, y: window.innerHeight - 68 }
+}
+function boxAt(spot: Spot, w: number, h: number): Box { return { x: spot.x, y: spot.y, w, h } }
+// Two pills come no closer than `PAD`: a stack that only just misses is still two labels a person reads as one.
+function clash(a: Box, b: Box) {
+  return a.x < b.x + b.w + PAD && a.x + a.w + PAD > b.x && a.y < b.y + b.h + PAD && a.y + a.h + PAD > b.y
+}
+
+/**
+ * The page's floating buttons, arranged as one set. Each button registers with its type and whether a person dragged it
+ * there; the arrangement places the dragged ones where they were left, then lays the rest out from the console's
+ * corner, a `STACK` at a time, skipping any place that would land on another button. The order is the types' names —
+ * the same on every reload — so a person's corner looks the same each time. It is recomputed when a panel comes or
+ * goes and when the window resizes, never while someone is dragging.
+ */
+const buttonLayout = {
+  entries: new Map<string, { el: HTMLButtonElement | null, moved: Spot | null }>(),
+  places: new Map<string, Spot>(),
+  listeners: new Set<() => void>(),
+  subscribe(listener: () => void) { this.listeners.add(listener); return () => { this.listeners.delete(listener) } },
+  snapshot() { return this.places },
+  register(type: string, el: HTMLButtonElement | null, moved: Spot | null) {
+    this.entries.set(type, { el, moved })
+    if (this.entries.size === 1) window.addEventListener('resize', onResize)
+    this.relayout()
+    return () => {
+      this.entries.delete(type)
+      if (this.entries.size === 0) window.removeEventListener('resize', onResize)
+      this.relayout()
+    }
+  },
+  relayout() {
+    const anchor = anchorSpot()
+    const next = new Map<string, Spot>()
+    const taken: Box[] = []
+    const measured = (el: HTMLButtonElement | null) => {
+      const rect = el?.getBoundingClientRect()
+      return { w: rect && rect.width > 0 ? rect.width : BUTTON_W, h: rect && rect.height > 0 ? rect.height : BUTTON_H }
+    }
+    // Dragged buttons are placed as they were left, and are obstacles the rest arrange around.
+    const types = [...this.entries.keys()].sort()
+    for (const type of types) {
+      const entry = this.entries.get(type)!
+      if (!entry.moved) continue
+      const { w, h } = measured(entry.el)
+      const spot = {
+        x: Math.max(PAD, Math.min(window.innerWidth - w - PAD, entry.moved.x)),
+        y: Math.max(PAD, Math.min(window.innerHeight - h - PAD, entry.moved.y)),
+      }
+      next.set(type, spot)
+      taken.push(boxAt(spot, w, h))
+    }
+    // Every other button starts at the corner and rises by one stack until it clears what is already there. Rising,
+    // not falling: the corner is the console's lower-left, so the stack grows into the page instead of off its edge.
+    for (const type of types) {
+      const entry = this.entries.get(type)!
+      if (entry.moved) continue
+      const { w, h } = measured(entry.el)
+      let y = anchor.y
+      while (y > PAD && taken.some(box => clash(boxAt({ x: anchor.x, y }, w, h), box))) y -= STACK
+      next.set(type, { x: anchor.x, y: Math.max(PAD, y) })
+      taken.push(boxAt({ x: anchor.x, y: Math.max(PAD, y) }, w, h))
+    }
+    // The snapshot is replaced only when it really changed: `useSyncExternalStore` compares it by identity, and a new
+    // map on every resize tick would redraw every window frame for nothing.
+    let changed = next.size !== this.places.size
+    if (!changed) for (const [type, spot] of next) {
+      const was = this.places.get(type)
+      if (!was || was.x !== spot.x || was.y !== spot.y) { changed = true; break }
+    }
+    if (!changed) return
+    this.places = next
+    for (const listener of this.listeners) listener()
+  },
+}
+const onResize = () => buttonLayout.relayout()
+/** Forget every button's arrangement (the page that drew them is gone); a dragged place lives in its own component. */
+export function clearButtonPlaces() { buttonLayout.entries.clear(); window.removeEventListener('resize', onResize); buttonLayout.relayout() }
+
 /**
  * A white, shadowed button that opens the panel. It is not a board's — it is a resource over the page — so it can be
- * dragged anywhere, and remembers where it was left. It is born at the console's lower-left corner: that is where a
- * bench's tools are reached for, until someone moves it.
+ * dragged anywhere, and remembers per panel type where it was left. Until someone moves it, it shares the console's
+ * lower-left corner with the page's other panel buttons, stacked a button apart (`buttonLayout`): two panels opened
+ * for the first time no longer land on one another.
  */
-export function PanelButton({ open, onClick, label, icon }: { open: boolean, onClick: () => void, label: string, icon: string }) {
-  const KEY = 'boardlab.panel.plug'
-  const [at, setAt] = useState<{ x: number, y: number } | null>(() => { try { const raw = localStorage.getItem(KEY); return raw ? JSON.parse(raw) as { x: number, y: number } : null } catch { return null } })
-  const [born, setBorn] = useState(at !== null)
+export function PanelButton({ type, open, onClick, label, icon }: { type: string, open: boolean, onClick: () => void, label: string, icon: string }) {
+  const ref = useRef<HTMLButtonElement | null>(null)
+  // The place a person dragged it to, kept per type. Arrangement moves only the buttons without one.
+  const [moved, setMoved] = useState<Spot | null>(() => { const spot = recallPlug(type); return spot?.moved ? { x: spot.x, y: spot.y } : null })
+  const [dragging, setDragging] = useState<Spot | null>(null)
   const drag = useRef<{ dx: number, dy: number } | null>(null)
   // `dragged` outlives the mouseup that clears `drag`: the click that follows the release must not also open the panel.
   const dragged = useRef(false)
-  const box = useRef({ x: 0, y: 0 })
-  // Born at the console's lower-left: measured once it is on the page (the layout is what says where the console is).
-  useEffect(() => {
-    if (born) return
-    const console_ = document.querySelector('.con')
-    const rect = console_?.getBoundingClientRect()
-    const fallback = { x: 24, y: window.innerHeight - 68 }
-    const spot = rect && rect.width > 0 ? { x: rect.left + 16, y: rect.top + rect.height - 60 } : fallback
-    box.current = spot
-    setAt(spot); setBorn(true)
-  }, [born])
-  useEffect(() => {
-    if (!at) return
-    try { localStorage.setItem(KEY, JSON.stringify(at)) } catch { /* private window */ }
-  }, [at])
+  const here = useRef<Spot | null>(null)
+  const places = useSyncExternalStore(buttonLayout.subscribe.bind(buttonLayout), buttonLayout.snapshot.bind(buttonLayout))
+  // Registered after it is on the page with its real size (a layout effect, before the first paint), and again when the
+  // person's own place changes; unregistered when its panel leaves, so the rest close the gap at once.
+  useLayoutEffect(() => {
+    here.current = null
+    return buttonLayout.register(type, ref.current, moved)
+  }, [type, moved])
   useEffect(() => {
     const move = (event: MouseEvent) => {
       const dragNow = drag.current
       if (!dragNow) return
-      if (Math.abs(event.clientX - box.current.x) > 2 || Math.abs(event.clientY - box.current.y) > 2) dragged.current = true
-      const x = Math.max(8, Math.min(window.innerWidth - 60, event.clientX - dragNow.dx))
-      const y = Math.max(8, Math.min(window.innerHeight - 40, event.clientY - dragNow.dy))
-      setAt({ x, y })
+      if (Math.abs(event.clientX - (here.current?.x ?? 0)) > 2 || Math.abs(event.clientY - (here.current?.y ?? 0)) > 2) dragged.current = true
+      const x = Math.max(PAD, Math.min(window.innerWidth - 60, event.clientX - dragNow.dx))
+      const y = Math.max(PAD, Math.min(window.innerHeight - 40, event.clientY - dragNow.dy))
+      here.current = { x, y }
+      setDragging({ x, y })
     }
-    const up = () => { drag.current = null }
+    const up = () => {
+      if (drag.current && dragged.current && here.current) {
+        const spot = here.current
+        rememberPlug(type, spot)
+        setMoved(spot); setDragging(null)
+      }
+      drag.current = null
+    }
     window.addEventListener('mousemove', move)
     window.addEventListener('mouseup', up)
     return () => { window.removeEventListener('mousemove', move); window.removeEventListener('mouseup', up) }
-  }, [])
-  if (!at) return null
+  }, [type])
+  const at = dragging ?? places.get(type) ?? moved ?? anchorSpot()
   return (
     <button
+      ref={ref}
       className={`float-btn${open ? ' open' : ''}`}
       style={{ left: at.x, top: at.y }}
       aria-label={open ? `收起${label}` : `打开${label}`}
       aria-pressed={open}
       title={`${label}（拖动可移动）`}
-      onMouseDown={event => { drag.current = { dx: event.clientX - at.x, dy: event.clientY - at.y }; dragged.current = false; box.current = { x: at.x, y: at.y } }}
+      onMouseDown={event => { drag.current = { dx: event.clientX - at.x, dy: event.clientY - at.y }; dragged.current = false; here.current = { x: at.x, y: at.y } }}
       onClick={event => { if (dragged.current) { event.preventDefault(); dragged.current = false; return } onClick() }}
     >
       <Icon name={icon} />
