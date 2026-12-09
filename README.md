@@ -161,6 +161,8 @@ documented beside its module in the module market (`boardlab help boardctrl`, `b
 ## Documentation
 
 - [Guide](docs/guide.md): slots, locks, scans, remote labs, SDK workflows and reverse proxies.
+- [Writing a lab backend](docs/backends/README.md): how another control plane becomes a lab boardlab can list, read and
+  type on, as a module it installs from its own market — starting with a serial-console-only lab.
 - [Design philosophy](docs/philosophy.md): what the core, a distribution and each backend own, and the review checklist.
 - Help pages of the modules this release enables: `boardlab help boardctrl`, `boardlab help clients` (they come from
   the module market, beside the modules they describe).
