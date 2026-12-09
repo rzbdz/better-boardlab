@@ -107,7 +107,9 @@ kbd{font:500 10px var(--mono);border:1px solid var(--line);border-bottom-width:2
 .bell b{position:absolute;top:3px;right:3px;min-width:14px;height:14px;border-radius:999px;background:var(--bad);color:#fff;font-size:9px;line-height:14px;padding:0 3px}
 .me{display:flex;align-items:center;gap:7px;height:32px;padding:0 10px 0 3px;border-radius:999px;font-weight:500}
 .me:hover{background:var(--tile)}
-.me i{width:26px;height:26px;border-radius:50%;background:var(--fg);color:var(--bg);display:grid;place-items:center;font-style:normal;font-size:11px;font-weight:700}
+.me i,.me img{width:26px;height:26px;border-radius:50%;flex:none}
+.me i{background:var(--fg);color:var(--bg);display:grid;place-items:center;font-style:normal;font-size:11px;font-weight:700}
+.me img{object-fit:cover;display:block;background:var(--tile-2)}
 .conn{display:inline-flex;align-items:center;gap:6px;height:26px;padding:0 10px;border-radius:999px;background:color-mix(in srgb,var(--warn) 16%,transparent);color:var(--warn);font-size:12px;font-weight:600}
 main.stale{opacity:.55;filter:saturate(.4)}
 body.console-full .top,body.console-full .banner{display:none}
@@ -333,8 +335,13 @@ body.console-full .detail{flex:1}
 .ctl.busy,.ctl.busy:disabled{background:var(--primary);color:var(--primary-fg);box-shadow:none}
 .ctl.busy .ctl-ico{background:color-mix(in srgb,var(--primary-fg) 16%,transparent);color:var(--primary-fg)}
 .ctl.busy .ctl-txt>span{color:color-mix(in srgb,var(--primary-fg) 62%,transparent)}
-.ctl .corner{position:absolute;inset:0;display:grid;place-items:center}.ctl .corner svg{width:14px;height:14px}
-.ctl .corner .spin{width:14px;height:14px;border-width:2px}
+/* The badge shows only the tile's own glyph. What the tile is doing rides as a small badge on its lower-right corner,
+   clear of the glyph: a lock when someone else holds the board, a spinner while the tile's own work runs. The badge
+   carries its own ground and ring, so it reads over the let-down tile as over the wallpaper. */
+.ctl .corner{position:absolute;right:-4px;bottom:-4px;width:14px;height:14px;border-radius:50%;display:grid;place-items:center;background:var(--elev);box-shadow:inset 0 0 0 1px var(--line);color:var(--sub)}
+.ctl .corner svg{width:9px;height:9px;stroke-width:2.4}
+.ctl .corner .spin{width:8px;height:8px;border-width:1.5px}
+.ctl.busy .corner{background:var(--primary-fg);color:var(--primary);box-shadow:none}
 .ctl kbd{margin:0;flex:none}
 .sect{display:flex;align-items:baseline;gap:var(--gap-2);font-size:11.5px;font-weight:600;color:var(--sub);margin:0}
 .facts{display:grid;grid-template-columns:auto 1fr;gap:var(--gap-2) var(--gap-4);font-size:12.5px;margin:0}
@@ -372,12 +379,20 @@ body.console-full .detail{flex:1}
 .ctb .gap{flex:1}
 .seg2{display:inline-flex;padding:2px;border-radius:999px;background:color-mix(in srgb,var(--console-fg,var(--term-fg)) 10%,transparent)}
 .seg2 button{height:22px;padding:0 9px;border-radius:999px;color:color-mix(in srgb,var(--console-fg,var(--term-fg)) 60%,transparent);font-size:11.5px}.seg2 button.on{background:var(--console-fg,var(--term-fg));color:var(--console-bg,var(--term))}
-.terminal{flex:1;min-height:0;padding:8px 4px 6px 18px;background:var(--console-bg,var(--term))}
+/* The console's own box (the frontend's wrapper). xterm's root element carries the legacy class `terminal` too, so the
+   box rule must not match it: its padding would be an inset the drawn screen never fills, and a window resize would
+   leave a blank band around the rows. */
+.terminal:not(.xterm){flex:1;min-height:0;padding:8px 4px 6px 18px;background:var(--console-bg,var(--term))}
 .terminal .xterm{height:100%}
 /* The time each line was read, drawn in the console's left margin beside its row (console-time.ts): a decoration, never
    a byte in the board's stream. Its font family and size are set on the element itself (measured against the terminal's
    own font, so the margin the console keeps clear is exactly the column the times take); this rule carries only the
-   look — the dim foreground, the small letter spacing that makes the digits line up, and no selection. */
+   look — the dim foreground, the small letter spacing that makes the digits line up, and no selection. The element is
+   taken out of the row's flow as xterm's own stylesheet does it (absolute, at the row's own `top`), so a time never
+   moves the row it belongs to. Every line gets one, whatever backend carries the console: a line the backend replayed
+   from its log already begins with its own stamp (`[YYYY-MM-DD HH:MM:SS]`), and the margin time beside it is read from
+   that stamp, so the two agree; the board's text itself is never altered. */
+.terminal .xterm-decoration-container .xtime{position:absolute}
 .terminal .xtime{color:color-mix(in srgb,var(--console-fg,var(--term-fg)) 45%,transparent);font-variant-numeric:tabular-nums;letter-spacing:.02em;white-space:nowrap;user-select:none}
 /* the floating "to the newest output" button: the console toolbar's pill, draggable, shown only when scrolled up */
 .terminal .jump{height:36px;min-width:36px;padding:0 11px;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;gap:6px;background:color-mix(in srgb,var(--console-fg,var(--term-fg)) 14%,var(--console-bg,var(--term)));color:var(--console-fg,var(--term-fg));font:600 12px var(--font);white-space:nowrap;box-shadow:0 0 0 1px rgba(255,255,255,.15),0 8px 24px rgba(0,0,0,.45);cursor:pointer;user-select:none;animation:jump-in .18s cubic-bezier(.2,.8,.2,1)}
@@ -428,7 +443,7 @@ body.console-full .detail{flex:1}
 /* the whole log as one tall list: rows are placed by line number, only those in view exist */
 .logs.virt{position:relative;padding:0;overflow:auto;overflow-anchor:none}
 .logs.virt .vspace{position:relative;min-width:100%;width:max-content}
-.logs.virt .ll{position:absolute;left:0;right:0;height:19px;line-height:19px;white-space:pre;word-break:normal;padding:0 30px 0 6px;border-radius:0}
+.logs.virt .ll{position:absolute;left:0;right:0;height:19px;line-height:19px;white-space:pre;word-break:normal;padding:0 34px 0 6px;border-radius:0}
 .logs.virt .ll .no{display:inline-block;min-width:7ch;text-align:right;color:color-mix(in srgb,var(--console-fg,var(--term-fg)) 30%,transparent);margin-right:10px;user-select:none}
 .logs.virt .ll.wait{background:linear-gradient(90deg,transparent 9ch,color-mix(in srgb,var(--console-fg,var(--term-fg)) 5%,transparent) 9ch 40%,transparent 40%)}
 .logs.virt .ll.hit{background:rgba(250,204,21,.07)}
@@ -439,15 +454,19 @@ body.console-full .detail{flex:1}
 .lq .chip .down{transform:rotate(90deg)}
 /* boots: a quiet rail beside the scrollbar, a tick per boot line tinted by its stage; the knob opens the list */
 .logwrap{position:relative;flex:1;min-height:0;display:flex}
-.logwrap .logs{flex:1}
+/* The log's own scrollbar is the page's (`--sb-w`, its console colours below): its rows end clear of it, and the boot
+   rail is set just inside it, on the log's last pixels rather than over the bar. */
+.logwrap .logs{flex:1;padding-right:var(--sb-w)}
 /* the log's first read: a veil over the list while boardd says how long it is and what its last lines are, so an empty
    panel reads as loading and not as a log with nothing in it (or a page that hung) */
 .loading{position:absolute;inset:0;z-index:4;display:grid;place-items:center;background:var(--console-bg,var(--bg));animation:fade .15s}
 .loading .in{display:flex;align-items:center;gap:10px;color:color-mix(in srgb,var(--console-fg,var(--sub)) 60%,transparent);font-size:12.5px}
 .loading .spin{color:var(--blue)}
 .lboots,.bl-boots,.terminal .tboots{--b-rom:167,139,250;--b-spl:96,165,250;--b-firmware:45,212,191;--b-loader:251,146,60;--b-kernel:74,222,128}
-.lboots,.terminal .tboots{position:absolute;top:6px;bottom:6px;right:12px;width:10px;z-index:3;pointer-events:none}
-.terminal .tboots{top:10px;bottom:8px;right:18px}
+.lboots,.terminal .tboots{position:absolute;top:6px;bottom:6px;right:calc(var(--sb-w, 10px) + 6px);width:10px;z-index:3;pointer-events:none}
+/* The console's rail sits just inside its scrollbar: the console's scrollbar is drawn by the page (`--sb-w`, below), so
+   the rail is offset by its width and a few pixels of air rather than over it. */
+.terminal .tboots{top:10px;bottom:8px;right:calc(var(--sb-w, 10px) + 8px)}
 .lboots .rail,.terminal .tboots .rail{position:absolute;inset:0 0 30px 0;pointer-events:auto;border-radius:5px;transition:background .15s}
 .lboots[data-hot] .rail,.terminal .tboots[data-hot] .rail{background:color-mix(in srgb,var(--console-fg,var(--term-fg)) 7%,transparent)}
 /* A pointer on the strip lifts the whole rail: the ticks grow and the rail's line brightens, so a few pixels of aiming
@@ -456,11 +475,11 @@ body.console-full .detail{flex:1}
 .lboots[data-hot] .tick,.terminal .tboots[data-hot] .tick{left:-3px;right:-3px;height:4px;margin-top:-2px;background:rgba(var(--t),.9)}
 .lboots[data-hot] .tick.now,.terminal .tboots[data-hot] .tick.now{left:-4px;right:-4px;height:6px;margin-top:-3px;background:rgba(var(--t),1)}
 .lboots[data-hot] .knob,.terminal .tboots[data-hot] .knob{opacity:1}
-.lboots .tick,.terminal .tboots .tick{position:absolute;left:1px;right:1px;height:3px;margin-top:-1.5px;border-radius:2px;padding:0;background:rgba(var(--t),.38);transition:background .12s,left .12s,right .12s,height .12s}
+.lboots .tick,.terminal .tboots .tick{position:absolute;left:1px;right:1px;height:3px;margin-top:-1.5px;border-radius:2px;padding:0;background:rgba(var(--t),.62);transition:background .12s,left .12s,right .12s,height .12s}
 .lboots .tick:hover,.terminal .tboots .tick:hover{left:-2px;right:-2px;height:5px;margin-top:-2.5px;background:rgba(var(--t),.95)}
-.lboots .tick.now,.terminal .tboots .tick.now{background:rgba(var(--t),.75)}
+.lboots .tick.now,.terminal .tboots .tick.now{background:rgba(var(--t),.95)}
 .t-rom{--t:var(--b-rom)}.t-spl{--t:var(--b-spl)}.t-firmware{--t:var(--b-firmware)}.t-loader{--t:var(--b-loader)}.t-kernel{--t:var(--b-kernel)}
-.lboots .knob,.terminal .tboots .knob{position:absolute;right:-4px;bottom:0;display:flex;align-items:center;height:24px;padding:0 2px;border-radius:999px;background:color-mix(in srgb,var(--console-fg,var(--term-fg)) 14%,var(--console-bg,var(--term)));box-shadow:0 0 0 1px color-mix(in srgb,var(--console-fg,var(--term-fg)) 16%,transparent);pointer-events:auto;opacity:.55;transition:opacity .15s,background .15s;white-space:nowrap}
+.lboots .knob,.terminal .tboots .knob{position:absolute;right:-4px;bottom:0;display:flex;align-items:center;height:24px;padding:0 2px;border-radius:999px;background:color-mix(in srgb,var(--console-fg,var(--term-fg)) 14%,var(--console-bg,var(--term)));box-shadow:0 0 0 1px color-mix(in srgb,var(--console-fg,var(--term-fg)) 20%,transparent);pointer-events:auto;opacity:.8;transition:opacity .15s,background .15s;white-space:nowrap}
 .lboots:hover .knob,.terminal .tboots:hover .knob,.lboots[data-open] .knob,.terminal .tboots[data-open] .knob,.lboots .knob:focus-within,.terminal .tboots .knob:focus-within{opacity:1;background:color-mix(in srgb,var(--console-fg,var(--term-fg)) 18%,var(--console-bg,var(--term)))}
 .lboots .knob button,.terminal .tboots .knob button{height:20px;padding:0 5px;border-radius:999px;color:color-mix(in srgb,var(--console-fg,var(--term-fg)) 80%,transparent);font:600 11px var(--font)}
 .lboots .knob .kb,.terminal .tboots .knob .kb{width:18px;padding:0;font-size:13px;color:color-mix(in srgb,var(--console-fg,var(--term-fg)) 58%,transparent)}
@@ -647,7 +666,7 @@ body.console-full .detail{flex:1}
 /* module pages; the terminal page fills the window below the top bar */
 .module-page{height:calc(100vh - 48px)}
 .term-page{display:grid;grid-template-columns:240px minmax(0,1fr);height:100%}
-.term-list{border-right:1px solid var(--line);padding:12px 8px;overflow:auto;background:var(--tile)}
+.term-list{border-right:1px solid var(--line);padding:12px 8px;overflow:auto;background:color-mix(in srgb,var(--tile) var(--lg-surface,100%),transparent)}
 .term-list-head{display:flex;align-items:center;justify-content:space-between;padding:0 6px 10px}
 .term-add{height:26px;padding:0 10px;border-radius:999px;background:var(--primary);color:var(--primary-fg);font-size:12px;font-weight:600}
 .term-item{display:flex;align-items:center;gap:8px;height:34px;padding:0 8px;border-radius:9px;cursor:pointer;font-size:13px}
@@ -664,12 +683,12 @@ body.console-full .detail{flex:1}
 .term-empty,.term-none{font-size:12.5px;padding:10px}
 .term-list .term-empty{color:var(--sub)}
 .term-none{display:grid;place-items:center;height:100%;background:var(--console-bg,var(--term));color:color-mix(in srgb,var(--console-fg,var(--term-fg)) 55%,transparent)}
-.term-main{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--console-bg,var(--term))}
+.term-main{display:flex;flex-direction:column;min-width:0;min-height:0;background:color-mix(in srgb,var(--console-bg,var(--term)) var(--lg-console,100%),transparent)}
 .term-bar{display:flex;align-items:center;gap:10px;height:38px;flex:none;padding:0 14px;border-bottom:1px solid color-mix(in srgb,var(--console-fg,var(--term-fg)) 14%,transparent);color:var(--console-fg,var(--term-fg));font-size:12.5px}
 .term-session{font:11.5px var(--mono);color:color-mix(in srgb,var(--console-fg,var(--term-fg)) 45%,transparent)}
 .term-status{margin-left:auto;font-size:12px;color:color-mix(in srgb,var(--console-fg,var(--term-fg)) 60%,transparent)}
 .term-status.live{color:var(--ok)}.term-status.retry,.term-status.connecting{color:var(--warn)}.term-status.closed{color:var(--bad)}
-.term-screen{flex:1;min-height:0;padding:6px 4px 4px 10px;background:var(--console-bg,var(--term))}
+.term-screen{flex:1;min-height:0;padding:6px 4px 4px 10px;background:color-mix(in srgb,var(--console-bg,var(--term)) var(--lg-console,100%),transparent)}
 .term-screen .xterm{height:100%}
 @media (max-width:720px){.term-page{grid-template-columns:1fr;grid-template-rows:auto 1fr}.term-list{max-height:30vh;border-right:0;border-bottom:1px solid var(--line)}}
 
@@ -965,13 +984,31 @@ button.wide,.pill.wide{justify-content:center}
 /* A hover on a wall of twenty cards only answers "this one": no lift (frequent motion), just a light surface shift. */
 @media (hover:hover){.card:hover{transform:none}}
 /* Scrollbars: the system's own is heavy next to this page. Thin, rounded, and quiet until a person scrolls over it —
-   the thumb is a faint line, a stronger one on hover, so the content, not the bar, is what the eye lands on (#81). */
-*{scrollbar-width:thin;scrollbar-color:color-mix(in srgb,var(--fg) 18%,transparent) transparent}
-*::-webkit-scrollbar{width:10px;height:10px}
-*::-webkit-scrollbar-track{background:transparent}
-*::-webkit-scrollbar-thumb{border-radius:999px;background:color-mix(in srgb,var(--fg) 16%,transparent);border:3px solid transparent;background-clip:content-box}
-*::-webkit-scrollbar-thumb:hover{background:color-mix(in srgb,var(--fg) 34%,transparent);background-clip:content-box}
+   the thumb is a faint line, a stronger one on hover, so the content, not the bar, is what the eye lands on (#81).
+   The standard properties are the ones that work: Chrome, Edge and Firefox all paint `scrollbar-width:thin` with
+   `scrollbar-color` (a rounded thumb, no arrow buttons, ~10px). A Chromium-family browser ignores `::-webkit-scrollbar`
+   once `scrollbar-color` is set, so the pseudo-elements below are only for a browser that does not read the standard
+   pair at all (old Safari); where they both apply the standard pair wins, which is what we want. `--sb-w` is the width
+   the page reserves for the bar (the log's rows, the boot rail sit outside it): the same 10px `thin` draws. */
+:root{--sb-w:10px;--sb-thumb:color-mix(in srgb,var(--fg) 22%,transparent);--sb-thumb-hot:color-mix(in srgb,var(--fg) 40%,transparent);--sb-track:transparent}
+*{scrollbar-width:thin;scrollbar-color:var(--sb-thumb) var(--sb-track)}
+*::-webkit-scrollbar{width:var(--sb-w);height:var(--sb-w)}
+*::-webkit-scrollbar-track{background:var(--sb-track)}
+*::-webkit-scrollbar-thumb{border-radius:999px;background:var(--sb-thumb);border:3px solid transparent;background-clip:content-box}
+*::-webkit-scrollbar-thumb:hover{background:var(--sb-thumb-hot);background-clip:content-box}
 *::-webkit-scrollbar-corner{background:transparent}
+/* A console's bars, in its own scheme: the thumb is a quiet run of the terminal's foreground, visible against its
+   background at rest and stronger under the pointer, on a faint track that shows where the bar is at all. The colours are
+   read from the console's scheme (`--console-fg`), so a light scheme gets a dark thumb and a dark one a light thumb.
+   The bar is the browser's own `thin` one (above): it takes width, is always visible, and has no arrow buttons. The old
+   complaint (a console with no bar at all) was `scrollbar-color` given a transparent thumb on a dark terminal — the
+   thumb was drawn, but at 18% of the page's ink on a near-black console it could not be seen. 45% of the terminal's
+   own foreground is a line the eye finds on either scheme, and 70% under the pointer. */
+.terminal .xterm-viewport,.logs,.lboots .blist,.terminal .tboots .blist,.term-screen,.term-main{
+  --sb-thumb:color-mix(in srgb,var(--console-fg,var(--term-fg)) 45%,transparent);
+  --sb-thumb-hot:color-mix(in srgb,var(--console-fg,var(--term-fg)) 70%,transparent);
+  --sb-track:color-mix(in srgb,var(--console-fg,var(--term-fg)) 8%,transparent);
+  scrollbar-width:thin;scrollbar-color:var(--sb-thumb) var(--sb-track)}
 /* The board title's switcher is a floating panel: it overlays the controls below it, never pushes them down (a popup in
    a flex column otherwise takes its height in the flow and leaves a gap, feedback #77). */
 .side,.detail>.side,.side-top{flex-shrink:0}
