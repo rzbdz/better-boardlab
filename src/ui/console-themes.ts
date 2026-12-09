@@ -4,7 +4,7 @@
  * the console has always drawn; a palette that leaves a colour out gets xterm's own.
  *
  * A scheme's background is what the console's *box* is painted with (`surface`) and, unless the page asks otherwise, what
- * xterm fills its cells with. A frontend whose look is translucent (liquid-modern's glass) asks for `transparent`:
+ * xterm fills its cells with. A frontend whose look is translucent (the modern page's glass) asks for `transparent`:
  * then xterm draws no background at all — the page decides what is behind the text — and the box keeps the scheme's own
  * colour as its fallback. Nothing else about the palette changes, so a person's scheme is the same either way.
  */
