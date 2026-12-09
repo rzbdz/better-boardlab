@@ -100,14 +100,13 @@ const PAD = 8
 const BAR_H = 42
 
 /**
- * Where an unmoved button is born: just under the console's toolbar at its left (where 串口/日志 end), or just under the
- * window's top when the page has no console. The buttons sit below the bar and grow to the right — a button must never
- * be laid over the console it belongs to, which is what a stack rising from the corner did (it covered the output).
+ * Where an unmoved button is born: at the page's left edge, just under the top bar, in a row that grows to the right.
+ * (A person reads a row from the left edge; anchoring it to the console's toolbar put it mid-page.) A button must never
+ * be laid over the console's output, which is what the old stack rising from the console's corner did.
  */
 function anchorSpot(): Spot {
-  const bar = document.querySelector('.con .ctb')?.getBoundingClientRect()
-  if (bar && bar.width > 0) return { x: bar.left + PAD * 2, y: bar.bottom + PAD * 2 }
-  return { x: 24, y: BAR_H + PAD * 2 }
+  const top = document.querySelector('.top')?.getBoundingClientRect()
+  return { x: PAD * 3, y: (top && top.height > 0 ? top.bottom : BAR_H) + PAD * 2 }
 }
 function boxAt(spot: Spot, w: number, h: number): Box { return { x: spot.x, y: spot.y, w, h } }
 // Two pills come no closer than `PAD` in either direction: one that only just misses is still two labels read as one.
