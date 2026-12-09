@@ -323,6 +323,9 @@ describe('a firmware that paints its own screen', () => {
     streams[0]!.emit('history', ['[2026-11-05 14:39:11] old', 'unstamped', '', 'kept'])
     // A blank line in the backlog is drawn but not timed; a line without a stamp keeps the clock of the stamped one before.
     expect(timedLines).toEqual([['[2026-11-05 14:39:11] old', '14:39:11'], ['unstamped', '14:39:11'], ['kept', '14:39:11']])
+    // Every line is a piece of its own, so each line end places its own time once the bytes are parsed (console.tsx):
+    // handed over as one piece, only the first line of a backlog had a time beside it (the screenshot's blank column).
+    expect(output).toEqual(['[2026-11-05 14:39:11] old\r\n', 'unstamped\r\n', '\r\n', 'kept\r\n'])
     session.dispose()
   })
 })

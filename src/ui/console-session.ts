@@ -10,6 +10,10 @@ export interface ConsoleOutput {
    * A line the bytes ended, and the clock it was read at — the backend's own stamp when its hello said how to read one,
    * else the clock the page read the bytes. The page draws it beside the line's row once the bytes are parsed
    * (`console-time.ts`), never into them. A blank line, or a redraw of nothing, is not here.
+   *
+   * A line the backend replayed from its log carries its own stamp in its text (`[2026-12-09 10:00:10] …`, the bytes
+   * the backend sent; the page does not move them), and the clock here is the same time. The margin reads it, so the
+   * page's time and the line's own text agree; the inline text stays, because the board's text is the board's.
    */
   lines: Array<{ clock: { at: 'now' } | { at: 'stamp', stamp: string }, show: string }>
 }
@@ -192,16 +196,26 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
    * is line by line), and each is timed as it is drawn — the backend's own stamp where it stamped the line, else the
    * time of the stamped line before it, so a boot shows the clock of its reads rather than the second the page
    * happened to reconnect. A line that shows nothing is drawn and not timed.
+   *
+   * Each line's time travels with its own line end: the text is cut exactly as live output is (`draw`), so every line
+   * is a piece of its own and gets its own time. Handing the whole backlog as one piece timed only its first line, and
+   * every other line of what a person opens a busy console on had no time beside it.
    */
-  const backfill = (lines: readonly string[]): ConsoleOutput => {
+  const backfill = (lines: readonly string[]): ConsoleOutput[] => {
+    const pieces: ConsoleOutput[] = []
     let clock: string | null = null
-    const out: ConsoleOutput['lines'] = []
     for (const line of lines) {
       const match = LOG_STAMP?.exec(line)
       if (match) clock = match[1] ?? clock
-      if (line && hasText(line)) out.push({ clock: clock ? { at: 'stamp', stamp: clock } : { at: 'now' }, show: line })
+      // A line without a stamp of its own keeps the clock of the stamped line before it (a boot read line by line).
+      const shown = line && hasText(line) ? (clock ? { clock: { at: 'stamp' as const, stamp: clock } } : { clock: { at: 'now' as const } }) : null
+      // The line as the board printed it, with the line end that makes it a line a piece of its own sees.
+      const drawn = draw(`${line}\r\n`)
+      const piece = drawn.at(-1)
+      if (piece) piece.lines = shown ? [{ ...shown, show: line }] : []
+      pieces.push(...drawn)
     }
-    return { text: lines.join('\r\n'), lines: out }
+    return pieces
   }
   /** Text on the screen: the page's notice as it is; a line of the board's, cut at its line ends so each is timed. */
   const write = (data: string, ofBoard = true) => {
@@ -222,15 +236,14 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
     // What boardd sent is exactly what came after this viewer's place — nothing when nothing did — and `place` (the
     // `place` event, which comes with it) is where it leaves the viewer: none of it is guessed from the text.
     const missed = lines.length > 0 && lines[lines.length - 1] === '' ? lines.slice(0, -1) : lines
+    // Each line of the backlog is a piece of its own, timed where its line end was parsed.
+    const body = backfill(missed)
     if (!shown) {
-      const body = backfill(missed)
-      // Every line the backlog holds is timed; the trailing carriage return that ends the last one is not a line.
-      onOutput({ text: body.text + (missed.length ? '\r\n' : ''), lines: body.lines })
+      for (const piece of body) onOutput(piece)
       shown = true
     } else {
-      const body = backfill(missed)
       note(`\r\n\x1b[2m[${restarted ? `${RESTART_REASON}，` : ''}串口重新连接${missed.length ? `，补上断开期间的 ${missed.length} 行` : ''}]\x1b[0m\r\n`)
-      if (missed.length) onOutput({ text: body.text + '\r\n', lines: body.lines })
+      for (const piece of body) onOutput(piece)
     }
     attempts = 0
     restarted = false

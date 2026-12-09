@@ -4,7 +4,7 @@
  * into the stream. Tested against a real xterm buffer: the rows hold the board's own bytes, and a marker put where a
  * line ended stays on that line as the scrollback trims its oldest.
  */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { Terminal } from '@xterm/xterm'
 import { Terminal as Term } from '@xterm/xterm'
 import { clockOf, createGutter, nowClock } from '../src/ui/console-time.ts'
@@ -14,6 +14,11 @@ const write = (term: Terminal, text: string) => new Promise<void>(resolve => ter
 const drawn = (term: Terminal): Array<{ line: number, text: string }> => {
   const decorations = [...(term as unknown as { _core: { _decorationService: { decorations: Iterable<{ marker: { line: number } }> } } })._core._decorationService.decorations]
   return decorations.map(item => ({ line: item.marker.line, text: term.buffer.active.getLine(item.marker.line)?.translateToString(true) ?? '' }))
+}
+/** The text of every drawn time (what the decoration renders), in the order the renderer holds them. */
+const decorationText = (term: Terminal): string => {
+  const drawn = [...(term as unknown as { _core: { _decorationService: { decorations: Iterable<{ element?: HTMLElement }> } } })._core._decorationService.decorations]
+  return drawn.map(item => item.element?.textContent ?? '').join('|')
 }
 
 describe('the console\'s times', () => {
@@ -77,17 +82,104 @@ describe('the console\'s times', () => {
     term.dispose()
   })
 
-  it('draws again when turned back on, starting with the lines read after it, not the ones read while it was off', async () => {
+  it('draws again when turned back on, from the times the lines already had, not only the ones read after it', async () => {
     const term = new Term({ cols: 40, rows: 4, scrollback: 100, allowProposedApi: true })
     term.open(document.createElement('div'))
     const gutter = createGutter(term)
     gutter.setOn(false)
     await write(term, 'while off\r\n'); gutter.stamp('08:00:00', 0)
-    gutter.setOn(true)
+    // A line read while the times were off keeps its clock: nothing is drawn beside it yet.
+    expect(drawn(term)).toEqual([])
     await write(term, 'while on\r\n'); gutter.stamp('08:00:01', 1)
     await write(term, 'end\r\n')
-    expect(drawn(term)).toEqual([{ line: 1, text: 'while on' }])
+    expect(drawn(term)).toEqual([])
+    // Turning them on draws every line still held, each with the time it was read — not just what follows.
+    gutter.setOn(true)
+    expect(drawn(term)).toEqual([{ line: 0, text: 'while off' }, { line: 1, text: 'while on' }])
+    // And turning them off takes them all away again.
+    gutter.setOn(false)
+    expect(drawn(term)).toEqual([])
     gutter.dispose()
     term.dispose()
+  })
+
+  it('keeps one time per line: a row redrawn with a carriage return, or stamped again, replaces its time', async () => {
+    const term = new Term({ cols: 40, rows: 6, scrollback: 100, allowProposedApi: true })
+    term.open(document.createElement('div'))
+    const gutter = createGutter(term)
+    await write(term, 'header\r\n'); gutter.stamp('10:00:00', 0)
+    // A progress bar redrawn in place: the carriage return leaves the cursor on the row it redrew, so the time goes on
+    // that row (not the row above it), and redrawing again replaces the time rather than adding a second one.
+    await write(term, ' 50%\r'); gutter.stamp('10:00:01', term.buffer.active.baseY + term.buffer.active.cursorY)
+    await write(term, ' 75%\r'); gutter.stamp('10:00:02', term.buffer.active.baseY + term.buffer.active.cursorY)
+    expect(drawn(term)).toEqual([{ line: 0, text: 'header' }, { line: 1, text: ' 75%' }])
+    gutter.dispose()
+    term.dispose()
+  })
+
+  it('puts a wrapped long line\'s time on the row it began on, not on the row the line ended on', async () => {
+    const term = new Term({ cols: 20, rows: 6, scrollback: 100, allowProposedApi: true })
+    term.open(document.createElement('div'))
+    const gutter = createGutter(term)
+    // A line that wraps exactly once: the cursor ends two rows below where the line began.
+    await write(term, 'the long line that wraps over more than one row\r\n')
+    gutter.stamp('11:00:00', term.buffer.active.baseY + term.buffer.active.cursorY - 1)
+    expect(drawn(term)).toEqual([{ line: 0, text: 'the long line that w' }])
+    gutter.dispose()
+    term.dispose()
+  })
+
+  it('never draws a time on the row above when the marker is placed after a finished line and the cursor sits on a blank row', async () => {
+    const term = new Term({ cols: 40, rows: 6, scrollback: 100, allowProposedApi: true })
+    term.open(document.createElement('div'))
+    const gutter = createGutter(term)
+    await write(term, 'one\r\n'); gutter.stamp('10:00:01', term.buffer.active.baseY + term.buffer.active.cursorY - 1)
+    await write(term, 'two\r\n'); gutter.stamp('10:00:02', term.buffer.active.baseY + term.buffer.active.cursorY - 1)
+    // Two lines, two times, each on its own row; the blank rows below carry none.
+    expect(drawn(term)).toEqual([{ line: 0, text: 'one' }, { line: 1, text: 'two' }])
+    gutter.dispose()
+    term.dispose()
+  })
+
+  it('ticks the unfinished line\'s time each second, and replaces it with the final time when the line ends', async () => {
+    vi.useFakeTimers()
+    try {
+      const term = new Term({ cols: 40, rows: 6, scrollback: 100, allowProposedApi: true })
+      term.open(document.createElement('div'))
+      const gutter = createGutter(term)
+      vi.setSystemTime(new Date(2026, 11, 9, 14, 30, 5))
+      // A line still being written (no line feed yet): its time is the clock when the write was parsed, and ticks.
+      const written = write(term, 'root@board:~# ')
+      await vi.advanceTimersByTimeAsync(20)
+      await written
+      gutter.live(term.buffer.active.baseY + term.buffer.active.cursorY)
+      expect(drawn(term)).toEqual([{ line: 0, text: 'root@board:~# ' }])
+      // The ticking time is a decoration like the others: it draws a frame after it is registered, with the clock now.
+      // (The renderer's frames here are made up of several timers, so the count is not what pins it; the text is.)
+      await vi.advanceTimersByTimeAsync(50)
+      expect(decorationText(term)).toBe('14:30:05')
+      // A second later it has moved on.
+      vi.setSystemTime(new Date(2026, 11, 9, 14, 30, 7))
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(decorationText(term)).toBe('14:30:07')
+      // The line ends: the ticking time is replaced by the line's own, and one time is left on the row.
+      const ended = write(term, '\r\n')
+      await vi.advanceTimersByTimeAsync(20)
+      await ended
+      gutter.stamp('14:30:08', 0)
+      gutter.live(term.buffer.active.baseY + term.buffer.active.cursorY)
+      await vi.advanceTimersByTimeAsync(80)
+      expect(decorationText(term).split('|')).toContain('14:30:08')
+      expect(drawn(term).filter(item => item.line === 0)).toEqual([{ line: 0, text: 'root@board:~# ' }])
+      // Turning the times off takes the ticking time too, and the ticking does not outlive it: the clock no longer
+      // moves, whatever timers the renderer itself keeps.
+      gutter.setOn(false)
+      expect(drawn(term)).toEqual([])
+      vi.setSystemTime(new Date(2026, 11, 9, 14, 30, 9))
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(decorationText(term)).toBe('')
+      gutter.dispose()
+      term.dispose()
+    } finally { vi.useRealTimers() }
   })
 })

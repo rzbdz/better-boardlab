@@ -12,7 +12,8 @@ import { SearchAddon, type ISearchOptions } from '@xterm/addon-search'
 import { Terminal } from '@xterm/xterm'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { BootRail } from './bootrail.tsx'
-import { BootMarksAddon, bootMarks, forgetBootMarks, type BootLine, type BootMark } from './boots.ts'
+import { BootMarksAddon, bootLineKey, bootMarks, forgetBootMarks, type BootLine, type BootMark } from './boots.ts'
+import { logCopy, onLogCopy } from './logcache.ts'
 import { clockOf, createGutter, GAP, nowClock } from './console-time.ts'
 import { CONSOLE_WORDS, consoleErrorText, createConsoleSession, type ConsoleSession } from './console-session.ts'
 
@@ -153,10 +154,16 @@ function open(board: string, die: string | undefined): Live {
     el, status: 'connecting', reason: null, onStatus: () => {}, onError: text => console.error(`Console input: ${text}`),
     // xterm takes a whole new theme when asked for one, and redraws what it holds with it.
     theme(name: string) { term.options.theme = xtermTheme(name) },
-    // Turning the time off leaves what is drawn as it is and shows what follows as the board sent it: a firmware that
-    // paints its own screen (EDK2's shell, a boot menu) is then drawn exactly as it painted it.
+    // Turning the time off takes it off everything already drawn and shows what follows as the board sent it; turning
+    // it back on puts a time beside every line still held (the gutter keeps each line's clock), so the two are one
+    // consistent view of the same output rather than a console whose older lines have no time.
     time: savedConsoleTime(),
-    setTime(on: boolean) { live.time = on; gutter.setOn(on); rememberConsoleTime(on); inset(on) },
+    setTime(on: boolean) {
+      live.time = on
+      gutter.setOn(on)
+      rememberConsoleTime(on)
+      inset(on)
+    },
     place(next: string) { hostInset = next; paint(); if (opened) live.fit() },
     // At most once a frame, and only when the cell grid changes: resizing to the same rows and columns is what made
     // a maximised window shake (fit → reflow → resize event → fit …).
@@ -178,7 +185,7 @@ function open(board: string, die: string | undefined): Live {
     },
     focus() { term.focus() },
     reconnect() { session.reconnect() },
-    clear() { term.clear(); boots.reset(); settle(true); term.focus() },
+    clear() { term.clear(); boots.reset(); gutter.clear(); settle(true); term.focus() },
     bottom() { following = true; settle(true); term.focus() },
     // A console is opened on the newest output, and opened again on it after the page put it back (another board,
     // the log tab): a person entering a board wants its console where it is now, not where they last left the scroll.
@@ -280,6 +287,26 @@ function open(board: string, die: string | undefined): Live {
   finder.onDidChangeResults(({ resultIndex, resultCount }) => live.onResults({ index: resultIndex, count: resultCount }))
   gutter.setOn(live.time)
   inset(live.time)
+  /**
+   * Where the line being written is: the cursor's row, or null when the screen is not a log (a firmware's own screen,
+   * a full-screen application). A time beside a line only means something for a screen drawn as lines; the alternate
+   * buffer (a program's own picture) is left as the program drew it.
+   */
+  const unfinished = (): number | null => {
+    const buffer = term.buffer.active
+    if (buffer.type !== 'normal') return null
+    return buffer.baseY + buffer.cursorY
+  }
+  /**
+   * Where the line a piece ended left its time. The session cuts every piece at a line end, so after the bytes are
+   * parsed the cursor is below that line — except after a carriage return with no line feed (a progress bar redrawing
+   * its row): the cursor stayed on the row it redrew, and the time goes on the row it is on, not on the one above.
+   */
+  const ended = (text: string): number => {
+    const buffer = term.buffer.active
+    const row = buffer.baseY + buffer.cursorY
+    return /\r(?!\n)$/.test(text) ? row : row - 1
+  }
   session = createConsoleSession({
     // The board's bytes reach the screen exactly as they came. Each piece the session gives is written, and the times of
     // the lines it ended are placed once xterm has parsed it (the callback): before that the buffer does not yet hold the
@@ -290,9 +317,16 @@ function open(board: string, die: string | undefined): Live {
       // A piece ends at most one line (the session cuts the bytes there): once it is parsed the cursor is on the row
       // below that line, so the time goes on the row the cursor left.
       const line = lines[0]
-      if (!line) return
-      const clock = line.clock.at === 'stamp' ? clockOf(line.clock.stamp) : null
-      gutter.stamp(clock ?? nowClock(), term.buffer.active.baseY + term.buffer.active.cursorY - 1)
+      if (line) {
+        // Every line gets a margin time, whatever backend carries it. A line the backend replayed from its log already
+        // begins with the time it was read at (`[2026-12-09 10:00:10] …`): the margin reads that same clock off the
+        // line's own stamp, so the two never disagree; a line watched live gets the clock at which the page read it.
+        const clock = line.clock.at === 'stamp' ? clockOf(line.clock.stamp) : null
+        gutter.stamp(clock ?? nowClock(), ended(text))
+      }
+      // The newest, unfinished line keeps a time that ticks while it is still being written, so it is never the one
+      // line without a time.
+      gutter.live(unfinished())
     }),
     onStatus: (status, reason) => { live.status = status; live.reason = reason; live.onStatus(status, reason) },
     onError: error => live.onError(consoleErrorText(error)),
@@ -434,9 +468,16 @@ function SearchBar({ live, className, onHistory }: { live: Live, className: stri
   )
 }
 
-/** The boot rail over the live console: the boot lines its buffer holds, followed as output arrives and scrolls. */
-function ConsoleBoots({ live, board, die, className }: { live: Live, board: string, die?: string, className: string }) {
+/**
+ * The boot rail over the live console. Its ticks are the board's log: the boot lines the board's page read when it
+ * opened (`logcache.ts`), so a boot that ran before this console was opened is there to go to, and the ones the live
+ * buffer found while it was watched that the log's copy does not hold yet. The log's boots are opened in the 日志 tab at
+ * their line (`onOpenLog`) — the console holds only its recent output, so a line of the log cannot be scrolled to here;
+ * the buffer's own are stepped within the console, as they always were.
+ */
+function ConsoleBoots({ live, board, die, className, onOpenLog }: { live: Live, board: string, die?: string, className: string, onOpenLog?: (line: number) => void }) {
   const [revision, redraw] = useState(0)
+  const [copy, setCopy] = useState<{ lines: BootLine[], base: number, total: number } | null>(null)
   useEffect(() => {
     // Output and scrolling move where the view is. A scroll (every line feed while following) and a new boot line are one
     // redraw per frame, and the rail is a strip of the log: four a second is as often as it can be seen to move.
@@ -455,19 +496,67 @@ function ConsoleBoots({ live, board, die, className }: { live: Live, board: stri
     live.onView.add(later)
     return () => { off(); live.onView.delete(later); cancelAnimationFrame(frame) }
   }, [live])
-  // Where each boot line is now: its marker moves as the buffer scrolls and drops its oldest lines. The rail groups the
-  // list into boots, so it is a new one only when this component redraws, not on every frame of a console writing output.
-  const lines = useMemo<BootLine[]>(() => live.boots.lines.map(item => ({ line: item.marker.line, id: item.id, text: item.text })), [live, revision])
+  // The whole log's boot lines, as the board's page read them when it opened: they do not need the console to have seen
+  // them, so the rail is there for a board whose boot happened before this page was opened.
+  useEffect(() => {
+    let alive = true
+    const take = () => {
+      if (!alive) return
+      const known = logCopy(board, die)
+      if (!known) { setCopy(null); return }
+      const lines = [...known.boots]
+      setCopy(current => current && current.base === known.base && current.total === known.total && current.lines.length === lines.length && current.lines.every((line, i) => line.line === lines[i]!.line && line.id === lines[i]!.id) ? current : { lines, base: known.base, total: known.total })
+    }
+    take()
+    const off = onLogCopy((who, chip) => { if (who === board && (chip ?? '') === (die ?? '')) take() })
+    return () => { alive = false; off() }
+  }, [board, die])
+  // The buffer's own boot lines, and where its first line falls in the log: the console's buffer is the log's tail (the
+  // same output, read back), so the log's line of the buffer's line 0 is `logCount - count`. A boot the log's list does
+  // not name is drawn at that place; one it names is the log's alone, so no boot is drawn twice.
+  // Redrawn with the rail (`revision`): the buffer's markers move as it scrolls and drops its oldest lines.
   const view = live.view()
-  return <BootRail board={board} die={die} marks={live.marks} lines={lines} first={view.first} count={view.count} current={view.current} stamp={live.stamp() ?? undefined} go={line => live.scrollTo(line)} spin={pixels => live.wheel(pixels)} className={className} />
+  // Read here, in the render, not inside the memo below: the addon's list is a live array, and a memo over it would not
+  // see a line added to it (a boot that ran while the console watched) until something else changed. `revision` is what
+  // says a render is owed for it (the addon's `onChange` bumps it).
+  void revision
+  const found = live.boots.lines.map(item => ({ marker: item.marker.line, id: item.id, text: item.text }))
+  const foundKey = found.map(line => `${line.marker}\0${line.id}\0${line.text}`).join('|')
+  const logFirst = copy?.base ?? 0, logCount = copy?.total ?? 0
+  // The buffer's own line numbers are the console's rows; the rail is drawn in the log's numbering (its buffer is the
+  // log's tail, so its row 0 is the log's line `logCount - count`). A boot the log's copy does not hold (one that ran
+  // while the console was open) is drawn where that numbering puts it, and scrolled to here — a line of the log is opened
+  // in the log instead (`openLog`), since the console does not hold it. A copy whose size boardd has not said yet (its
+  // first `bounds` is still out) has no tail to shift against: the buffer is then numbered as the view numbers it.
+  const offset = logCount ? logCount - view.count : 0
+  // Where the console is among the log's boots: the middle of the buffer, moved into the log's numbering (the buffer is
+  // the log's tail). A log line the console's own buffer covers is scrolled to here; one it does not throws to the log.
+  const middle = logCount ? Math.max(logFirst, offset + view.current) : null
+  const { lines, isLog } = useMemo(() => {
+    const logLines = copy?.lines ?? []
+    // The same boot line (the same place in the log) is the log's: the buffer found what the copy already holds. A line
+    // only the buffer has (a boot that ran while the console watched, which the copy predates) is drawn as its own.
+    const held = new Set(logLines.map(line => line.line))
+    const kept = found.filter(line => !held.has(offset + line.marker)).map(line => ({ line: offset + line.marker, id: line.id, text: line.text }))
+    const all = [...logLines, ...kept].sort((a, b) => a.line - b.line)
+    const logSet = new Set(logLines.map(line => bootLineKey(line)))
+    return { lines: all, isLog: (line: BootLine) => logSet.has(bootLineKey(line)) }
+  }, [copy, offset, foundKey])
+  return <BootRail board={board} die={die} marks={live.marks} lines={lines} first={logFirst} count={logCount || view.count} current={logCount ? middle : view.current}
+    go={line => live.scrollTo(line - offset)} spin={pixels => live.wheel(pixels)} className={className}
+    openLog={onOpenLog ? line => onOpenLog(line) : undefined} logFirst={logFirst} logCount={logCount}
+    part={line => isLog(line) ? 'log' : 'view'} />
 }
 
 /** `onStatus` gets the console's status and, when it is not live, why (as `consoleStatusText` shows it). */
-export function SerialConsole({ board, die, onStatus, className = 'bl-terminal', jumpClassName = 'bl-jump', searchClassName = 'bl-search', bootsClassName = 'bl-boots', onSearchHistory }: {
+export function SerialConsole({ board, die, onStatus, className = 'bl-terminal', jumpClassName = 'bl-jump', searchClassName = 'bl-search', bootsClassName = 'bl-boots', onSearchHistory, onBootHistory }: {
   board: string, die?: string, onStatus?: (status: ConsoleStatus, reason: string | null) => void, className?: string, jumpClassName?: string
   searchClassName?: string, bootsClassName?: string
   /** Search the whole log for what the console's search has (a frontend's log view). */
   onSearchHistory?: (text: string, regex: boolean) => void
+  /** Open the log at a line (a frontend's log view): the boot rail's boots of the whole log go there, since the console
+   *  holds only its recent output. Absent: only the boots the console's buffer found are offered. */
+  onBootHistory?: (line: number) => void
 }) {
   const host = useRef<HTMLDivElement>(null)
   const [, setStatus] = useState<ConsoleStatus>('connecting')
@@ -489,7 +578,7 @@ export function SerialConsole({ board, die, onStatus, className = 'bl-terminal',
   return <div ref={host} className={className} style={{ position: 'relative', overflow: 'hidden' }}>
     {current && <JumpToBottom live={current} box={host.current} className={jumpClassName} />}
     {current && <SearchBar live={current} className={searchClassName} onHistory={onSearchHistory} />}
-    {current && <ConsoleBoots live={current} board={board} die={die} className={bootsClassName} />}
+    {current && <ConsoleBoots live={current} board={board} die={die} className={bootsClassName} onOpenLog={onBootHistory} />}
   </div>
 }
 
