@@ -77,20 +77,15 @@ kbd{font:500 10px var(--mono);border:1px solid var(--line);border-bottom-width:2
 .tag.warn{background:color-mix(in srgb,var(--warn) 14%,transparent);color:var(--warn)}
 .tag.info{background:color-mix(in srgb,var(--blue) 12%,transparent);color:var(--blue)}
 
-/* who: a person or an agent */
+/* who: a person or an agent. The agent's own hue arrives as `--ag` (kit.tsx's holder map), so one rule draws every
+   kind: a solid disc in the tool's colour, and a chip whose ink stays readable on both appearances. */
 .who{display:inline-flex;align-items:center;gap:5px;min-width:0;max-width:100%;font-weight:500}
-.who .av{width:17px;height:17px;border-radius:50%;flex:none;display:grid;place-items:center;font:700 9px var(--font);color:#fff;text-transform:uppercase}
-.who .av.agent{background:linear-gradient(135deg,#d97757,#c15f3c)}
+.who .av{width:17px;height:17px;border-radius:50%;flex:none;display:grid;place-items:center;font:700 9px var(--font);color:var(--primary-fg);background:var(--primary);text-transform:uppercase}
+.who .av.agent{background:var(--ag,#d97757)}
 .who .av.agent svg{width:10px;height:10px;stroke:#fff}
 .who .nm2{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.who .kind{font-size:11px;font-weight:600;padding:0 5px;border-radius:999px;background:color-mix(in srgb,#d97757 16%,transparent);color:#b4532a;letter-spacing:.03em}
-:root.dark .who .kind{color:#f0a07c}
-/* each agent kind its own hue: Claude clay, Codex ink, OpenCode teal, dsh violet; others neutral */
-.who .av.agent.k-codex{background:linear-gradient(135deg,#3f3f46,#18181b)}.who .kind.k-codex{background:color-mix(in srgb,#52525b 16%,transparent);color:#3f3f46}
-.who .av.agent.k-opencode{background:linear-gradient(135deg,#14b8a6,#0f766e)}.who .kind.k-opencode{background:color-mix(in srgb,#14b8a6 16%,transparent);color:#0f766e}
-.who .av.agent.k-dsh{background:linear-gradient(135deg,#8b5cf6,#6d28d9)}.who .kind.k-dsh{background:color-mix(in srgb,#8b5cf6 16%,transparent);color:#6d28d9}
-.who .av.agent:not(.k-claude):not(.k-codex):not(.k-opencode):not(.k-dsh){background:linear-gradient(135deg,#71717a,#3f3f46)}
-:root.dark .who .kind.k-codex{color:#d4d4d8}:root.dark .who .kind.k-opencode{color:#5eead4}:root.dark .who .kind.k-dsh{color:#c4b5fd}
+.who .kind{font-size:11px;font-weight:600;padding:0 5px;border-radius:999px;background:color-mix(in srgb,var(--ag,#d97757) 16%,transparent);color:color-mix(in srgb,var(--ag,#d97757) 78%,#171a20);letter-spacing:.03em}
+:root.dark .who .kind{color:color-mix(in srgb,var(--ag,#d97757) 62%,#fff)}
 
 /* shell */
 /* The header stays put over what scrolls under it: its own background, not a blurred copy of it. A backdrop-filter
@@ -173,20 +168,12 @@ body.console-full .detail{flex:1}
 /* A board an agent holds wears that agent's colour as one flat, half-transparent mask over the card itself — no gradient,
    no stripe along the top. One hue at ~12%, page ink for the text, a 1px ring in the same hue: it reads across the wall
    and stays legible, and the board's own drawing still shows through it. */
-.card.by-agent{--ag:#d97757;--ag-ink:#b4532a;background:color-mix(in srgb,var(--ag) 12%,var(--tile));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ag) 32%,transparent)}
+.card.by-agent{--ag:#d97757;--ag-ink:color-mix(in srgb,var(--ag) 78%,#171a20);background:color-mix(in srgb,var(--ag) 12%,var(--tile));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ag) 32%,transparent)}
 .card.by-agent .st{color:var(--ag-ink)}
 .card.by-agent .soc{background:color-mix(in srgb,var(--ag) 16%,var(--elev));color:var(--ag-ink)}
 .card.by-agent:hover,.card.by-agent:focus-visible{background:color-mix(in srgb,var(--ag) 17%,var(--tile));box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--ag) 44%,transparent),var(--shadow)}
-.card.by-agent.k-codex{--ag:#52525b;--ag-ink:#3f3f46}
-.card.by-agent.k-opencode{--ag:#14b8a6;--ag-ink:#0f766e}
-.card.by-agent.k-dsh{--ag:#8b5cf6;--ag-ink:#6d28d9}
-.card.by-agent:not(.k-claude):not(.k-codex):not(.k-opencode):not(.k-dsh){--ag:#71717a;--ag-ink:#52525b}
-:root.dark .card.by-agent{--ag-ink:#f0a07c;background:color-mix(in srgb,var(--ag) 14%,var(--tile))}
+:root.dark .card.by-agent{--ag-ink:color-mix(in srgb,var(--ag) 62%,#fff);background:color-mix(in srgb,var(--ag) 14%,var(--tile))}
 :root.dark .card.by-agent:hover,:root.dark .card.by-agent:focus-visible{background:color-mix(in srgb,var(--ag) 19%,var(--tile))}
-:root.dark .card.by-agent.k-codex{--ag:#a1a1aa;--ag-ink:#d4d4d8}
-:root.dark .card.by-agent.k-opencode{--ag-ink:#5eead4}
-:root.dark .card.by-agent.k-dsh{--ag-ink:#c4b5fd}
-:root.dark .card.by-agent:not(.k-claude):not(.k-codex):not(.k-opencode):not(.k-dsh){--ag:#a1a1aa;--ag-ink:#d4d4d8}
 .card.attn{background:var(--attn-b);color:var(--attn-fg)}
 .card.attn .wh,.card.attn .ln{color:color-mix(in srgb,var(--attn-fg) 78%,transparent)}
 .card.attn .soc{background:rgba(255,255,255,.45);color:inherit}
@@ -312,17 +299,27 @@ body.console-full .detail{flex:1}
 .flag.run .spin{color:var(--blue)}
 .bar2{height:3px;border-radius:2px;background:var(--line);margin-top:var(--gap-1);overflow:hidden}.bar2 i{display:block;height:100%;background:var(--blue);transition:width .8s}
 .controls{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:var(--gap-2)}
-.ctl{position:relative;border-radius:12px;background:var(--tile);padding:11px 12px;text-align:left;display:flex;flex-direction:column;gap:12px;min-height:82px;transition:background .15s,transform .12s}
+/* A control tile: an icon badge on its own line, the label and its key cap, then the one line that says what it does.
+   The words keep a 14px inset from the rounded box, so no glyph sits where the corner curves (feedback #95). */
+.ctl{position:relative;border-radius:14px;background:var(--tile);padding:13px 14px 12px;text-align:left;display:flex;flex-direction:column;gap:10px;min-height:96px;transition:background .15s,transform .12s}
 .ctl:hover:not(:disabled){background:var(--tile-2)}
 .ctl:active:not(:disabled){transform:scale(.98)}
-.ctl b{font-size:13px;font-weight:600}
-.ctl span{display:block;color:var(--sub);font-size:11.5px;margin-top:1px}
+.ctl-ico{position:relative;width:28px;height:28px;border-radius:8px;display:grid;place-items:center;background:color-mix(in srgb,var(--fg) 7%,transparent);color:var(--fg)}
+.ctl-ico svg{width:15px;height:15px}
+.ctl .ctl-txt{display:grid;gap:2px;min-width:0}
+/* The label and its key cap share one line, the cap at the far edge: the label still reads first, left to right. */
+.ctl .ctl-txt>.ctl-lbl{display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0}
+.ctl b{display:block;font-size:13px;font-weight:600;line-height:1.3}
+.ctl .ctl-txt>span{display:block;color:var(--sub);font-size:11.5px;line-height:1.4;margin:0}
 .ctl:disabled{background:transparent;box-shadow:inset 0 0 0 1px var(--line);color:var(--faint)}
-.ctl:disabled span{color:var(--faint)}
+.ctl:disabled .ctl-ico{background:transparent;color:var(--faint);box-shadow:inset 0 0 0 1px var(--line)}
+.ctl:disabled .ctl-txt>span{color:var(--faint)}
 .ctl.busy,.ctl.busy:disabled{background:var(--primary);color:var(--primary-fg);box-shadow:none}
-.ctl.busy span{color:color-mix(in srgb,var(--primary-fg) 60%,transparent)}
-.ctl .corner{position:absolute;top:10px;right:10px}.ctl .corner svg{width:13px;height:13px}
-.ctl kbd{margin-left:4px;vertical-align:1px}
+.ctl.busy .ctl-ico{background:color-mix(in srgb,var(--primary-fg) 16%,transparent);color:var(--primary-fg)}
+.ctl.busy .ctl-txt>span{color:color-mix(in srgb,var(--primary-fg) 62%,transparent)}
+.ctl .corner{position:absolute;inset:0;display:grid;place-items:center}.ctl .corner svg{width:14px;height:14px}
+.ctl .corner .spin{width:14px;height:14px;border-width:2px}
+.ctl kbd{margin:0;flex:none}
 .sect{display:flex;align-items:baseline;gap:var(--gap-2);font-size:11.5px;font-weight:600;color:var(--sub);margin:0}
 .facts{display:grid;grid-template-columns:auto 1fr;gap:var(--gap-2) var(--gap-4);font-size:12.5px;margin:0}
 .facts dt{color:var(--sub)}.facts dd{margin:0;font-weight:500;overflow-wrap:anywhere;white-space:pre-line}

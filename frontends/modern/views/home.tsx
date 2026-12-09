@@ -137,7 +137,7 @@ function lines(board: Board, m: Model, you: string): [JSX.Element | null, JSX.El
 
 /** The holder of a card as a strong line: a 20px avatar, the name at 13px and the kind as a chip — legible at a glance. */
 function holderLine(m: Model, you: string) {
-  return m.holder ? <><Who id={m.holder} you={you} max={18} tag /><span className="ln-dot">·</span><span className="mono">{m.since ? age(m.since) : ''}</span></> : null
+  return m.holder ? <><Who id={m.holder} you={you} max={14} tag /><span className="ln-dot">·</span><span className="mono">{m.since ? age(m.since) : ''}</span></> : null
 }
 
 function Card({ board, m, you, watched, open }: { board: Board, m: Model, you: string, watched: string[], open: (board: string) => void }) {
@@ -147,7 +147,7 @@ function Card({ board, m, you, watched, open }: { board: Board, m: Model, you: s
   // A board an agent holds wears that agent's colour, so who is on it reads at a glance.
   const by = m.holder && m.key === 'busy' ? holder(m.holder) : null
   return (
-    <article className={`card ${m.key}${m.mine ? ' is-mine' : ''}${by?.agent ? ` by-agent k-${by.kind}` : ''}`} tabIndex={0} data-board={board.name} role="button" aria-label={`${name}，${m.word}`}
+    <article className={`card ${m.key}${m.mine ? ' is-mine' : ''}${by?.agent ? ' by-agent' : ''}`} style={by?.agent ? { ['--ag' as string]: by.hue } : undefined} tabIndex={0} data-board={board.name} role="button" aria-label={`${name}，${m.word}`}
       onClick={e => { if (!(e.target as HTMLElement).closest('button')) open(board.name) }} onKeyDown={e => { if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) { e.preventDefault(); open(board.name) } }}>
       <CardArt board={board} />
       {/* Where the board is, above the name: the small, quiet line reads first, and the name below it gets two lines

@@ -137,7 +137,7 @@ describe('the frontend', () => {
     const source = await stateStream()
     source.opened()
     source.emit('lease-granted', { board: board.name, holder: 'codex:fix-usb' })
-    await waitFor(() => expect(document.querySelector('[data-board="boardctrl-k1-cm1"]')!.className).toMatch(/by-agent k-codex/), wait)
+    await waitFor(() => expect(document.querySelector('[data-board="boardctrl-k1-cm1"]')!.className).toContain('by-agent'), wait)
     board.lease = was
     source.emit('lease-granted', { board: board.name, holder: was!.holder })
     await waitFor(() => expect(document.querySelector('[data-board="boardctrl-k1-cm1"]')!.className).not.toContain('by-agent'), wait)

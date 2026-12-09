@@ -253,8 +253,8 @@ function Side({ state, board, m, watched, openLogs }: { state: PageState, board:
         const off = locked || (needsLock && m.flags.gone) || (needsLock && !!act.busy && !(starts && running) && act.busy !== key) || (starts && (!!m.flags.booting || running !== null))
         return (
           <button key={key} className={`ctl${spinning ? ' busy' : ''}`} disabled={off || spinning} onClick={go}>
-            <Icon name={icon} /><div><b>{label}{kbd && m.own && <kbd>{kbd}</kbd>}</b><span>{spinning ? '进行中…' : locked ? '先拿锁' : sub[key]}</span></div>
-            {spinning ? <i className="corner"><span className="spin" /></i> : locked ? <i className="corner"><Icon name="lock" /></i> : null}
+            <span className="ctl-ico"><Icon name={icon} />{spinning ? <i className="corner"><span className="spin" /></i> : locked ? <i className="corner"><Icon name="lock" /></i> : null}</span>
+            <span className="ctl-txt"><span className="ctl-lbl"><b>{label}</b>{kbd && m.own && <kbd>{kbd}</kbd>}</span><span>{spinning ? '进行中…' : locked ? '先拿锁' : sub[key]}</span></span>
           </button>
         )
       })}</div>

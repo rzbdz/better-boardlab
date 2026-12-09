@@ -45,7 +45,7 @@ body{min-height:100vh;background:color-mix(in srgb,var(--bg) var(--lg-ground),tr
 /* The card is the board itself first: its state mask (below) is a wash over the palette's tile, never a replacement
    for it, so a card keeps its own board drawing, its kind and its text. `--lg-card` is how much of the tile shows. */
 .panel,.tilebox,.slot,.slot-row,.prow,.mv-list>div,.mv-table,.mv-note,.fw,
-.first-steps li,.fl-map,.mk-detail,.usage,.term-item.on,.fl-advanced-state,.queued,.seg,.find,.mk-pick label,
+.first-steps li,.fl-map,.mk-detail,.term-item.on,.fl-advanced-state,.queued,.seg,.find,.mk-pick label,
 .lboots .panel,.fl-src button.on,.dialog,.drawer,.party-card,.pop,.menu .pop,.bswitch .pop{
   background-color:color-mix(in srgb,var(--tile) var(--lg-surface),transparent);
   -webkit-backdrop-filter:none;backdrop-filter:none;
@@ -58,14 +58,14 @@ body{min-height:100vh;background:color-mix(in srgb,var(--bg) var(--lg-ground),tr
 }
 .panel>*, .card>*{position:relative;z-index:1}
 /* A panel and a card keep a fine edge so they read as one surface over the wallpaper: the palette's line, not a glow. */
-.panel,.card:not(.mine):not(.by-agent):not(.attn),.slot,.tilebox,.dialog,.drawer,.party-card,.mk-detail,.usage,.mv-table{
+.panel,.card:not(.mine):not(.by-agent):not(.attn),.slot,.tilebox,.dialog,.drawer,.party-card,.mk-detail,.mv-table{
   border-radius:var(--lg-radius);
   box-shadow:0 1px 2px rgba(0,0,0,.05),0 10px 30px -22px rgba(0,0,0,.35);
 }
 :root.dark .panel,:root.dark .card,:root.dark .slot,:root.dark .tilebox,:root.dark .dialog,:root.dark .drawer,
-:root.dark .party-card,:root.dark .mk-detail,:root.dark .usage,:root.dark .mv-table{box-shadow:0 1px 2px rgba(0,0,0,.35),0 10px 30px -22px rgba(0,0,0,.6)}
+:root.dark .party-card,:root.dark .mk-detail,:root.dark .mv-table{box-shadow:0 1px 2px rgba(0,0,0,.35),0 10px 30px -22px rgba(0,0,0,.6)}
 /* The line the palette draws inside a surface stays visible over the let-down fill: a hairline, not a shadow ring. */
-.panel,.card:not(.mine):not(.by-agent):not(.attn),.slot,.tilebox,.dialog,.drawer,.party-card,.mk-detail,.usage,.mv-table{outline:1px solid color-mix(in srgb,var(--line) 78%,transparent);outline-offset:-1px}
+.panel,.card:not(.mine):not(.by-agent):not(.attn),.slot,.tilebox,.dialog,.drawer,.party-card,.mk-detail,.mv-table{outline:1px solid color-mix(in srgb,var(--line) 78%,transparent);outline-offset:-1px}
 /* Small controls keep the palette's own fill; the film is only for the floating layer. Nothing here overrides a pill:
    a card's own state (mine, an agent's) styles its pills, and a blanket rule would flatten them. */
 /* The dialogs, drawers and popovers are the functional layer (below), but they must not be lighter than the page: their
@@ -112,8 +112,8 @@ body{min-height:100vh;background:color-mix(in srgb,var(--bg) var(--lg-ground),tr
 @media (prefers-reduced-transparency:reduce), (prefers-contrast:more){
   .lg-wall{display:none}
   body{background:var(--bg)!important}
-  .panel,.card,.tilebox,.slot,.slot-row,.prow,.mv-list>div,.mv-table,.mv-note,.fw,.first-steps li,.fl-map,.dialog,.drawer,.party-card,.pop,.mk-detail,.usage,.pill,.chip,.tag,.seg,.find,.queued,.top,.terminal,.term-main,.term-screen,.con,.logs{background-color:revert!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
-  .panel,.card,.tilebox,.slot,.slot-row,.prow,.mv-list>div,.mv-table,.mv-note,.fw,.first-steps li,.fl-map,.dialog,.drawer,.party-card,.pop,.mk-detail,.usage,.queued,.top{box-shadow:var(--shadow)!important;outline:none}
+  .panel,.card,.tilebox,.slot,.slot-row,.prow,.mv-list>div,.mv-table,.mv-note,.fw,.first-steps li,.fl-map,.dialog,.drawer,.party-card,.pop,.mk-detail,.pill,.chip,.tag,.seg,.find,.queued,.top,.terminal,.term-main,.term-screen,.con,.logs{background-color:revert!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
+  .panel,.card,.tilebox,.slot,.slot-row,.prow,.mv-list>div,.mv-table,.mv-note,.fw,.first-steps li,.fl-map,.dialog,.drawer,.party-card,.pop,.mk-detail,.queued,.top{box-shadow:var(--shadow)!important;outline:none}
   .dialog::before,.drawer::before,.pop::before,.menu .pop::before,.bswitch .pop::before,.party-card::before{display:none}
 }
 
@@ -144,9 +144,9 @@ body{min-height:100vh;background:color-mix(in srgb,var(--bg) var(--lg-ground),tr
 .card{background:color-mix(in srgb,var(--tile) var(--lg-surface),transparent)}
 .card.mine{background:color-mix(in srgb,var(--primary) 88%,transparent);color:var(--primary-fg)}
 :root.dark .card.mine{background:color-mix(in srgb,#24262b var(--lg-surface),transparent);color:var(--fg)}
-.card.by-agent{--ag:#d97757;--ag-ink:#b4532a;background:color-mix(in srgb,color-mix(in srgb,var(--ag) 12%,var(--tile)) var(--lg-surface),transparent)}
+.card.by-agent{--ag:#d97757;--ag-ink:color-mix(in srgb,var(--ag) 78%,#171a20);background:color-mix(in srgb,color-mix(in srgb,var(--ag) 12%,var(--tile)) var(--lg-surface),transparent)}
 .card.by-agent:hover,.card.by-agent:focus-visible{background:color-mix(in srgb,color-mix(in srgb,var(--ag) 17%,var(--tile)) var(--lg-surface),transparent)}
-:root.dark .card.by-agent{--ag-ink:#f0a07c;background:color-mix(in srgb,color-mix(in srgb,var(--ag) 14%,var(--tile)) var(--lg-surface),transparent)}
+:root.dark .card.by-agent{--ag-ink:color-mix(in srgb,var(--ag) 62%,#fff);background:color-mix(in srgb,color-mix(in srgb,var(--ag) 14%,var(--tile)) var(--lg-surface),transparent)}
 :root.dark .card.by-agent:hover,:root.dark .card.by-agent:focus-visible{background:color-mix(in srgb,color-mix(in srgb,var(--ag) 19%,var(--tile)) var(--lg-surface),transparent)}
 .card.attn{background:color-mix(in srgb,var(--attn-b) var(--lg-surface),transparent)}
 .card.empty,.card.proposal{background:transparent}
