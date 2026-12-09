@@ -120,11 +120,12 @@ describe('install.sh', () => {
     expect(offer(all.join(' '))).toBe(`OFFERED=${all.join(' ')}`)
     expect(JSON.parse(readFileSync(config, 'utf8'))).toEqual({ modules: { boardctrl: { x: 1 } } })
     // Offered before one of them existed: only the new one is added.
-    expect(offer('system')).toBe(`OFFERED=${all.join(' ')}`)
-    expect(JSON.parse(readFileSync(config, 'utf8'))).toEqual({ modules: { boardctrl: { x: 1 }, ...Object.fromEntries(all.filter(id => id !== 'system' && id !== 'boardctrl').map(id => [id, {}])) } })
+    // One of them already offered (the first), only what this release adds after it is added.
+    expect(offer(all[0]!)).toBe(`OFFERED=${all.join(' ')}`)
+    expect(JSON.parse(readFileSync(config, 'utf8'))).toEqual({ modules: { boardctrl: { x: 1 }, ...Object.fromEntries(all.filter(id => id !== all[0] && id !== 'boardctrl').map(id => [id, {}])) } })
     // A config it cannot read is left alone, and offered again next time.
     writeFileSync(config, '{ modules: oops')
-    expect(offer('')).toMatch(/could not add the system module[\s\S]*OFFERED=$/)
+    expect(offer('')).toMatch(new RegExp(`could not add the ${all[0]} module[\\s\\S]*OFFERED=$`))
     expect(readFileSync(config, 'utf8')).toBe('{ modules: oops')
   })
 

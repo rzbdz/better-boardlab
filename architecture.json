@@ -187,6 +187,7 @@
   },
   "modules": {
     "dependencies": {
+      "liquid-modern": [],
       "system": []
     }
   },

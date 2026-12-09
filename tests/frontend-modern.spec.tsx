@@ -1164,6 +1164,17 @@ describe('Modern frontend', () => {
     go('#/')
   })
 
+  it('offers the liquid-modern page in 外观, and draws its appearance view\'s fallback, not blank', async () => {
+    // The theme is a whole page, so the only thing 外观 says about it is the page's name: boardd swaps what every browser
+    // is served. The module's view is that page's controls, which Modern does not know: it draws what they carry instead.
+    go('#/settings')
+    await waitFor(() => expect(document.querySelector('.settings-flow')).toBeTruthy(), wait)
+    const flow = document.querySelector('.settings-flow')!.textContent ?? ''
+    expect(flow).toContain('Liquid 玻璃')
+    expect(flow).toContain('在 liquid-modern 页面的「外观」里调')
+    go('#/')
+  })
+
   it('shows boardd\'s own notification bus in the bell, not only the page\'s changes', async () => {
     // The bus's alerts are read from boardd, so a page opened after something failed still shows it.
     await waitFor(() => expect(calls.some(c => c.method === 'GET' && c.path.startsWith('api/alerts'))).toBe(true), wait)

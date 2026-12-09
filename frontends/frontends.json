@@ -5,6 +5,10 @@
     {
       "name": "modern",
       "title": "Modern"
+    },
+    {
+      "name": "liquid-modern",
+      "title": "Liquid Glass"
     }
   ]
 }

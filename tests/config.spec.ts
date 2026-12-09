@@ -15,11 +15,12 @@ const ids = CATALOG.map(entry => entry.id)
 
 describe('boardd configuration', () => {
   it('offers every module of this distribution once, and loads them all by default or those listed', () => {
-    // This distribution ships `system`; the lab's other modules come from the public market.
-    expect(ids).toEqual(['system'])
+    // This distribution ships `system` and the liquid-modern theme's settings; the rest come from the public market.
+    expect(ids).toEqual(['liquid-modern', 'system'])
     expect(new Set(ids).size).toBe(ids.length)
     expect(Object.keys(parseConfig({}, null, ids).modules)).toEqual(ids)
     expect(parseConfig({ modules: ['system'] }, null, ids).modules).toEqual({ system: {} })
+    expect(parseConfig({ modules: ['liquid-modern'] }, null, ids).modules).toEqual({ 'liquid-modern': {} })
     expect(parseConfig({ timing: { boot: { firstMs: 5000 }, scan: { windowMs: 100 }, syncMs: 30000 } }, null, ids).timing).toMatchObject({ boot: { firstMs: 5000 }, scan: { windowMs: 100 }, syncMs: 30000 })
   })
 
@@ -27,7 +28,7 @@ describe('boardd configuration', () => {
     const lab = new BoardLab({ db: openDatabase(join(dir, 'config.sqlite')), modules: createModules(CATALOG, { system: {} }, context()) })
     expect(lab.modules().map(item => item.id)).toEqual(['system'])
     // A module this build does not have is a configuration error naming what it does have, never a silent nothing.
-    expect(() => createModules(CATALOG, { boardctrl: {} }, context())).toThrow(/没有这些模块：boardctrl（有：system）/)
+    expect(() => createModules(CATALOG, { boardctrl: {} }, context())).toThrow(/没有这些模块：boardctrl（有：liquid-modern, system）/)
     expect(() => createModules(CATALOG, { zigbee: {} }, context())).toThrow(/没有这些模块：zigbee/)
   })
 })

@@ -1,0 +1,115 @@
+/* boardlab · Liquid Modern: the modern page, drawn as panes of glass over a wallpaper.
+
+   Look at this after `styles.css`: the page's own rules stay Modern's (this frontend is Modern copied, so a change to
+   Modern's layout is a change here too), and this file says what makes it *liquid* — the wallpaper behind, the panes of
+   glass the surfaces become, and the strength that turns all of it down to Modern's flat page.
+
+   The engine (`liquid.ts`) sets `--lg-*` on <html> from the person's strength; every rule below reads those and nothing
+   else, so "more or less glass" is one number. Two rules carry the performance story:
+
+   - **No `backdrop-filter` on the panes.** The blur is on the wallpaper itself — a static layer, painted once and cached
+     by the compositor — so a pane is a translucent film, a rim and a shadow: paint, not a per-frame re-blur of
+     everything under a card on every scroll, hover and console line.
+   - **Only the top bar keeps a live blur**, because it must show the page scrolling beneath it; its radius is capped by
+     the strength (0 at strength 0, so the look can be turned off entirely).
+   - **Nothing animates `filter` or `backdrop-filter`.** Transitions are limited to background, shadow and transform,
+     which the compositor repaints cheaply. */
+
+:root{
+  /* Set by liquid.ts on every change of strength; these are the page's defaults, so the first paint is already the look
+     rather than a flash of the flat page (a test or a script-less page keeps this). */
+  --lg-strength:62;--lg-film:.30;--lg-rim:.42;--lg-sheen:.14;--lg-blur:17px;--lg-ground:.63;--lg-radius:20px;
+  --lg-bar-blur:7px;
+  /* The film's colour: a white catch of light, over whatever the wallpaper is. */
+  --lg-film-color:255,255,255;
+  --lg-rim-color:255,255,255;
+  --lg-wall-base:#0b1020;
+  /* The ground a text-bearing pane mixes under its film, so text over a busy picture stays readable. */
+  --lg-veil:rgba(255,255,255,calc(var(--lg-ground) * .5));
+}
+:root.dark{--lg-film-color:255,255,255;--lg-rim-color:255,255,255;--lg-wall-base:#070a12;--lg-veil:rgba(10,12,18,calc(var(--lg-ground) * .62))}
+
+html{background:var(--lg-wall-base)}
+body{background:transparent!important}
+
+/* ---- the wallpaper ---- */
+/* A fixed layer behind the page, carrying both the picture and the blur. `filter: blur` on a static layer is painted
+   once and reused; it is not re-applied while a person scrolls or while the console writes. `inset: -8%` keeps the
+   blur's soft edge off the window's rim. */
+.lg-wall{position:fixed;inset:0;z-index:-1;pointer-events:none;overflow:hidden;background:var(--lg-wall-base);background-position:center;background-size:cover}
+.lg-wall-img{position:absolute;inset:-8%;background-position:center;background-size:cover;background-repeat:no-repeat;filter:blur(var(--lg-blur));transform:scale(1.04)}
+
+/* ---- the panes ---- */
+/* Every surface the page draws as a card, a panel, a tile, a dialog or a popover becomes one pane: the film, a wide soft
+   light along its top edge (the rim catching the sky), a hairline, a specular sheen and a low shadow that lifts it off
+   the wallpaper. */
+.panel,.card,.tilebox,.slot,.slot-row,.prow,.mv-list>div,.mv-table,.mv-note,.fw,.first-steps li,.fl-map,
+.dialog,.drawer,.party-card,.mk-detail,.usage,.term-item.on,.fl-advanced-state,.queued,.seg,.find,
+.pill,.chip,.tag,.mk-pick label,.lboots .panel,.fl-src button.on{
+  background-color:rgba(var(--lg-film-color),var(--lg-film))!important;
+  background-image:none;
+  -webkit-backdrop-filter:none;backdrop-filter:none;
+  box-shadow:
+    inset 0 1px 0 rgba(var(--lg-rim-color),calc(var(--lg-rim) * .9)),
+    inset 0 0 0 1px rgba(var(--lg-rim-color),calc(var(--lg-rim) * .26)),
+    0 1px 2px rgba(0,0,0,.10),
+    0 10px 30px -14px rgba(0,0,0,.40);
+}
+.panel,.card,.tilebox,.slot,.dialog,.drawer,.party-card,.mk-detail,.usage{border-radius:var(--lg-radius)}
+/* Text-bearing panes mix the page's ground in under the film; a card's own art and colour are left to the card. */
+.panel,.tilebox,.dialog,.drawer,.party-card,.mk-detail,.usage,.mv-table,.mv-list>div,.mv-note,.prow,.fw,.first-steps li,.fl-map{
+  background-image:linear-gradient(var(--lg-veil),var(--lg-veil))!important}
+/* The rim, and the sheen across the top-left where a pane would catch a window. */
+.panel,.card,.dialog,.drawer,.party-card,.mk-detail,.slot,.tilebox{position:relative;isolation:isolate}
+.panel::before,.card::before,.dialog::before,.drawer::before,.party-card::before,.mk-detail::before,.slot::before,.tilebox::before{
+  content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:0;
+  background:
+    radial-gradient(120% 62% at 50% -10%,rgba(var(--lg-rim-color),calc(var(--lg-rim) * .55)),transparent 60%),
+    linear-gradient(180deg,rgba(var(--lg-rim-color),calc(var(--lg-rim) * .20)),transparent 34%);
+  mix-blend-mode:screen;
+}
+.panel::after,.card::after,.dialog::after,.mk-detail::after{
+  content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;z-index:0;
+  background:linear-gradient(118deg,rgba(255,255,255,calc(var(--lg-sheen) * 1.6)) 0%,rgba(255,255,255,calc(var(--lg-sheen) * .5)) 13%,transparent 29%);
+}
+:root:not(.dark) .panel::before,:root:not(.dark) .card::before,:root:not(.dark) .dialog::before{mix-blend-mode:normal}
+/* The panes' children sit above their own rim and sheen. */
+.panel>*,.card>*,.dialog>*,.drawer>*,.party-card>*,.mk-detail>*,.slot>*,.tilebox>*{position:relative;z-index:1}
+/* Small controls: a thinner film, the same hairline; legible on any wall. */
+.pill{background-color:rgba(var(--lg-film-color),calc(var(--lg-film) * 1.06))!important;box-shadow:inset 0 0 0 1px rgba(var(--lg-rim-color),calc(var(--lg-rim) * .34)),0 1px 2px rgba(0,0,0,.08)!important}
+.pill.dark{background-color:color-mix(in srgb,var(--primary) 92%,transparent)!important}
+.chip,.tag{background-color:rgba(var(--lg-film-color),calc(var(--lg-film) * .9))!important}
+
+/* The one live blur: the top bar, as it scrolls over the page. Capped by the strength — at strength 0 there is none —
+   and small, because the console under it can be writing while a person scrolls. */
+.top{background:rgba(var(--lg-film-color),calc(var(--lg-ground) * .78))!important;-webkit-backdrop-filter:blur(var(--lg-bar-blur));backdrop-filter:blur(var(--lg-bar-blur));box-shadow:0 1px 0 rgba(var(--lg-rim-color),calc(var(--lg-rim) * .18)),0 8px 30px -18px rgba(0,0,0,.5)}
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){.top{background:rgba(var(--lg-film-color),calc(var(--lg-ground) * .96))!important}}
+
+/* A person who asked the system for less transparency gets Modern's flat page: no wallpaper, no film, no blur. */
+@media (prefers-reduced-transparency:reduce){
+  .lg-wall{display:none}
+  body{background:var(--bg)!important}
+  .panel,.card,.tilebox,.slot,.slot-row,.prow,.mv-list>div,.mv-table,.mv-note,.fw,.first-steps li,.fl-map,.dialog,.drawer,.party-card,.mk-detail,.usage,.pill,.chip,.tag,.seg,.find,.queued,.top{background:var(--tile)!important;background-image:none!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important;box-shadow:var(--shadow)!important}
+  .panel::before,.card::before,.dialog::before,.drawer::before,.party-card::before,.mk-detail::before,.slot::before,.tilebox::before,.panel::after,.card::after,.dialog::after,.mk-detail::after{display:none}
+}
+
+/* ---- the 外观 controls (the module's `liquid-modern.appearance` element) ---- */
+.lg-ctl{display:grid;gap:var(--gap-3)}
+.lg-row{display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:var(--gap-3)}
+.lg-row>span:first-child{font-size:12px;color:var(--sub);font-weight:600}
+.lg-range{appearance:none;-webkit-appearance:none;width:100%;height:26px;background:none;cursor:pointer}
+.lg-range::-webkit-slider-runnable-track{height:6px;border-radius:999px;background:linear-gradient(90deg,var(--fg) var(--lg-fill,60%),rgba(127,127,127,.3) var(--lg-fill,60%))}
+.lg-range::-webkit-slider-thumb{-webkit-appearance:none;width:20px;height:20px;margin-top:-7px;border-radius:50%;background:var(--elev);box-shadow:0 1px 4px rgba(0,0,0,.35),inset 0 0 0 1px rgba(0,0,0,.06)}
+.lg-range::-moz-range-track{height:6px;border-radius:999px;background:rgba(127,127,127,.3)}
+.lg-range::-moz-range-progress{height:6px;border-radius:999px;background:var(--fg)}
+.lg-range::-moz-range-thumb{width:20px;height:20px;border:0;border-radius:50%;background:var(--elev);box-shadow:0 1px 4px rgba(0,0,0,.35)}
+.lg-num{font:600 12px var(--mono);color:var(--sub);min-width:34px;text-align:right}
+.lg-walls{display:grid;grid-template-columns:repeat(auto-fill,minmax(108px,1fr));gap:var(--gap-2)}
+.lg-wall-pick{position:relative;display:grid;gap:5px;justify-items:center;padding:6px;border-radius:12px;background-color:rgba(var(--lg-film-color),calc(var(--lg-film) * .8));box-shadow:inset 0 0 0 1px rgba(var(--lg-rim-color),calc(var(--lg-rim) * .24));font-size:11.5px;font-weight:600;color:var(--sub);cursor:pointer;transition:box-shadow .15s,transform .12s}
+.lg-wall-pick:hover{transform:translateY(-1px)}
+.lg-wall-pick.on{box-shadow:inset 0 0 0 2px var(--fg);color:var(--fg)}
+.lg-thumb{width:100%;aspect-ratio:16/10;border-radius:8px;background-position:center;background-size:cover;box-shadow:inset 0 0 0 1px rgba(0,0,0,.08)}
+.lg-thumb.none{display:grid;place-items:center;background:repeating-conic-gradient(rgba(127,127,127,.18) 0 25%,transparent 0 50%) 50%/12px 12px;color:var(--faint);font-size:16px}
+.lg-credit{font-size:11px;color:var(--faint);line-height:1.5}
+.lg-credit a{color:var(--sub);text-decoration:underline}
+.lg-note{font-size:11.5px;color:var(--warn)}

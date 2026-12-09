@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>boardlab</title>
+  <link rel="stylesheet" href="xterm.css">
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="theme.css">
+</head>
+<body>
+  <div id="root"></div>
+  <!-- A module from a market brings its page part as a file of its own, which imports `boardlab/ui`: this is what that
+       name is. boardd serves it, built from the same core as this page. -->
+  <script type="importmap">{ "imports": { "boardlab/ui": "./sdk.browser.js", "boardlab": "./sdk.browser.js" } }</script>
+  <script type="module" src="main.js"></script>
+</body>
+</html>
