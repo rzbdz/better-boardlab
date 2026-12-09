@@ -8,7 +8,7 @@ import { FitAddon } from '@xterm/addon-fit'
 import { Terminal as Xterm } from '@xterm/xterm'
 import { useEffect, useRef, useState } from 'react'
 import { call } from './api.ts'
-import { CONSOLE_THEMES, consoleTheme, onConsoleTheme } from './console-themes.ts'
+import { CONSOLE_THEMES, consoleTheme, onConsoleTheme, transparentConsole } from './console-themes.ts'
 
 export interface TerminalInfo { id: string, name: string, session: string, createdAt: string, createdBy: string, alive: boolean, viewers: number }
 type Status = 'connecting' | 'live' | 'retry' | 'closed'
@@ -35,15 +35,22 @@ function Screen({ base, terminal, onStatus, palette = 'console' }: { base: strin
     const term = new Xterm({
       cursorBlink: true, fontSize: 13, lineHeight: 1.2, scrollback: 200_000, allowProposedApi: true, macOptionIsMeta: true,
       fontFamily: '"JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace',
-      theme: palette === 'debug' ? DEBUG_THEME : CONSOLE_THEMES[consoleTheme()]!.theme,
+      // A page that draws glass behind its consoles (`data-console-transparent`, as the serial console does) asks the
+      // web terminal for no background of its own too, so the same wallpaper the board's console shows through is behind
+      // a shell as well. Only a page that set it before this terminal existed gets it: xterm takes it at creation.
+      allowTransparency: transparentConsole(),
+      theme: transparentConsole() && palette !== 'debug' ? { ...CONSOLE_THEMES[consoleTheme()]!.theme, background: 'rgba(0,0,0,0)' } : palette === 'debug' ? DEBUG_THEME : CONSOLE_THEMES[consoleTheme()]!.theme,
     })
     const fit = new FitAddon()
     term.loadAddon(fit)
     term.open(el)
     // The terminal page draws in the same colour as the serial console, and follows a change as it is picked. The debug
     // shell keeps its own.
-    const offTheme = palette === 'debug' ? () => {} : onConsoleTheme(name => { term.options.theme = CONSOLE_THEMES[name]!.theme })
+    const offTheme = palette === 'debug' ? () => {} : onConsoleTheme(name => { term.options.theme = transparentConsole() ? { ...CONSOLE_THEMES[name]!.theme, background: 'rgba(0,0,0,0)' } : CONSOLE_THEMES[name]!.theme })
     let source: EventSource | null = null, retry: number | undefined, quiet: number | undefined, attempts = 0, stopped = false, frame = 0
+    // This page's own name on the terminal's shared pty: every resize it sends speaks for this view, and the server sizes
+    // the shell to the largest view attached (two people on one shell do not reflow each other's screen).
+    const view = Math.random().toString(36).slice(2, 10)
     const set = (status: Status) => onStatus(status)
     const size = () => ({ rows: term.rows, cols: term.cols })
     const refit = () => {
@@ -53,7 +60,7 @@ function Screen({ base, terminal, onStatus, palette = 'console' }: { base: strin
         const next = fit.proposeDimensions()
         if (next && Number.isFinite(next.cols) && Number.isFinite(next.rows) && (next.cols !== term.cols || next.rows !== term.rows)) {
           term.resize(Math.max(next.cols, 10), Math.max(next.rows, 2))
-          void call('POST', `${base}/resize`, { id: terminal.id, ...size() }).catch(() => {})
+          void call('POST', `${base}/resize`, { id: terminal.id, view, ...size() }).catch(() => {})
         }
       })
     }
@@ -85,7 +92,7 @@ function Screen({ base, terminal, onStatus, palette = 'console' }: { base: strin
       const dims = el.clientWidth && el.clientHeight ? fit.proposeDimensions() : null
       if (dims && Number.isFinite(dims.cols) && Number.isFinite(dims.rows)) term.resize(Math.max(dims.cols, 10), Math.max(dims.rows, 2))
       const { rows, cols } = size()
-      const stream = source = new EventSource(`${base}/stream?id=${encodeURIComponent(terminal.id)}&rows=${rows}&cols=${cols}`)
+      const stream = source = new EventSource(`${base}/stream?id=${encodeURIComponent(terminal.id)}&view=${view}&rows=${rows}&cols=${cols}`)
       // The connect itself is a deadline (a proxy or a hung host may accept and never answer): see `alive`.
       alive()
       // `ready` is not enough to reset the backoff: a session that answers and then dies at once (a broken bridge, a
