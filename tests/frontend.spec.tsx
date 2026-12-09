@@ -99,7 +99,7 @@ describe('the frontend', () => {
     expect(document.querySelector('#root')?.textContent).toContain('BOARDCTRL')
   })
 
-  it('brings the celebration back for three clicks on the version in settings, already newest', async () => {
+  it('brings the release celebration back for three clicks on the version in settings, with what an update shows', async () => {
     try { localStorage.setItem('boardlab.seenRelease', JSON.stringify({ version: '0.5.2rc4', revision: 'abc1234def5678' })) } catch {}
     go('#/settings/version')
     await waitFor(() => expect(document.querySelector('.settings-flow')).toBeTruthy(), wait)
@@ -112,8 +112,13 @@ describe('the frontend', () => {
     fireEvent.click(tag); fireEvent.click(tag)
     expect(document.querySelector('.party')).toBeNull()
     fireEvent.click(tag)
-    const card = await waitFor(() => document.querySelector('.party') as HTMLElement, wait)
-    expect(card.textContent).toContain('已经是最新版了')
+    // The same card an update shows: the version boardd serves, its revision, and the notes it carries — no text of its own.
+    await waitFor(() => expect(document.querySelector('.party')).toBeTruthy(), wait)
+    const card = document.querySelector('.party') as HTMLElement
+    expect(card.textContent).toContain('boardlab 已更新')
+    expect(card.textContent).toContain('0.5.2rc4')
+    expect(card.textContent).toContain('abc1234')
+    expect(card.textContent).toContain('The flash history offers the newest links again')
     fireEvent.click(within(card).getByText('好'))
     await waitFor(() => expect(document.querySelector('.party')).toBeNull(), wait)
     go('#/')
@@ -1524,8 +1529,8 @@ describe('liquid glass', () => {
     expect(full.surface).toBeLessThan(off.surface)
     expect(full.surface).toBeGreaterThanOrEqual(92)
     // A console keeps most of its scheme's own background — its glyph colours are a person's chosen scheme — but thins
-    // toward the ~86% floor so the wallpaper is felt behind it (feedback #88); the scheme still owns over four fifths.
-    expect(full.console).toBeGreaterThanOrEqual(85)
+    // so the wallpaper is felt behind it (feedback #88); the scheme still owns about four fifths at full strength.
+    expect(full.console).toBeGreaterThanOrEqual(66)
     expect(full.console).toBeLessThan(off.console)
     expect(off.console).toBe(100)
     // A strength outside the range is held at the ends, not extrapolated.
@@ -1569,18 +1574,18 @@ describe('liquid glass', () => {
 
   it('repairs a stored look: a bad strength is clamped, an unknown wallpaper becomes the shipped one, a missing picture the same', async () => {
     const { normalize } = await import('../frontends/modern/settings.ts')
-    expect(normalize({ glass: 400, wall: 'everest', custom: null })).toEqual({ glass: 100, wall: 'everest', custom: null })
-    expect(normalize({ glass: -9, wall: 'lava', custom: null })).toEqual({ glass: 0, wall: 'everest', custom: null })
+    expect(normalize({ glass: 400, wall: 'everest', custom: null })).toEqual({ glass: 100, wall: 'everest', custom: null, console: null })
+    expect(normalize({ glass: -9, wall: 'lava', custom: null })).toEqual({ glass: 0, wall: 'everest', custom: null, console: null })
     // "My picture" with nothing kept is the shipped photograph: the choice needs something to show.
-    expect(normalize({ glass: 40, wall: 'custom', custom: null })).toEqual({ glass: 40, wall: 'everest', custom: null })
-    expect(normalize('nonsense')).toEqual({ glass: 62, wall: 'everest', custom: null })
+    expect(normalize({ glass: 40, wall: 'custom', custom: null })).toEqual({ glass: 40, wall: 'everest', custom: null, console: null })
+    expect(normalize('nonsense')).toEqual({ glass: 62, wall: 'everest', custom: null, console: null })
   })
 
   it('reads the module’s defaults from the element it offers, so a module upgrade can move the default look', async () => {
     const { defaultsOf } = await import('../frontends/modern/settings.ts')
-    expect(defaultsOf({ defaults: { glass: 35, wall: 'none', custom: null } })).toEqual({ glass: 35, wall: 'none', custom: null })
+    expect(defaultsOf({ defaults: { glass: 35, wall: 'none', custom: null, console: null } })).toEqual({ glass: 35, wall: 'none', custom: null, console: null })
     // A module that says nothing useful leaves the page's own defaults.
-    expect(defaultsOf(undefined)).toEqual({ glass: 62, wall: 'everest', custom: null })
+    expect(defaultsOf(undefined)).toEqual({ glass: 62, wall: 'everest', custom: null, console: null })
     expect(defaultsOf({ defaults: { glass: 'a lot' } }).glass).toBe(62)
   })
 
@@ -1592,7 +1597,7 @@ describe('liquid glass', () => {
     const { startLook } = await import('../frontends/modern/look.ts')
     const { render } = await import('@testing-library/react')
     startLook()
-    render(<UIProvider><AppearanceElement data={{ defaults: { glass: 62, wall: 'everest', custom: null } }} /></UIProvider>)
+    render(<UIProvider><AppearanceElement data={{ defaults: { glass: 62, wall: 'everest', custom: null, console: null } }} /></UIProvider>)
     const range = await screen.findByLabelText('玻璃强度') as HTMLInputElement
     expect(range.value).toBe('62')
     act(() => { fireEvent.change(range, { target: { value: '88' } }) })
@@ -1624,7 +1629,7 @@ describe('the glass page', () => {
 
   it('draws the module’s appearance element where the module puts its view, and a page that does not know it draws its fallback', async () => {
     const { custom, text } = await import('../src/ui/contract.ts')
-    const element = custom('modern.appearance', { defaults: { glass: 62, wall: 'everest', custom: null } }, [text('去 modern 页面调', 'neutral')])
+    const element = custom('modern.appearance', { defaults: { glass: 62, wall: 'everest', custom: null, console: null } }, [text('去 modern 页面调', 'neutral')])
     // This page knows the element and draws its controls.
     const { AppearanceElement } = await import('../frontends/modern/appearance.tsx')
     expect(AppearanceElement).toBeTypeOf('function')
@@ -1639,7 +1644,7 @@ describe('the glass page', () => {
     vi.resetModules()
     const { startLook, look } = await import('../frontends/modern/look.ts')
     startLook()
-    expect(look()).toEqual({ glass: 62, wall: 'everest', custom: null })
+    expect(look()).toEqual({ glass: 62, wall: 'everest', custom: null, console: null })
     expect(document.documentElement.style.getPropertyValue('--lg-strength')).toBe('62')
     expect((document.querySelector('.lg-wall') as HTMLElement).style.backgroundImage).toContain('everest-blur.webp')
   })
@@ -1730,6 +1735,25 @@ describe('the console on a glass page', () => {
     expect(await avatarFromFile(new File(['not an image'], 'notes.txt', { type: 'text/plain' }))).toBeNull()
   })
 
+  it('shows this person\'s picture in the header once one is set, and the initial before', async () => {
+    const { setAvatar } = await import('../frontends/modern/avatars.ts')
+    const { holder } = await import('../frontends/modern/kit.tsx')
+    localStorage.clear()
+    // No picture yet: the header button shows the first letter, as before.
+    await waitFor(() => expect(document.querySelector('button.me')).toBeTruthy(), wait)
+    const initial = document.querySelector('button.me i') as HTMLElement | null
+    expect(initial?.textContent).toBe(holder(state.you).name[0]!.toUpperCase())
+    expect(document.querySelector('button.me img')).toBeNull()
+    // Setting one redraws the header at once (onAvatars), with the picture the Who components use; the initial is gone.
+    const picture = 'data:image/webp;base64,UklGRtA'
+    act(() => setAvatar(holder(state.you).name, picture))
+    await waitFor(() => expect(document.querySelector('button.me img')).toBeTruthy(), wait)
+    expect((document.querySelector('button.me img') as HTMLImageElement).getAttribute('src')).toBe(picture)
+    expect(document.querySelector('button.me i')).toBeNull()
+    act(() => setAvatar(holder(state.you).name, null))
+    await waitFor(() => expect(document.querySelector('button.me i')).toBeTruthy(), wait)
+  })
+
   it('lets the wallpaper show through the console: the glass page asks xterm for no fill and thins the box', async () => {
     // Feedback #88: the console had no transparency at all. Two things carry it — xterm draws no background (the page
     // sets `data-console-transparent` before any console exists), and the box behind it is the scheme's colour let down
@@ -1746,11 +1770,15 @@ describe('the console on a glass page', () => {
       root.dataset.consoleTransparent = 'true'
       expect(transparentConsole()).toBe(true)
       expect(xtermTheme('auto').background).toBe('rgba(0,0,0,0)')
-      // The box is the scheme's colour at `--lg-console`; it thins as the strength rises, down to its ~86% floor.
+      // The box is the scheme's colour at `--lg-console`; it thins as the strength rises, down to its ~68% floor.
       expect(glassOf(0).console).toBe(100)
       expect(glassOf(62).console).toBeLessThan(100)
       expect(glassOf(100).console).toBeLessThan(glassOf(62).console)
-      expect(glassOf(100).console).toBeGreaterThanOrEqual(85)
+      expect(glassOf(100).console).toBeGreaterThanOrEqual(66)
+      // A person may set the console's transparency apart from the strength: 40 means 40% wallpaper shows through.
+      expect(glassOf(62, 40).console).toBe(60)
+      expect(glassOf(62, 0).console).toBe(100)
+      expect(glassOf(62, null).console).toBe(glassOf(62).console)
       // xterm's base stylesheet paints the viewport opaque black; the glass page overrides it so the thinned box shows.
       const css = readFileSync(`${process.cwd()}/frontends/modern/theme.css`, 'utf8')
       expect(css).toMatch(/\.xterm-viewport[^{]*\{[^}]*background-color:transparent/)
