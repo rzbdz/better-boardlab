@@ -7,8 +7,6 @@
 import { act, fireEvent, render } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { BootRail } from '../src/ui/bootrail.tsx'
-// What `console.tsx` hands the rail (`ConsoleBoots`): which lines are the whole log's, and which are the console's own.
-import { bootLineKey } from '../src/ui/boots.ts'
 
 const marks = [
   { id: 'spl', title: 'U-Boot SPL', pattern: 'U-Boot SPL', stage: 0, tone: 'spl' },
@@ -122,65 +120,60 @@ describe('the boot rail under the pointer', () => {
   })
 })
 
-describe('a rail of the whole log, in a view that holds only part of it', () => {
-  // The live console holds its recent output, not the whole log: the rail over it draws the log's boots (numbered as
-  // the log numbers them, its buffer's own lines shifted into that numbering), and going to one of the log's opens the
-  // log at its line (`openLog`) rather than scrolling a buffer that does not hold it. A boot the console's buffer found
-  // itself, which the log's copy does not hold yet, is the console's own: it is scrolled to (`go`).
+describe('a rail numbered in its view\'s own lines', () => {
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-12-05T00:00:00Z')) })
+  afterEach(() => { vi.useRealTimers() })
+  const gesture = (element: Element, deltaY: number) => {
+    act(() => { fireEvent.wheel(element, { deltaY }) })
+    vi.setSystemTime(new Date(Date.now() + 200))
+  }
+  // The 日志 tab shows part of the log and numbers its rows by the log's lines: a boot near the top of what it shows is
+  // placed there, not at the top of the rail, and a step goes to the boot's own line in that numbering.
   const logMarks = [
     { id: 'spl', title: 'U-Boot SPL', pattern: 'U-Boot SPL', stage: 1, tone: 'spl' },
     { id: 'linux', title: 'Linux', pattern: 'Linux version', stage: 4, tone: 'kernel' },
   ] as const
-  // Two boots of the log, at lines 100 and 9000, of a log of 10000 lines: each its SPL and its kernel.
-  const logLines = [100, 9000].flatMap(line => [{ line, id: 'spl', text: 'U-Boot SPL' }, { line: line + 5, id: 'linux', text: 'Linux version' }])
-  // The console's own boot, found in its buffer as it was watched: the console has shifted its buffer's line 10 to the
-  // log's line 9986 (24 rows are the log's tail). The log's copy does not hold it, so it is drawn and scrolled to here.
-  const own = [{ line: 9986, id: 'spl', text: 'U-Boot SPL' }, { line: 9991, id: 'linux', text: 'Linux version' }]
-  const logSet = new Set(logLines.map(line => bootLineKey(line)))
-  const part = (line: { line: number, id: string, text: string }) => logSet.has(bootLineKey(line)) ? 'log' as const : 'view' as const
-  const all = [...logLines, ...own].sort((a, b) => a.line - b.line)
-  // The buffer's row of a line of the log's: the console's own line 10 is the log's 9986, so the row is 10.
-  const row = (line: number) => line - 9976
+  // Two boots of a log of ten thousand lines, lines 500 and 9000, each its SPL and its kernel.
+  const logLines = [500, 9000].flatMap(line => [{ line, id: 'spl', text: 'U-Boot SPL' }, { line: line + 5, id: 'linux', text: 'Linux version' }])
 
-  it('draws the log\'s boots on the log\'s place and opens the log there, and its own at the console\'s row', () => {
-    const go = vi.fn(), openLog = vi.fn()
-    const { container } = render(<BootRail board="b" marks={logMarks as never} lines={all} first={0} count={10000} current={10000} go={line => go(row(line))} openLog={openLog}
-      logFirst={0} logCount={10000} part={part} />)
+  it('places a line on the rail and goes to it in the numbering the view gave', () => {
+    const go = vi.fn()
+    // The rows the panel shows start at the log's line 400, over 9600 lines.
+    const { container } = render(<BootRail board="b" marks={logMarks as never} lines={logLines} first={400} count={9600} current={9020} go={go} />)
+    // One tick per pixel row of the rail: a kernel five lines after its SPL shares its tick here.
     const ticks = [...container.querySelectorAll<HTMLElement>('.tick')]
-    // The log's two boots at 1% and 90% of the whole log, and the console's own at 9986 (its kernel at 9991 is a tick of
-    // its own only when the log's copy holds neither: the strip keeps one tick per pixel row, and these are a row apart).
-    expect(ticks.map(tick => tick.style.top).slice(0, 2)).toEqual(['1.005%', '90.005%'])
-    // A tick of the log opens the log at its line; a tick of the console's own boot is scrolled to in the console.
+    expect(ticks.map(tick => parseFloat(tick.style.top))).toEqual([(500 - 400 + 0.5) / 9600 * 100, (9000 - 400 + 0.5) / 9600 * 100])
     fireEvent.click(ticks[0]!)
-    expect(openLog).toHaveBeenLastCalledWith(100, false)
-    expect(go).not.toHaveBeenCalled()
-    fireEvent.click(ticks[2]!)
+    expect(go).toHaveBeenLastCalledWith(500)
+  })
+
+  it('goes to the boot\'s Boot ROM line, not to a stage inside it, with the wheel and with ‹ ›', () => {
+    // A site's marks list the Boot ROM after the kernel, while its lines print the ROM first: a boot begins at its
+    // ROM line, and that is where a step enters it — not at U-Boot's or the kernel's lines inside it.
+    const staged = [
+      { id: 'spl', title: 'U-Boot SPL', pattern: 'U-Boot SPL', stage: 1, tone: 'spl' },
+      { id: 'loader', title: 'U-Boot', pattern: 'U-Boot ', stage: 3, tone: 'loader' },
+      { id: 'kernel', title: 'Linux', pattern: 'Linux version', stage: 4, tone: 'kernel' },
+      { id: 'rom', title: 'Boot ROM', pattern: 'ROM v', stage: 0, tone: 'rom' },
+    ] as const
+    // Two boots, each printing its ROM first, then its stages in order.
+    const lines = [
+      { id: 'rom', line: 0, text: 'ROM v2.1' }, { id: 'spl', line: 1, text: 'U-Boot SPL 2022' }, { id: 'kernel', line: 2, text: 'Linux version 6.6' },
+      { id: 'rom', line: 10, text: 'ROM v2.1' }, { id: 'spl', line: 11, text: 'U-Boot SPL 2022' }, { id: 'kernel', line: 12, text: 'Linux version 6.6' },
+    ]
+    const go = vi.fn()
+    const { container } = render(<BootRail board="staged" marks={staged as never} lines={lines} first={0} count={20} current={2} go={go} />)
+    // The view is in the first boot: the next is the second, and it goes to that boot's ROM line (10), not its SPL (11).
+    gesture(container.querySelector('.rail')!, 120)
     expect(go).toHaveBeenLastCalledWith(10)
-    expect(openLog).toHaveBeenCalledTimes(1)
-  })
-
-  it('steps boot by boot into the log with ‹ ›, from the newest boot when the view names no line', () => {
-    const go = vi.fn(), openLog = vi.fn()
-    const { container } = render(<BootRail board="b" marks={logMarks as never} lines={all} first={0} count={10000} current={null} go={line => go(row(line))} openLog={openLog}
-      logFirst={0} logCount={10000} part={part} />)
-    const buttons = container.querySelectorAll<HTMLElement>('.kb')
-    // At the newest boot (the console's own), "previous" is the log's newest boot at 9000 — a boot's first line, not
-    // its kernel's.
-    fireEvent.click(buttons[0]!)
-    expect(openLog).toHaveBeenLastCalledWith(9000, true)
-    // At the newest boot, there is no boot after it: the wheel there is the console's own scroll, and `go` is not
-    // called (the console's own boot is never stepped over as if it were a log line).
-    fireEvent.click(buttons[1]!)
-    expect(go).not.toHaveBeenCalled()
-  })
-
-  it('is drawn even for a view that is not laid out yet, on the log\'s place', () => {
-    const openLog = vi.fn()
-    const { container } = render(<BootRail board="b" marks={logMarks as never} lines={logLines} first={0} count={0} current={null} go={() => {}}
-      openLog={openLog} logFirst={0} logCount={10000} part={() => 'log'} />)
-    const ticks = [...container.querySelectorAll<HTMLElement>('.tick')]
-    expect(ticks.length).toBeGreaterThanOrEqual(2)
-    fireEvent.click(ticks[0]!)
-    expect(openLog).toHaveBeenLastCalledWith(100, false)
+    // Back from there is the first boot, whose own entry is its ROM line (0).
+    const back = render(<BootRail board="staged" marks={staged as never} lines={lines} first={0} count={20} current={12} go={go} />)
+    gesture(back.container.querySelector('.rail')!, -120)
+    expect(go).toHaveBeenLastCalledWith(0)
+    // The same for the buttons: a boot is entered at its ROM line, a stage by clicking its tick.
+    go.mockClear()
+    const third = render(<BootRail board="staged" marks={staged as never} lines={lines} first={0} count={20} current={0} go={go} />)
+    fireEvent.click(third.container.querySelectorAll<HTMLElement>('.kb')[1]!)
+    expect(go).toHaveBeenLastCalledWith(10)
   })
 })

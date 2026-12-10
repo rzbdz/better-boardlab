@@ -70,9 +70,8 @@ function readMethods(board: string, sdk: string): Promise<BuildMethod[]> {
 export function BoardPage({ state, name, full, setFull, watched }: { state: PageState, name: string, full: boolean, setFull: (full: boolean) => void, watched: string[] }) {
   const board = state.boards.find(b => b.name === name)
   const [tab, setTab] = useState<'tty' | 'log'>('tty')
-  // A search the console handed to the log: the log opens on it. A boot the console's rail picked: the log opens at it.
+  // A search the console handed to the log: the log opens on it.
   const [logQuery, setLogQuery] = useState<LogQuery | null>(null)
-  const [logLine, setLogLine] = useState<number | null>(null)
   const [status, setStatus] = useState<ConsoleStatus>('connecting')
   const [reason, setReason] = useState<string | null>(null)
   const [die, setDie] = useState<string | undefined>()
@@ -114,11 +113,10 @@ export function BoardPage({ state, name, full, setFull, watched }: { state: Page
           {dies.length > 1 && <span className="seg2">{dies.map(d => <button key={d} className={d === chosen ? 'on' : ''} onClick={() => setDie(d)}>{d}</button>)}</span>}
           <button className="ib" title={full ? '还原' : '占满'} aria-label={full ? '还原' : '占满'} onClick={() => setFull(!full)}><Icon name={full ? 'shrink' : 'expand'} /></button>
         </div>
-        {tab === 'log' ? <LogPanel board={board.name} die={chosen} query={logQuery} at={logLine} />
+        {tab === 'log' ? <LogPanel board={board.name} die={chosen} query={logQuery} />
           : dies.length || board.lab ? <>
             <SerialConsole key={`${board.name}:${chosen ?? ''}`} board={board.name} die={chosen} onStatus={(next, why) => { setStatus(next); setReason(why) }} className="terminal" jumpClassName="jump" searchClassName="tsearch" bootsClassName="tboots"
-              onSearchHistory={(grep, regex) => { setLogQuery({ grep, regex }); setLogLine(null); setTab('log') }}
-              onBootHistory={line => { setLogQuery(null); setLogLine(line); setTab('log') }} />
+              onSearchHistory={(grep, regex) => { setLogQuery({ grep, regex }); setTab('log') }} />
             {!m.mine && <div className="ro" role="status" aria-live="polite"><Icon name="eye" />{m.holder ? `${holder(m.holder).name} 拿着锁，你的输入会和他们的混在一起` : '没拿锁也能输入；长时间用请拿锁'}</div>}
           </> : <div className="term-empty">这块板子没有在线的串口</div>}
       </section>

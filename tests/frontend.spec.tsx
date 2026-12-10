@@ -532,35 +532,6 @@ describe('the frontend', () => {
     go('#/')
   })
 
-  // The console is a stand-in in this suite (see the module mock): the log panel is where a boot picked on the console's
-  // rail lands, and it is given the line the way the board's page gives it.
-  it('opens the log at a boot line outside the range it shows, by showing the whole log', async () => {
-    // The suite's tests share one page; this one draws its own panel, so what it draws is all there is.
-    go('#/')
-    await waitFor(() => expect(document.querySelector('.logwrap')).toBeNull(), wait)
-    const { LogPanel } = await import('../frontends/modern/views/logs.tsx')
-    const { rerender, unmount } = render(<LogPanel board="boardctrl-k1-pico" die="die0" at={null} />)
-    const picker = () => document.querySelector('select[aria-label="搜索的时间范围"]') as HTMLSelectElement
-    // A range the mock's log really holds (its lines run from 08:00 a second apart, so 09:00 on holds 1,400 of them),
-    // which does not hold the boot at line 100: the list is those rows, not empty ones — the case where a jump judged
-    // against the old range gave up on the line before the whole log's rows arrived.
-    await waitFor(() => expect(document.querySelector('.lfoot')).toBeTruthy(), wait)
-    fireEvent.change(picker(), { target: { value: 'custom' } })
-    fireEvent.change(document.querySelector('input[aria-label="开始"]')!, { target: { value: '2026-11-10T09:00:00' } })
-    await waitFor(() => expect(document.querySelector('.lfoot')?.textContent).toContain('这段时间 1,400 行'), wait)
-    // A boot line picked on the console's rail is outside it: the list turns to the whole log and lands on the line —
-    // the jump used to land at the range's start, which read as the log having gone to the wrong place.
-    rerender(<LogPanel board="boardctrl-k1-pico" die="die0" at={100} />)
-    await waitFor(() => expect(picker().value).toBe('all'), wait)
-    await waitFor(() => expect(document.querySelector('.ll[data-line="100"]')).toBeTruthy(), wait)
-    // A line the list's own range holds is a scroll within it, at its top.
-    rerender(<LogPanel board="boardctrl-k1-pico" die="die0" at={4200} />)
-    await waitFor(() => expect(document.querySelector('.ll[data-line="4200"]')).toBeTruthy(), wait)
-    expect((document.querySelector('.logs') as HTMLElement).scrollTop).toBeGreaterThan(0)
-    // The panel was this test's own root: it leaves the page with the test, as the page's own board did.
-    unmount()
-  })
-
   it('offers to stop a fastboot boot at U-Boot when the SDK\'s recipe has that break point', async () => {
     const dialog = () => document.querySelector('[role=dialog]') as HTMLElement
     go('#/board/boardctrl-k1-deb1')

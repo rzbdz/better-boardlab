@@ -52,17 +52,6 @@ export function groupBoots(lines: readonly BootLine[], marks: readonly BootMark[
 /** A boot line's identity for a set: its place, its kind and its text, so two lines are one only when all three agree. */
 export function bootLineKey(line: { line: number, id: string, text: string }): string { return `${line.line}\0${line.id}\0${line.text}` }
 
-/**
- * A boot line's identity across the log and a console's buffer: its kind and the time the backend stamped it with
- * (`[YYYY-MM-DD HH:MM:SS]`, in whatever form the line carries it). The same boot line read from boardd's log and drawn
- * again in a console's replay has another place in the buffer, but the same kind at the same second. A line with no
- * stamp has no identity here — its place is all it has.
- */
-export function bootStampKey(line: { id: string, text: string }): string | null {
-  const stamp = /\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\]/.exec(line.text)
-  return stamp ? `${line.id}\0${stamp[1]}` : null
-}
-
 /** The boot line to go to: the last one before line `from` (`previous`) or the first after it, or null. Binary search. */
 export function bootNear(lines: readonly BootLine[], from: number, direction: 'next' | 'previous'): BootLine | null {
   let lo = 0, hi = lines.length

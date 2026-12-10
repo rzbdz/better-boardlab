@@ -2,7 +2,7 @@
 /** Boots: lines grouped into boots by stage order, the nearest boot line, the remembered choice, and the xterm addon. */
 import { describe, expect, it } from 'vitest'
 import { Terminal } from '@xterm/xterm'
-import { BootMarksAddon, bootNear, bootStampKey, groupBoots, hiddenMarks, setHiddenMarks, type BootMark } from '../src/ui/boots.ts'
+import { BootMarksAddon, bootNear, groupBoots, hiddenMarks, setHiddenMarks, type BootMark } from '../src/ui/boots.ts'
 
 const MARKS: BootMark[] = [
   { id: 'rom', title: 'Boot ROM', pattern: 'ROM v\\d', stage: 0, tone: 'rom' },
@@ -27,17 +27,6 @@ describe('boots', () => {
     expect(bootNear(lines, 30, 'previous')!.line).toBe(9)
     expect(bootNear(lines, 70, 'next')).toBeNull()
     expect(bootNear(lines, 1, 'previous')).toBeNull()
-  })
-
-  it('knows one boot line of the log and of a console\'s replay by its kind and its stamped second', () => {
-    // The same line, as boardd's log numbers it and as a console's replay holds it: the place differs, the line does not.
-    expect(bootStampKey({ id: 'spl', text: '[2026-12-08 03:10:09] U-Boot SPL 2022.10spacemit (Jun 15 2026)' }))
-      .toBe(bootStampKey({ id: 'spl', text: '[2026-12-08 03:10:09] U-Boot SPL 2022.10spacemit (Jun 15 2026 - 22:59:21 +0800)' }))
-    // A boot line of another kind, or another second, is another line.
-    expect(bootStampKey({ id: 'uboot', text: '[2026-12-08 03:10:09] U-Boot 2022.10' })).not.toBe(bootStampKey({ id: 'spl', text: '[2026-12-08 03:10:09] U-Boot SPL 2022.10' }))
-    expect(bootStampKey({ id: 'spl', text: '[2026-12-08 03:10:43] U-Boot SPL 2022.10' })).not.toBe(bootStampKey({ id: 'spl', text: '[2026-12-08 03:10:09] U-Boot SPL 2022.10' }))
-    // A line the backend did not stamp has no identity across the two: only its place, which the console's caller uses.
-    expect(bootStampKey({ id: 'spl', text: 'U-Boot SPL 2022.10' })).toBeNull()
   })
 
   it('remembers which stages a console shows, each console its own', () => {    localStorage.clear()

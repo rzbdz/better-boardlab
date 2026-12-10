@@ -52,10 +52,10 @@ function LogText({ text, rx }: { text: string, rx: RegExp | null }) {
     : <Marked key={index} text={part.text} rx={rx} />)}</>
 }
 
-/** What the log opens on: a search handed over from the console, or a line to go to (a boot the console's rail picked). */
+/** What the log opens on: a search handed over from the console. */
 export interface LogQuery { grep: string, regex: boolean, line?: number }
 
-export function LogPanel({ board, die, query, at }: { board: string, die?: string, query?: LogQuery | null, at?: number | null }) {
+export function LogPanel({ board, die, query }: { board: string, die?: string, query?: LogQuery | null }) {
   const ui = useUI()
   // The log opens on the last day, not on all of it: a console's log grows for months, and reading all of it is a
   // wait and a half-scrolled page before anything is seen. A person who wants older lines picks a range or 全部.
@@ -114,14 +114,6 @@ export function LogPanel({ board, die, query, at }: { board: string, die?: strin
   const rangeEmpty = useRef(false)
   const spanRef = useRef(span)
   spanRef.current = span
-  const spanKey = `${span.since ?? ''}|${span.until ?? ''}`
-  const spanKeyRef = useRef(spanKey)
-  spanKeyRef.current = spanKey
-  /**
-   * The span the list was last sized for. A range picked is a read of its own: until it answers, the rows on hand are the
-   * previous range's, and a jump against them would read a boot as outside the list it is about to be in (and give up).
-   */
-  const sizedFor = useRef('')
   // A read that answers after the panel moved to another board writes nothing: its lines are another board's.
   const keyRef = useRef('')
   keyRef.current = `${board}\0${die ?? ''}`
@@ -137,7 +129,6 @@ export function LogPanel({ board, die, query, at }: { board: string, die?: strin
       rangeBase.current = total ? got.base ?? 0 : null
       rangeEmpty.current = total === 0
       pages.show(rangeBase.current ?? 0, total)
-      sizedFor.current = spanKeyRef.current
       setError(null)
     } catch (failure) { if (key === keyRef.current) setError((failure as Error).message) }
   }, [pages, board, die])
@@ -152,7 +143,6 @@ export function LogPanel({ board, die, query, at }: { board: string, die?: strin
       if (start === null) pages.show(end.base ?? 0, end.total ?? 0)
       // A range that closes where a person said does not grow; an open one grows with the log.
       else if (!spanRef.current.until) { const from = Math.max(start, end.base ?? 0); pages.show(from, Math.max(0, logEnd - from)) }
-      sizedFor.current = spanKeyRef.current
       setSource(end.source)
       setError(null)
     } catch (failure) { if (key === keyRef.current) setError((failure as Error).message) }
@@ -317,30 +307,6 @@ export function LogPanel({ board, die, query, at }: { board: string, die?: strin
     pages.prefetch(row - PAGE / 2, row + PAGE / 2)
     pages.need(row - PAGE / 2, row + PAGE / 2).then(move, move)
   }
-  // A line to open on (a boot the console's rail picked): the log goes to it once the rows are there, at its top — a
-  // boot is read from where it starts. The page it lands on is asked for first, so the jump arrives on lines; a copy of
-  // the log the board's page read (`logcache.ts`) answers that without a read. A line outside the range the list shows
-  // (a boot older than the last day the panel opens on) is not one of its rows at all: the whole log is shown instead,
-  // and the jump waits for that list to be sized — a jump into a range that does not hold the line landed at the range's
-  // start, which reads as the log having gone to the wrong place.
-  const wanted = useRef<number | null>(null)
-  useEffect(() => { wanted.current = at ?? null }, [at])
-  useEffect(() => {
-    const line = wanted.current
-    // The list must be the one the jump is judged against: a range just picked is still reading, and its answer would
-    // re-judge the line against the old range's rows (a boot read as outside a list it is about to be inside).
-    if (line == null || !sized || sizedFor.current !== spanKey) return
-    if (line < pages.base || line >= pages.end) {
-      if (range !== 'all') { setRange('all'); return }
-      // The whole log is shown and this line is older than the first line it keeps: the log has dropped it, and there is
-      // nowhere to go. A list not read yet (no rows, or rows that end before the line) is waited for, not given up on:
-      // the whole log is read after the range was picked, and the line is in it when that read lands.
-      if (pages.total > 0 && line < pages.base) wanted.current = null
-      return
-    }
-    wanted.current = null
-    goTo(line, 'top')
-  }, [at, sized, pages.base, pages.total, range, spanKey])
   const step = (direction: 'next' | 'previous') => {
     if (!hits.length) return
     const from = current >= 0 ? hits[current]! : pages.base + Math.floor(rowAt(view.top + view.height / 2))
