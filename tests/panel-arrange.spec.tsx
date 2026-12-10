@@ -33,9 +33,9 @@ describe('the page\'s floating panel buttons', () => {
     render(<Page elements={[custom('one.panel', { title: '甲窗' }, body), custom('two.panel', { title: '乙窗' }, body)]} />)
     const first = spot(plug('甲窗'))
     const second = spot(plug('乙窗'))
-    // One row: the same top, the second past the first (jsdom measures nothing: the pill is 120px wide plus its gap).
+    // One row: the same top, the second past the first (jsdom measures nothing: the pill is 96px wide plus its gap).
     expect(first.y).toBe(second.y)
-    expect(second.x - first.x).toBeGreaterThanOrEqual(120)
+    expect(second.x - first.x).toBeGreaterThanOrEqual(96)
     // The order is the types' names, so a reload draws the same row left to right: `one` before `two`.
     expect(first.x).toBeLessThan(second.x)
     cleanup()
@@ -97,15 +97,15 @@ describe('the page\'s floating panel buttons', () => {
     render(<Page elements={[custom('one.panel', { title: '甲窗' }, body), custom('two.panel', { title: '乙窗' }, body)]} />)
     // A margin off the pane's own left and bottom edges — the same on both — and one row left to right.
     const first = spot(plug('甲窗')), second = spot(plug('乙窗'))
-    expect(first.x).toBe(300 + 16)
-    expect(first.y).toBe(500 - 36 - 16)
-    expect(second).toEqual({ x: first.x + 120 + 12, y: first.y })
+    expect(first.x).toBe(300 + 12)
+    expect(first.y).toBe(500 - 28 - 12)
+    expect(second).toEqual({ x: first.x + 96 + 8, y: first.y })
     // The console takes the whole window (`占满`): the pane's box changes without the window's, and the row moves with it.
     pane.getBoundingClientRect = () => ({ left: 0, top: 0, bottom: 768, right: window.innerWidth, width: window.innerWidth, height: 768, x: 0, y: 0, toJSON() {} }) as DOMRect
     act(() => { window.dispatchEvent(new Event('resize')) })
     const moved = spot(plug('甲窗'))
-    expect(moved).toEqual({ x: 16, y: 768 - 36 - 16 })
-    expect(spot(plug('乙窗'))).toEqual({ x: moved.x + 120 + 12, y: moved.y })
+    expect(moved).toEqual({ x: 12, y: 768 - 28 - 12 })
+    expect(spot(plug('乙窗'))).toEqual({ x: moved.x + 96 + 8, y: moved.y })
     pane.remove()
   })
 

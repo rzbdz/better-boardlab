@@ -68,25 +68,24 @@ export class PanelBoundary extends Component<{ title: string, children: ReactNod
 interface Spot { x: number, y: number }
 /** A button's box on the page, measured once it is drawn (`w`/`h` fall back to the pill's size before then). */
 interface Box { x: number, y: number, w: number, h: number }
-const BUTTON_H = 36
-const BUTTON_W = 120
+const BUTTON_H = 28
+const BUTTON_W = 96
 /** The gap between buttons laid out in a row: how far the next one starts past the last. */
-const STEP = 12
+const STEP = 8
 const PAD = 8
 /** The margin between the row and the console's own left and bottom edges: the console's padding, so the row reads as
  *  part of it rather than as something dropped on the corner. */
-const EDGE = PAD * 2
+const EDGE = PAD + 4
 
 /**
  * Where a button is drawn before its first layout (`buttonLayout` runs in a layout effect, before the paint): at the
- * console pane's bottom-left corner, the same place the row puts it. A page with no console pane (the overview) uses the
+ * console's bottom-left corner, the same place the row puts it. A page with no console pane (the overview) uses the
  * window's bottom-left corner.
  */
 function anchorSpot(): Spot {
-  const con = document.querySelector('.con')?.getBoundingClientRect()
-  const has = con && con.width > 0 && con.height > 0
-  const bottom = has ? con.bottom : window.innerHeight
-  return { x: (has ? con.left : 0) + EDGE, y: Math.max(PAD, bottom - BUTTON_H - EDGE) }
+  const box = paneBox()
+  const bottom = box ? box.bottom : window.innerHeight
+  return { x: (box ? box.left : 0) + EDGE, y: Math.max(PAD, bottom - BUTTON_H - EDGE) }
 }
 function boxAt(spot: Spot, w: number, h: number): Box { return { x: spot.x, y: spot.y, w, h } }
 // Two pills come no closer than `PAD` in either direction: one that only just misses is still two labels read as one.
@@ -94,11 +93,16 @@ function clash(a: Box, b: Box) {
   return a.x < b.x + b.w + PAD && a.x + a.w + PAD > b.x && a.y < b.y + b.h + PAD && a.y + a.h + PAD > b.y
 }
 
-/** The console pane's box now (`null`: no pane on this page). */
+/**
+ * The box the buttons are laid out in: the serial output itself (`.con .terminal`), so the row sits in the output's
+ * bottom-left corner and not over the hint line under it; a console pane showing something else (the 日志 tab) gives
+ * the pane. `null`: no pane on this page.
+ */
 function paneBox(): { left: number, top: number, bottom: number } | null {
-  const con = document.querySelector('.con')?.getBoundingClientRect()
-  if (!con || con.width <= 0 || con.height <= 0) return null
-  return { left: con.left, top: con.top, bottom: con.bottom }
+  const con = document.querySelector('.con')
+  const box = (con?.querySelector('.terminal') ?? con)?.getBoundingClientRect()
+  if (!box || box.width <= 0 || box.height <= 0) return null
+  return { left: box.left, top: box.top, bottom: box.bottom }
 }
 /**
  * The page's floating buttons, arranged as one set along the console pane's bottom edge. Each button registers with its

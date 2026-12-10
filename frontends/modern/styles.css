@@ -917,12 +917,12 @@ button.wide,.pill.wide{justify-content:center}
 /* A module's floating panel: a white, shadowed button that sits where it was put, opening a window that can be dragged,
    resized and folded away (a module asks with `custom('<module>.panel', …)`). The button and the window know no module;
    what the window holds is the generic elements the module gave. */
-.float-btn{position:fixed;z-index:55;cursor:grab;display:inline-flex;align-items:center;gap:6px;height:36px;padding:0 13px;border:0;border-radius:999px;background:#fff;color:var(--fg);font:600 12.5px var(--font);cursor:pointer;box-shadow:0 2px 4px rgba(0,0,0,.06),0 10px 30px rgba(0,0,0,.18),inset 0 0 0 1px rgba(0,0,0,.06);transition:transform .12s,box-shadow .15s}
+.float-btn{position:fixed;z-index:55;cursor:grab;display:inline-flex;align-items:center;gap:4px;height:28px;padding:0 10px;border:0;border-radius:999px;background:#fff;color:var(--fg);font:600 11.5px var(--font);cursor:pointer;box-shadow:0 1px 3px rgba(0,0,0,.06),0 6px 18px rgba(0,0,0,.16),inset 0 0 0 1px rgba(0,0,0,.06);transition:transform .12s,box-shadow .15s}
 .float-btn.dragging{cursor:grabbing}
 .float-btn:hover{transform:translateY(-1px);box-shadow:0 2px 4px rgba(0,0,0,.07),0 12px 28px rgba(0,0,0,.18),inset 0 0 0 1px rgba(0,0,0,.08)}
 .float-btn:active{transform:translateY(0)}
 .float-btn[aria-pressed="true"]{box-shadow:0 0 0 2px color-mix(in srgb,var(--fg) 18%,transparent),0 6px 20px rgba(0,0,0,.14)}
-.float-btn svg.i{width:15px;height:15px}
+.float-btn svg.i{width:13px;height:13px}
 :root.dark .float-btn{background:#f5f5f7;color:#171a20}
 .float-panel{position:fixed;z-index:60;display:flex;flex-direction:column;overflow:hidden;border-radius:14px;background:var(--elev);box-shadow:0 24px 64px rgba(0,0,0,.28),inset 0 0 0 1px var(--line)}
 .float-panel-head{display:flex;align-items:center;justify-content:space-between;gap:10px;height:40px;padding:0 8px 0 13px;cursor:move;user-select:none;background:var(--tile);border-bottom:1px solid var(--line);flex:none}
@@ -981,8 +981,9 @@ button.wide,.pill.wide{justify-content:center}
 /* A card is a control: it carries a visible focus ring, not just a hover shadow, so a keyboard reaches it as a button. */
 .card:focus-visible{outline:2px solid var(--fg);outline-offset:2px}
 .lrow:focus-visible{outline:2px solid var(--fg);outline-offset:-2px}
-/* A hover on a wall of twenty cards only answers "this one": no lift (frequent motion), just a light surface shift. */
-@media (hover:hover){.card:hover{transform:none}}
+/* A hover on a wall of twenty cards only answers "this one": the lift a card makes is small (the 2px of `.card:hover`),
+   left in — a wall of cards moving by 2px on a pointer passing over it is not distraction, and dropping it lost the one
+   sign that answers which card is under the pointer. */
 /* Scrollbars: the system's own is heavy next to this page. Thin, rounded, and quiet until a person scrolls over it —
    the thumb is a faint line, a stronger one on hover, so the content, not the bar, is what the eye lands on (#81).
    The standard properties are the ones that work: Chrome, Edge and Firefox all paint `scrollbar-width:thin` with
