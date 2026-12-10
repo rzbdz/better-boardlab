@@ -114,6 +114,14 @@ export function LogPanel({ board, die, query, at }: { board: string, die?: strin
   const rangeEmpty = useRef(false)
   const spanRef = useRef(span)
   spanRef.current = span
+  const spanKey = `${span.since ?? ''}|${span.until ?? ''}`
+  const spanKeyRef = useRef(spanKey)
+  spanKeyRef.current = spanKey
+  /**
+   * The span the list was last sized for. A range picked is a read of its own: until it answers, the rows on hand are the
+   * previous range's, and a jump against them would read a boot as outside the list it is about to be in (and give up).
+   */
+  const sizedFor = useRef('')
   // A read that answers after the panel moved to another board writes nothing: its lines are another board's.
   const keyRef = useRef('')
   keyRef.current = `${board}\0${die ?? ''}`
@@ -129,6 +137,7 @@ export function LogPanel({ board, die, query, at }: { board: string, die?: strin
       rangeBase.current = total ? got.base ?? 0 : null
       rangeEmpty.current = total === 0
       pages.show(rangeBase.current ?? 0, total)
+      sizedFor.current = spanKeyRef.current
       setError(null)
     } catch (failure) { if (key === keyRef.current) setError((failure as Error).message) }
   }, [pages, board, die])
@@ -143,6 +152,7 @@ export function LogPanel({ board, die, query, at }: { board: string, die?: strin
       if (start === null) pages.show(end.base ?? 0, end.total ?? 0)
       // A range that closes where a person said does not grow; an open one grows with the log.
       else if (!spanRef.current.until) { const from = Math.max(start, end.base ?? 0); pages.show(from, Math.max(0, logEnd - from)) }
+      sizedFor.current = spanKeyRef.current
       setSource(end.source)
       setError(null)
     } catch (failure) { if (key === keyRef.current) setError((failure as Error).message) }
@@ -317,7 +327,9 @@ export function LogPanel({ board, die, query, at }: { board: string, die?: strin
   useEffect(() => { wanted.current = at ?? null }, [at])
   useEffect(() => {
     const line = wanted.current
-    if (line == null || !sized) return
+    // The list must be the one the jump is judged against: a range just picked is still reading, and its answer would
+    // re-judge the line against the old range's rows (a boot read as outside a list it is about to be inside).
+    if (line == null || !sized || sizedFor.current !== spanKey) return
     if (line < pages.base || line >= pages.end) {
       if (range !== 'all') { setRange('all'); return }
       // The whole log is shown and this line is older than the first line it keeps: the log has dropped it, and there is
@@ -328,7 +340,7 @@ export function LogPanel({ board, die, query, at }: { board: string, die?: strin
     }
     wanted.current = null
     goTo(line, 'top')
-  }, [at, sized, pages.base, pages.total, range])
+  }, [at, sized, pages.base, pages.total, range, spanKey])
   const step = (direction: 'next' | 'previous') => {
     if (!hits.length) return
     const from = current >= 0 ? hits[current]! : pages.base + Math.floor(rowAt(view.top + view.height / 2))

@@ -541,12 +541,15 @@ describe('the frontend', () => {
     const { LogPanel } = await import('../frontends/modern/views/logs.tsx')
     const { rerender } = render(<LogPanel board="boardctrl-k1-pico" die="die0" at={null} />)
     const picker = () => document.querySelector('select[aria-label="搜索的时间范围"]') as HTMLSelectElement
-    // A range that holds none of the mock's log (its lines are hours old): the list is empty, and it says so.
+    // A range the mock's log really holds (its lines run from 08:00 a second apart, so 09:00 on holds 1,400 of them),
+    // which does not hold the boot at line 100: the list is those rows, not empty ones — the case where a jump judged
+    // against the old range gave up on the line before the whole log's rows arrived.
     await waitFor(() => expect(document.querySelector('.lfoot')).toBeTruthy(), wait)
-    fireEvent.change(picker(), { target: { value: '15' } })
-    await waitFor(() => expect(screen.getByTestId('log-lines').textContent).toContain('这段时间里没有日志'), wait)
+    fireEvent.change(picker(), { target: { value: 'custom' } })
+    fireEvent.change(document.querySelector('input[aria-label="开始"]')!, { target: { value: '2026-11-10T09:00:00' } })
+    await waitFor(() => expect(document.querySelector('.lfoot')?.textContent).toContain('这段时间 1,400 行'), wait)
     // A boot line picked on the console's rail is outside it: the list turns to the whole log and lands on the line —
-    // the jump used to land at the empty range's start, which read as the log having gone to the wrong place.
+    // the jump used to land at the range's start, which read as the log having gone to the wrong place.
     rerender(<LogPanel board="boardctrl-k1-pico" die="die0" at={100} />)
     await waitFor(() => expect(picker().value).toBe('all'), wait)
     await waitFor(() => expect(document.querySelector('.ll[data-line="100"]')).toBeTruthy(), wait)
