@@ -539,7 +539,7 @@ describe('the frontend', () => {
     go('#/')
     await waitFor(() => expect(document.querySelector('.logwrap')).toBeNull(), wait)
     const { LogPanel } = await import('../frontends/modern/views/logs.tsx')
-    const { rerender } = render(<LogPanel board="boardctrl-k1-pico" die="die0" at={null} />)
+    const { rerender, unmount } = render(<LogPanel board="boardctrl-k1-pico" die="die0" at={null} />)
     const picker = () => document.querySelector('select[aria-label="搜索的时间范围"]') as HTMLSelectElement
     // A range the mock's log really holds (its lines run from 08:00 a second apart, so 09:00 on holds 1,400 of them),
     // which does not hold the boot at line 100: the list is those rows, not empty ones — the case where a jump judged
@@ -557,6 +557,8 @@ describe('the frontend', () => {
     rerender(<LogPanel board="boardctrl-k1-pico" die="die0" at={4200} />)
     await waitFor(() => expect(document.querySelector('.ll[data-line="4200"]')).toBeTruthy(), wait)
     expect((document.querySelector('.logs') as HTMLElement).scrollTop).toBeGreaterThan(0)
+    // The panel was this test's own root: it leaves the page with the test, as the page's own board did.
+    unmount()
   })
 
   it('offers to stop a fastboot boot at U-Boot when the SDK\'s recipe has that break point', async () => {
