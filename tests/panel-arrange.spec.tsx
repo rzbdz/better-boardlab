@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 /**
- * The page's floating panel buttons are arranged as one set under the console's toolbar: the ones nobody dragged sit in
- * a row left to right, a step apart, so a page with a chat window and a debugger never puts one over the console's
- * output or over the other. A button a person dragged keeps its place, and is what the row arranges around; the row
- * follows the panels coming and going and the window resizing.
+ * The page's floating panel buttons are arranged as one set along the console pane's bottom edge: the ones nobody
+ * dragged sit in a row left to right, a step apart, so a page with a chat window and a debugger never puts one over the
+ * other. A button a person dragged keeps its place for the visit, and is what the row arranges around; the row is
+ * computed from the pane as it is each time, so the panels coming and going and a resize never leave it misaligned.
  */
 import { afterEach, describe, expect, it } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
@@ -18,6 +18,15 @@ const plug = (label: string) => screen.getAllByRole('button').find(item => item.
 const spot = (button: HTMLElement) => ({ x: parseFloat(button.style.left), y: parseFloat(button.style.top) })
 
 afterEach(() => { cleanup(); localStorage.clear() })
+
+/** A console pane, as a board's page has one: from the left edge to the right, under a 42px bar, to the window's bottom. */
+function con(rect: { left: number, top: number, bottom: number }) {
+  const el = document.createElement('div')
+  el.className = 'con'
+  el.getBoundingClientRect = () => ({ ...rect, right: window.innerWidth, width: window.innerWidth - rect.left, height: rect.bottom - rect.top, x: rect.left, y: rect.top, toJSON() {} }) as DOMRect
+  document.body.appendChild(el)
+  return el
+}
 
 describe('the page\'s floating panel buttons', () => {
   it('lays two panels out in a row instead of on one another', () => {
@@ -50,35 +59,67 @@ describe('the page\'s floating panel buttons', () => {
     const third = spot(plug('丙窗'))
     expect(third.y).toBe(start.y)
     expect(Math.abs(third.x - dragged.x)).toBeGreaterThan(100)
-    // Its place is remembered per panel type, so a reload puts it back there (the old shared key is not used).
-    expect(JSON.parse(localStorage.getItem('boardlab.panel.plug.one.panel')!)).toMatchObject({ x: dragged.x, y: dragged.y, moved: true })
+    // A dragged place is this visit's: nothing of it is saved, so a reload starts the row again (the old shared key too).
+    expect(localStorage.getItem('boardlab.panel.plug.one.panel')).toBeNull()
     expect(localStorage.getItem('boardlab.panel.plug')).toBeNull()
+    cleanup()
+    render(<Page elements={[custom('one.panel', { title: '甲窗' }, body), custom('three.panel', { title: '丙窗' }, body)]} />)
+    // The page after a reload: both back in the row.
+    expect(spot(plug('甲窗')).y).toBe(spot(plug('丙窗')).y)
   })
 
-  it('closes the gap when a panel leaves, and an old shared place does not crash it', () => {
-    // A place saved by an older page under the shared key, with a value that would break a reader that trusted it.
-    localStorage.setItem('boardlab.panel.plug', '{not json')
+  it('closes the gap when a panel leaves', () => {
     const { rerender } = render(<Page elements={[custom('two.panel', { title: '乙窗' }, body)]} />)
     const alone = spot(plug('乙窗'))
     // A second panel joins it: it takes the place beside, and the first stays where it was.
     rerender(<Page elements={[custom('one.panel', { title: '甲窗' }, body), custom('two.panel', { title: '乙窗' }, body)]} />)
     rerender(<Page elements={[custom('two.panel', { title: '乙窗' }, body)]} />)
-    // With the other panel gone, 乙窗 is back at the place it had alone — and the legacy key was cleared.
+    // With the other panel gone, 乙窗 is back at the place it had alone.
     expect(spot(plug('乙窗'))).toEqual(alone)
-    expect(localStorage.getItem('boardlab.panel.plug')).toBeNull()
   })
 
-  it('wraps to a new row under the toolbar when the window is too narrow, never rising over the console', () => {
+  it('wraps to a row above when the window is too narrow, never over the console\'s top bar', () => {
     const was = window.innerWidth
     try {
       window.innerWidth = 260
       render(<Page elements={[custom('one.panel', { title: '甲窗' }, body), custom('two.panel', { title: '乙窗' }, body), custom('three.panel', { title: '丙窗' }, body)]} />)
       const spots = [spot(plug('甲窗')), spot(plug('乙窗')), spot(plug('丙窗'))]
-      // The first row sits under the toolbar (y >= 42), and a wrapped button is lower still — the row grows downward.
-      for (const at of spots) expect(at.y).toBeGreaterThanOrEqual(42)
-      expect(Math.max(...spots.map(at => at.y))).toBeGreaterThan(Math.min(...spots.map(at => at.y)))
+      // The rows stack upward from the bottom (jsdom's window is 768 high), each inside it.
+      for (const at of spots) expect(at.y).toBeLessThan(768)
+      expect(Math.min(...spots.map(at => at.y))).toBeLessThan(Math.max(...spots.map(at => at.y)))
       // Every button is inside the window.
       for (const at of spots) expect(at.x).toBeLessThan(260)
+    } finally { window.innerWidth = was; window.dispatchEvent(new Event('resize')) }
+  })
+
+  it('sits along the console pane\'s bottom-left, and follows the pane when it resizes', () => {
+    const pane = con({ left: 300, top: 42, bottom: 500 })
+    render(<Page elements={[custom('one.panel', { title: '甲窗' }, body), custom('two.panel', { title: '乙窗' }, body)]} />)
+    // A margin off the pane's own left and bottom edges — the same on both — and one row left to right.
+    const first = spot(plug('甲窗')), second = spot(plug('乙窗'))
+    expect(first.x).toBe(300 + 16)
+    expect(first.y).toBe(500 - 36 - 16)
+    expect(second).toEqual({ x: first.x + 120 + 12, y: first.y })
+    // The console takes the whole window (`占满`): the pane's box changes without the window's, and the row moves with it.
+    pane.getBoundingClientRect = () => ({ left: 0, top: 0, bottom: 768, right: window.innerWidth, width: window.innerWidth, height: 768, x: 0, y: 0, toJSON() {} }) as DOMRect
+    act(() => { window.dispatchEvent(new Event('resize')) })
+    const moved = spot(plug('甲窗'))
+    expect(moved).toEqual({ x: 16, y: 768 - 36 - 16 })
+    expect(spot(plug('乙窗'))).toEqual({ x: moved.x + 120 + 12, y: moved.y })
+    pane.remove()
+  })
+
+  it('starts a narrow console\'s row at the pane\'s top and grows down, so no button is off the screen', () => {
+    // A pane shorter than two rows: wrapping above the row would put a button over the bar and off the pane.
+    con({ left: 0, top: 42, bottom: 100 })
+    const was = window.innerWidth
+    try {
+      window.innerWidth = 200
+      render(<Page elements={[custom('one.panel', { title: '甲窗' }, body), custom('two.panel', { title: '乙窗' }, body), custom('three.panel', { title: '丙窗' }, body)]} />)
+      const spots = [spot(plug('甲窗')), spot(plug('乙窗')), spot(plug('丙窗'))]
+      // From the pane's top, going down.
+      expect(Math.min(...spots.map(at => at.y))).toBe(42)
+      expect(Math.max(...spots.map(at => at.y))).toBeGreaterThan(42)
     } finally { window.innerWidth = was; window.dispatchEvent(new Event('resize')) }
   })
 })

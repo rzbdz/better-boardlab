@@ -66,29 +66,6 @@ export class PanelBoundary extends Component<{ title: string, children: ReactNod
 }
 
 interface Spot { x: number, y: number }
-/**
- * Where each panel's button was left when a person dragged it, by panel type. Before this was per type, every panel
- * shared one key, so a second panel overwrote the first's place — and both landed on the console's corner, on top of
- * each other. The old key is read by nobody and cleared on first use.
- */
-const PLUG_KEY = (type: string) => `boardlab.panel.plug.${type}`
-const LEGACY_PLUG_KEY = 'boardlab.panel.plug'
-function recallPlug(type: string): (Spot & { moved: boolean }) | null {
-  try { localStorage.removeItem(LEGACY_PLUG_KEY) } catch { /* private window */ }
-  try {
-    const raw = localStorage.getItem(PLUG_KEY(type))
-    if (!raw) return null
-    const spot = JSON.parse(raw) as Partial<Spot & { moved: boolean }> | null
-    // A place saved by an older page or a hand-edited one: anything but two finite numbers is no place at all.
-    if (!spot || typeof spot !== 'object') return null
-    if (typeof spot.x !== 'number' || !Number.isFinite(spot.x) || typeof spot.y !== 'number' || !Number.isFinite(spot.y)) return null
-    return { x: spot.x, y: spot.y, moved: spot.moved === true }
-  } catch { return null }
-}
-function rememberPlug(type: string, spot: Spot) {
-  try { localStorage.setItem(PLUG_KEY(type), JSON.stringify({ ...spot, moved: true })) } catch { /* private window */ }
-}
-
 /** A button's box on the page, measured once it is drawn (`w`/`h` fall back to the pill's size before then). */
 interface Box { x: number, y: number, w: number, h: number }
 const BUTTON_H = 36
@@ -96,17 +73,20 @@ const BUTTON_W = 120
 /** The gap between buttons laid out in a row: how far the next one starts past the last. */
 const STEP = 12
 const PAD = 8
-/** The console toolbar's own height (`.ctb`): a button without a place is born just under it, never over the console. */
-const BAR_H = 42
+/** The margin between the row and the console's own left and bottom edges: the console's padding, so the row reads as
+ *  part of it rather than as something dropped on the corner. */
+const EDGE = PAD * 2
 
 /**
- * Where an unmoved button is born: at the page's left edge, just under the top bar, in a row that grows to the right.
- * (A person reads a row from the left edge; anchoring it to the console's toolbar put it mid-page.) A button must never
- * be laid over the console's output, which is what the old stack rising from the console's corner did.
+ * Where a button is drawn before its first layout (`buttonLayout` runs in a layout effect, before the paint): at the
+ * console pane's bottom-left corner, the same place the row puts it. A page with no console pane (the overview) uses the
+ * window's bottom-left corner.
  */
 function anchorSpot(): Spot {
-  const top = document.querySelector('.top')?.getBoundingClientRect()
-  return { x: PAD * 3, y: (top && top.height > 0 ? top.bottom : BAR_H) + PAD * 2 }
+  const con = document.querySelector('.con')?.getBoundingClientRect()
+  const has = con && con.width > 0 && con.height > 0
+  const bottom = has ? con.bottom : window.innerHeight
+  return { x: (has ? con.left : 0) + EDGE, y: Math.max(PAD, bottom - BUTTON_H - EDGE) }
 }
 function boxAt(spot: Spot, w: number, h: number): Box { return { x: spot.x, y: spot.y, w, h } }
 // Two pills come no closer than `PAD` in either direction: one that only just misses is still two labels read as one.
@@ -114,68 +94,97 @@ function clash(a: Box, b: Box) {
   return a.x < b.x + b.w + PAD && a.x + a.w + PAD > b.x && a.y < b.y + b.h + PAD && a.y + a.h + PAD > b.y
 }
 
+/** The console pane's box now (`null`: no pane on this page). */
+function paneBox(): { left: number, top: number, bottom: number } | null {
+  const con = document.querySelector('.con')?.getBoundingClientRect()
+  if (!con || con.width <= 0 || con.height <= 0) return null
+  return { left: con.left, top: con.top, bottom: con.bottom }
+}
 /**
- * The page's floating buttons, arranged as one set. Each button registers with its type and whether a person dragged it
- * there; the arrangement places the dragged ones where they were left, then lays the rest out in a row under the
- * console's toolbar, left to right, `STEP` apart, wrapping to a new row only when the window is too narrow to hold them.
- * A row keeps every button clear of the console's output. The order is the types' names — the same on every reload — so
- * a person's page looks the same each time. It is recomputed when a panel comes or goes and when the window resizes,
- * never while someone is dragging.
+ * The page's floating buttons, arranged as one set along the console pane's bottom edge. Each button registers with its
+ * type and whether a person dragged it in this visit; the arrangement places the dragged ones where they were left, then
+ * lays the rest out in a row at the pane's bottom-left, left to right, `STEP` apart, wrapping to a row above only when
+ * the window is too narrow to hold them. The order is the types' names — the same on every reload.
+ *
+ * The row is computed from the pane's box as it is now, every time: nothing of it is remembered, so a reload starts from
+ * the corner, and a pane that moved or resized since the last layout (the console's full view, the side panel opening, a
+ * window resize) can never leave the row where the old pane put it. When the window is too short to stack rows above the
+ * bottom, the row starts from the pane's top and grows down, so no button is off the screen.
  */
 const buttonLayout = {
   entries: new Map<string, { el: HTMLButtonElement | null, moved: Spot | null }>(),
   places: new Map<string, Spot>(),
   listeners: new Set<() => void>(),
+  observer: null as ResizeObserver | null,
   subscribe(listener: () => void) { this.listeners.add(listener); return () => { this.listeners.delete(listener) } },
   snapshot() { return this.places },
   register(type: string, el: HTMLButtonElement | null, moved: Spot | null) {
     this.entries.set(type, { el, moved })
-    if (this.entries.size === 1) window.addEventListener('resize', onResize)
+    if (this.entries.size === 1) this.watch(true)
     this.relayout()
     return () => {
       this.entries.delete(type)
-      if (this.entries.size === 0) window.removeEventListener('resize', onResize)
+      if (this.entries.size === 0) this.watch(false)
       this.relayout()
     }
   },
+  /** Watch the window and the console pane while buttons are on the page (`on`) or stop. */
+  watch(on: boolean) {
+    if (on) window.addEventListener('resize', onResize)
+    else window.removeEventListener('resize', onResize)
+    this.observer?.disconnect(); this.observer = null
+    if (on && typeof ResizeObserver !== 'undefined') {
+      // The row follows the pane changing size without the window doing so (the console's full view).
+      const con = document.querySelector('.con')
+      if (con) { this.observer = new ResizeObserver(onResize); this.observer.observe(con) }
+    }
+  },
   relayout() {
-    const anchor = anchorSpot()
+    const pane = paneBox()
+    const win = { w: document.documentElement.clientWidth || window.innerWidth, h: window.innerHeight }
     const next = new Map<string, Spot>()
     const taken: Box[] = []
     const measured = (el: HTMLButtonElement | null) => {
       const rect = el?.getBoundingClientRect()
       return { w: rect && rect.width > 0 ? rect.width : BUTTON_W, h: rect && rect.height > 0 ? rect.height : BUTTON_H }
     }
-    // Dragged buttons are placed as they were left, and are obstacles the rest arrange around.
     const types = [...this.entries.keys()].sort()
+    // Dragged buttons are placed as they were left, and are obstacles the rest arrange around.
     for (const type of types) {
       const entry = this.entries.get(type)!
       if (!entry.moved) continue
       const { w, h } = measured(entry.el)
       const spot = {
-        x: Math.max(PAD, Math.min(window.innerWidth - w - PAD, entry.moved.x)),
-        y: Math.max(PAD, Math.min(window.innerHeight - h - PAD, entry.moved.y)),
+        x: Math.max(PAD, Math.min(win.w - w - PAD, entry.moved.x)),
+        y: Math.max(PAD, Math.min(win.h - h - PAD, entry.moved.y)),
       }
       next.set(type, spot)
       taken.push(boxAt(spot, w, h))
     }
-    // Every other button goes into the row under the toolbar: left to right, past the last free spot, wrapping to the
-    // next row when the window runs out. A wrapped row still sits under the bar, never rising over it.
-    let x = anchor.x, y = anchor.y, rowH = BUTTON_H
-    for (const type of types) {
-      const entry = this.entries.get(type)!
-      if (entry.moved) continue
-      const { w, h } = measured(entry.el)
-      // Wrap when this button would run off the window's right edge (never past the left one).
-      if (x > anchor.x && x + w + PAD > window.innerWidth) { x = anchor.x; y += rowH + PAD; rowH = BUTTON_H }
-      // Skip a place a dragged button already takes: step right past it rather than lay one on top.
-      while (x + w + PAD <= window.innerWidth && taken.some(box => clash(boxAt({ x, y }, w, h), box))) {
-        if (x + w + STEP + PAD > window.innerWidth) { x = anchor.x; y += rowH + PAD; rowH = BUTTON_H } else x += STEP
+    const free = types.filter(type => !this.entries.get(type)!.moved)
+    if (free.length) {
+      const left = pane ? pane.left : 0
+      const bottom = pane ? pane.bottom : win.h
+      const top = pane ? Math.max(PAD, pane.top) : PAD
+      const x0 = left + EDGE
+      let x = x0, y = Math.max(PAD, bottom - BUTTON_H - EDGE), rowH = BUTTON_H
+      // No room for a row above the bottom: the rows start at the pane's top and grow down from there.
+      const down = y < top
+      if (down) y = top
+      for (const type of free) {
+        const { w, h } = measured(this.entries.get(type)!.el)
+        // Wrap when this button would run off the window's right edge (never past the left one).
+        if (x > x0 && x + w + PAD > win.w) { x = x0; y += down ? rowH + PAD : -(rowH + PAD); rowH = BUTTON_H }
+        // Skip a place a dragged button already takes: step right past it rather than lay one on top.
+        while (x + w + PAD <= win.w && taken.some(box => clash(boxAt({ x, y }, w, h), box))) {
+          if (x + w + STEP + PAD > win.w) { x = x0; y += down ? rowH + PAD : -(rowH + PAD); rowH = BUTTON_H } else x += STEP
+        }
+        rowH = Math.max(rowH, h)
+        const spot = { x, y: Math.max(top, Math.min(win.h - h - PAD, y)) }
+        next.set(type, spot)
+        taken.push(boxAt(spot, w, h))
+        x += w + STEP
       }
-      rowH = Math.max(rowH, h)
-      next.set(type, { x, y })
-      taken.push(boxAt({ x, y }, w, h))
-      x += w + STEP
     }
     // The snapshot is replaced only when it really changed: `useSyncExternalStore` compares it by identity, and a new
     // map on every resize tick would redraw every window frame for nothing.
@@ -190,19 +199,23 @@ const buttonLayout = {
   },
 }
 const onResize = () => buttonLayout.relayout()
-/** Forget every button's arrangement (the page that drew them is gone); a dragged place lives in its own component. */
-export function clearButtonPlaces() { buttonLayout.entries.clear(); window.removeEventListener('resize', onResize); buttonLayout.relayout() }
+/** Forget every button's arrangement (the page that drew them is gone). */
+export function clearButtonPlaces() {
+  buttonLayout.entries.clear()
+  window.removeEventListener('resize', onResize)
+  buttonLayout.observer?.disconnect(); buttonLayout.observer = null
+  buttonLayout.relayout()
+}
 
 /**
  * A white, shadowed button that opens the panel. It is not a board's — it is a resource over the page — so it can be
- * dragged anywhere, and remembers per panel type where it was left. Until someone moves it, it sits in a row just under
- * the console's toolbar with the page's other panel buttons (`buttonLayout`): two panels opened for the first time no
- * longer land on one another, and neither is laid over the console's output.
+ * dragged anywhere for the length of the visit, and every load puts it back in the row along the console's bottom edge
+ * (`buttonLayout`): a remembered place went stale against a resized window, leaving the row misaligned.
  */
 export function PanelButton({ type, open, onClick, label, icon }: { type: string, open: boolean, onClick: () => void, label: string, icon: string }) {
   const ref = useRef<HTMLButtonElement | null>(null)
-  // The place a person dragged it to, kept per type. Arrangement moves only the buttons without one.
-  const [moved, setMoved] = useState<Spot | null>(() => { const spot = recallPlug(type); return spot?.moved ? { x: spot.x, y: spot.y } : null })
+  // Where a person dragged it in this visit. Not kept anywhere: a reload starts from the row.
+  const [moved, setMoved] = useState<Spot | null>(null)
   const [dragging, setDragging] = useState<Spot | null>(null)
   const drag = useRef<{ dx: number, dy: number } | null>(null)
   // `dragged` outlives the mouseup that clears `drag`: the click that follows the release must not also open the panel.
@@ -227,9 +240,7 @@ export function PanelButton({ type, open, onClick, label, icon }: { type: string
     }
     const up = () => {
       if (drag.current && dragged.current && here.current) {
-        const spot = here.current
-        rememberPlug(type, spot)
-        setMoved(spot); setDragging(null)
+        setMoved(here.current); setDragging(null)
       }
       drag.current = null
     }
