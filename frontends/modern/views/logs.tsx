@@ -89,6 +89,15 @@ export function LogPanel({ board, die, query, at }: { board: string, die?: strin
     if (copy) found.copyOf(copy.base, copy.total)
     return found
   }, [board, die])
+  // The copy's numbering moves as the log grows, or a page's own re-read renumbers it (`logcache.ts`): the view is told
+  // the copy's size again as it changes, so a page the copy still holds is served after the move rather than refused as
+  // another log's (the bound copy was taken once, when the panel was made, and a jump after the log grew fell back to
+  // reading a range that did not hold its line).
+  useEffect(() => {
+    const bind = () => { const copy = logCopy(board, die); if (copy) pages.copyOf(copy.base, copy.total) }
+    bind()
+    return onLogCopy((who, chip) => { if (who === board && (chip ?? '') === (die ?? '')) bind() })
+  }, [pages, board, die])
   const span = useMemo(() => range === 'custom' ? { since: asStamp(since), until: asStamp(until) } : rangeOf(range === 'all' ? null : Number(range)), [range, since, until])
   const ranged = !!(span.since || span.until)
   const text = grep.trim(), rx = pattern(text, regex)
@@ -300,15 +309,26 @@ export function LogPanel({ board, die, query, at }: { board: string, die?: strin
   }
   // A line to open on (a boot the console's rail picked): the log goes to it once the rows are there, at its top — a
   // boot is read from where it starts. The page it lands on is asked for first, so the jump arrives on lines; a copy of
-  // the log the board's page read (`logcache.ts`) answers that without a read.
+  // the log the board's page read (`logcache.ts`) answers that without a read. A line outside the range the list shows
+  // (a boot older than the last day the panel opens on) is not one of its rows at all: the whole log is shown instead,
+  // and the jump waits for that list to be sized — a jump into a range that does not hold the line landed at the range's
+  // start, which reads as the log having gone to the wrong place.
   const wanted = useRef<number | null>(null)
   useEffect(() => { wanted.current = at ?? null }, [at])
   useEffect(() => {
     const line = wanted.current
     if (line == null || !sized) return
+    if (line < pages.base || line >= pages.end) {
+      if (range !== 'all') { setRange('all'); return }
+      // The whole log is shown and this line is older than the first line it keeps: the log has dropped it, and there is
+      // nowhere to go. A list not read yet (no rows, or rows that end before the line) is waited for, not given up on:
+      // the whole log is read after the range was picked, and the line is in it when that read lands.
+      if (pages.total > 0 && line < pages.base) wanted.current = null
+      return
+    }
     wanted.current = null
     goTo(line, 'top')
-  }, [at, sized, pages.base, pages.total])
+  }, [at, sized, pages.base, pages.total, range])
   const step = (direction: 'next' | 'previous') => {
     if (!hits.length) return
     const from = current >= 0 ? hits[current]! : pages.base + Math.floor(rowAt(view.top + view.height / 2))

@@ -12,8 +12,8 @@ import { SearchAddon, type ISearchOptions } from '@xterm/addon-search'
 import { Terminal } from '@xterm/xterm'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { BootRail } from './bootrail.tsx'
-import { BootMarksAddon, bootLineKey, bootMarks, forgetBootMarks, type BootLine, type BootMark } from './boots.ts'
-import { logCopy, onLogCopy } from './logcache.ts'
+import { BootMarksAddon, bootLineKey, bootMarks, bootStampKey, forgetBootMarks, type BootLine, type BootMark } from './boots.ts'
+import { logCopy, onLogCopy, refreshLogCopy } from './logcache.ts'
 import { clockOf, createGutter, GAP, nowClock } from './console-time.ts'
 import { CONSOLE_WORDS, consoleErrorText, createConsoleSession, type ConsoleSession } from './console-session.ts'
 
@@ -185,7 +185,17 @@ function open(board: string, die: string | undefined): Live {
     },
     focus() { term.focus() },
     reconnect() { session.reconnect() },
-    clear() { term.clear(); boots.reset(); gutter.clear(); settle(true); term.focus() },
+    clear() {
+      term.clear()
+      boots.reset()
+      gutter.clear()
+      settle(true)
+      term.focus()
+      // The screen no longer holds the boots it found, and a boot that ran while the console watched may not be in the
+      // log's copy yet: the copy's boot lines are asked for again, so the rail keeps the whole history after a 清屏
+      // instead of losing the boot that just ran (`logcache.ts`).
+      void refreshLogCopy(board, die).catch(() => undefined)
+    },
     bottom() { following = true; settle(true); term.focus() },
     // A console is opened on the newest output, and opened again on it after the page put it back (another board,
     // the log tab): a person entering a board wants its console where it is now, not where they last left the scroll.
@@ -331,8 +341,9 @@ function open(board: string, die: string | undefined): Live {
     onStatus: (status, reason) => { live.status = status; live.reason = reason; live.onStatus(status, reason) },
     // A reconnect landed on a new watch, whose history is the whole log: the screen is this watch's now, not the old
     // one's (the session clears before drawing the replay). The times and the boots go with it, and the view is taken to
-    // the newest line — a person returning to a board wants its console where it is now.
-    onReset: () => { gutter.clear(); boots.reset(); live.bottom() },
+    // the newest line — a person returning to a board wants its console where it is now. The log's copy is asked for
+    // again as on a clear: what the rail draws is the log's boots, which the replay does not hold as markers.
+    onReset: () => { gutter.clear(); boots.reset(); live.bottom(); void refreshLogCopy(board, die).catch(() => undefined) },
     onError: error => live.onError(consoleErrorText(error)),
   })
   term.onData(session.input)
@@ -541,7 +552,20 @@ function ConsoleBoots({ live, board, die, className, onOpenLog }: { live: Live, 
     // The same boot line (the same place in the log) is the log's: the buffer found what the copy already holds. A line
     // only the buffer has (a boot that ran while the console watched, which the copy predates) is drawn as its own.
     const held = new Set(logLines.map(line => line.line))
-    const kept = found.filter(line => !held.has(offset + line.marker)).map(line => ({ line: offset + line.marker, id: line.id, text: line.text }))
+    // A buffer line is matched to the copy's line by what the line is — its kind, and the time the backend stamped it
+    // with — not only by the buffer's place in the log's tail: a console opened on the newest output holds less than the
+    // log's tail, and the tail's arithmetic put a boot the copy already names at a second, made-up line (a rail with one
+    // boot more than the log has, which vanished when the screen was cleared). A line with no stamp keeps the place.
+    const stamped = new Map<string, number>()
+    for (const line of logLines) { const key = bootStampKey(line); if (key) stamped.set(key, line.line) }
+    const kept: BootLine[] = []
+    for (const item of found) {
+      const key = bootStampKey({ id: item.id, text: item.text })
+      if (key && stamped.has(key)) continue
+      const line = offset + item.marker
+      if (held.has(line)) continue
+      kept.push({ line, id: item.id, text: item.text })
+    }
     const all = [...logLines, ...kept].sort((a, b) => a.line - b.line)
     const logSet = new Set(logLines.map(line => bootLineKey(line)))
     return { lines: all, isLog: (line: BootLine) => logSet.has(bootLineKey(line)) }

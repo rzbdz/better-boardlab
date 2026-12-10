@@ -48,6 +48,8 @@ interface Copy {
   /** Bumped every time the range is read afresh: reads begun under an older number write nothing. */
   generation: number
   at: number
+  /** When its size and boot lines were last asked for again (`refreshLogCopy`): one ask a moment, however often asked. */
+  refreshed: number
   ready: Promise<void> | null
   /** Stops the reads of a copy the page no longer wants (another board, or this one read again). */
   stop: boolean
@@ -120,7 +122,7 @@ export function prepareLog(board: string, die?: string): Promise<void> {
   const since = new Date(Date.now() - PREPARE_MS)
   const copy: Copy = {
     key, base: 0, total: 0, pages: new Map(), boots: [], bytes: 0, from: Infinity,
-    span: { since: stampOf(since) }, generation: 0, at: Date.now(), ready: null, stop: false,
+    span: { since: stampOf(since) }, generation: 0, at: Date.now(), refreshed: 0, ready: null, stop: false,
   }
   copies.set(key, copy)
   const ready = readRange(copy).finally(() => { copy.ready = null })
@@ -133,6 +135,42 @@ function readMore(copy: Copy): Promise<void> {
   const ready = readRange(copy).finally(() => { copy.ready = null })
   copy.ready = ready
   return ready
+}
+
+/** The gap between two asks for a copy's size and boot lines (`refreshLogCopy`): a view redrawn at once asks once. */
+const REFRESH_MS = 15_000
+/**
+ * Ask boardd again for the copy's size and its boot lines, and no lines: two small answers, so a view redrawn at once
+ * (the console's screen cleared, the log tab reopened) draws the boots the log has now, without waiting for the whole
+ * range to be read again. A copy read a moment ago is left as it is.
+ */
+export function refreshLogCopy(board: string, die?: string): Promise<void> {
+  const copy = copies.get(keyOf(board, die))
+  // No copy: the board's page has not read one (or let it go), and a console's clear must not start reading a day of log
+  // for a view nobody opened. The log tab prepares its own copy when it is shown.
+  if (!copy || copy.stop) return Promise.resolve()
+  const now = Date.now()
+  if (copy.ready || now - copy.refreshed < REFRESH_MS) return copy.ready ?? Promise.resolve()
+  copy.refreshed = now
+  const generation = copy.generation
+  const alive = () => !copy.stop && copy.generation === generation
+  return Promise.all([
+    boundsOf(board, die, copy.span).then(bounds => {
+      if (!alive()) return
+      const total = bounds.total ?? 0, base = bounds.base ?? 0
+      copy.at = Date.now()
+      // The range moved (the log grew into it, or its start fell off): what was read by number no longer holds.
+      if (base !== copy.base) { copy.pages.clear(); copy.bytes = 0; copy.from = Infinity; copy.base = base; copy.total = total }
+      else if (total !== copy.total) copy.total = total
+      else return
+      for (const fn of listeners) fn(board, die)
+    }),
+    bootsOf(board, die).then(result => {
+      if (!alive() || !Array.isArray(result.marks)) return
+      copy.boots = result.marks
+      for (const fn of listeners) fn(board, die)
+    }),
+  ]).then(() => undefined, () => undefined)
 }
 
 /** The stamp a range is written in, as `logs.rangeOf` writes it. */

@@ -6,7 +6,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { bootMarks, forgetBootMarks } from '../src/ui/boots.ts'
-import { forgetLogCopy, logCopy, prepareLog } from '../src/ui/logcache.ts'
+import { forgetLogCopy, logCopy, prepareLog, refreshLogCopy } from '../src/ui/logcache.ts'
 import { LogPages, PAGE } from '../src/ui/logview.ts'
 
 /** A log of `total` lines, stamped a second apart, read as boardd answers a page or the boot lines. */
@@ -149,5 +149,34 @@ describe('the board\'s copy of its last day of log', () => {
     const copy = logCopy('board-f')!
     expect(copy.total).toBe(300)
     expect(copy.page(0)?.lines.length).toBe(300)
+  })
+
+  it('asks again for the size and the boot lines, and no lines, when a view is redrawn', async () => {
+    // A console's screen cleared, the log tab reopened: the range's boot lines are asked for again, so a boot that ran
+    // since the copy was read is in the rail. The lines are not read again — the copy still holds them.
+    const fake = boardd(20_000)
+    await prepareLog('board-d')
+    const before = logCopy('board-d')!
+    expect(before.total).toBe(20_000)
+    const reads = fake.asked.filter(item => item.includes('at=')).length
+    // The log grew, and a boot ran at its end.
+    fake.state.total = 20_002
+    await refreshLogCopy('board-d')
+    const after = logCopy('board-d')!
+    expect(after.total).toBe(20_002)
+    expect(after.base).toBe(0)
+    // The pages of a copy that kept its numbering are still served: the size was taken, the lines were not read again.
+    expect(after.holds(Math.floor(19_999 / PAGE))).toBe(true)
+    expect(fake.asked.filter(item => item.includes('at=')).length).toBe(reads)
+    // Asked again at once: nothing more is asked (a view redrawing in a burst is one ask).
+    await refreshLogCopy('board-d')
+    expect(fake.asked.filter(item => item.includes('at=')).length).toBe(reads)
+  })
+
+  it('asks nothing when its page has no copy: a clear does not start reading a day nobody opened', async () => {
+    const fake = boardd(600)
+    await refreshLogCopy('board-b')
+    expect(logCopy('board-b')).toBeNull()
+    expect(fake.asked).toEqual([])
   })
 })

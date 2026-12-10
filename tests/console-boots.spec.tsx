@@ -5,7 +5,7 @@
  * output only), and its rail must still be there, drawn from the log's copy the board's page read (`logcache.ts`), a
  * click on it opening the 日志 tab at that line (`onBootHistory`). A boot the buffer itself found is drawn too.
  */
-import { act, fireEvent, render } from '@testing-library/react'
+import { act, fireEvent, render, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const term = vi.hoisted(() => ({
@@ -78,6 +78,7 @@ vi.mock('../src/ui/logcache.ts', async () => {
       release: () => {},
     },
     onLogCopy: (fn: (board: string, die?: string) => void) => { copy.listeners.add(fn); return () => copy.listeners.delete(fn) },
+    refreshLogCopy: () => Promise.resolve(),
   }
 })
 globalThis.ResizeObserver ??= class { observe() {} disconnect() {} unobserve() {} } as unknown as typeof ResizeObserver
@@ -137,6 +138,34 @@ describe('the boot rail over the live console', () => {
     fireEvent.click(tick)
     expect(opened).not.toHaveBeenCalled()
     expect(term.scrollToLine).toHaveBeenCalledWith(38)
+  })
+
+  it('does not draw a boot twice when the buffer\'s copy of it sits at another place than the log\'s', async () => {
+    // A console opened on the newest output holds less than the log's tail (the log's line 9989 is the buffer's row 40
+    // only when the buffer is the log's last 51 lines). Read by place, the same boot line was drawn a second time at a
+    // made-up line — one boot more than the log has — and it vanished when the screen was cleared. The line is the same
+    // boot line: same kind, same stamped second.
+    addon.live.length = 0
+    addon.live.push({ id: 'spl', text: 'U-Boot SPL 2022.10 (Nov 10 2026)', marker: { line: 40, isDisposed: false, dispose() {} } })
+    copy.value = {
+      base: 0, total: 10000, span: {}, first: 100,
+      boots: [{ line: 9989, id: 'spl', text: 'U-Boot SPL 2022.10 (Nov 10 2026)' }, { line: 10050, id: 'linux', text: 'Linux version 6.6.36' }],
+    }
+    const { container } = render(<SerialConsole board="boots-d" bootsClassName="tboots" onBootHistory={() => {}} />)
+    await act(async () => {})
+    addon.listeners.forEach(fn => fn())
+    await act(async () => {})
+    // One boot, as the log has one: the buffer's line is the copy's SPL, not a second boot made by the tail's arithmetic.
+    // (The boot marks arrive after the rail is first drawn: the count waits for them, or every line is a boot of its own.)
+    await waitFor(() => expect(container.querySelector('.tboots .kn')?.textContent).toContain('1次启动'))
+    fireEvent.click(container.querySelector('.tboots .kn')!)
+    await act(async () => {})
+    const boots = [...container.querySelectorAll('.tboots .panel .boot')]
+    expect(boots).toHaveLength(1)
+    expect(boots[0]!.querySelectorAll('.st')).toHaveLength(2)
+    // The copy's line is the one the rail draws, at the log's own place.
+    expect([...container.querySelectorAll('.tboots .tick')].map(tick => tick.getAttribute('aria-label')))
+      .toContain('Linux，第 10051 行')
   })
 
   it('is drawn for a board with no boot at all in the log either: nothing, without an error', async () => {
