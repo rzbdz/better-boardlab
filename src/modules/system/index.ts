@@ -57,6 +57,10 @@ export function system(options: { root: string | null, release?: { version: stri
   const root = options.root
   // releases/<v>/ in an installed boardlab: its prefix holds release-source and install.sh.
   const prefix = root && existsSync(join(dirname(dirname(root)), 'release-source')) ? dirname(dirname(root)) : null
+  // A source that is not one (a directory on this machine, an install made from a tarball's own path) answers no URL:
+  // asking for `<path>/release.json` with `fetch` threw `Failed to parse URL`, which the page showed on every check for
+  // as long as the source stayed that way. Such a source has no release to offer and says so in words instead.
+  const usable = (from: string) => /^([a-z][a-z0-9+.-]*:\/\/|git@[\w.-]+:)/i.test(from) ? null : `这个版本的来源是本机路径（${from}），没有可查询的发布地址：在「设置 → 更新」里换成一个 https 目录或 git 仓库的地址`
   const token = () => prefix ? read(join(prefix, 'release-token')) : null
   const get = options.fetch ?? (async (url: string, headers: Record<string, string> = {}) => {
     // A git source (`git@host:group/repo.git#release`): its release branch, fetched shallow.
@@ -92,7 +96,8 @@ export function system(options: { root: string | null, release?: { version: stri
       const check = async (force: boolean) => {
         if (!source) return state()
         if (!force && checkedAt && lab.kernel.now() - Date.parse(checkedAt) < ttl) return state()
-        try {
+        const bad = usable(source)
+        if (bad) { latest = null; error = bad } else try {
           const release = await fetchRelease(source, token())
           latest = { version: release.version, revision: release.revision }; error = null
         } catch (failure) { error = (failure as Error).message }
@@ -113,6 +118,8 @@ export function system(options: { root: string | null, release?: { version: stri
             if (!sourcePattern.test(from)) throw new BoardError('invalid', `来源不认识：${from || '（空）'}。要 https 目录、git@host:组/仓库.git#分支、ssh://…#分支、https://….git#分支 或 https://host/api/v4/projects/<id>#分支`)
             const given = typeof body.token === 'string' ? body.token.trim() : undefined
             if (given && !/^[\x21-\x7e]+$/.test(given)) throw new BoardError('invalid', '令牌里不能有空白或特殊字符')
+            const bad = usable(from)
+            if (bad) throw new BoardError('invalid', `这个来源不是可查询的地址：${from}。要 https 目录、git@host:组/仓库.git#分支、ssh://…#分支 或 https://….git#分支`)
             let release: { version: string, revision: string }
             try { release = await fetchRelease(from, given === undefined ? token() : given || null) } catch (failure) { throw new BoardError('invalid', `那里拿不到 release.json：${(failure as Error).message}`) }
             if (body.check === true) return { source: from, version: release.version, revision: release.revision, message: `${from} 上是 ${release.version}（${release.revision}）` }

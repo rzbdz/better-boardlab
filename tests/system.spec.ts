@@ -115,6 +115,22 @@ describe('the system module', () => {
     expect(asked).toBe(3)
   })
 
+  it('says a source that is a path on this machine has no release to ask, instead of failing to parse its URL', async () => {
+    // A boardlab installed from a directory here (`sh install.sh --from /tmp/rc29/...`) keeps that path as its source.
+    // Asking it for `<path>/release.json` with `fetch` throws `Failed to parse URL`, which the page showed as the check
+    // failing on every load. It is not a failure to retry: the source cannot answer, so it says so in words.
+    const fetch = vi.fn(async () => { throw new Error('must not be asked') })
+    const lab = new BoardLab({ db: openDatabase(join(dir, 'b2.sqlite')), modules: [system({ root: installed('0.2.0', 'aaa1111', '/tmp/rc29/boardlab-0.2.0.tar.gz'), fetch })] })
+    const version = await call(lab, 'GET', '/api/system/version?check=1') as { latest: unknown, error: string, newer: boolean }
+    expect(fetch).not.toHaveBeenCalled()
+    expect(version.latest).toBeNull()
+    expect(version.newer).toBe(false)
+    expect(version.error).toMatch(/本机路径/)
+    expect(version.error).toMatch(/设置 → 更新/)
+    // Setting a source that is a path is refused in words, and the kept source is untouched.
+    await expect(call(lab, 'POST', '/api/system/source', { source: 'https://x.test/a; rm -rf /' })).rejects.toThrow(/来源不认识/)
+  })
+
   it('asks a project API for release.json on its branch, with the kept token', async () => {
     const asked: Array<[string, Record<string, string> | undefined]> = []
     const root = installed('0.2.0', 'aaa1111', 'https://git.example.test/api/v4/projects/7#release')
