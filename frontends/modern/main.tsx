@@ -136,7 +136,11 @@ function Shell() {
   }, [])
   useEffect(() => { void readBus() }, [readBus])
 
+  // The release this page is served, as `api/system/version` last said: the brand's title reads it. In state as well as a
+  // ref, because the title is rendered — a person hovering the mark should not be told there is no version on a page that
+  // has one, which a ref alone would leave it saying until the next unrelated render.
   const version = useRef<{ version: string, revision: string } | null>(null)
+  const [served, setServed] = useState<{ version: string, revision: string } | null>(null)
   // The first look at a release this browser has not served yet: boardlab was updated, and this page is its page. It
   // says so with a celebration; a reload later (a boardd restart on the same release) says nothing.
   const greeted = useRef(false)
@@ -162,6 +166,7 @@ function Shell() {
         const served = { version: v.version, revision: v.revision }
         if (version.current && (version.current.version !== served.version || version.current.revision !== served.revision)) location.reload()
         version.current = served
+        setServed(was => was && was.version === served.version && was.revision === served.revision ? was : served)
         greet(v)
       }).catch(() => {})
       setBoards(next.boards); setAttention(next.attention ?? []); setActionState(next.boards, next.you, next.labs.filter(l => l.canRediscover).map(l => l.id), next.labs, next.attention ?? [])
@@ -296,17 +301,8 @@ function Shell() {
   const boardInView = page === 'board' && where_.arg ? state?.boards.find(board => board.name === where_.arg) : undefined
   // Pressing 板子 leaves the address alone when it would not change (a hash set to itself fires nothing), so the
   // decision is made here: from a board, the overview; anywhere else, the board last looked at, when it still exists.
-  // The brand is a way through the lab, not just a home link: on a board's page it steps to the next board (so a person
-  // moves board to board without the wall, which is what it used to do and was lost in the move), and anywhere else it
-  // goes to the wall. It keeps the address when it would not change.
-  const onBrand = (event: ReactMouseEvent) => {
-    if (page !== 'board' || !state?.boards.length) return
-    event.preventDefault()
-    const list = state.boards.map(b => b.name)
-    const at = list.indexOf(where_.arg)
-    const next = list[(at + 1) % list.length] ?? list[0]!
-    if (next !== where_.arg) go(`#/board/${encodeURIComponent(next)}`)
-  }
+  // The brand is the page's mark, not a way through the lab: it does what the 板子 tab does, and its title says which
+  // release this page is (the version a person is looking at, asked where they are, not in a settings page).
   const onBoards = (event: ReactMouseEvent) => {
     if (page === 'board') { event.preventDefault(); go('#/'); return }
     const name = lastBoard(NAV_KEY)
@@ -340,7 +336,7 @@ function Shell() {
   // instead of pushing the page past the window.
   return <div className={`shell${page === 'board' ? ' board' : ''}`}>
     <header className={`top${page === 'board' || page === 'p' ? ' wide' : ''}`}><div className="in">
-      <a className="brand" href="#/" onClick={onBrand} title="下一块板子">Boardlab</a>
+      <a className="brand" href="#/" onClick={onBoards} title={served ? `boardlab ${served.version}（${served.revision.slice(0, 7)}）` : 'boardlab'}>Boardlab</a>
       <nav className="nav">{nav.map(([k, l, c]) => <a key={k} href={`#/${k}`} onClick={k === 'boards' ? onBoards : undefined} className={page === k || `${page}/${where_.arg}` === k || (k === 'boards' && page === 'board') ? 'on' : ''}>{l}{c ? <span className="cnt">{c}</span> : null}</a>)}</nav>
       <div className="right">
         {!connected && <span className="conn"><Icon name="warn" />与 boardd 断开，重试中…</span>}

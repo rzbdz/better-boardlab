@@ -1497,6 +1497,22 @@ describe('the frontend', () => {
     go('#/')
   })
 
+  it('gives the brand the 板子 tab\'s action, and names the release this page is served when hovered', async () => {
+    localStorage.removeItem('boardlab.modern.board')
+    const brand = () => document.querySelector('.brand') as HTMLAnchorElement
+    go('#/board/boardctrl-k1-deb1')
+    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K1-DEB1'), wait)
+    // From a board, the brand goes to the overview, as the 板子 tab does: it no longer walks to the next board.
+    fireEvent.click(brand())
+    window.dispatchEvent(new HashChangeEvent('hashchange'))
+    await waitFor(() => expect(document.querySelector('.detail .bname')).toBeNull(), wait)
+    expect(location.hash).toBe('#/')
+    // Its title says which release is being looked at, asked of this boardd rather than kept in a settings page.
+    await waitFor(() => expect(brand().title).toContain('0.5.2rc4'), wait)
+    expect(brand().title).toContain('abc1234')
+    go('#/')
+  })
+
   it('says a bus alert as it is raised, and keeps it in the bell', async () => {
     const source = await stateStream()
     source.opened()
