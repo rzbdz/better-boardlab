@@ -134,6 +134,8 @@ boardlab market update --all             # 拉新版本，列出哪个模块的�
 
 一个市场模块 `import 'boardlab'` 拿到的是 boardd 自己的那套（`BoardError`、`TextReply` 这些），所以它抛的错误和返回的回复，和随 boardlab 发的模块是同一套类。市场更新在**下次启动**生效：boardd 不会在运行中换掉已经装上的代码。两个市场提供同一个 id，或者市场提供了随 boardlab 发的 id，启动会拒绝并说出是哪个。
 
+boardd 和随它跑的模块是服务端代码，访问别的服务用 `node:http`/`node:https`（或那个后端自己的命令行），不用内置的 `fetch`：X60 上 riscv64 的 Node 构建里，`fetch` 对带着普通 `Date` 头的正常应答就报 `Response does not match the HTTP/1.1 protocol`，而 `node:http` 读得下来。网页里的请求是浏览器自己的 `fetch`，不受影响。
+
 ## 用 SDK 启动和刷机
 
 实验室的板子可以直接用 SDK 编好的产物启动：`boardlab boot <板子> --sdk <SDK> [--method load|download] [--variant V]`，刷机是 `boardlab flash <板子> --sdk <SDK>`；网页卡片上拿着锁时点「用 SDK 启动」。这是远程下载口这条路：板子所在的主机自己去构建服务器取产物、按 SDK 的启动流程加载或烧录（boardctrl 是 `boardctrl dut boot --sdk`），文件不经过 boardd，进度显示在卡片上。本机的板子走本机下载口，用 `boardlab boot <板子> <文件>…`。
