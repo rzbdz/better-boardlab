@@ -78,14 +78,24 @@ const PAD = 8
 const EDGE = PAD + 4
 
 /**
+ * The row's own height: a button at rest with its `EDGE` below it, or — when the console shows its hint line (the "没拿锁
+ * 也能输入" pill, `.ro`) — centred on that line. The hint is the console's last row and the row of controls belongs on it:
+ * laid along the output's bottom edge instead, the buttons floated a hint-line above the one label a person compares them
+ * with. `null`: no console pane on this page, so the window's bottom edge.
+ */
+function restY(pane: { top: number, bottom: number, hint: { top: number, bottom: number } | null } | null, h: number): number {
+  if (!pane) return Math.max(PAD, window.innerHeight - h - EDGE)
+  if (pane.hint) return Math.max(pane.top, Math.min(pane.bottom - h, (pane.hint.top + pane.hint.bottom) / 2 - h / 2))
+  return Math.max(pane.top, pane.bottom - h - EDGE)
+}
+/**
  * Where a button is drawn before its first layout (`buttonLayout` runs in a layout effect, before the paint): at the
- * console's bottom-left corner, the same place the row puts it. A page with no console pane (the overview) uses the
- * window's bottom-left corner.
+ * console's bottom-left corner, on the hint line when there is one, the same place the row puts it. A page with no
+ * console pane (the overview) uses the window's bottom-left corner.
  */
 function anchorSpot(): Spot {
   const box = paneBox()
-  const bottom = box ? box.bottom : window.innerHeight
-  return { x: (box ? box.left : 0) + EDGE, y: Math.max(PAD, bottom - BUTTON_H - EDGE) }
+  return { x: (box ? box.left : 0) + EDGE, y: restY(box, BUTTON_H) }
 }
 function boxAt(spot: Spot, w: number, h: number): Box { return { x: spot.x, y: spot.y, w, h } }
 // Two pills come no closer than `PAD` in either direction: one that only just misses is still two labels read as one.
@@ -94,15 +104,16 @@ function clash(a: Box, b: Box) {
 }
 
 /**
- * The box the buttons are laid out in: the serial output itself (`.con .terminal`), so the row sits in the output's
- * bottom-left corner and not over the hint line under it; a console pane showing something else (the 日志 tab) gives
- * the pane. `null`: no pane on this page.
+ * The box the buttons are laid out in: the console pane (`.con`), with the hint line inside it when the console shows one
+ * — the row sits on that line, bottom-left. Measuring the serial output instead put the row one hint above the label a
+ * person saw at the pane's bottom. `null`: no pane on this page.
  */
-function paneBox(): { left: number, top: number, bottom: number } | null {
+function paneBox(): { left: number, top: number, bottom: number, hint: { top: number, bottom: number } | null } | null {
   const con = document.querySelector('.con')
-  const box = (con?.querySelector('.terminal') ?? con)?.getBoundingClientRect()
+  const box = con?.getBoundingClientRect()
   if (!box || box.width <= 0 || box.height <= 0) return null
-  return { left: box.left, top: box.top, bottom: box.bottom }
+  const hintBox = con!.querySelector('.ro')?.getBoundingClientRect()
+  return { left: box.left, top: box.top, bottom: box.bottom, hint: hintBox && hintBox.width > 0 && hintBox.height > 0 ? { top: hintBox.top, bottom: hintBox.bottom } : null }
 }
 /**
  * The page's floating buttons, arranged as one set along the console pane's bottom edge. Each button registers with its
@@ -120,6 +131,7 @@ const buttonLayout = {
   places: new Map<string, Spot>(),
   listeners: new Set<() => void>(),
   observer: null as ResizeObserver | null,
+  mutations: null as MutationObserver | null,
   subscribe(listener: () => void) { this.listeners.add(listener); return () => { this.listeners.delete(listener) } },
   snapshot() { return this.places },
   register(type: string, el: HTMLButtonElement | null, moved: Spot | null) {
@@ -137,10 +149,21 @@ const buttonLayout = {
     if (on) window.addEventListener('resize', onResize)
     else window.removeEventListener('resize', onResize)
     this.observer?.disconnect(); this.observer = null
-    if (on && typeof ResizeObserver !== 'undefined') {
-      // The row follows the pane changing size without the window doing so (the console's full view).
+    this.mutations?.disconnect(); this.mutations = null
+    if (on) {
       const con = document.querySelector('.con')
-      if (con) { this.observer = new ResizeObserver(onResize); this.observer.observe(con) }
+      if (con && typeof ResizeObserver !== 'undefined') {
+        // The row follows the pane changing size without the window doing so (the console's full view).
+        this.observer = new ResizeObserver(onResize); this.observer.observe(con)
+      }
+      // The hint line (`.ro`) is the row the buttons sit on, and it comes and goes with the lock without the pane
+      // resizing: a person taking the lock must not leave the buttons where the line used to be.
+      if (con && typeof MutationObserver !== 'undefined') {
+        // Only the console's own children: the terminal writes lines into its rows constantly, and watching those would
+        // re-arrange the row on every line a board prints.
+        this.mutations = new MutationObserver(onResize)
+        this.mutations.observe(con, { childList: true })
+      }
     }
   },
   relayout() {
@@ -168,10 +191,9 @@ const buttonLayout = {
     const free = types.filter(type => !this.entries.get(type)!.moved)
     if (free.length) {
       const left = pane ? pane.left : 0
-      const bottom = pane ? pane.bottom : win.h
       const top = pane ? Math.max(PAD, pane.top) : PAD
       const x0 = left + EDGE
-      let x = x0, y = Math.max(PAD, bottom - BUTTON_H - EDGE), rowH = BUTTON_H
+      let x = x0, y = restY(pane, BUTTON_H), rowH = BUTTON_H
       // No room for a row above the bottom: the rows start at the pane's top and grow down from there.
       const down = y < top
       if (down) y = top
@@ -208,6 +230,7 @@ export function clearButtonPlaces() {
   buttonLayout.entries.clear()
   window.removeEventListener('resize', onResize)
   buttonLayout.observer?.disconnect(); buttonLayout.observer = null
+  buttonLayout.mutations?.disconnect(); buttonLayout.mutations = null
   buttonLayout.relayout()
 }
 

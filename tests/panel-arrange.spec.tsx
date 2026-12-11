@@ -6,7 +6,7 @@
  * computed from the pane as it is each time, so the panels coming and going and a resize never leave it misaligned.
  */
 import { afterEach, describe, expect, it } from 'vitest'
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { custom, type Element } from '../src/ui/contract.ts'
 import { Elements, PanelLayer } from '../frontends/modern/render.tsx'
 
@@ -106,6 +106,25 @@ describe('the page\'s floating panel buttons', () => {
     const moved = spot(plug('甲窗'))
     expect(moved).toEqual({ x: 12, y: 768 - 28 - 12 })
     expect(spot(plug('乙窗'))).toEqual({ x: moved.x + 96 + 8, y: moved.y })
+    pane.remove()
+  })
+
+  it('sits on the console\'s hint line when there is one, at the pane\'s bottom when there is not', async () => {
+    // The console's last row is the hint ("没拿锁也能输入…"), and the row of controls belongs on that line: anchored to the
+    // serial output's bottom edge instead, the buttons floated a hint-line above the label a person compares them with.
+    const pane = con({ left: 0, top: 42, bottom: 500 })
+    const hint = document.createElement('div')
+    hint.className = 'ro'
+    hint.getBoundingClientRect = () => ({ left: 600, top: 460, bottom: 492, right: 980, width: 380, height: 32, x: 600, y: 460, toJSON() {} }) as DOMRect
+    pane.appendChild(hint)
+    render(<Page elements={[custom('one.panel', { title: '甲窗' }, body)]} />)
+    // A 28px pill centred on the hint line: its top is the line's middle minus half its height.
+    expect(spot(plug('甲窗'))).toEqual({ x: 12, y: (460 + 492) / 2 - 14 })
+    // The hint goes (the lock was taken): the page's observer on the pane sees the console's children change, and the row
+    // is back on the pane's bottom edge, with its own margin.
+    hint.remove()
+    await waitFor(() => expect(spot(plug('甲窗'))).toEqual({ x: 12, y: 500 - 28 - 12 }))
+    expect(spot(plug('甲窗'))).toEqual({ x: 12, y: 500 - 28 - 12 })
     pane.remove()
   })
 

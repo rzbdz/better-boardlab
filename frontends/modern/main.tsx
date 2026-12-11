@@ -265,7 +265,14 @@ function Shell() {
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [where_.page, full])
-  useEffect(() => { document.body.classList.toggle('console-full', where_.page === 'board' && full) }, [where_.page, full])
+  // What the stylesheet cannot know from the DOM: the page shown is a board's with a console on it (the console's own
+  // colours, for what floats over it), and the console fills the window. A board with no serial ports draws no console,
+  // so it is asked exactly as the board's page asks it before it draws one.
+  const hasConsole = where_.page === 'board' && !!state?.boards.some(board => board.name === where_.arg && (board.chips.some(chip => chip.online || board.lab) || board.lab))
+  useEffect(() => {
+    document.body.classList.toggle('console-page', hasConsole)
+    document.body.classList.toggle('console-full', where_.page === 'board' && full)
+  }, [hasConsole, where_.page, full])
 
   // A failure the page reports is kept in the bell's list too, so it can be read again after the toast is gone.
   useEffect(() => ui.onNote(note => setNotes(list => [{ ...note, read: false }, ...list].slice(0, 100))), [ui])

@@ -925,7 +925,18 @@ button.wide,.pill.wide{justify-content:center}
 .float-btn:active{transform:translateY(0)}
 .float-btn[aria-pressed="true"]{box-shadow:0 0 0 2px color-mix(in srgb,var(--fg) 18%,transparent),0 6px 20px rgba(0,0,0,.14)}
 .float-btn svg.i{width:13px;height:13px}
+/* Over a board's console the button is the console's own: its surface and its foreground, the same as its "jump to the
+   newest output" pill. A white pill on a near-black terminal is the loudest thing on the page and reads as a page control
+   that lost its way rather than as something of the console's; so it takes the console's colours, wherever the page is
+   (the console fills a board's page and the full view, and a light scheme's console has its own dark palette).
+   Elsewhere (the overview) it keeps the page's light pill. */
+body.console-page .float-btn{background:color-mix(in srgb,var(--console-fg,var(--term-fg)) 14%,var(--console-bg,var(--term)));color:var(--console-fg,var(--term-fg));box-shadow:0 0 0 1px rgba(255,255,255,.14),0 8px 24px rgba(0,0,0,.45)}
+body.console-page .float-btn:hover{background:color-mix(in srgb,var(--console-fg,var(--term-fg)) 24%,var(--console-bg,var(--term)));color:var(--console-fg,var(--term-fg))}
+body.console-page .float-btn[aria-pressed="true"]{box-shadow:0 0 0 2px color-mix(in srgb,var(--console-fg,var(--term-fg)) 35%,transparent),0 8px 24px rgba(0,0,0,.45)}
 :root.dark .float-btn{background:#f5f5f7;color:#171a20}
+/* A dark page's console is the same near-black as the light page's, and so is the row: the colour is the console's, not
+   the page theme's, and a dark page must not leave a white pill on it either. */
+:root.dark body.console-page .float-btn{background:color-mix(in srgb,var(--console-fg,var(--term-fg)) 16%,var(--console-bg,var(--term)));color:var(--console-fg,var(--term-fg))}
 .float-panel{position:fixed;z-index:60;display:flex;flex-direction:column;overflow:hidden;border-radius:14px;background:var(--elev);box-shadow:0 24px 64px rgba(0,0,0,.28),inset 0 0 0 1px var(--line)}
 .float-panel-head{display:flex;align-items:center;justify-content:space-between;gap:10px;height:40px;padding:0 8px 0 13px;cursor:move;user-select:none;background:var(--tile);border-bottom:1px solid var(--line);flex:none}
 .float-panel-title{display:flex;align-items:center;gap:7px;font-weight:600;font-size:12.5px;color:var(--fg);min-width:0}
