@@ -6,6 +6,8 @@
  */
 import { execFile, spawn } from 'node:child_process'
 import { chmodSync, copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { get as httpGet } from 'node:http'
+import { get as httpsGet } from 'node:https'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { BoardError } from 'boardlab-core/core/errors.ts'
@@ -48,6 +50,39 @@ export function compareVersions(a: string, b: string): number {
 /** A token shown without giving it away. */
 const mask = (token: string) => token.length > 8 ? `••••${token.slice(-4)}` : '••••'
 
+/**
+ * A URL's text over `node:http`/`node:https`, not the built-in `fetch`: on the riscv64 Node of the X60 (`feedback`
+ * #102) undici's response parser refuses an answer the plain client reads — `Response does not match the HTTP/1.1
+ * protocol` on an ordinary `Date` header — so every check of the release source failed there, silently. A server-side
+ * read of another service goes through this, as boardctrl reads its own. A redirect is followed (a release directory
+ * answers `…/boardlab` with `…/boardlab/`), and the caller's headers go with it, as they did with `fetch`.
+ */
+export function readUrl(url: string, headers: Record<string, string> = {}, timeoutMs = 15_000, redirects = 5): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const target = new URL(url)
+    const send = target.protocol === 'https:' ? httpsGet : httpGet
+    const request = send(target, { headers }, answer => {
+      const status = answer.statusCode ?? 0
+      const location = answer.headers.location
+      if (status >= 300 && status < 400 && location) {
+        answer.resume()
+        if (redirects <= 0) return reject(new Error(`${url}：重定向太多`))
+        const next = new URL(location, target)
+        if (next.protocol !== 'http:' && next.protocol !== 'https:') return reject(new Error(`${url}：重定向到 ${next.href}`))
+        resolve(readUrl(next.href, headers, timeoutMs, redirects - 1))
+        return
+      }
+      if (status < 200 || status >= 300) { answer.resume(); reject(new Error(`${url}：${status}`)); return }
+      const chunks: Buffer[] = []
+      answer.on('data', (chunk: Buffer) => chunks.push(chunk))
+      answer.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')))
+      answer.on('error', reject)
+    })
+    request.setTimeout(timeoutMs, () => request.destroy(new Error(`${url}：超时`)))
+    request.on('error', reject)
+  })
+}
+
 export interface Version { version: string, revision: string, source: string | null, latest: { version: string, revision: string } | null, checkedAt: string | null, error: string | null, updating: boolean, newer: boolean }
 
 /** `root`: the installed program (…/releases/<v>, `current` links it), found from the CLI's own place. */
@@ -58,8 +93,8 @@ export function system(options: { root: string | null, release?: { version: stri
   // releases/<v>/ in an installed boardlab: its prefix holds release-source and install.sh.
   const prefix = root && existsSync(join(dirname(dirname(root)), 'release-source')) ? dirname(dirname(root)) : null
   // A source that is not one (a directory on this machine, an install made from a tarball's own path) answers no URL:
-  // asking for `<path>/release.json` with `fetch` threw `Failed to parse URL`, which the page showed on every check for
-  // as long as the source stayed that way. Such a source has no release to offer and says so in words instead.
+  // asking for `<path>/release.json` threw `Failed to parse URL`, which the page showed on every check for as long as
+  // the source stayed that way. Such a source has no release to offer and says so in words instead.
   const usable = (from: string) => /^([a-z][a-z0-9+.-]*:\/\/|git@[\w.-]+:)/i.test(from) ? null : `这个版本的来源是本机路径（${from}），没有可查询的发布地址：在「设置 → 更新」里换成一个 https 目录或 git 仓库的地址`
   const token = () => prefix ? read(join(prefix, 'release-token')) : null
   const get = options.fetch ?? (async (url: string, headers: Record<string, string> = {}) => {
@@ -73,9 +108,7 @@ export function system(options: { root: string | null, release?: { version: stri
         return await new Promise<string>((resolve, reject) => execFile('git', ['-C', dir, 'show', `HEAD:release.json`], { timeout: 30_000 }, (error, stdout) => error ? reject(error) : resolve(stdout)))
       } finally { rmSync(dir, { recursive: true, force: true }) }
     }
-    const response = await fetch(url, { headers, signal: AbortSignal.timeout(15_000) })
-    if (!response.ok) throw new Error(`${url}：${response.status}`)
-    return response.text()
+    return readUrl(url, headers)
   })
   return {
     id: 'system',

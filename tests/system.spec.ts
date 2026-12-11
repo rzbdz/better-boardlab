@@ -4,10 +4,11 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { createServer as createHttpServer } from 'node:http'
 import { dirname, join } from 'node:path'
 import { openDatabase } from 'boardlab-core/core/db.ts'
 import { BoardLab } from 'boardlab-core/core/lab.ts'
-import { compareVersions, newerRelease, sourcePattern, system } from '../src/modules/system/index.ts'
+import { compareVersions, newerRelease, readUrl, sourcePattern, system } from '../src/modules/system/index.ts'
 import { commands } from '../src/modules/system/cli.ts'
 import type { CommandContext } from 'boardlab-core/cli/command.ts'
 import { dir, useTempDir } from './helpers.ts'
@@ -193,5 +194,64 @@ describe('the system module', () => {
     expect(await call(lab, 'GET', '/api/system/version')).toMatchObject({ version: 'dev', source: null, newer: false })
     await expect(call(lab, 'POST', '/api/system/update', {})).rejects.toThrow(/不是用 install.sh 装的/)
     await expect(call(lab, 'POST', '/api/system/source', { source: 'https://example.test/boardlab/' })).rejects.toThrow(/不是用 install.sh 装的/)
+  })
+})
+
+describe('reading the release source', () => {
+  // The check reads a release source with `node:http`, not the built-in `fetch`: on the riscv64 Node of the X60 every
+  // `fetch` of the source failed as `Response does not match the HTTP/1.1 protocol (Invalid header value char)` on an
+  // ordinary answer (feedback #102), while the plain client read the same bytes. Whether this machine's `fetch` refuses
+  // the same answer depends on its build, so the defect is put where it was: `fetch` fails as it does there, and the
+  // update check still reads the source. (A check gone back to `fetch` reports that failure as the version's `error`.)
+  const answer = '{"version":"1.0.0","revision":"abc1234"}\n'
+  const broken = Object.assign(new TypeError('fetch failed'), { cause: new Error('Response does not match the HTTP/1.1 protocol (Invalid header value char)') })
+
+  it('checks a source through node:http even when the built-in fetch fails on the answer, with the headers it is given', async () => {
+    let seen = ''
+    const server = createHttpServer((request, reply) => {
+      seen = `${request.method} ${request.url} ${String(request.headers['private-token'] ?? '')}`
+      reply.end(answer)
+    })
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    vi.stubGlobal('fetch', vi.fn(async () => { throw broken }))
+    try {
+      const port = (server.address() as { port: number }).port
+      // The source a project API is read from, with its token: the very path the check asks for.
+      expect(JSON.parse(await readUrl(`http://127.0.0.1:${port}/api/v4/projects/7/repository/files/release.json/raw?ref=release`, { 'PRIVATE-TOKEN': 'glpat-x' }))).toEqual({ version: '1.0.0', revision: 'abc1234' })
+      expect(seen).toBe('GET /api/v4/projects/7/repository/files/release.json/raw?ref=release glpat-x')
+      // And through the module: a directory source answering with a newer release is seen as one, not as an error.
+      const root = installed('0.9.0', 'old1234', `http://127.0.0.1:${port}/boardlab/`)
+      const lab = new BoardLab({ db: openDatabase(join(dir, 'fresh.sqlite')), modules: [system({ root })] })
+      expect(await call(lab, 'GET', '/api/system/version?check=1')).toMatchObject({ newer: true, latest: { version: '1.0.0', revision: 'abc1234' }, error: null })
+      expect(seen).toBe('GET /boardlab/release.json ')
+    } finally {
+      vi.unstubAllGlobals()
+      await new Promise<void>(resolve => server.close(() => resolve()))
+    }
+  })
+
+  it('says the status of an answer that is not the file, follows a redirect, and gives up on one that never comes', async () => {
+    const missing = createHttpServer((request, answer) => { answer.statusCode = 404; answer.end() })
+    await new Promise<void>(resolve => missing.listen(0, '127.0.0.1', resolve))
+    try {
+      const url = `http://127.0.0.1:${(missing.address() as { port: number }).port}/release.json`
+      await expect(readUrl(url)).rejects.toThrow(/404/)
+    } finally { await new Promise<void>(resolve => missing.close(() => resolve())) }
+    // A release directory answers `…/boardlab` with `…/boardlab/`, as it did through `fetch`.
+    const redirects = createHttpServer((request, reply) => {
+      if (request.url === '/boardlab/release.json') return void reply.end(answer)
+      reply.writeHead(301, { Location: '/boardlab/' }); reply.end()
+    })
+    await new Promise<void>(resolve => redirects.listen(0, '127.0.0.1', resolve))
+    try {
+      const url = `http://127.0.0.1:${(redirects.address() as { port: number }).port}/boardlab`
+      expect(JSON.parse(await readUrl(`${url}/release.json`))).toEqual({ version: '1.0.0', revision: 'abc1234' })
+    } finally { await new Promise<void>(resolve => redirects.close(() => resolve())) }
+    const silent = createHttpServer(() => {})   // accepts, answers nothing
+    await new Promise<void>(resolve => silent.listen(0, '127.0.0.1', resolve))
+    try {
+      const url = `http://127.0.0.1:${(silent.address() as { port: number }).port}/release.json`
+      await expect(readUrl(url, {}, 100)).rejects.toThrow(/超时/)
+    } finally { silent.closeAllConnections(); await new Promise<void>(resolve => silent.close(() => resolve())) }
   })
 })
