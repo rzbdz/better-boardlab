@@ -127,17 +127,23 @@ function open(board: string, die: string | undefined): Live {
   // The time each line was read, drawn beside its row: a marker and a decoration, never a byte in the board's stream
   // (console-time.ts). The theme's own colours flow into it through the page's CSS.
   const gutter = createGutter(term)
-  // Room for the time in the console's left margin: the terminal's box is moved right by the width of a time plus a
-  // gap, so the decoration drawn at `right: 100%` lands in that margin and never over the board's first cell. With the
-  // times off the box is the whole console again. The padding goes on the box itself and is set again whenever xterm
-  // opens, because a console opened for the first time has not measured a font yet — a margin applied only after the
-  // first fit left a fresh console clipping its times at its left edge.
   let hostInset = ''
+  /**
+   * Room for the time in the console's left margin: the terminal's box is moved right by the width of a time plus a gap,
+   * so the decoration drawn at `right: 100%` (console-time.ts) lands in that margin and never over the board's first cell.
+   * With the times off the box is the whole console again. The margin is part of the box's placement, not its padding:
+   * xterm's fit reads the box's computed width and subtracts only the terminal's own padding, so a padding laid over the
+   * content-box area drew the screen `room` pixels past the box's right edge, over the scrollbar. It is set again whenever
+   * xterm opens, because a console opened for the first time has not measured a font yet — a margin applied only after
+   * the first fit left a fresh console clipping its times at its left edge.
+   */
   const paint = () => {
     const room = live.time ? gutter.width() + GAP : 0
-    // The page's own padding is the box's inset when it said one; until it does, the creation's `inset: 0` stays.
-    if (hostInset) live.el.style.inset = hostInset
-    live.el.style.paddingLeft = `${room}px`
+    // The page's own padding is the box's inset when it said one; until it does, the creation's `inset: 0`.
+    const base = hostInset || '0'
+    live.el.style.inset = room ? `${base.split(' ').map((value, index) => index === 3 ? `calc(${value} + ${room}px)` : value).join(' ')}` : base
+    // No padding, and the width as the page laid it out: what the fit reads is what the rows get.
+    live.el.style.paddingLeft = ''
   }
   const inset = (on: boolean) => {
     if (!opened) return
