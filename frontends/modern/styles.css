@@ -46,6 +46,12 @@ kbd{font:500 10px var(--mono);border:1px solid var(--line);border-bottom-width:2
 .pill.danger-o{color:var(--bad)}
 .pill.ghost{background:transparent}
 .pill.sm{height:28px;padding:0 12px;font-size:12px}
+/* "再来一次：<sdk> · <way>" is a real action of the page, not a footnote under the tiles: it gets its own height, between
+   a small pill and the 36px console toolbar's, and a readable label. */
+/* `flex:none` is the height the rule above could never get: the side panel is a flex column that scrolls its
+   overflow, and until this the button was shrunk to about 20px however tall it said it was — which is why it read as a
+   footnote. */
+.pill.retry-boot{flex:none;height:36px;font-size:13px;padding:0 16px}
 .pill.icon{width:32px;padding:0}.pill.sm.icon{width:28px}
 .pill.on{background:var(--primary);color:var(--primary-fg);box-shadow:none}
 .pill svg.i{width:15px;height:15px}
@@ -421,6 +427,7 @@ body.console-full .detail{flex:1}
 /* Narrow: the hint is a quiet line under the console, not a floating pill — it must not sit over the input row (a
    thumb-scrolled console on a phone, feedback #87). It is still read out when it appears (role=status). */
 @media (max-width:900px){.ro{align-self:stretch;margin:6px 0 0;max-width:none;border-radius:0;background:transparent;box-shadow:none;padding:0 2px;color:color-mix(in srgb,var(--console-fg,var(--term-fg)) 75%,transparent)}}
+.ro>span{display:inline-flex;align-items:center;gap:8px;min-width:0}
 .ro .pill{height:26px;font-size:12px;padding:0 11px;background:var(--console-fg,var(--term-fg));color:var(--console-bg,var(--term));box-shadow:none}
 .terminal .term-empty,.logs .term-empty{flex:1;display:grid;place-items:center;color:color-mix(in srgb,var(--console-fg,var(--term-fg)) 55%,transparent);font-size:13px}
 .lq{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:9px 10px 9px 20px;border-bottom:1px solid color-mix(in srgb,var(--console-fg,var(--term-fg)) 14%,transparent)}

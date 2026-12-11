@@ -114,14 +114,33 @@ export function BoardPage({ state, name, full, setFull, watched }: { state: Page
           <button className="ib" title={full ? '还原' : '占满'} aria-label={full ? '还原' : '占满'} onClick={() => setFull(!full)}><Icon name={full ? 'shrink' : 'expand'} /></button>
         </div>
         {tab === 'log' ? <LogPanel board={board.name} die={chosen} query={logQuery} />
-          : dies.length || board.lab ? <>
-            <SerialConsole key={`${board.name}:${chosen ?? ''}`} board={board.name} die={chosen} onStatus={(next, why) => { setStatus(next); setReason(why) }} className="terminal" jumpClassName="jump" searchClassName="tsearch" bootsClassName="tboots"
+          : dies.length || board.lab ? <SerialConsole key={`${board.name}:${chosen ?? ''}`} board={board.name} die={chosen} onStatus={(next, why) => { setStatus(next); setReason(why) }} className="terminal" jumpClassName="jump" searchClassName="tsearch" bootsClassName="tboots"
               onSearchHistory={(grep, regex) => { setLogQuery({ grep, regex }); setTab('log') }} />
-            {!m.mine && <div className="ro" role="status" aria-live="polite"><Icon name="eye" />{m.holder ? `${holder(m.holder).name} 拿着锁，你的输入会和他们的混在一起` : '没拿锁也能输入；长时间用请拿锁'}</div>}
-          </> : <div className="term-empty">这块板子没有在线的串口</div>}
+          : <div className="term-empty">这块板子没有在线的串口</div>}
+        {/* The lock's own line, whatever tab is showing and whoever holds the lock: the page's floating buttons are laid
+            along it (panel.tsx), so it must not come and go with the lock or the tab. An empty slot has no console to
+            speak of, and no one to type on. */}
+        {m.lock !== 'empty' && (dies.length || board.lab) && <ConsoleHint board={board} m={m} />}
       </section>
     </div>
   )
+}
+
+/**
+ * Whether this console is yours: the lock's holder, someone else's, or nobody's — one line, always on the pane's bottom.
+ * It changes its words when the lock changes hands and never leaves the page, so the row of floating buttons anchored on
+ * it (panel.tsx) stays where it is, and a person reading a console always knows whose lock their keystrokes mix into.
+ */
+function ConsoleHint({ board, m }: { board: Board, m: Model }) {
+  const act = useBoardActions(board)
+  const text = m.mine ? `你拿着锁（${m.purpose ?? '没写目的'}）`
+    : m.holder ? `${holder(m.holder).name} 拿着锁，你的输入会和他们的混在一起`
+    : '没拿锁也能输入；长时间用请拿锁'
+  return <div className="ro">
+    {/* The words are the live region; the button is not (a control inside a live region is read out on every press). */}
+    <span role="status" aria-live="polite"><Icon name={m.mine ? 'lock' : 'eye'} />{text}</span>
+    {m.mine && <button className="pill sm" disabled={!!act.busy} onClick={act.unlock}><Icon name="unlock" />释放锁</button>}
+  </div>
 }
 
 function Rail({ board, m }: { board: Board, m: Model }) {
@@ -269,7 +288,7 @@ function Side({ state, board, m, watched, openLogs }: { state: PageState, board:
           </button>
         )
       })}</div>
-      {m.own && last && !last.writes && sdks.includes(last.sdk) && !m.flags.booting && <button className="pill sm wide" disabled={!!act.busy} onClick={() => void act.boot(last.sdk, last.method)}><Icon name="rebuild" />再来一次：{last.sdk}{last.title ? ` · ${last.title}` : ''}</button>}
+      {m.own && last && !last.writes && sdks.includes(last.sdk) && !m.flags.booting && <button className="pill wide retry-boot" disabled={!!act.busy} onClick={() => void act.boot(last.sdk, last.method)}><Icon name="rebuild" />再来一次：{last.sdk}{last.title ? ` · ${last.title}` : ''}</button>}
     </>}
     {extra.map(view => <ViewPanel key={view.id} view={view} />)}
     <div className="sect">这块板子</div><Facts board={board} />

@@ -17,7 +17,11 @@ const Page = ({ elements }: { elements: Element[] }) => <> <Elements body={eleme
 const plug = (label: string) => screen.getAllByRole('button').find(item => item.getAttribute('aria-label') === `打开${label}`)!
 const spot = (button: HTMLElement) => ({ x: parseFloat(button.style.left), y: parseFloat(button.style.top) })
 
-afterEach(() => { cleanup(); localStorage.clear() })
+afterEach(() => {
+  cleanup(); localStorage.clear()
+  // A pane built by hand is not React's to unmount; one left behind would be the `.con` the next test's layout found.
+  for (const el of document.querySelectorAll('.con')) el.remove()
+})
 
 /** A console pane, as a board's page has one: from the left edge to the right, under a 42px bar, to the window's bottom. */
 function con(rect: { left: number, top: number, bottom: number }) {
@@ -118,10 +122,11 @@ describe('the page\'s floating panel buttons', () => {
     hint.getBoundingClientRect = () => ({ left: 600, top: 460, bottom: 492, right: 980, width: 380, height: 32, x: 600, y: 460, toJSON() {} }) as DOMRect
     pane.appendChild(hint)
     render(<Page elements={[custom('one.panel', { title: '甲窗' }, body)]} />)
-    // A 28px pill centred on the hint line: its top is the line's middle minus half its height.
-    expect(spot(plug('甲窗'))).toEqual({ x: 12, y: (460 + 492) / 2 - 14 })
-    // The hint goes (the lock was taken): the page's observer on the pane sees the console's children change, and the row
-    // is back on the pane's bottom edge, with its own margin.
+    // A 28px pill centred on the hint line's middle (460..492), so its top is 462 — and the arithmetic says so, rather
+    // than a hand-written number that drifts from it.
+    expect(spot(plug('甲窗'))).toEqual({ x: 12, y: (460 + 492) / 2 - 28 / 2 })
+    // The hint goes (the page left the console tab): the page's observer on the pane sees the console's children change,
+    // and the row is back on the pane's bottom edge, with its own margin.
     hint.remove()
     await waitFor(() => expect(spot(plug('甲窗'))).toEqual({ x: 12, y: 500 - 28 - 12 }))
     expect(spot(plug('甲窗'))).toEqual({ x: 12, y: 500 - 28 - 12 })

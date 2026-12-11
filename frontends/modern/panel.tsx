@@ -156,13 +156,18 @@ const buttonLayout = {
         // The row follows the pane changing size without the window doing so (the console's full view).
         this.observer = new ResizeObserver(onResize); this.observer.observe(con)
       }
-      // The hint line (`.ro`) is the row the buttons sit on, and it comes and goes with the lock without the pane
-      // resizing: a person taking the lock must not leave the buttons where the line used to be.
+      // The hint line (`.ro`) is the row the buttons sit on. It stays mounted on a board with a console, but it mounts
+      // and leaves with the board's tab and its console, and the pane's box does not change with either: the row must
+      // not be left where the line used to be.
       if (con && typeof MutationObserver !== 'undefined') {
-        // Only the console's own children: the terminal writes lines into its rows constantly, and watching those would
-        // re-arrange the row on every line a board prints.
+        // The pane's own children — the console's tabs, the hint mounting or leaving — and the hint's words inside it: the
+        // hint stays mounted now, but its text changes with the lock and its box with it, and the row is anchored on it.
+        // The hint's subtree is small; the terminal's rows are not in it, so a board printing lines never moves these
+        // buttons.
         this.mutations = new MutationObserver(onResize)
         this.mutations.observe(con, { childList: true })
+        const hint = con.querySelector('.ro')
+        if (hint) this.mutations.observe(hint, { childList: true, subtree: true, characterData: true })
       }
     }
   },

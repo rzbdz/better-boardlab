@@ -1513,6 +1513,36 @@ describe('the frontend', () => {
     go('#/')
   })
 
+  it('keeps one line under the console for the lock, whoever holds it', async () => {
+    // Holding the lock used to remove the hint line, and the page's floating buttons are anchored on it (panel.tsx): the
+    // row jumped a line every time a person took or released the board. The line is drawn whatever the lock says.
+    const { readFileSync } = await import('node:fs')
+    const board = readFileSync(`${process.cwd()}/frontends/modern/views/board.tsx`, 'utf8')
+    // Outside the tab branch (the log tab has no console and still says whose lock it is), and not behind `!m.mine`.
+    expect(board).toMatch(/\{m\.lock !== 'empty' && \(dies\.length \|\| board\.lab\) && <ConsoleHint /)
+    expect(board).not.toMatch(/!m\.mine && <div className="ro"/)
+    // The three states: yours (with the release button, through the same confirmed action as the lock card's), someone
+    // else's, and nobody's.
+    expect(board).toMatch(/m\.mine \? `你拿着锁（\$\{m\.purpose \?\? '没写目的'\}）`/)
+    expect(board).toMatch(/m\.holder \? `\$\{holder\(m\.holder\)\.name\} 拿着锁，你的输入会和他们的混在一起`/)
+    expect(board).toMatch(/没拿锁也能输入；长时间用请拿锁/)
+    expect(board).toMatch(/<button className="pill sm"[^>]*onClick=\{act\.unlock\}/)
+    // The words are the live region; the button is beside it.
+    expect(board).toMatch(/<span role="status" aria-live="polite">/)
+  })
+
+  it('gives the repeat last boot its own height rather than a small pill\'s', async () => {
+    // "再来一次：<sdk> · <way>" is a real action, and a 28px pill under the tiles read as a footnote (the person said it
+    // was too short). Only this control is taller; `.pill.sm` stays what it is elsewhere.
+    const { readFileSync } = await import('node:fs')
+    const css = readFileSync(`${process.cwd()}/frontends/modern/styles.css`, 'utf8')
+    const height = /^\.pill\.retry-boot\{[^}]*height:(\d+)px/m.exec(css)?.[1]
+    expect(Number(height)).toBeGreaterThan(28)
+    // And the control itself uses it, still full width with the label centred.
+    const board = readFileSync(`${process.cwd()}/frontends/modern/views/board.tsx`, 'utf8')
+    expect(board).toMatch(/className="pill wide retry-boot"[^>]*>.*再来一次/)
+  })
+
   it('says a bus alert as it is raised, and keeps it in the bell', async () => {
     const source = await stateStream()
     source.opened()
