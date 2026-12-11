@@ -75,6 +75,27 @@ describe('the boot marks addon', () => {
     term.dispose()
   })
 
+  it('reads a replay that is still being written when the marks arrive: the marker stays on the log\'s first line', async () => {
+    // The live console asks boardd for the marks as it opens, and a board's history can take seconds to arrive: the
+    // marks land while the replay is still being written into the buffer. The addon's `setMarks` scans at that moment,
+    // on an empty (or barely begun) buffer, and registers its place marker on what is there — row 0. The replay then
+    // scrolls that row far into the scrollback, and the scan that follows must start there, not at the top of the
+    // screen: a marker clamped to the screen skipped every line above it, so the whole history — every boot in it — was
+    // never read and the rail never appeared.
+    const term = new Terminal({ cols: 80, rows: 5, scrollback: 100, allowProposedApi: true })
+    term.open(document.createElement('div'))
+    const addon = new BootMarksAddon()
+    term.loadAddon(addon)
+    const replay = ['noise 0', 'noise 1', 'noise 2', 'U-Boot SPL 2022.10 (Nov 10 2026)', 'noise 3', 'noise 4', 'noise 5', 'Linux version 6.6.36 (b@h)', ...Array.from({ length: 60 }, (_, i) => `more ${i}`)]
+    // The write is queued and not yet parsed when the marks are set, as a history drawn in one write is.
+    const done = write(term, replay.join('\r\n') + '\r\n')
+    addon.setMarks(MARKS)
+    await done
+    await new Promise(resolve => setTimeout(resolve, 50))
+    expect(addon.lines.map(line => line.id)).toEqual(['spl', 'linux'])
+    term.dispose()
+  })
+
   it('finds an anchored boot line at the row\'s first cell: the time is drawn beside the row, so the row holds only the board\'s words', async () => {
     const term = new Terminal({ cols: 80, rows: 5, scrollback: 20, allowProposedApi: true })
     term.open(document.createElement('div'))

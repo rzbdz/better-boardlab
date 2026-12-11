@@ -212,10 +212,12 @@ export class BootMarksAddon implements ITerminalAddon {
     const top = buffer.baseY
     const marker = this.next
     // From the row the last scan stopped on (it was the cursor's, and may have been unfinished then) to the cursor's
-    // row, which is left for the next scan. From the top of the buffer when nothing was scanned yet; from the top of
-    // the screen when the marker went with a cleared row (where the application rewrote from) or when its line was
-    // trimmed out of the scrollback (then nothing above the screen is left to read either).
-    const from = marker ? (!marker.isDisposed ? Math.max(top, Math.min(marker.line, end)) : top) : 0
+    // row, which is left for the next scan. From the top of the buffer when nothing was scanned yet, or from the top of
+    // the screen when the marker went with a cleared row (where the application rewrote from) or its line was trimmed
+    // out of the scrollback (nothing above the screen is left to read either). An alive marker is followed wherever it
+    // is, scrollback included: one registered while the buffer was still empty stays on the log's first line, and the
+    // replay that arrives after it (the marks asked for while the history is being written) is behind it, not above it.
+    const from = marker ? (!marker.isDisposed && marker.line >= 0 ? Math.min(marker.line, end) : top) : 0
     let changed = false
     for (let y = from; y < end; y++) {
       const row = buffer.getLine(y)
