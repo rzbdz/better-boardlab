@@ -364,7 +364,9 @@ body.console-full .detail{flex:1}
 .rail-name{writing-mode:vertical-rl;transform:rotate(180deg);font-weight:650;letter-spacing:.1em;text-transform:uppercase;font-size:11px;color:var(--sub);max-height:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 
 /* console */
-.con{position:relative;display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--console-bg,var(--term));color:var(--console-fg,var(--term-fg))}
+/* The pane's surface is theme.css's (the scheme's colour, let down by the person's transparency); here it keeps only the
+   console's own ink. A fill here would be a second layer under that one — the terminal would never show the wallpaper. */
+.con{position:relative;display:flex;flex-direction:column;min-width:0;min-height:0;color:var(--console-fg,var(--term-fg))}
 .handle{position:absolute;left:-10px;top:50%;transform:translateY(-50%);z-index:5;width:20px;height:52px;border-radius:999px;background:color-mix(in srgb,var(--console-fg,var(--term-fg)) 12%,var(--console-bg,var(--term)));color:color-mix(in srgb,var(--console-fg,var(--term-fg)) 80%,transparent);box-shadow:0 0 0 1px color-mix(in srgb,var(--console-fg,var(--term-fg)) 18%,transparent),0 4px 14px rgba(0,0,0,.25);display:grid;place-items:center}
 .handle:hover{background:color-mix(in srgb,var(--console-fg,var(--term-fg)) 22%,var(--console-bg,var(--term)));color:var(--console-fg,var(--term-fg))}
 .handle svg.i{width:13px;height:13px}
@@ -382,7 +384,7 @@ body.console-full .detail{flex:1}
 /* The console's own box (the frontend's wrapper). xterm's root element carries the legacy class `terminal` too, so the
    box rule must not match it: its padding would be an inset the drawn screen never fills, and a window resize would
    leave a blank band around the rows. */
-.terminal:not(.xterm){flex:1;min-height:0;padding:8px 4px 6px 18px;background:var(--console-bg,var(--term))}
+.terminal:not(.xterm){flex:1;min-height:0;padding:8px 4px 6px 18px}
 .terminal .xterm{height:100%}
 /* The time each line was read, drawn in the console's left margin beside its row (console-time.ts): a decoration, never
    a byte in the board's stream. Its font family and size are set on the element itself (measured against the terminal's
@@ -682,13 +684,13 @@ body.console-full .detail{flex:1}
 .term-actions button:hover{background:var(--tile);color:var(--fg)}
 .term-empty,.term-none{font-size:12.5px;padding:10px}
 .term-list .term-empty{color:var(--sub)}
-.term-none{display:grid;place-items:center;height:100%;background:var(--console-bg,var(--term));color:color-mix(in srgb,var(--console-fg,var(--term-fg)) 55%,transparent)}
-.term-main{display:flex;flex-direction:column;min-width:0;min-height:0;background:color-mix(in srgb,var(--console-bg,var(--term)) var(--lg-console,100%),transparent)}
+.term-none{display:grid;place-items:center;height:100%;color:color-mix(in srgb,var(--console-fg,var(--term-fg)) 55%,transparent)}
+.term-main{display:flex;flex-direction:column;min-width:0;min-height:0}
 .term-bar{display:flex;align-items:center;gap:10px;height:38px;flex:none;padding:0 14px;border-bottom:1px solid color-mix(in srgb,var(--console-fg,var(--term-fg)) 14%,transparent);color:var(--console-fg,var(--term-fg));font-size:12.5px}
 .term-session{font:11.5px var(--mono);color:color-mix(in srgb,var(--console-fg,var(--term-fg)) 45%,transparent)}
 .term-status{margin-left:auto;font-size:12px;color:color-mix(in srgb,var(--console-fg,var(--term-fg)) 60%,transparent)}
 .term-status.live{color:var(--ok)}.term-status.retry,.term-status.connecting{color:var(--warn)}.term-status.closed{color:var(--bad)}
-.term-screen{flex:1;min-height:0;padding:6px 4px 4px 10px;background:color-mix(in srgb,var(--console-bg,var(--term)) var(--lg-console,100%),transparent)}
+.term-screen{flex:1;min-height:0;padding:6px 4px 4px 10px}
 .term-screen .xterm{height:100%}
 @media (max-width:720px){.term-page{grid-template-columns:1fr;grid-template-rows:auto 1fr}.term-list{max-height:30vh;border-right:0;border-bottom:1px solid var(--line)}}
 

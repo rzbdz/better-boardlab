@@ -20,7 +20,7 @@
 :root{
   /* liquid.ts sets these on <html>; these are the defaults (strength 62) so the first paint is already the look. */
   --lg-strength:62;--lg-s:.62;--lg-blur:15px;--lg-bar-blur:13px;--lg-rim:.42;
-  --lg-ground:84%;--lg-surface:96%;--lg-console:78%;--lg-console-clear:22%;--lg-radius:19px;
+  --lg-ground:84%;--lg-surface:96%;--lg-console:78%;--lg-radius:19px;
   --lg-wall-base:#0b1020;
   color-scheme:light;
   /* The wallpaper's own ground colour, light and dark: what the page falls back to where the picture has not loaded. */
@@ -105,8 +105,13 @@ body{min-height:100vh;background:color-mix(in srgb,var(--bg) var(--lg-ground),tr
    own (`allowTransparency`, set on <html> before any console exists). The box behind it is the scheme's background, let
    down so the wallpaper is felt behind the console but never under its glyphs: 100% at strength 0, ~80% at full
    strength, or exactly what a person set with 设置 → 外观 → 串口透明 (`liquid.ts` folds that choice into `--lg-console`).
-   The console never takes a backdrop-filter. */
-.terminal,.term-main,.term-screen,.con,.term-none,.lboots,.logs,.lq{background-color:color-mix(in srgb,var(--console-bg,var(--term)) var(--lg-console),transparent)}
+   The console never takes a backdrop-filter.
+
+   The surface is painted once, on the pane that holds the console. It used to be painted on `.con`, the wrapper inside
+   it and xterm's root too — each one stacking the same let-down colour over the last — so at 79% the three read as
+   99.1% opaque and a person's transparency slider did nothing visible. The layers inside a painted pane (the wrapper,
+   xterm's own viewport/screen/rows) carry no fill of their own. */
+.con,.term-main,.term-none,.lboots,.logs,.lq{background-color:color-mix(in srgb,var(--console-bg,var(--term)) var(--lg-console),transparent)}
 /* xterm's own layers carry no fill of their own here, so the thinned box above is what a person sees through: its
    stylesheet paints the viewport an opaque black by default, which would hide the glass the page put behind it. (xterm
    sets the viewport to the theme's background too; with a transparent theme that is no fill, and this keeps the base
@@ -119,6 +124,9 @@ body{min-height:100vh;background:color-mix(in srgb,var(--bg) var(--lg-ground),tr
   .lg-wall{display:none}
   body{background:var(--bg)!important}
   .panel,.card,.tilebox,.slot,.slot-row,.prow,.mv-list>div,.mv-table,.mv-note,.fw,.first-steps li,.fl-map,.dialog,.drawer,.party-card,.pop,.mk-detail,.pill,.chip,.tag,.seg,.find,.queued,.top,.terminal,.term-main,.term-screen,.con,.logs{background-color:revert!important;-webkit-backdrop-filter:none!important;backdrop-filter:none!important}
+  /* A console whose fill was taken off its inner layers needs it back here: `revert` on the pane above would leave the
+     terminal on the page's flat white. */
+  .con,.term-main,.term-none,.logs,.lq{background-color:var(--console-bg,var(--term))!important}
   .panel,.card,.tilebox,.slot,.slot-row,.prow,.mv-list>div,.mv-table,.mv-note,.fw,.first-steps li,.fl-map,.dialog,.drawer,.party-card,.pop,.mk-detail,.queued,.top{box-shadow:var(--shadow)!important;outline:none}
   .dialog::before,.drawer::before,.pop::before,.menu .pop::before,.bswitch .pop::before,.party-card::before{display:none}
 }

@@ -1782,6 +1782,16 @@ describe('the console on a glass page', () => {
       // xterm's base stylesheet paints the viewport opaque black; the glass page overrides it so the thinned box shows.
       const css = readFileSync(`${process.cwd()}/frontends/modern/theme.css`, 'utf8')
       expect(css).toMatch(/\.xterm-viewport[^{]*\{[^}]*background-color:transparent/)
+      // The thinned surface is painted exactly once: `.con` is the layer the terminal's wrapper and xterm's own root sit
+      // in, and each of those used to paint the same colour again — three let-down layers stack to nearly opaque (79%
+      // over 79% over 79% is 99.1%), which is why the slider felt inert. The pane paints; nothing inside it does.
+      const pane = css.match(/(^|[\s,{])\.con[,\s][^{}]*\{([^}]*background[^}]*)\}/)?.[2] ?? ''
+      expect(pane).toContain('--lg-console')
+      const sheet = readFileSync(`${process.cwd()}/frontends/modern/styles.css`, 'utf8')
+      expect(sheet).not.toMatch(/\.con\{[^}]*background:/)
+      expect(sheet).not.toMatch(/\.terminal:not\(\.xterm\)\{[^}]*background:/)
+      expect(sheet).not.toMatch(/^\.term-screen\{[^}]*background:/m)
+      expect(sheet).not.toMatch(/^\.term-main\{[^}]*background:/m)
     } finally {
       if (before === undefined) delete root.dataset.consoleTransparent
       else root.dataset.consoleTransparent = before

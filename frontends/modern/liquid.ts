@@ -108,9 +108,6 @@ export function applyGlass(root: HTMLElement, strength: number, consoleOpacity: 
   set('--lg-ground', `${100 - g.ground}%`)
   set('--lg-surface', `${g.surface}%`)
   set('--lg-console', `${g.console}%`)
-  // The person's own console transparency, as the wallpaper's share: what the scheme's background lets through. A frontend
-  // with a control can set it; 0 means the scheme's colour is fully opaque (the default, no override).
-  set('--lg-console-clear', g.consoleOpacity === null ? '0%' : `${g.consoleOpacity}%`)
   set('--lg-radius', `${g.radius}px`)
 }
 
