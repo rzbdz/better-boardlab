@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { BoardError } from 'boardlab-core/core/errors.ts'
 import type { Module } from 'boardlab-core/core/module.ts'
+import { compareReleases } from 'boardlab-core/shared/release.ts'
 
 /**
  * Where releases come from, as install.sh takes it: a directory over http(s), a git repository and its branch
@@ -29,23 +30,9 @@ export function newerRelease(latest: { version: string, revision: string }, mine
 /**
  * `0.4.0rc2` against `0.3.29`: the numbers decide, and a pre-release (`rc1`, `rc2`, `beta`) comes before the final
  * release of the same version. A version that cannot be read compares as text, so nothing is offered as newer by
- * accident.
+ * accident. The ordering lives in the core's release helpers, shared with the gateway's "you are behind" reply.
  */
-export function compareVersions(a: string, b: string): number {
-  const parse = (value: string) => {
-    const match = /^v?(\d+)\.(\d+)\.(\d+)(?:[-.]?([0-9A-Za-z.-]+))?$/.exec(value.trim())
-    return match ? { parts: [Number(match[1]), Number(match[2]), Number(match[3])], pre: match[4] ?? '' } : null
-  }
-  const left = parse(a), right = parse(b)
-  if (!left || !right) return a === b ? 0 : a < b ? -1 : 1
-  for (let i = 0; i < 3; i++) if (left.parts[i] !== right.parts[i]) return left.parts[i]! - right.parts[i]!
-  if (!left.pre !== !right.pre) return left.pre ? -1 : 1
-  if (left.pre === right.pre) return 0
-  const rc = (value: string) => /^rc(\d+)$/i.exec(value)
-  const l = rc(left.pre), r = rc(right.pre)
-  if (l && r) return Number(l[1]) - Number(r[1])
-  return left.pre < right.pre ? -1 : 1
-}
+export const compareVersions = compareReleases
 
 /** A token shown without giving it away. */
 const mask = (token: string) => token.length > 8 ? `••••${token.slice(-4)}` : '••••'

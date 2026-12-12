@@ -274,6 +274,15 @@ async function run(argv: string[], COMMANDS: Map<string, Command>, present: () =
   }
   // And the other way: a command this process forwards to boardd carries the caller's own tokens along.
   client.lockTokens = tokens.of(holder)
+  // This CLI's own release, so boardd can tell from any reply whether the two are the same (see `behind` on the client).
+  client.release = distribution.identity?.() ?? null
+  // The command's own output is done: if boardd said this CLI is behind, one line to stderr (stdout stays clean for
+  // `--json` and pipes). It is the same sentence a person's terminal and an agent's transcript both read, and it asks for
+  // nothing but an ordinary `boardlab update`-style upgrade on this machine — no poll, no permission.
+  const behindNote = () => {
+    if (client.behind === 'client') console.error('boardlab：这个命令行比 boardd 早，boardd 已经更新了；在这台机器上装同一版命令行（boardlab 的安装脚本给的 CLI），免得命令照着旧的帮助跑。')
+    else if (client.behind === 'boardd') console.error('boardlab：这台 boardd 比命令行早；如果正在升级，等它接手完再试。')
+  }
   const help = name === 'help' || flags.has('help')
   const asked = args.length ? args.join('\0') : flags.has('all') ? '--all' : undefined
 
@@ -330,7 +339,10 @@ async function run(argv: string[], COMMANDS: Map<string, Command>, present: () =
     token: board => tokens.get(holder, board ?? named().board),
     keepToken: (board, token) => tokens.set(holder, board, token),
   }
-  return command.run(context)
+  // The command runs; whatever it did, its end says (on stderr) whether this CLI and boardd were the same release — a
+  // CLI that has fallen behind learns it from the work it was already doing. A failing command's own error still wins.
+  try { return await command.run(context) }
+  finally { behindNote() }
 }
 
 /**

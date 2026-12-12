@@ -12,6 +12,7 @@ import { basename, join } from 'node:path'
 import type {
   BoardChannels, BoardDetail, BuildMethod, ConsoleTail, DebugPath, DebugResult, DiscoveryContext, DiscoveryMethod, LabPorts, LabSettings, BootMark, Lease, FlashPlan, LockResult, LogResult, Market, MarketListing, MarketSearch, MarketTarget, Run, SendResult, State,
 } from './types.ts'
+import { CLIENT_RELEASE_HEADER, clientRelease, RELEASE_BEHIND_HEADER } from './release.ts'
 
 export const DEFAULT_PORT = 38127
 
@@ -197,9 +198,22 @@ export class BoardsClient {
     this.transport = typeof target === 'string' ? unixTransport(target) : target
   }
 
+  /**
+   * The release this client is, sent with every request so a boardd can tell — on the reply, without a poll of its own —
+   * whether the two are the same. A CLI wires it from its build's identity; a program embedding the client leaves it unset.
+   */
+  release: { version: string, revision: string } | null = null
+  /**
+   * What the boardd last said about this client: null while they are the same release, `'client'` when boardd serves a
+   * later one (this machine's CLI is behind), `'boardd'` when this client is the later one. Read after any call; a
+   * command's end can say it, so an agent learns from ordinary work with no update check of its own.
+   */
+  behind: 'client' | 'boardd' | null = null
+
   /** A raw request with the holder set, for streams the typed calls do not cover. */
   open(method: 'GET' | 'POST' | 'PUT', path: string, headers: Record<string, string> = {}): ClientRequest {
-    return this.transport.request(method, path, { ...(this.holder ? { 'x-boards-holder': this.holder } : {}), ...headers })
+    const release = this.release ? clientRelease(this.release) : null
+    return this.transport.request(method, path, { ...(this.holder ? { 'x-boards-holder': this.holder } : {}), ...(release ? { [CLIENT_RELEASE_HEADER]: release } : {}), ...headers })
   }
 
   /**
@@ -251,6 +265,12 @@ export class BoardsClient {
             if (response.statusCode === 401) return reject(new BoardsApiError(401, `${this.transport.label} 要登录：boardlab remote set <地址> --user <名字> --password-stdin`, 'unauthorized'))
             return reject(new BoardsApiError(response.statusCode ?? 500, parsed.error ?? text, parsed.code ?? null))
           }
+          // What boardd says about the two releases, on every reply: noted once, for a command's end to say (no poll — the
+          // caller is already doing the work). Absent on a boardd of an older release, which leaves the last note as it was.
+          const behind = response.headers[RELEASE_BEHIND_HEADER]
+          if (behind === 'client' || behind === 'boardd') this.behind = behind
+          else if (behind === undefined) { /* an older boardd said nothing: keep what the last one that spoke said */ }
+          else this.behind = null
           resolve((response.headers['content-type'] ?? '').startsWith('application/json') ? JSON.parse(text) : text as T)
         })
       })

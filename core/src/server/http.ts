@@ -18,6 +18,7 @@ import type { BoardLab } from '../core/lab.ts'
 import { RUN_ID, withRunId } from '../core/runs.ts'
 import { uiRootsOf } from './markets.ts'
 import { HOLDER } from '../core/text.ts'
+import { CLIENT_RELEASE_HEADER, parseClientRelease, RELEASE_BEHIND_HEADER, releaseRelation, SERVER_RELEASE_HEADER } from '../shared/release.ts'
 import { API_VERSION } from '../shared/types.ts'
 
 const STATUS: Record<BoardError['code'], number> = { 'not-found': 404, invalid: 400, locked: 423, forbidden: 403, conflict: 409, hardware: 502, cancelled: 409 }
@@ -114,6 +115,13 @@ export function createApi(lab: BoardLab, options: GatewayOptions = {}): (request
   return async (request, response, caller) => {
     const url = new URL(request.url ?? '/', 'http://boardd')
     response.setHeader('Cache-Control', 'no-store')
+    // The release this boardd serves, and — when the caller sent its own (`x-boardlab-client`, every request a CLI makes)
+    // — which of the two is behind. A client learns it from the work it was already doing, with no poll and nothing to
+    // allow; a page reads the same on any call it makes.
+    const serverRelease = options.version && options.revision ? { version: options.version, revision: options.revision } : null
+    if (serverRelease) response.setHeader(SERVER_RELEASE_HEADER, `${serverRelease.version} ${serverRelease.revision}`)
+    const relation = serverRelease ? releaseRelation(parseClientRelease(request.headers[CLIENT_RELEASE_HEADER]), serverRelease) : null
+    if (relation) response.setHeader(RELEASE_BEHIND_HEADER, relation)
     const found = own.match(request.method ?? 'GET', url.pathname) ?? lab.api.match(request.method ?? 'GET', url.pathname)
     if (!found) return void send(response, 404, { error: '没有这个接口' })
     const raw = (found.endpoint.body ?? (request.method === 'PUT' ? 'raw' : 'json')) === 'raw'
