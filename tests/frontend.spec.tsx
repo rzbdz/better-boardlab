@@ -1163,6 +1163,32 @@ describe('the frontend', () => {
     go('#/')
   })
 
+  it('files a module\'s labs under its own section, never as a section each, and adds and removes one there', async () => {
+    // How many labs there are changes at runtime, so a lab is a row of its module's section; the page lists no lab by
+    // its id. A module that brought no section of its own (here: the shelf's) still gets exactly one, under its kind.
+    go('#/settings')
+    await waitFor(() => expect(document.querySelector('.settings-flow')).toBeTruthy(), wait)
+    const nav = [...document.querySelectorAll('.settings-nav button')].map(el => el.textContent ?? '')
+    expect(nav.some(title => title.startsWith('实验室 '))).toBe(false)
+    expect(nav.filter(title => title === '货架')).toHaveLength(1)
+    const panel = [...document.querySelectorAll('.settings-flow .panel')].find(el => el.querySelector('h2')?.textContent?.startsWith('货架')) as HTMLElement
+    expect(panel.textContent).toContain('shelf')
+
+    // Adding: the form asks a name (and, of the module's kinds, which one when there is more than one), then adds it.
+    fireEvent.click(within(panel).getAllByRole('button').find(el => el.textContent === '添加实验室')!)
+    const dialog = await screen.findByRole('dialog', {}, wait)
+    fireEvent.change(within(dialog).getByPlaceholderText(/例如 bench-a/) as HTMLInputElement, { target: { value: 'shelf-2' } })
+    fireEvent.click(within(dialog).getAllByRole('button').find(el => el.textContent === '添加')!)
+    await waitFor(() => expect(calls.find(c => c.path === 'api/labs/add')?.body).toEqual({ id: 'shelf-2', kind: 'shelf' }), wait)
+
+    // Removing: a lab added at runtime is removed from its row, after the confirmation.
+    fireEvent.click(within(panel).getAllByRole('button').find(el => el.textContent === '删除')!)
+    const confirm = await screen.findByRole('dialog', {}, wait)
+    fireEvent.click(within(confirm).getAllByRole('button').find(el => el.textContent === '删除')!)
+    await waitFor(() => expect(calls.find(c => c.path === 'api/labs/remove')?.body).toEqual({ id: 'shelf' }), wait)
+    go('#/')
+  })
+
   it.skipIf(!marketHas('boardctrl'))('gives the market a page that installs, uninstalls, adds a market and reloads', async () => {
     go('#/p/market')
     await waitFor(() => expect(document.querySelector('.page .hero h1')?.textContent).toBe('模块市场'), wait)
@@ -1246,12 +1272,15 @@ describe('the frontend', () => {
   })
 
   it('draws a setting the lab declares itself beside the four, filled from what was saved, and saves it by key', async () => {
-    go('#/settings/lab-shelf')
+    // A lab is a row of its module's section, never a section of its own: its settings open over the page.
+    go('#/settings/shelf-labs')
     const panel = await waitFor(() => { const found = [...document.querySelectorAll('section.panel')].find(el => el.querySelector('h2')?.textContent?.startsWith('货架')); expect(found).toBeTruthy(); return found as HTMLElement }, wait)
-    const own = within(panel).getByPlaceholderText('lab-a') as HTMLInputElement
+    fireEvent.click(within(panel).getAllByRole('button').find(el => el.textContent === '设置')!)
+    const dialog = await screen.findByRole('dialog', {}, wait)
+    const own = within(dialog).getByPlaceholderText('lab-a') as HTMLInputElement
     expect(own.value).toBe('lab-a')
     fireEvent.change(own, { target: { value: 'lab-b' } })
-    fireEvent.click(within(panel).getAllByRole('button').find(el => el.textContent === '保存并验证')!)
+    fireEvent.click(within(dialog).getAllByRole('button').find(el => el.textContent === '保存并验证')!)
     await waitFor(() => expect(calls.some(c => c.path === 'api/labs' && (c.body as any)?.fields?.site === 'lab-b')).toBe(true), wait)
     go('#/')
   })

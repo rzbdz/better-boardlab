@@ -10,6 +10,7 @@ import { AddDevicePanel, DiscoverBoardDialog, DiscoverLabDialog } from '../disco
 import { sizeText } from '../flashmap.tsx'
 import { ViewPanel, viewsFor } from '../render.tsx'
 import { CONSOLE_THEMES, consoleTheme, rememberConsoleTheme } from '../../../src/ui/console-themes.ts'
+import { fallbackLabsView, LABS_EXTRA } from '../../../src/ui/labs.ts'
 import type { View } from '../../../src/ui/contract.ts'
 
 export type Theme = 'system' | 'light' | 'dark'
@@ -272,37 +273,6 @@ export function NotifyPrefs() {
   )
 }
 
-function LabSettingsPanel({ lab }: { lab: LabSettings }) {
-  const ui = useUI()
-  const [form, setForm] = useState({ enabled: lab.enabled, url: lab.url ?? '', username: lab.username ?? '', password: '', jump: lab.jump ?? '', devices: lab.devices ?? '' })
-  // The lab's own settings (its driver declares them): shown like the rest, saved by key.
-  const own = Object.entries(lab.fields).filter(([, field]) => field?.custom).map(([key, field]) => [key, field!] as const)
-  const [extra, setExtra] = useState<Record<string, string>>(() => ({ ...(lab.values ?? {}) }))
-  const [saving, setSaving] = useState(false)
-  const save = async () => {
-    setSaving(true)
-    try { const next = await api.configureLab({ id: lab.id, ...form, password: form.password || undefined, fields: own.length ? extra : undefined }); setForm({ ...form, password: '' }); next.verifyOk === false ? ui.fail('保存了，但连不上', next.verifyMessage ?? '') : ui.toast('保存了', next.verifyMessage ?? undefined) }
-    catch (e) { ui.fail('保存失败', e) } finally { setSaving(false) }
-  }
-  const field = (key: 'url' | 'username' | 'password' | 'jump', type = 'text') => lab.fields[key] && (
-    <label className="field" key={key}>{lab.fields[key]!.label}<input className="input" type={type} value={form[key]} onChange={e => setForm({ ...form, [key]: e.target.value })}
-      placeholder={key === 'password' && lab.hasPassword ? '已保存，留空不改' : key === 'jump' ? lab.defaultJump ?? lab.fields.jump?.placeholder ?? undefined : lab.fields[key]!.placeholder ?? undefined} /></label>
-  )
-  return (
-    <section className="panel">
-      <h2><Icon name="server" />{lab.kind}<span className="sub small">{lab.verifiedAt && <><span className={`dot ${lab.verifyOk ? 'ok' : 'bad'}`} /> {lab.verifyMessage} · {age(lab.verifiedAt)}前</>}</span>
-        <span className="acts"><button className={`sw${form.enabled ? ' on' : ''}`} aria-label="使用这个实验室" onClick={() => setForm({ ...form, enabled: !form.enabled })} /></span></h2>
-      <p className="lead">{lab.about}</p>
-      <div className="form">{field('url')}{field('username')}{field('password', 'password')}{field('jump')}
-        {own.map(([key, field]) => <label className="field" key={key}>{field.label}<input className="input" value={extra[key] ?? ''}
-          onChange={e => setExtra({ ...extra, [key]: e.target.value })} placeholder={field.placeholder ?? undefined} /></label>)}
-        <label className="field wide">只列这些板子<input className="input" value={form.devices} onChange={e => setForm({ ...form, devices: e.target.value })} placeholder="设备名或带 * 的模式，空格分开；留空列出全部" /></label>
-        <div className="row-acts"><button className="pill sm dark" disabled={saving} onClick={() => void save()}>{saving && <span className="spin" />}保存并验证</button>
-          <button className="pill sm" onClick={() => void api.testLab(lab.id).then(n => n.verifyOk ? ui.toast('连上了', n.verifyMessage ?? undefined) : ui.fail('连不上', n.verifyMessage ?? ''), e => ui.fail('验证失败', e))}>重新验证</button></div>
-      </div>
-    </section>
-  )
-}
 
 /** boardd's file store: what it holds against its bound, and the disk under it. */
 function FileStore() {
@@ -343,7 +313,11 @@ export function SettingsPage({ state, theme, onTheme, onIdentity, focus = '' }: 
       <p className="lead">这个页面在系统里弹哪些提醒，以及关注哪些板子。收哪些事的推送、推到哪个渠道，在「通知」页里设（装了那个模块才有）：那是 boardd 的事，关掉页面也照推。</p>
       <NotifyPrefs /></section> },
     ...views.map(view => ({ id: `m-${view.id}`, title: view.title ?? view.id, group: view.id === 'version' ? '系统' : '实验室和模块', body: <ViewPanel view={view} /> })),
-    ...state.labs.filter(lab => !lab.addedAs).map(lab => ({ id: `lab-${lab.id}`, title: `实验室 ${lab.id}`, group: '实验室和模块', body: <LabSettingsPanel lab={lab} /> })),
+    // A module's labs are rows of one section, never a section each: how many there are changes at runtime. A module
+    // that brought no section for its own is given one here, so its labs are still configured, under its kind.
+    ...[...new Set(state.labs.map(lab => lab.module).filter((module): module is string => !!module))]
+      .filter(module => !views.some(view => view.extra?.[LABS_EXTRA] === module))
+      .map(module => { const view = fallbackLabsView(state, module); return { id: `m-${view.id}`, title: view.title ?? module, group: '实验室和模块', body: <ViewPanel view={view} /> } }),
     { id: 'files', title: '文件仓库', group: '系统', body: <FileStore /> },
     { id: 'firmware', title: '自带固件', group: '系统', body: <section className="panel"><h2><Icon name="dl" />固件</h2><p className="lead">boardd 能加载的固件（发行版自带的，或模块带来的），用的时候核对 sha256。</p>
       {state.firmware.length ? state.firmware.map(f => <div key={`${f.soc}/${f.purpose}`} className="fw"><b>{f.soc.toUpperCase()} · {f.purpose}</b><span className="sub">{f.note ?? '—'}</span><code title={f.sha256}>{f.sha256.slice(0, 12)}…</code></div>) : <p className="sub small">这个 boardlab 没有自带固件。</p>}</section> },

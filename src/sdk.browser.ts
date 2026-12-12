@@ -16,4 +16,7 @@ export * from './ui/alerts.ts'
 // boardd's event stream, kept open by the page: a module whose view follows what its own module changed listens here.
 export { events, CORE_EVENTS } from './ui/events.ts'
 export type { Events, EventHandler } from './ui/events.ts'
+// A module with labs of its own gives them one settings section (`labsView`), however many there are.
+export { labsView, labsOf, LABS_EXTRA } from './ui/labs.ts'
+export type { LabsSection } from './ui/labs.ts'
 export { help, type HelpPage } from './ui/help.ts'

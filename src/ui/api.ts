@@ -319,6 +319,10 @@ export const api = {
   // The password goes only when typed; leaving it empty keeps the stored one.
   configureLab: (input: { id: string, enabled: boolean, url: string, username: string, password?: string, jump: string, devices: string, fields?: Record<string, string | null> }) => call<LabSettings>('POST', 'api/labs', { ...input, password: input.password || undefined }),
   testLab: (id: string) => call<LabSettings>('POST', 'api/labs/test', { id }),
+  /** The kinds of lab modules offer, and which module offers each (so a module lists only its own when adding one). */
+  labKinds: () => call<Array<{ kind: string, title: string, about: string, module: string | null }>>('GET', 'api/labs/kinds'),
+  addLab: (id: string, kind: string) => call<LabSettings>('POST', 'api/labs/add', { id, kind }),
+  removeLab: (id: string) => call<{ ok: true }>('POST', 'api/labs/remove', { id }),
   refresh: (board: string, options: { name?: string, rename?: boolean }) => call<{ board: string, message: string }>('POST', 'api/boards/refresh', { board, ...options }),
   rebuildLab: (id: string, host: string, keepInUse = false) => call<{ message: string }>('POST', 'api/labs/rebuild', { id, host, confirmed: true, keepInUse }, undefined, { follow: true }),
   discoverMethods: (id: string, context: DiscoveryContext = {}) => {

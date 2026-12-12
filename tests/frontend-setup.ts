@@ -128,6 +128,18 @@ globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestIni
     { host: 'host-b', cache: null, error: null },
   ])
   if (path === '/api/labs/slots') return reply({ hosts: labHosts, at: state.now, refreshing: false, error: null })
+  // The kinds modules offer (boardd's answer carries the module that offers each; the page files a lab by it).
+  if (path === '/api/labs/kinds') return reply([
+    { kind: 'boardctrl', title: 'boardctrl 板卡主机', about: '一台接着板子的 Linux 机器', module: 'boardctrl' },
+    { kind: 'shelf', title: '货架', about: '从货架上取板子', module: 'shelf' },
+  ])
+  if (path === '/api/labs/add') return reply({ ...state.labs[0], id: String((body as { id?: string })?.id ?? ''), module: String((body as { kind?: string })?.kind ?? ''), addedAs: String((body as { kind?: string })?.kind ?? '') })
+  if (path === '/api/labs/remove') return reply({ ok: true })
+  if (path === '/api/labs' && method === 'POST') {
+    // A save answers as boardd does: what it stored, and how reaching the lab went.
+    const saved = state.labs.find(lab => lab.id === (body as { id?: string }).id)
+    return reply({ ...saved, ...(body as object), hasPassword: !!(body as { password?: string }).password || saved?.hasPassword, verifyOk: true, verifyMessage: '货架正常' })
+  }
   if (path === '/api/labs/discover/methods') {
     const host = url.searchParams.get('host') ?? '', slot = url.searchParams.get('slot') ?? ''
     const entry = labHosts.find(item => item.host === host)
