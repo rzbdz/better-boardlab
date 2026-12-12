@@ -174,7 +174,7 @@ documented beside its module in the module market (`boardlab help boardctrl`, `b
 Requirements: Node.js 24 or newer and pnpm (the version in `package.json`).
 
 ```sh
-git clone --recurse-submodules https://github.com/rzbdz/better-boardlab.git
+git clone https://github.com/rzbdz/better-boardlab.git
 cd better-boardlab
 pnpm install
 pnpm run build
@@ -195,11 +195,10 @@ optional frontend-neutral views (`ui.ts`). Run `pnpm modules` after adding or re
 registries. Frontends in `frontends/<name>/` render those views without importing module internals. `architecture.json`
 defines and enforces the boundaries.
 
-The kernel, backend contract, gateway, CLI framework and client library belong to
-[boardlab-core](https://github.com/rzbdz/boardlab-core); the board-host tools belong to
-[boardctrl](https://github.com/rzbdz/boardctrl). Both are submodules: change them in their own repositories, then move
-the gitlinks. Modules that are not generic live in a module market — a git repository boardd imports by URL — so a
-vendor's or a site's capabilities ship without forking this repository.
+The kernel, backend contract, gateway, CLI framework and client library are the core, `core/` in this same repository:
+one project, changed in the same commit as the modules that use it. The board-host tools belong to
+[boardctrl](https://github.com/rzbdz/boardctrl). Modules that are not generic live in a module market — a git repository
+boardd imports by URL — so a vendor's or a site's capabilities ship without forking this repository.
 
 ## Origin and license
 

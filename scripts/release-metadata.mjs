@@ -5,7 +5,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 export const VERSION_PATTERN = /^(0|[1-9]\d*)\.\d+\.\d+(?:rc[1-9]\d*)?$/
-export const CORE_VERSION_PATTERN = /^\d+\.\d+\.\d+$/
 export const REVISION_PATTERN = /^[0-9a-f]{40}$/
 
 export function releaseVersion(packageVersion, requested = packageVersion) {
@@ -18,17 +17,14 @@ export function releaseVersion(packageVersion, requested = packageVersion) {
   return requested
 }
 
-export function releaseMetadata({ version, revision, file, sha256, core }) {
+export function releaseMetadata({ version, revision, file, sha256 }) {
   if (!VERSION_PATTERN.test(version) || !REVISION_PATTERN.test(revision)) {
     throw new Error('release metadata needs a supported version and a full source revision')
   }
   if (file !== `boardlab-${version}.tar.gz` || !/^[0-9a-f]{64}$/.test(sha256)) {
     throw new Error('release metadata has an invalid artifact name or sha256')
   }
-  if (!core || !CORE_VERSION_PATTERN.test(core.version) || !REVISION_PATTERN.test(core.revision) || core.tag !== `v${core.version}`) {
-    throw new Error('release metadata needs the tagged core version and full revision')
-  }
-  return { version, revision, file, sha256, core: { version: core.version, revision: core.revision, tag: core.tag } }
+  return { version, revision, file, sha256 }
 }
 
 /** What a release ships from the worktree as it is (an untracked file there would travel beside HEAD's version). */
@@ -40,25 +36,13 @@ export const SHIPPED = ['src', 'core', 'frontends', 'scripts', 'assembly.json', 
  * not only the shipped directories); and any untracked file under what ships. One line of `git status` each; none
  * when the tree is clean.
  */
-export function uncommittedInputs({ root, run }) {
-  // `git -C <root> ...`: some calls below run in a submodule of the root, which `run` (fixed to one directory) cannot.
-  const exec = run ?? ((...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }))
-  const git = (...args) => exec('-C', root, ...args)
+export function uncommittedInputs({ root }) {
+  const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+  // One repository: `core/` is this tree's own files, so `git status` at the root already covers them. Nothing else is
+  // a separate worktree any more (the distribution has one project; only the module markets are repositories of their own).
   const tracked = git('status', '--porcelain', '--untracked-files=no', '--', '.', ':(exclude)internal', ':(exclude)release')
   const untracked = git('status', '--porcelain', '--untracked-files=all', '--', ...SHIPPED).split('\n').filter(line => line.startsWith('??'))
-  // A submodule's worktree is its own repository: `git status` in this one reports it modified only when a tracked file
-  // changed there, and says nothing about a file beside them (a key, a log). Ask each submodule that ships too, so
-  // anything not committed in it is not passed off as reviewed.
-  let modules = ''
-  try {
-    modules = execFileSync('git', ['-C', root, 'config', '--file', '.gitmodules', '--get-regexp', '^submodule\\.(.*)\\.path$'],
-      { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
-  } catch { modules = '' }                // no .gitmodules: nothing to ask
-  const submodules = modules.split('\n').map(line => line.trim().split(/\s+/).at(-1)).filter(Boolean)
-    .filter(path => SHIPPED.includes(path.split('/')[0]))
-  const inside = submodules.flatMap(path => git('-C', path, 'status', '--porcelain', '--untracked-files=all').split('\n')
-    .map(line => line.trimEnd()).filter(Boolean).map(line => `${path}: ${line}`))
-  return [...new Set([...tracked.split('\n'), ...untracked, ...inside].map(line => line.trimEnd()).filter(Boolean))]
+  return [...new Set([...tracked.split('\n'), ...untracked].map(line => line.trimEnd()).filter(Boolean))]
 }
 
 /** Stable publication never creates, replaces or deletes a source version tag. */
@@ -191,14 +175,11 @@ export function verifyPublishedTag({ tag, where, release, gh }) {
 }
 
 /** Run the packaged CLI without consulting a user's configured boardd. */
-export function verifyStagedRelease({ stage, version, revision, core, run = execFileSync }) {
+export function verifyStagedRelease({ stage, version, revision, run = execFileSync }) {
   const read = file => readFileSync(join(stage, file), 'utf8').trim()
   const manifest = JSON.parse(read('package.json'))
   if (read('VERSION') !== version || read('REVISION') !== revision || manifest.name !== 'boardlab' || manifest.version !== version) {
     throw new Error('staged VERSION, REVISION and package.json do not agree')
-  }
-  if (core && (read('CORE_VERSION') !== core.version || read('CORE_REVISION') !== core.revision)) {
-    throw new Error('staged core provenance does not match the verified submodule')
   }
   const temporary = mkdtempSync(join(tmpdir(), 'boardlab-release-check-'))
   try {

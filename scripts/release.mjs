@@ -12,7 +12,7 @@
  * `scripts/publish.mjs` then publishes a tag that already names its revision. A release tag is never moved.
  *
  * Writes <out>/boardlab-<version>.tar.gz, <out>/install.sh, <out>/CHANGELOG.md (what changed since the previous release,
- * which publish.mjs puts on the release) and <out>/release.json ({version, revision, file, sha256, core}), which
+ * which publish.mjs puts on the release) and <out>/release.json ({version, revision, file, sha256}), which
  * install.sh and `boardlab update` read; scripts/publish.mjs puts it where they fetch it from.
  */
 import { execFileSync } from 'node:child_process'
@@ -21,7 +21,6 @@ import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { changelog, previousRelease, subjectsSince } from './changelog.mjs'
-import { checkCoreVersion } from './check-core-version.mjs'
 import { releaseMetadata, releaseVersion, tagRelease, tagTarget, uncommittedInputs, verifyStagedRelease } from './release-metadata.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -41,7 +40,8 @@ const revision = git('rev-parse', 'HEAD')
 const stable = !version.includes('rc')
 if (stable) tagTarget({ root, version, revision })
 else if (args.includes('--tag')) throw new Error('--tag is for a stable release: an RC is built, installed and tested, never tagged')
-const core = checkCoreVersion({ root })
+// One repository: the core is `core/` in this tree, and its version is nothing this release records separately. What it
+// ships is the core beside it, at this release's revision.
 // Always from a fresh build of this very tree: a release must never carry an older dist/, and nothing verifies a dist/
 // it did not build (the staged CLI reads the VERSION/REVISION written beside it).
 rmSync(join(root, 'dist'), { recursive: true, force: true })
@@ -114,19 +114,17 @@ const installer = readFileSync(join(root, 'scripts/install.sh'), 'utf8').replace
 writeFileSync(join(stage, 'install.sh'), installer, { mode: 0o755 })
 writeFileSync(join(stage, 'setup.sh'), readFileSync(join(root, 'scripts/setup.sh'), 'utf8'), { mode: 0o755 })
 writeFileSync(join(stage, 'REVISION'), `${revision}\n`)
-writeFileSync(join(stage, 'CORE_VERSION'), `${core.version}\n`)
-writeFileSync(join(stage, 'CORE_REVISION'), `${core.revision}\n`)
 writeFileSync(join(stage, 'package.json'), JSON.stringify({ name: 'boardlab', version, type: 'module', private: true }, null, 2))
 // The notes travel in the tarball as well as beside it: an install keeps only what it unpacked, and the page's "what's
 // new" reads the CHANGELOG.md the installer lays beside VERSION.
 writeFileSync(join(stage, 'CHANGELOG.md'), whatChanged)
-verifyStagedRelease({ stage, version, revision, core })
+verifyStagedRelease({ stage, version, revision })
 const file = `boardlab-${version}.tar.gz`
 execFileSync('tar', ['-czf', join(out, file), '-C', out, `boardlab-${version}`])
 rmSync(stage, { recursive: true, force: true })
 const sha256 = createHash('sha256').update(readFileSync(join(out, file))).digest('hex')
 writeFileSync(join(out, 'CHANGELOG.md'), whatChanged)
-writeFileSync(join(out, 'release.json'), JSON.stringify(releaseMetadata({ version, revision, file, sha256, core }), null, 2) + '\n')
+writeFileSync(join(out, 'release.json'), JSON.stringify(releaseMetadata({ version, revision, file, sha256 }), null, 2) + '\n')
 writeFileSync(join(out, 'install.sh'), installer, { mode: 0o755 })
 const tagged = stable && args.includes('--tag') ? tagRelease({ root, version, revision }) : null
 console.log(`release ${version} (${revision}): ${join(out, file)} sha256 ${sha256.slice(0, 16)}…`)

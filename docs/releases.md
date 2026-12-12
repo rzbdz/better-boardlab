@@ -1,8 +1,8 @@
 # Releases
 
-This repository packages a boardlab distribution. Its release version is the `version` field in `package.json`; it is
-independent of the versions and tags of the `boardlab-core` and boardctrl submodules. Those projects are developed and tagged
-in their own repositories, while the distribution records their exact revisions as gitlinks.
+This repository packages a boardlab distribution. Its release version is the `version` field in `package.json`. The core
+is `core/` in this same repository, so it has no version or tag of its own here: a release is one commit of one project.
+boardctrl, the board host tools, are a separate project (the `boardctrl` module fetches the pinned revision).
 
 ## Versions
 
@@ -15,7 +15,7 @@ The distribution version and source revision are exposed together by `boardlab v
 
 ## Building
 
-From a clean checkout with submodules and dependencies installed:
+From a clean checkout with dependencies installed:
 
 ```sh
 pnpm install
@@ -40,7 +40,7 @@ The output directory contains:
 - `boardlab-<version>.tar.gz`, containing the built CLI and frontends, public help and skills, license, installer, and
   the boardctrl files needed on board hosts;
 - `install.sh`, the bootstrap installer with the selected release source;
-- `release.json`, recording the distribution version, full source revision, tarball filename, SHA-256 digest, and the tagged core version and full revision;
+- `release.json`, recording the distribution version, full source revision, tarball filename and SHA-256 digest;
 - `CHANGELOG.md`, the release notes: written by a model from the commits since the previous release (an OpenAI-compatible
   endpoint named by `CHANGELOG_LLM_URL`/`CHANGELOG_LLM_MODEL`/`CHANGELOG_LLM_KEY`, else `OPENAI_BASE_URL`/`OPENAI_API_KEY`),
   or the commit subjects when no endpoint is set or the model does not answer — which the build says on stderr. The notes
@@ -49,7 +49,7 @@ The output directory contains:
   improvements." for everything else. An RC counts from the previous RC; a stable release counts from the previous stable
   release.
 
-The tarball also contains `VERSION`, `REVISION`, `CORE_VERSION`, `CORE_REVISION` and `CHANGELOG.md`, so an installed
+The tarball also contains `VERSION`, `REVISION` and `CHANGELOG.md`, so an installed
 machine's page can show what the release changed. Before archiving, the staged CLI must report the same distribution
 version and full revision.
 
@@ -58,8 +58,8 @@ The build outputs are release artifacts, not files to commit to the source repos
 ## Architecture review
 
 `scripts/release.mjs` builds through `pnpm run build`, which runs the architecture scan
-(`core/scripts/check-architecture.mjs`), the generated-registry check, and the core version/tag check; a release cannot be
-built while any of them fails. The scan is necessary but not sufficient: before cutting an RC or a stable release, run the
+(`core/scripts/check-architecture.mjs`) and the generated-registry check; a release cannot be built while any of them
+fails. The scan is necessary but not sufficient: before cutting an RC or a stable release, run the
 per-concept full-chain review described in [`docs/philosophy.md`](philosophy.md) — discovery, registration and ports,
 boot/flash/SDK, locks/leases/slots, modules and the UI contract, release identity, consoles — from the backend contract
 through the API, CLI, both frontends and tests. Record what it found in the release notes: what was fixed, and what

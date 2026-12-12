@@ -2,9 +2,9 @@
 
 ## What this is
 
-boardlab is the development board lab: the boardd service, the `boardlab` CLI (alias `boards`) and its web page, and the Claude skill that teaches the CLI. This repository is a **distribution**: the core from [boardlab-core](https://github.com/rzbdz/boardlab-core) plus the modules it ships.
+boardlab is the development board lab: the boardd service, the `boardlab` CLI (alias `boards`) and its web page, and the Claude skill that teaches the CLI. This repository is one project: the core and the modules this distribution ships, together. Only the module markets are repositories of their own.
 
-- `core/`: boardlab-core, a git submodule and the pnpm workspace package `boardlab-core`: the kernel and subsystems, the `Backend` contract, the HTTP gateway, the CLI framework, the SDK and the client library. Change it in its own repository, then move the submodule. Import it as `boardlab-core/<layer>/<file>.ts`.
+- `core/`: the core (`boardlab-core`, the pnpm workspace package `boardlab-core`): the kernel and subsystems, the `Backend` contract, the HTTP gateway, the CLI framework, the SDK and the client library. It is this tree's own files, not a submodule: change it here, in the same commit as whatever uses it. Import it as `boardlab-core/<layer>/<file>.ts`.
 - `src/modules/<id>`: the modules this distribution builds in. It has one, `system` (version, update): everything about boards, consoles, images and agents is a module from a market. A module's `index.ts` sets it up on the core, its `catalog.ts` offers it to boardd (`entry`), its `cli.ts` adds CLI commands (`commands`), its `ui.ts` its views for the frontends (`ui`).
 - Modules that are not generic live in a **module market**, a git repository of module packages that boardd imports by file URL (`boardlab market`): `boardlab-modules-pub` holds the generic ones (boards, consoles, clients, feedback…); a vendor or a site keeps its own modules in a market of its own. A market module is written against `boardlab` (the SDK a release carries) and brings its page part as a browser file the manifest names. The distribution ships `boardlab-modules-pub` in `assembly.json` and enables its modules by default; board hosts are set up from a boardctrl tree the `boardctrl` module fetches when a host is installed, not one this repository carries.
 - `assembly.json`: what this distribution is assembled from — the module market it ships with, and the modules it
@@ -40,7 +40,7 @@ Both remotes — this lab's own and `github.com/rzbdz/better-boardlab` — carry
 - A vendor's or a site's command, firmware, page, board list and its release notes are changes to that market or site repository, not to this one. The generic layers say how a module's commands are found (`boardlab help <group>`) and never which module one is.
 - Anything only one lab needs (site-specific boot steps, private images, host lists) goes in that lab's site / catalog repository, never here.
 - Public text (README, docs, skills, code comments, commit messages) is written for users: what the software does and how to use it. No internal decisions, review notes, internal hosts or vendor-private mechanisms.
-- The submodule points at a public repository (`core`).
+- The project is one repository, public in full: the core (`core/`) and this distribution's modules are its own files, changed together.
 
 ## Releases
 

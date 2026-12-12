@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 /**
- * `pnpm check`: the checks a checkout carries. The registries, the layering and the core's provenance are the same
- * everywhere; then every `scripts/check-*.mjs` this tree has runs in turn, so a checkout that brings more of its own
- * checks them the same way, and one that brings fewer runs what it has.
+ * `pnpm check`: the checks a checkout carries. The registries and the layering are the same everywhere; then every
+ * `scripts/check-*.mjs` this tree has runs in turn, so a checkout that brings more of its own checks them the same way,
+ * and one that brings fewer runs what it has. The core is this tree's own `core/` (one repository), so there is no
+ * separate core provenance to check.
  */
 import { execFileSync } from 'node:child_process'
 import { readdirSync } from 'node:fs'

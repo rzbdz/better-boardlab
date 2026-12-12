@@ -1,0 +1,96 @@
+{
+  "$comment": "boardlab-core's layering, enforced by scripts/check-architecture.mjs at build and test time. Distributions have their own architecture.json for their modules, mapping imports of this package into these layers.",
+  "roots": [
+    "src",
+    "bare"
+  ],
+  "layers": {
+    "shared": {
+      "path": "src/shared",
+      "may": []
+    },
+    "core": {
+      "path": "src/core",
+      "may": [
+        "shared"
+      ],
+      "typeOnly": [
+        "shared"
+      ]
+    },
+    "server": {
+      "path": "src/server",
+      "may": [
+        "core",
+        "shared"
+      ],
+      "entries": [
+        "src/cli/market-cli.ts"
+      ],
+      "$comment": "a market module brings its commands as its own file (cli/market-cli.ts), which boardd loads where the module is and describes to a CLI; that one file's contract is shared, not the CLI"
+    },
+    "cli": {
+      "path": "src/cli",
+      "may": [
+        "shared"
+      ],
+      "entries": [
+        "src/server/main.ts",
+        "src/server/catalog.ts",
+        "src/server/markets.ts",
+        "src/server/supervisor.ts",
+        "src/server/worker.ts"
+      ]
+    },
+    "sdk": {
+      "paths": [
+        "src/sdk.ts"
+      ],
+      "may": [
+        "core",
+        "shared"
+      ],
+      "$comment": "the package entry a module outside this build imports: values only, re-exported from core/sdk.ts and shared/commands.ts"
+    },
+    "bare": {
+      "path": "bare",
+      "may": [
+        "cli"
+      ],
+      "$comment": "the bare distribution: the core with no modules"
+    }
+  },
+  "core": {
+    "$comment": "Every core-owned layer knows backends only through contracts. Product and transport names are forbidden throughout; domain code takes configuration through options, while CLI/server startup owns environment configuration.",
+    "layers": [
+      "shared",
+      "core",
+      "server",
+      "cli",
+      "bare"
+    ],
+    "envLayers": [
+      "core"
+    ],
+    "forbidden": [
+      "\\bbsp\\b",
+      "home.?assistant",
+      "serial.?mux",
+      "firefly",
+      "spacemit",
+      "\\ba?bmc\\b",
+      "\\bha\\b",
+      "redfish",
+      "smtty",
+      "\\bk1\\b",
+      "\\bk3\\b",
+      "\\bswd\\b",
+      "\\bjtag\\b",
+      "\\brtt\\b",
+      "openocd",
+      "\\bgdb\\b"
+    ],
+    "env": false
+  },
+  "maxLines": 800
+}

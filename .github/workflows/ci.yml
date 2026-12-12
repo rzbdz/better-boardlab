@@ -11,8 +11,6 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-        with:
-          submodules: recursive
       - run: gpg --batch --import .github/keys/release-signing-key.asc
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
@@ -23,5 +21,5 @@ jobs:
       - run: pnpm run typecheck
       - run: pnpm check
       - run: pnpm run build
-      - run: pnpm exec vitest run tests/release-identity.spec.ts tests/core-version.spec.ts --maxWorkers=1
+      - run: pnpm exec vitest run tests/release-identity.spec.ts --maxWorkers=1
       - run: pnpm test -- --maxWorkers=2

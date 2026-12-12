@@ -9,9 +9,7 @@ import { distributionIdentity } from '../src/release.ts'
 
 useTempDir()
 const revision = 'a'.repeat(40)
-const coreRevision = 'b'.repeat(40)
 const sha256 = 'c'.repeat(64)
-const core = { version: '0.2.0', revision: coreRevision, tag: 'v0.2.0' }
 
 describe('publishing on GitHub', () => {
   const revision = 'd'.repeat(40)
@@ -146,22 +144,22 @@ describe('release metadata', () => {
     }
   })
 
-  it('records full distribution and tagged core provenance', () => {
-    expect(releaseMetadata({ version: '0.4.6rc1', revision, file: 'boardlab-0.4.6rc1.tar.gz', sha256, core })).toEqual({
-      version: '0.4.6rc1', revision, file: 'boardlab-0.4.6rc1.tar.gz', sha256, core,
+  it('records the distribution identity and the artifact', () => {
+    expect(releaseMetadata({ version: '0.4.6rc1', revision, file: 'boardlab-0.4.6rc1.tar.gz', sha256 })).toEqual({
+      version: '0.4.6rc1', revision, file: 'boardlab-0.4.6rc1.tar.gz', sha256,
     })
-    expect(() => releaseMetadata({ version: '0.4.6rc1', revision: 'abc1234', file: 'boardlab-0.4.6rc1.tar.gz', sha256, core })).toThrow(/full source revision/)
-    expect(() => releaseMetadata({ version: '0.4.6rc1', revision, file: 'other.tar.gz', sha256, core })).toThrow(/artifact name/)
-    expect(() => releaseMetadata({ version: '0.4.6rc1', revision, file: 'boardlab-0.4.6rc1.tar.gz', sha256, core: { ...core, tag: 'v0.1.0' } })).toThrow(/tagged core/)
+    expect(() => releaseMetadata({ version: '0.4.6rc1', revision: 'abc1234', file: 'boardlab-0.4.6rc1.tar.gz', sha256 })).toThrow(/full source revision/)
+    expect(() => releaseMetadata({ version: '0.4.6rc1', revision, file: 'other.tar.gz', sha256 })).toThrow(/artifact name/)
   })
 
-  it('finds installed distribution identity without confusing it with core', () => {
+  it('finds installed distribution identity and never reads a bare package.json as it', () => {
     const installed = join(dir, 'releases/0.4.6rc1')
     mkdirSync(join(installed, 'dist'), { recursive: true })
     writeFileSync(join(installed, 'VERSION'), '0.4.6rc1\n')
     writeFileSync(join(installed, 'REVISION'), `${revision}\n`)
     writeFileSync(join(installed, 'package.json'), JSON.stringify({ name: 'boardlab', version: 'wrong' }))
     expect(distributionIdentity(join(installed, 'dist'))).toEqual({ version: '0.4.6rc1', revision })
+    // A source tree whose only package.json is not the distribution's answers dev, not a version of its own.
     const source = join(dir, 'source/core')
     mkdirSync(source, { recursive: true })
     writeFileSync(join(source, 'package.json'), JSON.stringify({ name: 'boardlab-core', version: '0.2.0' }))
@@ -172,18 +170,18 @@ describe('release metadata', () => {
     expect(distributionIdentity(source)).toEqual({ version: '0.4.6rc1', revision: 'dev' })
   })
 
-  it('sees a stray file inside a shipping submodule, which the superproject alone would miss', () => {
-    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.test', '-c', 'commit.gpgsign=false', '-c', 'protocol.file.allow=always', ...args], { cwd: dir, encoding: 'utf8' })
-    git('init', '-q', 'sub'); writeFileSync(join(dir, 'sub/a'), 'a\n'); git('-C', 'sub', 'add', '-A'); git('-C', 'sub', 'commit', '-qm', 'a')
-    git('init', '-q', 'super')
-    const root = join(dir, 'super')
-    const inRoot = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.test', '-c', 'commit.gpgsign=false', '-c', 'protocol.file.allow=always', ...args], { cwd: root, encoding: 'utf8' })
-    inRoot('submodule', 'add', '-q', join(dir, 'sub'), 'core')
-    inRoot('add', '-A'); inRoot('commit', '-qm', 'with the submodule')
-    expect(uncommittedInputs({ root })).toEqual([])
-    // A key or a log left in the submodule's worktree is invisible to the superproject's `git status`.
-    writeFileSync(join(root, 'core/stray.log'), 'left here\n')
-    expect(uncommittedInputs({ root })).toEqual(['core: ?? stray.log'])
+  it('sees a stray file under core/ and leaves internal/ and the release output alone', () => {
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.test', '-c', 'commit.gpgsign=false', ...args], { cwd: dir, encoding: 'utf8' })
+    git('init', '-q', '-b', 'main')
+    mkdirSync(join(dir, 'core/src'), { recursive: true })
+    writeFileSync(join(dir, 'core/src/a.ts'), 'a\n')
+    mkdirSync(join(dir, 'internal'), { recursive: true })
+    writeFileSync(join(dir, 'internal/notes.md'), 'notes\n')
+    git('add', '-A'); git('commit', '-qm', 'tree')
+    expect(uncommittedInputs({ root: dir })).toEqual([])
+    // A key or a log left beside core's sources is core's own files now, so the root's `git status` already sees it.
+    writeFileSync(join(dir, 'core/stray.log'), 'left here\n')
+    expect(uncommittedInputs({ root: dir })).toEqual(['?? core/stray.log'])
   })
 
   it('requires an existing signed stable tag at the released revision', () => {
@@ -205,8 +203,6 @@ describe('release metadata', () => {
     mkdirSync(join(stage, 'dist'), { recursive: true })
     writeFileSync(join(stage, 'VERSION'), '0.4.6rc1\n')
     writeFileSync(join(stage, 'REVISION'), `${revision}\n`)
-    writeFileSync(join(stage, 'CORE_VERSION'), '0.2.0\n')
-    writeFileSync(join(stage, 'CORE_REVISION'), `${coreRevision}\n`)
     writeFileSync(join(stage, 'package.json'), JSON.stringify({ name: 'boardlab', version: '0.4.6rc1' }))
     writeFileSync(join(stage, 'dist/cli.js'), 'console.log(JSON.stringify({cli:{version:"0.4.6rc1",revision:"' + revision + '"}}))')
     const run = (_command: string, args: string[], options: import('node:child_process').ExecFileSyncOptionsWithStringEncoding) => {
@@ -214,10 +210,8 @@ describe('release metadata', () => {
       expect(options.env?.BOARDS_REMOTE).toBeUndefined()
       return JSON.stringify({ cli: { version: '0.4.6rc1', revision } })
     }
-    expect(verifyStagedRelease({ stage, version: '0.4.6rc1', revision, core, run })).toEqual({ version: '0.4.6rc1', revision })
-    expect(() => verifyStagedRelease({ stage, version: '0.4.6rc1', revision, core, run: () => JSON.stringify({ cli: { version: '0.4.6rc1', revision: 'dev' } }) })).toThrow(/packaged CLI reports/)
-    writeFileSync(join(stage, 'CORE_VERSION'), '0.1.0\n')
-    expect(() => verifyStagedRelease({ stage, version: '0.4.6rc1', revision, core, run })).toThrow(/core provenance/)
+    expect(verifyStagedRelease({ stage, version: '0.4.6rc1', revision, run })).toEqual({ version: '0.4.6rc1', revision })
+    expect(() => verifyStagedRelease({ stage, version: '0.4.6rc1', revision, run: () => JSON.stringify({ cli: { version: '0.4.6rc1', revision: 'dev' } }) })).toThrow(/packaged CLI reports/)
   })
 })
 
