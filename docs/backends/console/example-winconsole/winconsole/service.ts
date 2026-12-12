@@ -135,7 +135,7 @@ export async function openConsole(service: Service, port: string, name: string, 
   }
 }
 
-/** What the service says about itself (`GET /v1/health`), for a lab's 检查. */
+/** What the service says about itself (`GET /v1/health`), for a lab's 重新验证. */
 export const service = (value: Service) => ({
   health: () => json<ServiceHealth>(value, '/v1/health'),
   ports: async () => (await json<{ ports?: ServicePort[] }>(value, '/v1/ports')).ports ?? [],

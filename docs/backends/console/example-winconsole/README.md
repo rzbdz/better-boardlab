@@ -5,7 +5,7 @@ change the ids and the words, and build the real console service against its API
 
 ## What it expects
 
-The lab's settings (page 设置 → the lab, or `POST /api/labs`):
+The lab's settings (the page's 设置 on the lab's row, or `POST /api/labs`):
 
 | setting | meaning | example |
 | ------- | ------- | ------- |
