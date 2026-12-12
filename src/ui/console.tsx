@@ -139,11 +139,15 @@ function open(board: string, die: string | undefined): Live {
    */
   const paint = () => {
     const room = live.time ? gutter.width() + GAP : 0
-    // The page's own padding is the box's inset when it said one; until it does, the creation's `inset: 0`.
-    const base = hostInset || '0'
-    live.el.style.inset = room ? `${base.split(' ').map((value, index) => index === 3 ? `calc(${value} + ${room}px)` : value).join(' ')}` : base
-    // No padding, and the width as the page laid it out: what the fit reads is what the rows get.
+    // The page's own padding is the box's inset when it said one; until it does, the creation's `inset: 0`. The box is
+    // never moved: the time is drawn to the left of the grid (`right: 100%`, console-time.ts), and the box's own
+    // `overflow: hidden` would clip it if the box started where the times are.
+    live.el.style.inset = hostInset || '0'
+    // Room for the times is padding on the terminal itself (`.xterm`), not the box: the decoration hangs into that padding
+    // — inside the element's clip — so the times stay visible, and xterm's fit subtracts the terminal's own padding, so
+    // the grid is not drawn over the scrollbar. The box's padding is none; the terminal fills it.
     live.el.style.paddingLeft = ''
+    if (term.element) term.element.style.paddingLeft = room ? `${room}px` : ''
   }
   const inset = (on: boolean) => {
     if (!opened) return

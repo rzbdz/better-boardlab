@@ -23,18 +23,26 @@ const finder = vi.hoisted(() => ({
 vi.mock('@xterm/xterm', () => ({
   Terminal: class {
     cols = 80; rows = 24
+    // The `.xterm` element, as real xterm exposes after `open` (the time column is its padding).
+    element: HTMLElement | undefined
     // What xterm exposes of its own options: the console reads the time's font from here to size its margin.
     options: Record<string, unknown> = { fontSize: 13, fontFamily: 'monospace' }
     get buffer() { return term.buffer }
     loadAddon() {} write() {} clear() {} dispose() {} onData() {}
     open(parent: HTMLElement) {
+      // Real xterm wraps its viewport in a `.xterm` element and exposes it as `term.element`; the console draws the
+      // time column as padding on that element, so the stand-in has to carry one too.
+      const outer = document.createElement('div')
+      outer.className = 'xterm'
+      this.element = outer
+      parent.appendChild(outer)
       // An element that stands in for the bar's box, with the two heights the code asks it for.
       const box = document.createElement('div')
       box.className = 'xterm-viewport'
       Object.defineProperty(box, 'scrollHeight', { get: () => term.viewport.scrollHeight, configurable: true })
       Object.defineProperty(box, 'clientHeight', { get: () => term.viewport.clientHeight, configurable: true })
       term.viewportEl = box
-      parent.appendChild(box)
+      outer.appendChild(box)
     }
     attachCustomKeyEventHandler(fn: (event: KeyboardEvent) => boolean) { term.keys = fn }
     clearSelection() { term.clearSelection() }
@@ -234,22 +242,26 @@ describe('the console\'s time', () => {
   })
 
   // The margin the times are drawn in has to exist from the first paint: the times hang to the left of the grid, and a
-  // console whose box is not moved right clips them at its edge (a sliver of "00:00:00", which reads as a column too
-  // narrow). It is the box's placement, not its padding — a padding is inside what xterm's fit measures, and drew the
-  // screen over the scrollbar — so this pins that the box is moved right on open at all, and not once the time is off.
-  // jsdom measures no canvas, so the measured width is 0 here; the width itself is measured in a browser (console-time.spec).
-  it('moves the console\'s box right for the time column as soon as it opens, and back while the time is off', async () => {
+  // console with no margin clips them at its edge (a sliver of "00:00:00", which reads as a column too narrow). The room
+  // is padding on the terminal itself (`.xterm`), so the decoration hangs into it inside the element's own clip box, and
+  // xterm's fit subtracts it — the grid never draws over the scrollbar. The box the page hands us is not moved. jsdom
+  // measures no canvas, so the measured width is 0 here; the width itself is measured in a browser (console-time.spec).
+  it('reserves the time column as padding on the terminal as soon as it opens, and takes it away while the time is off', async () => {
     localStorage.clear()
     const { container } = render(<SerialConsole board="time-a" dark={false} />)
     await act(async () => {})
-    // The console's own box (the one xterm was opened into) is the only child of the host the page renders.
+    // The console's own box (the one xterm was opened into) is the only child of the host the page renders; the terminal
+    // `.xterm` is what it was opened as, inside that box.
     const box = container.firstElementChild!.firstElementChild as HTMLElement
-    expect(box.style.paddingLeft).toBe('')
-    expect(box.style.inset).toMatch(/calc\(.*\+ \d+px\)/)
+    const xterm = container.querySelector('.xterm') as HTMLElement
+    expect(xterm).toBeTruthy()
+    expect(parseInt(xterm.style.paddingLeft)).toBeGreaterThan(0)
     setConsoleTime('time-a', undefined, false)
-    expect(box.style.inset).not.toContain('calc')
+    expect(xterm.style.paddingLeft).toBe('')
     setConsoleTime('time-a', undefined, true)
-    expect(box.style.inset).toMatch(/calc\(.*\+ \d+px\)/)
+    expect(parseInt(xterm.style.paddingLeft)).toBeGreaterThan(0)
+    // The box the page handed us is not moved: the room lives inside it, or the times would be clipped by its own overflow.
+    expect(box.style.inset).toBe('')
   })
 })
 
