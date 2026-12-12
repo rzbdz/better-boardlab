@@ -257,7 +257,7 @@ So `config.url` is the service address a person typed, `config.password` its tok
 `JSON.parse(config.fields?.devices ?? '[]')` the board bindings. A backend reads them per call; it never caches them,
 because a person may change them and check again.
 
-`inventory.verify(config)` is what "检查" runs. A console-only lab implements it by calling `GET /v1/health` and
+`inventory.verify(config)` is what "重新验证" runs. A console-only lab implements it by calling `GET /v1/health` and
 returning a sentence for the person:
 
 ```ts
@@ -307,7 +307,7 @@ to hide the buttons; the refusal is what guarantees it.
 ### 4.4 `inventory.devices` — which boards exist
 
 This is the one function that makes boards appear. boardd calls it at every sync (each minute, at start, and when a
-person presses 检查), and turns each returned device into a board named `<lab id>-<device name>` (a person may rename it
+person presses 重新验证), and turns each returned device into a board named `<lab id>-<device name>` (a person may rename it
 afterwards; the slot and the device name keep it identified). A board that disappears from the list disappears from
 boardlab — unless someone holds it, then it is kept until they let go.
 
@@ -469,7 +469,8 @@ boardlab market add mine git@example:lab/winconsole-market.git     # clone it to
 # select the module: add "winconsole": {} to boardd's configuration (modules), then restart boardd
 boardlab lab kinds                                                  # winconsole is listed now
 boardlab lab add bench --kind winconsole                            # one lab of this kind (or add it on the page)
-# fill in its service URL/token on the page (设置 → bench), press 检查 → boards appear
+# on the page, in settings: the section named after this kind holds bench as a row - 设置, fill in the
+# service URL/token, save; boards appear
 boardlab list                                                       # bench-bench-a, with its console
 boardlab console bench-bench-a                                      # the console, live
 ```
