@@ -103,7 +103,14 @@ describe('the skill on what a reset guarantees', () => {
     const text = guarantees()
     expect(text).toMatch(/尽力/)
     expect(text).toMatch(/不保证/)
-    expect(text).toMatch(/串口/)
+    expect(text).toMatch(/看串口确认/)
+  })
+
+  it("names what a reset does instead of booting, and the list's line as where it goes", () => {
+    const text = guarantees()
+    expect(text).toMatch(/停在 boot ROM/)
+    expect(text).toMatch(/中途失败/)
+    expect(text).toMatch(/「复位：」/)
   })
 
   it('sends a board that must stop in download mode to download, not reset', () => {

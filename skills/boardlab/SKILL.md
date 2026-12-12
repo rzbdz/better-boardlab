@@ -53,7 +53,7 @@ boardlab help --json [<命令>] # 同样内容给程序：{groups:[{id,title,com
 - 几个槽位放同一类板子时，用备注区分它们现在在做什么：`note <板> <一句话>`（如「对照用的板子」，最多 500 字），`note <板>` 看现在的，`note <板> --clear` 清掉。备注只给人看，不改名字；`list` 和网页上都会显示。
 - 「空槽位」是还没登记板子的串口：`lab methods boardctrl --slot <主机>/s4` 看发现方式，`lab discover boardctrl --method <方式> --slot <主机>/s4 --yes` 在上面找板（会复位没登记的线）。
 - 板子识别不出来（`show <板> --json` 里 `soc` 为空、没有下载口、`lab.sdks` 为空）：拿锁后 `set <板> --soc <soc> --usb usb:<x-y> --fdl button` 补齐（也能改 `--model`、`--sdks`、`--reset-pin`、`--fdl-pin`）。boardd 用你锁上的租约去改。
-- `reset` 只是复位并**尽力**让板子启动它自己的系统：不保证进得去，复位后自己看串口（`log`、`console`）确认。需要板子**一定停在下载/刷机模式**时用 `download`（旧名 `fastboot`），不要拿 `reset` 代替；`boot`、`flash` 默认也会先复位进下载模式。`list` 的「复位：…」只写尽力启动还是停在下载模式，后端具体用什么办法（例如 `show <板> --json` 里的 `lab.mediaBoot.method`）是实现细节，不是保证。自定义槽位没有下载脚本的板子只能复位（`download` 报「只能复位」），不要改槽位脚本。
+- `reset` 只是**尽力**让板子启动它自己的系统，不保证：有能启动的系统就进去，没有就停在 boot ROM，系统坏了可能中途失败。`list` 的「复位：」只说明这块板复位后会去哪（尽力启动板载系统，或停在下载模式），不代表一定进得去。要**一定停在下载/刷机模式**，用 `download`（旧名 `fastboot`），不要拿 `reset` 代替；`reset` 之后自己看串口确认有没有进系统，不要直接等 fastboot 设备。`boot`、`flash` 默认也会先复位进下载模式。后端具体用什么办法（例如 `show <板> --json` 里的 `lab.mediaBoot.method`）是实现细节，不是保证。自定义槽位没有下载模式脚本的板子只能复位（`download` 报「只能复位」），不要改槽位脚本。
 - `lab.attention` 不为空：板子在等人按 RESET 之类的操作。复位、boot 放后台，把提示原样告诉用户，用户说做完了再 `confirm <board> --request <lab.attentionRequest>`。`lab.heldBy` 不为空：有人直接在 boardctrl 里租着，拿锁会失败，要等就 `queue`。
 - 后端能单独控制继电器时（`relay <board>` 会说不说）：`relay <board>` 列出通道，`relay <board> power pulse --ms 3000` 断电重启。复位和下载模式仍用 `reset`、`download`；只在用户要求或它们做不到时才动线，并说明动了哪根。
 - 认板子只看 `list` 和扫描结果，不要猜 `/dev/ttyUSBn`。板子在哪台主机、怎么连，只有 boardd 知道，不要绕过它直接配置（boardlab 没覆盖的底层操作才用 `boardlab boardctrl …`，见下）。
