@@ -113,6 +113,19 @@ export function system(options: { root: string | null, release?: { version: stri
       // What changed, as the release says it: CHANGELOG.md is written next to the release (the tarball carries the
       // notes as its release notes, and the installer keeps them beside VERSION).
       const releaseNotes = () => (prefix ? read(join(prefix, 'CHANGELOG.md')) : null) ?? (root ? read(join(root, 'CHANGELOG.md')) : null)
+      // How the handover that put this release in service stands, for an update or a page that wants to say it exactly
+      // rather than "starting": `serving` is what the supervisor's `serving.json` says is handed connections, and
+      // `handoff` the moment the worker it replaced stopped reading requests — the first moment a caller's next command
+      // reaches this release. A boardd with no supervisor has neither, and says so by leaving them null.
+      const handover = () => {
+        if (!prefix) return { serving: null, handoff: null, stable: false }
+        try {
+          const state = JSON.parse(readFileSync(join(prefix, 'serving.json'), 'utf8')) as { version?: string, revision?: string, pid?: number, handoff?: string | null }
+          const serving = state.version && state.revision ? { version: state.version, revision: state.revision } : null
+          const stable = !!serving && serving.version === version && serving.revision === revision
+          return { serving, handoff: state.handoff ?? null, stable }
+        } catch { return { serving: null, handoff: null, stable: false } }
+      }
       const check = async (force: boolean) => {
         if (!source) return state()
         if (!force && checkedAt && lab.kernel.now() - Date.parse(checkedAt) < ttl) return state()
@@ -129,7 +142,7 @@ export function system(options: { root: string | null, release?: { version: stri
       setTimeout(() => void check(false), 20_000).unref()
       setInterval(() => void check(false), ttl).unref()
       lab.api.add('system', [
-        { method: 'GET', path: '/api/system/version', about: '这个 boardlab 的版本、有没有新版（缓存几个小时；check=1 现在就问；notes 是这一版的更新说明）', handle: async ({ query }) => ({ ...(await check(query.get('check') === '1')), notes: releaseNotes() }) },
+        { method: 'GET', path: '/api/system/version', about: '这个 boardlab 的版本、有没有新版（缓存几个小时；check=1 现在就问；notes 是这一版的更新说明；handover 是让它接手的那次交接，到了没有）', handle: async ({ query }) => ({ ...(await check(query.get('check') === '1')), notes: releaseNotes(), handover: handover() }) },
         { method: 'GET', path: '/api/system/source', about: '新版从哪里来（令牌只显示末尾几位）', handle: () => { const tok = token(); return { source, token: tok ? mask(tok) : null } } },
         {
           method: 'POST', path: '/api/system/source', about: '换新版的来源：source（https 目录、git 仓库#分支或项目 API#分支）、token（私有项目；空则删掉）；check=true 只看那里的版本不保存', handle: async ({ body }) => {

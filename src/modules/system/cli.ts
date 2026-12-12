@@ -33,7 +33,23 @@ const update: Command[] = [{
       return out(now, () => console.log(now.error ? `${line}：无法确定是否有新版` : now.newer ? `${line}：有新版，boardlab update 升级` : `${line}：已经是最新`))
     }
     const result = await client.call<{ message: string }>('POST', '/api/system/update', { force: flags.has('force') })
-    out(result, () => console.log(`${line}\n${result.message}`))
+    // The update runs apart from boardd; this command waits for the moment it says it is true rather than for a guessed
+    // delay: the new worker serves, and the handover marked the first moment a caller's next command reaches it. The
+    // command's own connection may drop as its worker drains — that is the handover, not a failure — so each read retries.
+    const before = now.revision
+    const until = Date.now() + 120_000
+    let reached = false
+    for (;;) {
+      try {
+        const v = await client.call<{ revision: string, handover?: { stable: boolean, handoff: string | null } }>('GET', '/api/system/version')
+        // `stable`: the worker serving is this release (the read itself reached the new one). `handoff`: the supervisor's
+        // mark that the old workers stopped reading — the commit point. A connection that drops mid-handover retries too.
+        if (v.handover?.stable && v.handover.handoff && v.revision !== before) { reached = true; break }
+      } catch { /* the connection dropped mid-handover: retry, the next read reaches the new worker */ }
+      if (Date.now() > until) break
+      await new Promise(resolve => setTimeout(resolve, 500))
+    }
+    out({ ...result, reached }, () => console.log(`${line}\n${result.message}\n${reached ? '新版已在服务；你的下一条命令就发给它了' : '升级已在后台开始，但没在这段时间里确认它接手；boardlab version 稍后看'}`))
   },
 }]
 

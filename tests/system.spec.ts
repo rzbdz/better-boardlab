@@ -99,6 +99,21 @@ describe('the system module', () => {
     expect(await call(bare, 'GET', '/api/system/version')).toMatchObject({ notes: expect.stringContaining('the notes the tarball carried') })
   })
 
+  it('reports the handover that put this release in service, and nothing for a boardd with no supervisor', async () => {
+    const root = installed('0.2.0', 'aaa1111', 'https://example.test/boardlab/')
+    const prefix = dirname(dirname(root))
+    const lab = () => new BoardLab({ db: openDatabase(join(dir, 'h.sqlite')), modules: [system({ root })] })
+    // No serving.json: a boardd started by hand has no supervisor and no handover to report.
+    expect(await call(lab(), 'GET', '/api/system/version')).toMatchObject({ handover: { serving: null, handoff: null, stable: false } })
+    // Another release's worker is still the one handed connections: not this one, so nothing is called complete.
+    writeFileSync(join(prefix, 'serving.json'), JSON.stringify({ version: '0.1.0', revision: 'bbb2222', pid: 1, handoff: null }))
+    expect(await call(lab(), 'GET', '/api/system/version')).toMatchObject({ handover: { serving: { revision: 'bbb2222' }, handoff: null, stable: false } })
+    // This release serves and the handover marked the commit point: the moment a caller's next command reaches it.
+    const handoff = '2026-11-11T00:00:00.000Z'
+    writeFileSync(join(prefix, 'serving.json'), JSON.stringify({ version: '0.2.0', revision: 'aaa1111', pid: 2, handoff }))
+    expect(await call(lab(), 'GET', '/api/system/version')).toMatchObject({ handover: { serving: { version: '0.2.0', revision: 'aaa1111' }, handoff, stable: true } })
+  })
+
   it('says when a newer release is out, asking the release source at most once per ttl unless asked to check', async () => {
     let latest = { version: '0.2.0', revision: 'aaa1111' }, asked = 0
     const fetch = async (url: string) => { asked++; expect(url).toBe('https://example.test/boardlab/release.json'); return JSON.stringify(latest) }
