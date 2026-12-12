@@ -1484,6 +1484,29 @@ describe('the frontend', () => {
     await waitFor(() => expect(reads()).toBeGreaterThan(before), wait)
   })
 
+  it('loads the page that goes with a module set that changed, and only after the first read', async () => {
+    // A module installed or taken out, then the worker reloaded: same release, a different set of modules. The page a
+    // person is looking at was built for the old set, so a later read that sees a new one reloads it (once).
+    const source = await stateStream()
+    source.opened()
+    const reads = () => calls.filter(c => c.method === 'GET' && c.path === 'api/state').length
+    // No reload on the first read (an ordinary visit is not a reload): a fresh change reaches it on the next read.
+    const reloads: number[] = []
+    const original = window.location
+    Object.defineProperty(window, 'location', { configurable: true, value: { ...original, reload: () => { reloads.push(Date.now()) } } })
+    const modules = state.modules
+    try {
+      const before = reads()
+      state.modules = [...modules, { id: 'just-installed', title: '刚装的' }]
+      source.emit('changed', {})
+      await waitFor(() => expect(reads()).toBeGreaterThan(before), wait)
+      await waitFor(() => expect(reloads.length).toBe(1), wait)
+    } finally {
+      state.modules = modules
+      Object.defineProperty(window, 'location', { configurable: true, value: original })
+    }
+  })
+
   it('answers an agent\'s ask in the banner, without going to the module\'s page', async () => {
     go('#/')
     const banner = await waitFor(() => {

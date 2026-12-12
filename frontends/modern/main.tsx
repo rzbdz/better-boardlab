@@ -156,6 +156,10 @@ function Shell() {
     show()
     setNotes(list => [{ topic: 'free' as const, board: 'page', title: `boardlab 已更新到 ${v.version}`, body: `${v.revision!.slice(0, 7)} · 点开看这次的更新`, at: new Date().toISOString(), read: false, celebrate: { version: v.version!, revision: v.revision!, notes: v.notes ?? null } }, ...list].slice(0, 100))
   }, [ui])
+  // The modules this page was served with: a different set (a module installed or taken out, then the worker reloaded)
+  // is a different page — the module's own views and commands, and its parts of the state, come and go with it.
+  const moduleSet = useRef<string | null>(null)
+  const moduleKey = (next: { modules: Array<{ id: string }> }) => next.modules.map(module => module.id).sort().join(',')
   const refresh = useCallback(async () => {
     try {
       const next = await api.state()
@@ -169,6 +173,12 @@ function Shell() {
         setServed(was => was && was.version === served.version && was.revision === served.revision ? was : served)
         greet(v)
       }).catch(() => {})
+      // A module installed or taken out and the worker reloaded: the same release, a different set of modules. The page
+      // a person is looking at was built for the old set, so it loads the one that goes with the new — after the first
+      // read, never on the first, so an ordinary visit is not a reload.
+      const key = moduleKey(next)
+      if (moduleSet.current !== null && moduleSet.current !== key) location.reload()
+      moduleSet.current = key
       setBoards(next.boards); setAttention(next.attention ?? []); setActionState(next.boards, next.you, next.labs.filter(l => l.canRediscover).map(l => l.id), next.labs, next.attention ?? [])
       if (last.current) {
         const told = changes(last.current.boards, next.boards, next.you, prefs.get().watched, { before: last.current.attention, after: next.attention })
