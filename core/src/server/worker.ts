@@ -4,7 +4,7 @@
  */
 import cluster from 'node:cluster'
 import type { Socket } from 'node:net'
-import type { CancelAt, CancelElsewhere, CancelElsewhereDone, Handed, Reload, ReloadDone, Requests, Stats, Took } from './supervisor.ts'
+import type { CancelAt, CancelElsewhere, CancelElsewhereDone, Handed, Reload, ReloadDone, Requests, Stability, Stats, Took } from './supervisor.ts'
 
 export interface Supervised {
   lab: { stop(): void, kernel: { busy: Map<string, unknown> } }
@@ -12,6 +12,8 @@ export interface Supervised {
   connections(): number
   stopListening(): void
   closeIdle(): void
+  /** Enter the handover: from here on no request is read from this process (see the drain in `superviseWorker`). */
+  handOver(): void
   endEvents(): void
   close(): Promise<void>
 }
@@ -60,6 +62,12 @@ export function superviseWorker(boardd: Supervised, options: WorkerOptions) {
     // Background work stops and new connections go to the next worker; open connections and running tasks go on.
     boardd.lab.stop()
     boardd.stopListening()
+    // No request is ever read from here on: the worker serving now owns every new connection. Anything on a kept-alive
+    // connection that still arrives is held (its response not begun) and the connection is closed without a reply, which
+    // a client reads as a dropped connection and tries again — against the worker serving now. Without this, the held
+    // connection was closed under a request in flight, and a write (a lock, a flash, an uninstall) died where a read is
+    // retried. It is the gap between this worker's last request and the next one that an update lands in.
+    boardd.handOver()
     // Change notices are not work: their clients reconnect to the worker serving now.
     boardd.endEvents()
     const since = Date.now(), cap = options.drainCapMs ?? DRAIN_CAP_MS
@@ -82,8 +90,12 @@ export function superviseWorker(boardd: Supervised, options: WorkerOptions) {
       // A drained worker is handed nothing new; one that came anyway (sent as it drained) is served all the same.
       boardd.accept((message as Handed).kind, socket as Socket)
       send({ type: 'took', id: (message as Handed).id } satisfies Took)
-    } else if (type === 'drain') drain()
-    else if (type === 'cancel-at') {
+    } else if (type === 'drain') {
+      drain()
+      // The answer the worker that started this handover reads: what now serves comes from the worker serving, which is
+      // no longer this one.
+      send({ type: 'stability', revision: options.revision, draining: true } satisfies Stability)
+    } else if (type === 'cancel-at') {
       // Another worker (one an upgrade started) has a run of this one to stop: this process is the only one that can.
       const asked = message as CancelAt
       try { options.cancel?.(asked.target, asked.by) } catch { /* nothing runs there any more: it ended on its own */ }

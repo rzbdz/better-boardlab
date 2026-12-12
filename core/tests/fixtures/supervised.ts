@@ -26,6 +26,11 @@ export const cli = createCli({
           const timer = setInterval(() => emit('tick', { n: n++, pid: process.pid }), 100)
           signal.addEventListener('abort', () => clearInterval(timer), { once: true })
         }),
+      }, {
+        // A write with no lock and no work: it answers with the revision that served it, so a test can say which worker a
+        // request after a handover reached, and that a write landing in the gap is not lost.
+        method: 'POST', path: '/api/echo', about: 'the revision of the worker that answered',
+        handle: () => ({ revision: identity().revision, pid: process.pid }),
       }]),
     }),
   }],

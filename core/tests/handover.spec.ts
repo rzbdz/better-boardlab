@@ -4,7 +4,7 @@
  */
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { get, type IncomingMessage } from 'node:http'
+import { get, request, Agent, type IncomingMessage } from 'node:http'
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -56,6 +56,33 @@ function ticker() {
   return { ticks, ended: () => !!response?.complete || request.destroyed, close: () => request.destroy() }
 }
 
+/** A POST kept alive across calls (a write, the kind an update must not lose), answered with the worker's revision. */
+function writer(): { post: () => Promise<{ revision: string, retried?: boolean }>, close: () => void } {
+  const agent = new Agent({ keepAlive: true })
+  // As a client does with a draining worker's answer: "not done, send it again". Counted, so the test sees it happened.
+  const post = () => new Promise<{ revision: string, retried?: boolean }>((done, fail) => {
+    let again = false
+    const send = () => {
+      const req = request({ host: '127.0.0.1', port, path: '/api/echo', method: 'POST', agent, headers: { 'Content-Length': '0' } }, res => {
+        let text = ''; res.on('data', c => { text += c }); res.on('end', () => {
+          let answer: { revision?: string, code?: string } = {}
+          try { answer = JSON.parse(text) } catch { return fail(new Error(text)) }
+          if (res.statusCode === 503 && answer.code === 'unavailable' && !again) { again = true; send(); return }
+          if (!answer.revision) return fail(new Error(text))
+          done({ revision: answer.revision, ...(again ? { retried: true } : {}) })
+        })
+      })
+      req.on('error', fail)
+      req.end()
+    }
+    send()
+  })
+  return {
+    post,
+    close: () => agent.destroy(),
+  }
+}
+
 let a: string, b: string
 beforeAll(async () => {
   root = mkdtempSync(join(tmpdir(), 'boardlab-handover-'))
@@ -98,6 +125,34 @@ describe('the supervisor', () => {
     expect(log).toMatch(new RegExp(`boardd worker ${old} \\(first, rev-a\\) exited \\(code 0\\)`))
   }, 60_000)
 
+  it('stamps the handoff, and a write kept alive across the handover reaches the new release instead of dying in the gap', async () => {
+    // Self-contained: start from the first release regardless of order, and leave the second serving for the tests after.
+    const wanted = serving()?.revision === 'rev-a' ? null : a
+    if (wanted) {
+      writeFileSync(join(state, 'update.json'), JSON.stringify({ release: wanted, version: '0.0.1', revision: 'rev-a' }))
+      process.kill(supervisor.pid!, 'SIGUSR2')
+      await until('rev-a serving', () => serving()?.revision === 'rev-a')
+    }
+    // serving.json carries the handoff a handover wrote after the old worker stopped reading — what an update reports as
+    // "your next command reaches this release".
+    expect(JSON.parse(readFileSync(join(state, 'serving.json'), 'utf8')).handoff).toMatch(/^\d{4}-\d\d-\d\dT/)
+    // A write on a kept-alive connection, sent across the next handover (rev-a → rev-b): the old worker no longer reads,
+    // so its copy is answered `unavailable` — nothing ran — and the client sends it again on a new connection, which
+    // reaches the worker serving.
+    const w = writer()
+    try {
+      expect((await w.post()).revision).toBe('rev-a')
+      writeFileSync(join(state, 'update.json'), JSON.stringify({ release: b, version: '0.0.1', revision: 'rev-b' }))
+      process.kill(supervisor.pid!, 'SIGUSR2')
+      await until('rev-b serving', () => serving()?.revision === 'rev-b')
+      // Written after the handover: it must be answered, by the release serving now, never lost. Whether the worker
+      // drained the idle connection first or held the request and said `unavailable` is the window's own business.
+      const after = await w.post()
+      expect(after.revision).toBe('rev-b')
+      expect(JSON.parse(readFileSync(join(state, 'serving.json'), 'utf8')).handoff).toMatch(/^\d{4}-\d\d-\d\dT/)
+    } finally { w.close() }
+  }, 60_000)
+
   it('keeps the port open when the worker crashes: connections wait for the next worker instead of being refused', async () => {
     const crashed = serving()!.pid
     await version()
@@ -107,6 +162,8 @@ describe('the supervisor', () => {
     const answers = await Promise.all([0, 50, 200, 500, 1000].map(async wait => { await sleep(wait); return (await version()).revision }))
     expect(answers).toEqual(['rev-b', 'rev-b', 'rev-b', 'rev-b', 'rev-b'])
     await until('the replacement', () => serving() && serving()!.pid !== crashed && serving())
-    expect(log).toMatch(new RegExp(`boardd worker ${crashed} \\(update, rev-b\\) exited \\(SIGSEGV\\) after \\d+s; .*last requests: GET /api/version`))
+    // The line names the worker, its release, how it died, and what it was last asked to do (which worker it was — the
+    // "what" — depends on the handovers the tests before it ran).
+    expect(log).toMatch(new RegExp(`boardd worker ${crashed} \\([a-z]+, rev-b\\) exited \\(SIGSEGV\\).*last requests: [^\\n]*GET /api/version`))
   }, 60_000)
 })

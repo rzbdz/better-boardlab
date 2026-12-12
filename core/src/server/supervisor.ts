@@ -67,6 +67,14 @@ export interface Requests { type: 'requests', lines: string[] }
 export interface Reload { type: 'reload', why?: string, id?: number }
 /** The answer to `Reload`: whether a new worker of the same release is serving now, and why not when it is not. */
 export interface ReloadDone { type: 'reload-done', id: number, ok: boolean, error?: string }
+/**
+ * A handover's own report, sent by the worker it started once it is drained: its release, and how it stood when it
+ * stopped reading. `draining` is the handover itself — that worker is no longer serving, so what serves now is the new
+ * one. A worker that turns out to be the one serving (the replacement died and this one was put back) says `draining:
+ * false` and keeps serving. The update that asked waits for this and then reads `serving.json`: the first honest moment
+ * at which everything — boardd's version, the modules, the page, a CLI's next command — is the new release's.
+ */
+export interface Stability { type: 'stability', revision: string, draining: boolean }
 
 const isReady = (message: unknown): message is Ready => (message as Ready | undefined)?.type === 'ready'
 
@@ -239,7 +247,9 @@ export async function supervise(options: SupervisorOptions): Promise<void> {
 
   const serve = (message: Ready) => {
     // What serves is told by the log line too; a state directory that cannot be written must not stop the handover.
-    try { writeFileSync(servingFile, JSON.stringify({ version: message.version, revision: message.revision, pid: current?.process.pid ?? null, at: new Date().toISOString() }) + '\n') }
+    // `handoff` is written by the handover after the workers it replaced all stopped reading: the moment the next command
+    // reaches this release. A replacement after a crash carries nothing over — no handover happened.
+    try { writeFileSync(servingFile, JSON.stringify({ version: message.version, revision: message.revision, pid: current?.process.pid ?? null, at: new Date().toISOString(), handoff: null }) + '\n') }
     catch (error) { console.error(`boardd: could not write ${servingFile}: ${(error as Error).message}`) }
     console.log(`boardd worker ${current?.process.pid ?? '?'} is serving ${message.version} (${message.revision})`)
     flush()
@@ -318,15 +328,34 @@ export async function supervise(options: SupervisorOptions): Promise<void> {
     worker.on('message', onMessage); worker.once('exit', onExit)
   })
 
+  /**
+   * The handover's commit point: each worker told to drain says when it has stopped reading requests. Waiting for that,
+   * rather than for the new worker's `ready`, is what makes an update's answer mean "the next request reaches the new
+   * release" — a client that was about to write on an old worker's kept-alive connection is closed without a reply and
+   * retried against the new one, never served by both. A worker that does not answer in time is not fatal (it may be in
+   * a long callback): the handover goes on, and the answer is only less precise.
+   */
+  const waitStable = (workers: Worker[], timeoutMs = 30_000): Promise<boolean> => Promise.all(workers.map(worker => new Promise<boolean>(resolve => {
+    let done = false
+    const finish = (value: boolean) => { if (done) return; done = true; clearTimeout(timer); worker.removeListener('message', onMessage); worker.removeListener('exit', onGone); resolve(value) }
+    const timer = setTimeout(() => finish(false), timeoutMs)
+    const onMessage = (message: unknown) => { if ((message as Stability | undefined)?.type === 'stability') finish(true) }
+    const onGone = () => finish(true)
+    worker.on('message', onMessage); worker.once('exit', onGone)
+  }))).then(results => results.every(Boolean))
+
   /** Start a worker of `nextCli`; once it serves, the others finish what they have and exit. */
   const replaceWith = async (nextCli: string, what: string) => {
     const worker = fork(nextCli, what)
     try { await waitReady(worker) } catch (error) { if (!worker.isDead()) { retired.add(worker); worker.kill() } throw error }
+    const draining: Worker[] = []
     for (const old of Object.values(cluster.workers ?? {})) {
       if (!old || old.id === worker.id || old.isDead()) continue
       retired.add(old)
       old.send({ type: 'drain' } satisfies Drain)
+      draining.push(old)
     }
+    await waitStable(draining)
   }
 
   // A worker that died while an update or a restart was starting its replacement, which then failed too: nothing
@@ -345,6 +374,12 @@ export async function supervise(options: SupervisorOptions): Promise<void> {
       const nextCli = update.release ? join(update.release, 'dist/cli.js') : ''
       if (!nextCli || !existsSync(nextCli)) throw new Error(`${nextCli || update.release || 'the release'} has no dist/cli.js`)
       await replaceWith(nextCli, 'update')
+      // The commit point, in the state an update waits on: a worker changed from the one that served to the one serving
+      // now, and the worker before this stopped reading. Written after `replaceWith` has heard every old worker say so.
+      try {
+        const now = JSON.parse(readFileSync(servingFile, 'utf8')) as Record<string, unknown>
+        writeFileSync(servingFile, JSON.stringify({ ...now, handoff: new Date().toISOString() }) + '\n')
+      } catch (error) { console.error(`boardd: could not mark the handover in ${servingFile}: ${(error as Error).message}`) }
       unlinkSync(updateFile)
       console.log(`updated to ${update.version ?? '?'} (${update.revision ?? '?'}); older workers exit once their connections and tasks end`)
     } catch (error) {

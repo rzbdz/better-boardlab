@@ -205,7 +205,8 @@ export class BoardsClient {
   /**
    * One call. A read that finds boardd away (its connection refused or dropped before any answer: a worker restarting,
    * an ssh tunnel coming up, a proxy restarting) is tried again with a short backoff for about half a minute; a write
-   * never is, since it may have been done.
+   * never is, since it may have been done — unless boardd said it was not: a draining worker answers `unavailable`, and
+   * that answer is boardd's word that nothing ran, so a write too is tried again, against the worker serving now.
    */
   async call<T>(method: 'GET' | 'POST', path: string, body?: unknown, signal?: AbortSignal, headers: Record<string, string> = {}): Promise<T> {
     for (let attempt = 0; ; attempt++) {
@@ -223,7 +224,11 @@ export class BoardsClient {
         }
         if (why) throw new BoardsApiError(503, why, 'unavailable', true)
         const absent = away && ((error as Error).cause as NodeJS.ErrnoException | undefined)?.code === 'ENOENT'
-        if (method !== 'GET' || signal?.aborted || !(dropped || away) || attempt >= (absent ? Math.min(ABSENT_TRIES, this.retryMs.length) : this.retryMs.length)) throw error
+        // Not done, try again: the connection was gone before an answer (a read), or boardd itself answered that nothing
+        // ran (the draining worker's `unavailable` — an answer, so it has no connection's cause; a write too, then).
+        const answered = away && !(error as Error).cause
+        const retry = answered || (dropped && method === 'GET') || (away && method === 'GET')
+        if (!retry || signal?.aborted || attempt >= (absent ? Math.min(ABSENT_TRIES, this.retryMs.length) : this.retryMs.length)) throw error
         await new Promise(resolve => setTimeout(resolve, this.retryMs[attempt]))
       }
     }
@@ -300,14 +305,22 @@ export class BoardsClient {
   /** A command run by boardd's own CLI for this holder (for commands this client does not know). */
   async proxy(args: string[], json: boolean, onOutput: (stream: 'stdout' | 'stderr', text: string) => void) {
     const id = this.runId()
-    try { return await this.streamCommand('/api/cli', { args, json, ...(Object.keys(this.lockTokens).length ? { tokens: this.lockTokens } : {}) }, onOutput, { 'x-boards-run': id }) }
-    catch (error) {
-      if (!droppedError(error)) throw error
-      // The command's first run (a flash, a boot) has this id; one that started none is not followed.
-      const output = await this.followRun(id, error)
-      if (output) onOutput('stdout', output.endsWith('\n') ? output : `${output}\n`)
-      return { code: 0, download: null }
+    const send = () => this.streamCommand('/api/cli', { args, json, ...(Object.keys(this.lockTokens).length ? { tokens: this.lockTokens } : {}) }, onOutput, { 'x-boards-run': id })
+    let answer: { code: number, download: string | null }
+    for (let attempt = 0; ; attempt++) {
+      try { answer = await send(); break }
+      catch (error) {
+        // A draining worker's answer: the command ran nowhere, so it is sent again — to the worker serving now.
+        const away = error instanceof BoardsApiError && error.code === 'unavailable' && error.status === 503
+        if (away && attempt < this.retryMs.length) { await new Promise(resolve => setTimeout(resolve, this.retryMs[attempt])); continue }
+        if (!droppedError(error)) throw error
+        // The command's first run (a flash, a boot) has this id; one that started none is not followed.
+        const output = await this.followRun(id, error)
+        if (output) onOutput('stdout', output.endsWith('\n') ? output : `${output}\n`)
+        return { code: 0, download: null }
+      }
     }
+    return answer
   }
 
   /** The id the next run takes: the one set (`nextRun`, once), else a new one. */

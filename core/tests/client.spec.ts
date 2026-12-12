@@ -51,6 +51,37 @@ describe('the client while boardd is away', () => {
     } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 
+  it('sends a write again when boardd says nothing ran, and never when it says nothing at all', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'boardlab-client-'))
+    try {
+      // A draining worker's answer: `unavailable` — the command ran nowhere — once, then the worker serving now.
+      let asked = 0
+      const handover = createServer((request, response) => {
+        asked++
+        request.resume()
+        if (asked === 1) { response.writeHead(503, { 'Content-Type': 'application/json', Connection: 'close' }); response.end('{"error":"boardd 正在换到新版本，这条命令没有执行，请重试","code":"unavailable"}'); return }
+        response.writeHead(200, { 'Content-Type': 'application/json' }); response.end('{"ok":true}')
+      })
+      await new Promise<void>(resolve => handover.listen(join(dir, 'boardd.sock'), resolve))
+      try {
+        const client = new BoardsClient(join(dir, 'boardd.sock'))
+        client.retryMs = [10, 10, 10]
+        await expect(client.call('POST', '/api/reset', {})).resolves.toEqual({ ok: true })
+        expect(asked).toBe(2)
+      } finally { handover.close() }
+      // A connection dropped with no answer is not boardd's word that nothing ran: a write is not sent again.
+      let dropped = 0
+      const dying = createServer((request, response) => { dropped++; request.resume(); response.destroy() })
+      await new Promise<void>(resolve => dying.listen(join(dir, 'dying.sock'), resolve))
+      try {
+        const client = new BoardsClient(join(dir, 'dying.sock'))
+        client.retryMs = [10, 10, 10]
+        await expect(client.call('POST', '/api/reset', {})).rejects.toBeTruthy()
+        expect(dropped).toBe(1)
+      } finally { dying.close() }
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+
   it('fails a read at once when its caller asks for no waits', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'boardlab-client-'))
     try {

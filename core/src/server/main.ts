@@ -58,6 +58,8 @@ export interface Boardd {
   connections(): number
   stopListening(): void
   closeIdle(): void
+  /** Enter the handover: no request is read here from now on (see the drain in the supervisor's worker). */
+  handOver(): void
   endEvents(): void
   close(): Promise<void>
   /**
@@ -173,7 +175,7 @@ export async function startBoardd(options: BoarddOptions): Promise<Boardd> {
   // rather than handing modules a function that asks nobody.
   const handle: Boardd = {
     lab, port: address && typeof address === 'object' ? address.port : port, uiDir, config, hosts: ['127.0.0.1', ...(options.hosts ?? [])],
-    accept: server.accept, connections: server.connections, stopListening: server.stopListening, closeIdle: server.closeIdle, endEvents: server.endEvents,
+    accept: server.accept, connections: server.connections, stopListening: server.stopListening, closeIdle: server.closeIdle, handOver: server.handOver, endEvents: server.endEvents,
     get reload() { return lab.reloader },
     set reload(reload: ((why: string) => Promise<boolean>) | undefined) { lab.reloader = reload },
     async close() {

@@ -63,11 +63,11 @@ describe('a worker exit', () => {
 describe('a supervised worker', () => {
   function fake() {
     const sent: Array<Record<string, unknown>> = [], exits: number[] = [], handlers = new Map<string, (...args: unknown[]) => void>()
-    const state = { connections: 2, busy: new Map<string, unknown>([['b1', {}]]), accepted: [] as string[], stopped: false, closed: false, ended: false }
+    const state = { connections: 2, busy: new Map<string, unknown>([['b1', {}]]), accepted: [] as string[], stopped: false, closed: false, ended: false, handedOver: false }
     const boardd = {
       lab: { stop: () => { state.stopped = true }, kernel: { busy: state.busy } },
       accept: (kind: string) => { state.accepted.push(kind) }, connections: () => state.connections,
-      stopListening: () => {}, closeIdle: () => {}, endEvents: () => { state.ended = true },
+      stopListening: () => {}, closeIdle: () => {}, handOver: () => { state.handedOver = true }, endEvents: () => { state.ended = true },
       close: async () => { state.closed = true },
     }
     const channel = { on: (event: string, fn: (...args: unknown[]) => void) => { handlers.set(event, fn); return channel }, off: (event: string) => { handlers.delete(event); return channel }, send: (message: Record<string, unknown>) => { sent.push(message); return true }, exit: (code: number) => { exits.push(code) } }

@@ -74,6 +74,11 @@ export interface Serving {
   /** Close the kept-alive connections no request is using (a drained worker keeps only the ones still in use). */
   closeIdle(): void
   /**
+   * Enter the handover: from here on a request that still reaches this process is held with no response begun and its
+   * connection closed, so the client retries and the retry reaches the worker serving now (see the listeners in `serve`).
+   */
+  handOver(): void
+  /**
    * End every `/api/events` stream: it only tells a page or a CLI that something changed, so a drained worker ends it
    * and the client reconnects to the worker serving now (and reads the state again) instead of keeping this one alive.
    */
@@ -461,13 +466,31 @@ export async function serve(lab: BoardLab, options: ServeOptions): Promise<Servi
     const frontends = readFrontends(options.uiDir)
     serveStatic(frontends ? join(options.uiDir, current(frontends)) : options.uiDir, pathname, request, response, uiRootsOf(lab.moduleMarkets, lab.plugins().map(plugin => plugin.id)))
   })
-  const unix = createServer(guard((request: IncomingMessage, response: ServerResponse) => {
+  // A drained worker answers nothing new. Between this worker's last request and the next one is where a handover lands:
+  // a request that reaches it anyway (a kept-alive connection a client was about to reuse) is answered `503 unavailable`
+  // with no work done, and its connection closed — the answer that says "not done, ask again", which a client retries
+  // against the worker serving now. Closing it under the request instead (the old behaviour) did that for a read, which
+  // a client retries, but failed a write — the very commands a graceful update must not lose. The hold wraps each
+  // server's handler itself, so it applies on the socket, on the port, and on a connection a supervisor hands over
+  // alike. (A request that was already being served when the drain began is not held: it ends as it would have.)
+  let handingOver = false
+  const held = new Set<IncomingMessage>()
+  const hold = (request: IncomingMessage, response: ServerResponse) => {
+    held.add(request)
+    request.once('close', () => held.delete(request))
+    if (!response.headersSent) response.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8', Connection: 'close' })
+    response.end(JSON.stringify({ error: 'boardd 正在换到新版本，这条命令没有执行，请重试', code: 'unavailable' }))
+  }
+  const served = (handler: (request: IncomingMessage, response: ServerResponse) => void) =>
+    (request: IncomingMessage, response: ServerResponse) => { if (handingOver) hold(request, response); else handler(request, response) }
+  const releaseHeld = () => { for (const request of held) request.socket.destroy(); held.clear() }
+  const unix = createServer(served(guard((request: IncomingMessage, response: ServerResponse) => {
     const pathname = new URL(request.url ?? '/', 'http://boardd').pathname
     options.observe?.(request.method ?? 'GET', pathname)
     if (pathname === '/api/events') notices(response)
     const holder = String(request.headers[HOLDER_HEADER] ?? human)
     void api(request, response, { holder, local: true })
-  }))
+  })))
 
   // Every connection, counted until it closes: a drained worker exits once none is left. Requests in progress are
   // counted per connection, so the idle ones can be closed (Node's own tracking starts only on a server that listens).
@@ -483,14 +506,15 @@ export async function serve(lab: BoardLab, options: ServeOptions): Promise<Servi
   unix.on('request', using)
   const http: Server[] = []
   if (options.handed) {
-    // A large file (a flash package) may take longer to send than Node's five-minute request limit.
+    // A large file (a flash package) may take longer to send than Node's five-minute request limit. The supervisor hands
+    // this socket's connections to `unix`.
     const server = createServer({ requestTimeout: 0 }, handle)
     server.on('connection', track)
     server.on('request', using)
     http.push(server)
   } else {
     for (const host of hosts) {
-      const server = createServer({ requestTimeout: 0 }, handle)
+      const server = createServer({ requestTimeout: 0 }, served(handle))
       server.on('connection', track)
       server.on('request', using)
       await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(options.port, host, resolve) })
@@ -509,8 +533,9 @@ export async function serve(lab: BoardLab, options: ServeOptions): Promise<Servi
   const servers = [...http, unix]
   const stopListening = () => { for (const server of servers) if (server.listening) server.close() }
   const closeServer = (server: Server) => new Promise<void>(done => { server.close(() => done()) })
+  const handOver = () => { handingOver = true; releaseHeld() }
   return {
-    http, unix, stopListening,
+    http, unix, stopListening, handOver,
     // A connection just handed over has had no time to send its request yet: it is idle only after a few seconds.
     closeIdle: () => { const now = Date.now(); for (const [socket, entry] of open) if (!entry.requests && (entry.served || now - entry.since > 5_000)) socket.destroy() },
     endEvents: () => { for (const response of events) if (!response.writableEnded) response.end() },
