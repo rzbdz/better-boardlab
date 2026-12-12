@@ -291,7 +291,8 @@ function LabSettingsPanel({ lab }: { lab: LabSettings }) {
   return (
     <section className="panel">
       <h2><Icon name="server" />{lab.kind}<span className="sub small">{lab.verifiedAt && <><span className={`dot ${lab.verifyOk ? 'ok' : 'bad'}`} /> {lab.verifyMessage} · {age(lab.verifiedAt)}前</>}</span>
-        <span className="acts"><button className={`sw${form.enabled ? ' on' : ''}`} aria-label="使用这个实验室" onClick={() => setForm({ ...form, enabled: !form.enabled })} /></span></h2>
+        <span className="acts">{lab.addedAs && <button className="pill sm danger-o" title="删掉这个实验室和它的板子；有人拿着锁时要先放锁" onClick={() => void api.removeLab(lab.id).then(() => ui.toast('删掉了', `实验室 ${lab.id}`), e => ui.fail('删不掉', e))}>删除</button>}
+          <button className={`sw${form.enabled ? ' on' : ''}`} aria-label="使用这个实验室" onClick={() => setForm({ ...form, enabled: !form.enabled })} /></span></h2>
       <p className="lead">{lab.about}</p>
       <div className="form">{field('url')}{field('username')}{field('password', 'password')}{field('jump')}
         {own.map(([key, field]) => <label className="field" key={key}>{field.label}<input className="input" value={extra[key] ?? ''}
@@ -300,6 +301,45 @@ function LabSettingsPanel({ lab }: { lab: LabSettings }) {
         <div className="row-acts"><button className="pill sm dark" disabled={saving} onClick={() => void save()}>{saving && <span className="spin" />}保存并验证</button>
           <button className="pill sm" onClick={() => void api.testLab(lab.id).then(n => n.verifyOk ? ui.toast('连上了', n.verifyMessage ?? undefined) : ui.fail('连不上', n.verifyMessage ?? ''), e => ui.fail('验证失败', e))}>重新验证</button></div>
       </div>
+    </section>
+  )
+}
+
+/** Add another lab of a kind a module offers (a second nyaterm desktop, another boardctrl host): pick a kind, name it, off it goes. Its module sets it up in the same page as its own settings. */
+function AddLabPanel({ labs }: { labs: LabSettings[] }) {
+  const ui = useUI()
+  const [kinds, setKinds] = useState<Array<{ kind: string, title: string, about: string }> | null>(null)
+  const [kind, setKind] = useState('')
+  const [id, setId] = useState('')
+  const [busy, setBusy] = useState(false)
+  useEffect(() => { void api.labKinds().then(list => { setKinds(list); setKind(list[0]?.kind ?? '') }, e => ui.fail('读不到可添加的实验室种类', e)) }, [])
+  const add = async () => {
+    const name = id.trim()
+    if (!name) return ui.fail('实验室要有名字', '用字母、数字、横线和下划线，比如 desk2')
+    setBusy(true)
+    try { await api.addLab(name, kind); setId(''); ui.toast('加上了', `实验室 ${name}：在上面填好它的设置再打开`) }
+    catch (e) { ui.fail('加不上', e) } finally { setBusy(false) }
+  }
+  const chosen = kinds?.find(item => item.kind === kind)
+  return (
+    <section className="panel">
+      <h2><Icon name="plus" />添加实验室</h2>
+      <p className="lead">一台机器可以接多个实验室：再开一个 nyaterm 桌面、再接一台板卡主机，都从这里加。加好以后在上面那个实验室的设置里填地址并打开。</p>
+      {!kinds ? <span className="spin" /> : !kinds.length ? <p className="sub small">没有哪个模块提供可以添加的实验室。</p> : (
+        <div className="form">
+          <label className="field"><span>种类</span>
+            <select className="select" value={kind} onChange={e => setKind(e.target.value)}>
+              {kinds.map(item => <option key={item.kind} value={item.kind}>{item.title || item.kind}</option>)}
+            </select>
+          </label>
+          <label className="field"><span>名字</span>
+            <input className="input" value={id} onChange={e => setId(e.target.value)} placeholder="例：desk2、lab-b" />
+          </label>
+          {chosen?.about && <p className="sub small">{chosen.about}</p>}
+          {labs.length > 0 && <p className="sub small">现在有：{labs.map(lab => lab.id).join('、')}。</p>}
+          <div className="row-acts"><button className="pill sm dark" disabled={busy || !kind} onClick={() => void add()}>{busy && <span className="spin" />}添加</button></div>
+        </div>
+      )}
     </section>
   )
 }
@@ -343,7 +383,8 @@ export function SettingsPage({ state, theme, onTheme, onIdentity, focus = '' }: 
       <p className="lead">这个页面在系统里弹哪些提醒，以及关注哪些板子。收哪些事的推送、推到哪个渠道，在「通知」页里设（装了那个模块才有）：那是 boardd 的事，关掉页面也照推。</p>
       <NotifyPrefs /></section> },
     ...views.map(view => ({ id: `m-${view.id}`, title: view.title ?? view.id, group: view.id === 'version' ? '系统' : '实验室和模块', body: <ViewPanel view={view} /> })),
-    ...state.labs.filter(lab => !lab.addedAs).map(lab => ({ id: `lab-${lab.id}`, title: `实验室 ${lab.id}`, group: '实验室和模块', body: <LabSettingsPanel lab={lab} /> })),
+    ...state.labs.map(lab => ({ id: `lab-${lab.id}`, title: `实验室 ${lab.id}`, group: '实验室和模块', body: <LabSettingsPanel lab={lab} /> })),
+    { id: 'add-lab', title: '添加实验室', group: '实验室和模块', body: <AddLabPanel labs={state.labs} /> },
     { id: 'files', title: '文件仓库', group: '系统', body: <FileStore /> },
     { id: 'firmware', title: '自带固件', group: '系统', body: <section className="panel"><h2><Icon name="dl" />固件</h2><p className="lead">boardd 能加载的固件（发行版自带的，或模块带来的），用的时候核对 sha256。</p>
       {state.firmware.length ? state.firmware.map(f => <div key={`${f.soc}/${f.purpose}`} className="fw"><b>{f.soc.toUpperCase()} · {f.purpose}</b><span className="sub">{f.note ?? '—'}</span><code title={f.sha256}>{f.sha256.slice(0, 12)}…</code></div>) : <p className="sub small">这个 boardlab 没有自带固件。</p>}</section> },

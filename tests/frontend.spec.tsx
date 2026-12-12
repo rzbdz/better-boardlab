@@ -209,6 +209,33 @@ describe('the frontend', () => {
     go('#/')
   })
 
+  it('adds another lab of a kind a module offers, from the settings page', async () => {
+    // A boardd can hold more than one lab of a kind (a second nyaterm desktop, another boardctrl host); the page
+    // offers it under 实验室: pick the kind, name it, and its own settings section appears for it to be set up.
+    go('#/settings')
+    await waitFor(() => expect(document.querySelector('.settings-flow')).toBeTruthy(), wait)
+    // The runtime-added lab the mock ships (boardctrl) already has a section; a config-defined one (shelf) too.
+    const flow = () => document.querySelector('.settings-flow') as HTMLElement | null
+    await waitFor(() => expect(flow()?.textContent).toContain('添加实验室'), wait)
+    // The kinds come from the modules, not a table in this page: the mock offers nyaterm and shelf.
+    const section = () => [...(flow()?.querySelectorAll('.settings-anchor') ?? [])].find(el => (el.textContent ?? '').includes('添加实验室')) as HTMLElement | undefined
+    await waitFor(() => expect(section()).toBeTruthy(), wait)
+    await waitFor(() => expect(within(section()!).getByRole('combobox')).toBeTruthy(), wait)
+    const select = within(section()!).getByRole('combobox') as HTMLSelectElement
+    fireEvent.change(select, { target: { value: 'nyaterm' } })
+    const name = within(section()!).getByPlaceholderText(/desk2/) as HTMLInputElement
+    fireEvent.change(name, { target: { value: 'desk2' } })
+    press('添加', section())
+    await waitFor(() => expect(calls.find(c => c.path === 'api/labs/add')?.body).toEqual({ id: 'desk2', kind: 'nyaterm' }), wait)
+    // The new lab gets its own settings section, and — being added at runtime — a 删除 button. A lab the configuration
+    // names (shelf) is set up the same way but cannot be removed here.
+    await waitFor(() => expect(document.getElementById('s-lab-desk2')).toBeTruthy(), wait)
+    const desk2 = document.getElementById('s-lab-desk2') as HTMLElement
+    expect(within(desk2).getAllByRole('button').some(b => (b.textContent ?? '').trim() === '删除')).toBe(true)
+    const shelf = document.getElementById('s-lab-shelf') as HTMLElement
+    expect(within(shelf).getAllByRole('button').some(b => (b.textContent ?? '').trim() === '删除')).toBe(false)
+  })
+
   it('lets a person pick the console\'s colours, a dark and a light of each, and remembers it', async () => {
     go('#/settings')
     // The appearance section is the page's own (not a module's): its address is its own id.

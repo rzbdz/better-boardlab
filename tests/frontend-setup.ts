@@ -128,6 +128,14 @@ globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestIni
     { host: 'host-b', cache: null, error: null },
   ])
   if (path === '/api/labs/slots') return reply({ hosts: labHosts, at: state.now, refreshing: false, error: null })
+  // The kinds a module offers, so a person adds another lab of one from the settings page.
+  if (path === '/api/labs/kinds') return reply([{ kind: 'nyaterm', title: 'nyaterm 串口', about: '把 nyaterm 共享的串口当成只有串口的实验室。' }, { kind: 'shelf', title: '货架', about: '从货架上取板子。' }])
+  if (path === '/api/labs/add' && method === 'POST') {
+    const made = { ...state.labs[0]!, id: (body as { id: string }).id, kind: (body as { kind: string }).kind, addedAs: (body as { kind: string }).kind, enabled: false, url: null, verifiedAt: null, verifyOk: null, verifyMessage: null, hosts: [] }
+    state.labs.push(made)
+    return reply(made)
+  }
+  if (path === '/api/labs/remove' && method === 'POST') { state.labs = state.labs.filter(lab => lab.id !== (body as { id: string }).id); return reply({ ok: true }) }
   if (path === '/api/labs/discover/methods') {
     const host = url.searchParams.get('host') ?? '', slot = url.searchParams.get('slot') ?? ''
     const entry = labHosts.find(item => item.host === host)

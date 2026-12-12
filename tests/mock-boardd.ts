@@ -110,6 +110,8 @@ export async function startMock(uiDir: string, port = 0): Promise<{ url: string,
     if (path === '/api/boot/options') return json(res, { breaks: ['uboot'], variants: [] })
     if (path === '/api/flash/tools') return json(res, { tools: [] })
     if (path === '/api/history') return json(res, history)
+    // The kinds of lab a module offers, so a person adds another from the page (the settings page's 添加实验室).
+    if (path === '/api/labs/kinds') return json(res, [{ kind: 'nyaterm', title: 'nyaterm 串口', about: '把 nyaterm 共享的串口当成只有串口的实验室。' }, { kind: 'shelf', title: '货架', about: '从货架上取板子。' }])
     if (path === '/api/board') { const b = state.boards.find(item => item.name === url.searchParams.get('name')); return json(res, { board: b, actions: history.actions.filter(a => a.board === b?.name), leases: [] }) }
     if (path === '/api/frontends') {
       const cookie = /boardlab-frontend=([^;]+)/.exec(req.headers.cookie ?? '')?.[1]
@@ -131,6 +133,12 @@ export async function startMock(uiDir: string, port = 0): Promise<{ url: string,
       if (path === '/api/flash/package') return json(res, { output: `[   0.0s] ${input.url ? `download ${input.url}` : 'upload package'}\n[  41.0s] flash done` })
       if (path === '/api/lock') { const b = state.boards.find(item => item.name === input.board)!; b.lease = lease(b.name, state.you, input.purpose) as Board['lease']; return json(res, { lease: b.lease, token: 't', gateToken: null, queued: null }) }
       if (path === '/api/unlock') { const b = state.boards.find(item => item.name === input.board)!; b.lease = null; return json(res, { leaseErrors: [] }) }
+      if (path === '/api/labs/add') {
+        const made = { ...state.labs[0]!, id: input.id, kind: input.kind, addedAs: input.kind, enabled: false, url: null, verifiedAt: null, verifyOk: null, verifyMessage: null, hosts: [] }
+        state.labs.push(made)
+        return json(res, made)
+      }
+      if (path === '/api/labs/remove') { state.labs = state.labs.filter(lab => lab.id !== input.id); return json(res, { ok: true }) }
       return json(res, { ok: true, message: 'ok' })
     }
     // The frontend: the one the cookie names, else the default.

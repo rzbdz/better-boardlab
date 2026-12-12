@@ -319,6 +319,12 @@ export const api = {
   // The password goes only when typed; leaving it empty keeps the stored one.
   configureLab: (input: { id: string, enabled: boolean, url: string, username: string, password?: string, jump: string, devices: string, fields?: Record<string, string | null> }) => call<LabSettings>('POST', 'api/labs', { ...input, password: input.password || undefined }),
   testLab: (id: string) => call<LabSettings>('POST', 'api/labs/test', { id }),
+  /** The kinds of lab a module offers, so a person adds another (`lab add <name> --kind <kind>`) from the page. */
+  labKinds: () => call<Array<{ kind: string, title: string, about: string }>>('GET', 'api/labs/kinds'),
+  /** Add a lab of a kind under a new id; it starts off, for its module to set up on the same page. */
+  addLab: (id: string, kind: string) => call<LabSettings>('POST', 'api/labs/add', { id, kind }),
+  /** Remove a lab added at runtime: its boards go with it, so none may be held. */
+  removeLab: (id: string) => call<{ ok: true }>('POST', 'api/labs/remove', { id }),
   refresh: (board: string, options: { name?: string, rename?: boolean }) => call<{ board: string, message: string }>('POST', 'api/boards/refresh', { board, ...options }),
   rebuildLab: (id: string, host: string, keepInUse = false) => call<{ message: string }>('POST', 'api/labs/rebuild', { id, host, confirmed: true, keepInUse }, undefined, { follow: true }),
   discoverMethods: (id: string, context: DiscoveryContext = {}) => {
