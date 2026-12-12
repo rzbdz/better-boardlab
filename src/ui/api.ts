@@ -321,7 +321,9 @@ export const api = {
   testLab: (id: string) => call<LabSettings>('POST', 'api/labs/test', { id }),
   /** The kinds of lab modules offer, and which module offers each (so a module lists only its own when adding one). */
   labKinds: () => call<Array<{ kind: string, title: string, about: string, module: string | null }>>('GET', 'api/labs/kinds'),
+  /** Add a lab of a kind under a new id; it starts off, for its module to set up on the same page. */
   addLab: (id: string, kind: string) => call<LabSettings>('POST', 'api/labs/add', { id, kind }),
+  /** Remove a lab added at runtime: its boards go with it, so none may be held. */
   removeLab: (id: string) => call<{ ok: true }>('POST', 'api/labs/remove', { id }),
   refresh: (board: string, options: { name?: string, rename?: boolean }) => call<{ board: string, message: string }>('POST', 'api/boards/refresh', { board, ...options }),
   rebuildLab: (id: string, host: string, keepInUse = false) => call<{ message: string }>('POST', 'api/labs/rebuild', { id, host, confirmed: true, keepInUse }, undefined, { follow: true }),

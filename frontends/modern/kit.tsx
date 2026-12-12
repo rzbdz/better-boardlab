@@ -93,8 +93,16 @@ export function Who({ id, you, full = false, max = 18, tag = true }: { id: strin
   )
 }
 
-/** Where a board sits: a lab board's `<lab>/<host>/<slot>`, or a local slot. */
-export function slotOf(b: Board) { const p = (b.slotRef ?? '').split('/'); return p.length === 3 ? { lab: p[0]!, host: p[1]!, slot: p[2]! } : { lab: 'local', host: '本机', slot: b.slot != null ? `槽位 ${b.slot}` : '—' } }
+/** Where a board sits: a lab board's `<lab>/<host>/<slot>`, or a local slot. A lab board is never "本机", even when its
+ *  slot ref is malformed (a lab that failed to load leaves a board whose slot ref no longer has three parts). */
+export function slotOf(b: Board) {
+  const p = (b.slotRef ?? '').split('/')
+  if (p.length === 3) return { lab: p[0]!, host: p[1]!, slot: p[2]! }
+  // A board a lab listed (its backend is a lab) belongs to that lab; put it under the lab's name with an empty host
+  // rather than showing it as this machine's own.
+  if (b.source === 'lab' && b.backend) return { lab: b.backend, host: b.backend, slot: b.slotLabel ?? '—' }
+  return { lab: 'local', host: '本机', slot: b.slot != null ? `槽位 ${b.slot}` : '—' }
+}
 export const where = (b: Board) => { const { host, slot } = slotOf(b); return `${host} · ${slot}` }
 
 /**
