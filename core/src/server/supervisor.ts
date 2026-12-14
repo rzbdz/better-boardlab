@@ -68,11 +68,13 @@ export interface Reload { type: 'reload', why?: string, id?: number }
 /** The answer to `Reload`: whether a new worker of the same release is serving now, and why not when it is not. */
 export interface ReloadDone { type: 'reload-done', id: number, ok: boolean, error?: string }
 /**
- * A handover's own report, sent by the worker it started once it is drained: its release, and how it stood when it
- * stopped reading. `draining` is the handover itself — that worker is no longer serving, so what serves now is the new
- * one. A worker that turns out to be the one serving (the replacement died and this one was put back) says `draining:
- * false` and keeps serving. The update that asked waits for this and then reads `serving.json`: the first honest moment
- * at which everything — boardd's version, the modules, the page, a CLI's next command — is the new release's.
+ * A handover's own report, sent by a worker once it is drained: its release, and how it stood when it stopped reading.
+ * `draining` is the handover itself — that worker is no longer serving, so what serves now is the new one. A handover
+ * that fails does so before any old worker is told to drain (the new one must be ready first, `replaceWith`), so a
+ * drained worker is never put back to serving; the field says which side of the switch this report came from, for a
+ * worker of a later supervisor that may yet have a reason to. The update that asked waits for this and then reads
+ * `serving.json`: the first honest moment at which everything — boardd's version, the modules, the page, a CLI's next
+ * command — is the new release's.
  */
 export interface Stability { type: 'stability', revision: string, draining: boolean }
 

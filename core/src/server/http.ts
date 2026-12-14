@@ -515,8 +515,9 @@ export async function serve(lab: BoardLab, options: ServeOptions): Promise<Servi
   const http: Server[] = []
   if (options.handed) {
     // A large file (a flash package) may take longer to send than Node's five-minute request limit. The supervisor hands
-    // this socket's connections to `unix`.
-    const server = createServer({ requestTimeout: 0 }, handle)
+    // this socket's connections to `unix`. `served` wraps it too: a connection the supervisor hands here after the drain
+    // must get the same 503 "not done, ask again" the unix socket does, not run in a worker that already stopped.
+    const server = createServer({ requestTimeout: 0 }, served(handle))
     server.on('connection', track)
     server.on('request', using)
     http.push(server)

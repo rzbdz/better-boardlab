@@ -82,6 +82,31 @@ describe('the client while boardd is away', () => {
     } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 
+  it('sends a streamed command again when boardd says nothing ran, since its answer carries the code', async () => {
+    // A streamed command (`/api/cli`, a module's own streaming endpoint) answers errors as a JSON body too; the body's
+    // `code` is what tells a draining worker's answer from a real refusal. It used to be dropped, so the retry the
+    // comment promises never ran and the command failed spuriously in the middle of a handover.
+    const dir = mkdtempSync(join(tmpdir(), 'boardlab-client-'))
+    try {
+      let asked = 0
+      const handover = createServer((request, response) => {
+        asked++
+        request.resume()
+        if (asked === 1) { response.writeHead(503, { 'Content-Type': 'application/json', Connection: 'close' }); response.end('{"error":"boardd 正在换到新版本，这条命令没有执行，请重试","code":"unavailable"}'); return }
+        response.writeHead(200, { 'Content-Type': 'text/event-stream' })
+        response.end('event: exit\ndata: {"code":0,"download":null}\n\n')
+      })
+      await new Promise<void>(resolve => handover.listen(join(dir, 'boardd.sock'), resolve))
+      try {
+        const client = new BoardsClient(join(dir, 'boardd.sock'))
+        client.retryMs = [10, 10, 10]
+        const out: string[] = []
+        await expect(client.proxy(['help'], false, (stream, text) => out.push(`${stream}:${text}`))).resolves.toEqual({ code: 0, download: null })
+        expect(asked).toBe(2)
+      } finally { handover.close() }
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+
   it('fails a read at once when its caller asks for no waits', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'boardlab-client-'))
     try {

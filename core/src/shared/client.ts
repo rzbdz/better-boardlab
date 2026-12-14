@@ -405,7 +405,14 @@ export class BoardsClient {
         if ((response.statusCode ?? 500) >= 400) {
           const chunks: Buffer[] = []
           response.on('data', chunk => chunks.push(chunk))
-          response.on('end', () => { let message = Buffer.concat(chunks).toString('utf8'); try { message = JSON.parse(message).error ?? message } catch {} ; reject(new BoardsApiError(response.statusCode ?? 500, message, null)) })
+          // The body's `code` is kept, not just its message: a draining worker's `503 unavailable` is what a streamed
+          // command (`/api/cli`) retries on, and dropping the code made that retry unreachable.
+          response.on('end', () => {
+            const text = Buffer.concat(chunks).toString('utf8')
+            let parsed: { error?: string, code?: string } = {}
+            try { parsed = JSON.parse(text) } catch {}
+            reject(new BoardsApiError(response.statusCode ?? 500, parsed.error ?? text, parsed.code ?? null))
+          })
           return
         }
         let buffer = '', done = false
