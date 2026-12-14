@@ -2566,6 +2566,10 @@ describe('boardd API', () => {
     expect((await svc.consoles.bootMarks('com260')).map(mark => mark.id)).toEqual(['spl', 'edk2', 'opensbi', 'uboot', 'linux', 'rom'])
     await expect(svc.consoles.logs('com260', undefined, { marks: [{ id: 'x', title: '', pattern: '(', stage: 0, tone: 'rom' }] })).rejects.toThrow(/不是合法的正则/)
     await expect(svc.consoles.logs('com260', undefined, { fromLine: -1 })).rejects.toThrow(/fromLine/)
+    // A window (`at`) and a search (grep/regex/hits/since/until) are different reads: asked together, the search is
+    // refused rather than silently dropped while the window comes back (feedback #110).
+    await expect(svc.consoles.logs('com260', undefined, { at: 'line:2', grep: 'error' })).rejects.toThrow(/不能一起用/)
+    await expect(svc.consoles.logs('com260', undefined, { at: 'end', since: '2026-11-10 08:00:00' })).rejects.toThrow(/不能一起用/)
     // The CLI over the socket: a search with line numbers, where the matches are, and the lines around one.
     const cliServer = await serve(svc, { port: 0, socketPath: join(dir, 'boardd.sock'), uiDir: null })
     const printed: string[] = [], said: string[] = []
@@ -2576,6 +2580,8 @@ describe('boardd API', () => {
       await main(['logs', 'com260', '--grep', '0:00', '--hits', '--state-dir', dir, '--as', 'user:alice'])
       await main(['logs', 'com260', '--line', '1', '--before', '0', '--after', '1', '--state-dir', dir, '--as', 'user:alice'])
       await main(['boots', 'com260', '--state-dir', dir, '--as', 'user:alice'])
+      // A search and a window together are refused at the CLI too, naming both (feedback #110): the search is not lost.
+      await expect(main(['logs', 'com260', '--line', '1', '--grep', 'error', '--state-dir', dir, '--as', 'user:alice'])).rejects.toThrow(/搜索/)
     } finally { console.log = log; console.error = error; await cliServer.close() }
     expect(printed).toEqual(['2  [2026-11-10 09:00:00] ERROR mmc0', '0\n2\n3', '…', '1  continuation of the line above', '2  [2026-11-10 09:00:00] ERROR mmc0', '…', '0  U-Boot      [2026-11-10 08:00:00] U-Boot 2022.10 (Nov 10 2026 - 08:00:00 +0800)'])
     expect(said.filter(text => !text.includes('的身份操作'))).toEqual(['3 行匹配，日志一共 4 行'])

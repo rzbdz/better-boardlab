@@ -281,14 +281,20 @@ const commands: Command[] = [
   {
     name: 'logs',
     usage: [
-      'logs <board>[.<die>] [--grep 文字] [--regex] [--since 时间] [--until 时间] [--limit N] [--first] [--numbers]\t搜串口日志：每行前面是它的行号（--numbers）；--since/--until 的范围不写 --limit 就是范围内全部，--limit 只收窄',
-      'logs <board>[.<die>] --grep 文字 --hits\t只看匹配在第几行，和一共多少行',
-      'logs <board>[.<die>] --line N [--before 20] [--after 20]\t看第 N 行前后；--at 位置（start、end 或上次给的）也行',
+      'logs <board>[.<die>] [--grep 文字] [--regex] [--since 时间] [--until 时间] [--limit N] [--first] [--numbers]\t搜串口日志：--grep 找包含这段文字的行（--regex 当正则），--since/--until 只看这段时间收到的行；每行前面是它的行号（--numbers）；不写 --limit 就是范围内全部，--limit 只收窄',
+      'logs <board>[.<die>] --grep 文字 --hits\t只看匹配在第几行，和一共多少行（不打印这些行；再 logs --line N 看它前后）',
+      'logs <board>[.<die>] --line N [--before 20] [--after 20]\t看第 N 行前后；--at 位置（start、end 或上次给的）也行。这是按位置读，不是搜索：--grep/--since 不跟它一起用',
     ],
     async run({ client, flag, flags, out, target }) {
       const { board, die } = target()
       const line = flag('line'), at = flag('at') ?? (line !== undefined ? `line:${line}` : undefined)
       if (line !== undefined && !/^\d+$/.test(line)) throw new Error(`--line 要写行号：${line}`)
+      // A window and a search are two reads of the log: say so here, rather than let the server answer a window the
+      // caller thinks was searched.
+      if (at !== undefined) {
+        const together = [flag('grep') !== undefined ? '--grep' : null, flags.has('regex') ? '--regex' : null, flags.has('hits') ? '--hits' : null, flag('since') !== undefined ? '--since' : null, flag('until') !== undefined ? '--until' : null].filter(Boolean)
+        if (together.length) throw new Error(`${together.join('、')} 是搜索，--line/--at 是看某一行前后，不能一起用：搜日志用 --grep，看某一行前后用 --line N [--before N] [--after N]`)
+      }
       const result = await client.logs(board, {
         die, grep: flag('grep'), regex: flags.has('regex'), since: flag('since'), until: flag('until'), first: flags.has('first'),
         limit: flag('limit') ? Number(flag('limit')) : undefined, hits: flags.has('hits'), maxHits: flag('max-hits') ? Number(flag('max-hits')) : undefined,

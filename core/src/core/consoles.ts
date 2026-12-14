@@ -234,6 +234,13 @@ export class Consoles {
     if (query.fromLine !== undefined && !(Number.isInteger(query.fromLine) && query.fromLine >= 0)) throw new BoardError('invalid', `fromLine 要写行号：${query.fromLine}`)
     const maxHits = Math.max(1, Math.min(query.maxHits ?? MAX_HITS, MAX_HITS))
     if (query.at != null && !/^[\x21-\x7e]{1,80}$/.test(query.at)) throw new BoardError('invalid', `at 不对：${query.at}`)
+    // A window and a search are two different reads of a log: `at` takes the lines around one place, and never looks at
+    // `grep`/`regex`/`hits`/`since`/`until` (see `readLog`). Taking those quietly would search nothing and answer a
+    // window the caller did not ask for, so the two given together are refused rather than one silently dropped.
+    if (query.at != null) {
+      const together = [query.grep ? 'grep' : null, query.regex ? 'regex' : null, query.hits ? 'hits' : null, query.since ? 'since' : null, query.until ? 'until' : null].filter(Boolean)
+      if (together.length) throw new BoardError('invalid', `at（一段窗口）和 ${together.join('、')}（一次搜索）不能一起用：看某一行前后用 at 加 before、after，搜日志用 grep 加可选的 since、until`)
+    }
     // Where a range's lines are: a plain search over it that asks for one number instead of the lines. An indexed
     // backend answers this from its own files without reading them (its log answers a range with its ends).
     const bounds = query.bounds === true
