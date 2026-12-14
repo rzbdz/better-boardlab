@@ -78,8 +78,12 @@ export class Relay {
         }
       }
     } catch (error) {
-      this.lab.kernel.record(lease.holder, target, kind, detail, false, (error as Error).message, null, { title: kind === 'reset' ? '复位' : '进入下载模式' })
-      throw error instanceof BoardError ? error : new BoardError('hardware', (error as Error).message)
+      const failure = error instanceof BoardError ? error : new BoardError('hardware', (error as Error).message)
+      const stale = this.lab.boards.get(target).lab?.stale
+      const why = stale ? `实验室现在联系不上（${stale.message ?? '没有回答最近一次列表'}），它的状态是上次说的：先确认实验室主机在线` : null
+      const message = why ? `${failure.message}（${why}）` : failure.message
+      this.lab.kernel.record(lease.holder, target, kind, detail, false, message, null, { title: kind === 'reset' ? '复位' : '进入下载模式' })
+      throw why ? new BoardError(failure.code, message) : failure
     } finally {
       done()
     }

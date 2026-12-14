@@ -75,8 +75,10 @@ export class Download {
       return output
     } catch (error) {
       const failure = failed(error, signal)
-      this.lab.kernel.record(lease.holder, board, 'stage', `${chip.die}: ${image.purpose}`, false, failure.message, null, { title: '加载镜像' })
-      throw failure
+      const why = this.unreachable(board)
+      const message = why ? `${failure.message}（${why}）` : failure.message
+      this.lab.kernel.record(lease.holder, board, 'stage', `${chip.die}: ${image.purpose}`, false, message, null, { title: '加载镜像' })
+      throw why ? new BoardError(failure.code, message) : failure
     }
   }
 
@@ -122,8 +124,10 @@ export class Download {
         return [...listing, output].join('\n')
       } catch (error) {
         const failure = failed(error, signal, '实验室没能内存启动：')
-        this.lab.kernel.record(lease.holder, board, 'boot', `${chip.die}: ${names}`, false, failure.message, null, { title: '内存启动' })
-        throw failure
+        const why = this.unreachable(board)
+        const message = why ? `${failure.message}（${why}）` : failure.message
+        this.lab.kernel.record(lease.holder, board, 'boot', `${chip.die}: ${names}`, false, message, null, { title: '内存启动' })
+        throw why ? new BoardError(failure.code, message) : failure
       } finally { this.unknown(board) }
     }
     const outputs: string[] = []
@@ -138,8 +142,10 @@ export class Download {
           this.lab.kernel.record(lease.holder, board, 'boot', step, true, file.path, null, { title: '内存启动' })
         } catch (error) {
           const failure = failed(error, signal, `第 ${index + 1} 个文件 ${file.path} 没有加载成功：`)
-          this.lab.kernel.record(lease.holder, board, 'boot', step, false, failure.message, null, { title: '内存启动' })
-          throw failure
+          const why = this.unreachable(board)
+          const message = why ? `${failure.message}（${why}）` : failure.message
+          this.lab.kernel.record(lease.holder, board, 'boot', step, false, message, null, { title: '内存启动' })
+          throw why ? new BoardError(failure.code, message) : failure
         }
       }
     } finally { this.unknown(board) }
