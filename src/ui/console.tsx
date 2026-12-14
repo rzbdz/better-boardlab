@@ -199,7 +199,7 @@ function open(board: string, die: string | undefined): Live {
     reconnect() { session.reconnect() },
     // The screen is emptied, and its boots are counted again from what is left: the console is its own range, so a
     // cleared console's rail starts over (`BootMarksAddon.reset` forgets its lines and scans the empty buffer).
-    clear() { term.clear(); boots.reset(); gutter.clear(); settle(true); term.focus() },
+    clear() { flushPending(); term.clear(); boots.reset(); gutter.clear(); settle(true); term.focus() },
     bottom() { following = true; settle(true); term.focus() },
     // A console is opened on the newest output, and opened again on it after the page put it back (another board,
     // the log tab): a person entering a board wants its console where it is now, not where they last left the scroll.
@@ -312,42 +312,104 @@ function open(board: string, die: string | undefined): Live {
     return buffer.baseY + buffer.cursorY
   }
   /**
-   * Where the line a piece ended left its time. The session cuts every piece at a line end, so after the bytes are
-   * parsed the cursor is below that line — except after a carriage return with no line feed (a progress bar redrawing
-   * its row): the cursor stayed on the row it redrew, and the time goes on the row it is on, not on the one above.
+   * A line's row, worked out from the buffer after a batch was parsed. Every line end in the batch is walked backwards
+   * from the cursor: a line feed moved the cursor below the line, while a carriage return with no line feed (a progress
+   * bar redrawing its row) stayed on it. A wrapped line ends on its last row, and its time goes on the row it began on.
    */
-  const ended = (text: string): number => {
+  const firstRowOf = (row: number): number => {
     const buffer = term.buffer.active
-    const row = buffer.baseY + buffer.cursorY
-    return /\r(?!\n)$/.test(text) ? row : row - 1
+    let at = Math.max(0, row)
+    while (at > 0 && buffer.getLine(at)?.isWrapped) at--
+    return at
   }
-  session = createConsoleSession({
-    // The board's bytes reach the screen exactly as they came. Each piece the session gives is written, and the times of
-    // the lines it ended are placed once xterm has parsed it (the callback): before that the buffer does not yet hold the
-    // line, so a time would land on the row above it. Writing a stamp into the stream itself is what broke a firmware's
-    // own screen — see `console-time.ts`.
-    board, die,
-    onOutput: ({ text, lines }) => term.write(text, () => {
-      // A piece ends at most one line (the session cuts the bytes there): once it is parsed the cursor is on the row
-      // below that line, so the time goes on the row the cursor left.
-      const line = lines[0]
-      if (line) {
-        // Every line gets a margin time, whatever backend carries it. A line the backend replayed from its log already
-        // begins with the time it was read at (`[2026-12-09 10:00:10] …`): the margin reads that same clock off the
-        // line's own stamp, so the two never disagree; a line watched live gets the clock at which the page read it.
-        const clock = line.clock.at === 'stamp' ? clockOf(line.clock.stamp) : null
-        gutter.stamp(clock ?? nowClock(), ended(text))
+  /** One piece the console writes: its bytes, and the clock of the line it ended (null for a blank one or no line). */
+  interface Piece { text: string, clock: string | null, endsLF: boolean, endsCR: boolean }
+  /** Write a burst as one xterm write (a parse per burst, not per line), then stamp every line the burst ended. */
+  const writePieces = (pieces: Piece[]) => {
+    if (!pieces.length) return
+    const text = pieces.map(piece => piece.text).join('')
+    term.write(text, () => {
+      const buffer = term.buffer.active
+      let nextStart: number | null = null
+      const cursorRow = buffer.baseY + buffer.cursorY
+      const last = pieces[pieces.length - 1]!
+      if (!last.endsLF && !last.endsCR) nextStart = firstRowOf(cursorRow)
+      // The clocks are placed in the order the lines were read (oldest first) into one list, then stamped in one pass:
+      // each line on the row of the logical line it ended (a wrapped line keeps its time on its first row).
+      const stamps: Array<{ clock: string, row: number }> = []
+      for (let index = pieces.length - 1; index >= 0; index--) {
+        const piece = pieces[index]!
+        if (piece.endsCR && !piece.endsLF) {
+          // A redraw in place is the same logical line as what follows it on that row.
+          const start = nextStart ?? firstRowOf(cursorRow)
+          if (piece.clock) stamps.push({ clock: piece.clock, row: start })
+          nextStart = start
+        } else if (piece.endsLF) {
+          const endRow = (nextStart ?? cursorRow) - 1
+          const start = firstRowOf(endRow)
+          if (piece.clock) stamps.push({ clock: piece.clock, row: start })
+          nextStart = start
+        }
       }
+      if (stamps.length) gutter.stampMany(stamps.reverse())
       // The newest, unfinished line keeps a time that ticks while it is still being written, so it is never the one
       // line without a time.
       gutter.live(unfinished())
-    }),
+    })
+  }
+  // Output pieces arriving in one stream event are written together: a burst of a thousand lines is one xterm parse
+  // (and one renderer frame), not a thousand timers. The microtask runs as soon as the event handler returns, so a
+  // lone line is still drawn at once.
+  let pending: Piece[] | null = null
+  const flushPending = () => {
+    const pieces = pending
+    pending = null
+    if (pieces) writePieces(pieces)
+  }
+  /**
+   * A piece with no cursor-moving byte (no escape sequence, no carriage return other than in a CRLF): a plain line end
+   * whose row the batch can work out from the end state. Anything else (a firmware repainting its screen, a progress
+   * bar redrawing its row) is written on its own and its time placed by the cursor where its write left it.
+   */
+  const batchable = (text: string) => !/[\x1b\x08]/.test(text) && !/\r(?!\n)/.test(text) && !text.startsWith('\n')
+  const receive = ({ text, lines }: { text: string, lines: Array<{ clock: { at: 'now' } | { at: 'stamp', stamp: string } }> }) => {
+    const line = lines[0]
+    // Every line gets a margin time, whatever backend carries it. A line the backend replayed from its log already
+    // begins with the time it was read at (`[2026-12-09 10:00:10] …`): the margin reads that same clock off the
+    // line's own stamp, so the two never disagree; a line watched live gets the clock at which the page read it.
+    const clock = line ? (line.clock.at === 'stamp' ? clockOf(line.clock.stamp) ?? nowClock() : nowClock()) : null
+    if (!batchable(text)) {
+      flushPending()
+      term.write(text, () => {
+        if (clock) {
+          const buffer = term.buffer.active
+          const row = buffer.baseY + buffer.cursorY
+          gutter.stamp(clock, /\r(?!\n)$/.test(text) ? row : row - 1)
+        }
+        gutter.live(unfinished())
+      })
+      return
+    }
+    const piece: Piece = { text, clock, endsLF: /\n$/.test(text), endsCR: /\r$/.test(text) }
+    if (pending) pending.push(piece)
+    else {
+      pending = [piece]
+      queueMicrotask(flushPending)
+    }
+  }
+  session = createConsoleSession({
+    // The board's bytes reach the screen exactly as they came. Pieces arriving together are written as one xterm write,
+    // and the times of the lines they ended are placed once xterm has parsed them (the callback): before that the
+    // buffer does not yet hold the line, so a time would land on the row above it. Writing a stamp into the stream
+    // itself is what broke a firmware's own screen — see `console-time.ts`.
+    board, die,
+    onOutput: receive,
     onStatus: (status, reason) => { live.status = status; live.reason = reason; live.onStatus(status, reason) },
     // A reconnect landed on a new watch, whose history is the whole log: the screen is this watch's now, not the old
     // one's, so it is emptied first — drawing the replay over the old screen repeated the whole log on it. The times and
     // the boots go with it (the replay the session draws next is scanned again as it lands), and the view is taken to
     // the newest line — a person returning to a board wants its console where it is now.
-    onReset: () => { term.clear(); gutter.clear(); boots.reset(); settle(true) },
+    onReset: () => { flushPending(); term.clear(); gutter.clear(); boots.reset(); settle(true) },
     onError: error => live.onError(consoleErrorText(error)),
   })
   term.onData(session.input)

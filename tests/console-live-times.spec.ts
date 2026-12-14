@@ -19,8 +19,11 @@ const consoleWrite = (term: Terminal, gutter: ReturnType<typeof createGutter>, t
 /** One piece per line end, as the session cuts the bytes: `['line\r\n', 'line\r\n', …]` with each line's clock. */
 const pieces = (lines: Array<[string, string | null]>) => lines
 const drawn = (term: Terminal): Array<{ line: number, text: string }> => {
-  const decorations = [...(term as unknown as { _core: { _decorationService: { decorations: Iterable<{ marker: { line: number } }> } } })._core._decorationService.decorations]
-  return decorations.map(item => ({ line: item.marker.line, text: term.buffer.active.getLine(item.marker.line)?.translateToString(true) ?? '' }))
+  const layer = (term as unknown as { element?: HTMLElement }).element?.querySelector('.xtime-layer')
+  if (!layer) return []
+  return [...layer.querySelectorAll<HTMLElement>('.xtime')]
+    .filter(cell => cell.style.display !== 'none')
+    .map(cell => { const line = Number(cell.dataset.line); return { line, text: term.buffer.active.getLine(line)?.translateToString(true) ?? '' } })
 }
 
 describe('times through the console\'s write path', () => {

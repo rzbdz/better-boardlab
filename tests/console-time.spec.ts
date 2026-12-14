@@ -12,13 +12,17 @@ import { clockOf, createGutter, nowClock } from '../src/ui/console-time.ts'
 const write = (term: Terminal, text: string) => new Promise<void>(resolve => term.write(text, resolve))
 /** The row each decoration is on, and that row's text — what a person sees the time beside. */
 const drawn = (term: Terminal): Array<{ line: number, text: string }> => {
-  const decorations = [...(term as unknown as { _core: { _decorationService: { decorations: Iterable<{ marker: { line: number } }> } } })._core._decorationService.decorations]
-  return decorations.map(item => ({ line: item.marker.line, text: term.buffer.active.getLine(item.marker.line)?.translateToString(true) ?? '' }))
+  const layer = (term as unknown as { element?: HTMLElement }).element?.querySelector('.xtime-layer')
+  if (!layer) return []
+  return [...layer.querySelectorAll<HTMLElement>('.xtime')]
+    .filter(cell => cell.style.display !== 'none')
+    .map(cell => { const line = Number(cell.dataset.line); return { line, text: term.buffer.active.getLine(line)?.translateToString(true) ?? '' } })
 }
 /** The text of every drawn time (what the decoration renders), in the order the renderer holds them. */
 const decorationText = (term: Terminal): string => {
-  const drawn = [...(term as unknown as { _core: { _decorationService: { decorations: Iterable<{ element?: HTMLElement }> } } })._core._decorationService.decorations]
-  return drawn.map(item => item.element?.textContent ?? '').join('|')
+  const layer = (term as unknown as { element?: HTMLElement }).element?.querySelector('.xtime-layer')
+  if (!layer) return ''
+  return [...layer.querySelectorAll<HTMLElement>('.xtime')].filter(cell => cell.style.display !== 'none').map(cell => cell.textContent ?? '').join('|')
 }
 
 describe('the console\'s times', () => {
