@@ -550,15 +550,18 @@ describe('remote labs', () => {
     const lab = new LeasedLab()
     const { svc } = labService(lab)
     await enable(svc)
+    // The lease is renewed at every sync and follows the lock to whoever queued for it. The queued holder's lock
+    // resolves only once the lab's lease has followed it: nothing it runs can read a stale token (the direct path waits
+    // for the same agreement; a promotion used to resolve before it did).
     const alice = await svc.locks.lock('lab1-sub0-0', 'claude:alice', '调试')
     expect(lab.leases.get('sub0-0')).toEqual({ holder: 'boardlab:claude:alice', token: 't1' })
     await svc.relay.reset('lab1-sub0-0', { holder: 'claude:alice', token: alice.token })
     expect(lab.leaseSeen).toEqual(['t1'])
-    // The lease is renewed at every sync and follows the lock to whoever queued for it.
     await svc.backends.sync('lab1')
-    await svc.locks.lock('lab1-sub0-0', 'user:bob', '排队', { queue: 'join' })
+    const bobQueued = svc.locks.lock('lab1-sub0-0', 'user:bob', '排队', { queue: 'wait' })
     svc.locks.unlock('lab1-sub0-0', { holder: 'claude:alice', token: alice.token })
-    await svc.locks.settle('lab1-sub0-0')
+    await bobQueued
+    // Already the lab's, by the time bob's lock resolves: no extra sync is needed to see it.
     expect(lab.leases.get('sub0-0')).toEqual({ holder: 'boardlab:user:bob', token: 't1' })
     svc.locks.unlock('lab1-sub0-0', { holder: 'user:bob' })
     await svc.locks.settle('lab1-sub0-0')
@@ -945,6 +948,9 @@ describe('remote labs', () => {
     const { svc } = labService(lab)
     await enable(svc)
     expect(() => svc.locks.unlock('no-such-board', { holder: 'user:alice' })).toThrow(/没有这块板/)
+    // A board that is there and free is not one to unlock either: it says so, not "take its lock first" (that advice,
+    // written for the operations `authorize` guards, sent a CLI's unlock looking for a lock it never had).
+    expect(() => svc.locks.unlock('lab1-sub0-0', { holder: 'user:alice' })).toThrow(/空闲，没有锁可放/)
     const { token } = await svc.locks.lock('lab1-sub0-0', 'claude:s1', '内存启动')
     shipFirmware('fsbl', 'shipped FSBL')
     const kernel = join(dir, 'Image.itb')

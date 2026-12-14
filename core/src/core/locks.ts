@@ -40,7 +40,7 @@ export const toLease = (row: Row): Lease => ({
 export const toWaiter = (row: Row): Waiter => ({ id: String(row.id), board: String(row.board), holder: String(row.holder), purpose: String(row.purpose), queuedAt: String(row.queued_at) })
 
 export class Locks {
-  private readonly waiting = new Map<string, (result: LockResult) => void>()
+  private readonly waiting = new Map<string, (answer: LockResult | { refused: BoardError }) => void>()
   private readonly targets: Array<(target: string) => boolean> = []
   private readonly occupants: Array<(target: string) => string | null> = []
   private readonly followers: LockFollower[] = []
@@ -283,7 +283,11 @@ export class Locks {
         reject(new BoardError('locked', '已停止排队'))
       }
       options.signal?.addEventListener('abort', leave, { once: true })
-      this.waiting.set(id, granted => { options.signal?.removeEventListener('abort', leave); resolve(granted) })
+      this.waiting.set(id, answer => {
+        options.signal?.removeEventListener('abort', leave)
+        if ('refused' in answer) reject(answer.refused)
+        else resolve(answer)
+      })
       this.promote(target)
     })
   }
@@ -301,7 +305,11 @@ export class Locks {
     this.k.changed(target)
   }
 
-  /** Hand a free target to the first in its queue. */
+  /**
+   * Hand a free target to the first in its queue, once the lab agrees the board is that holder's (a binding follower
+   * refused by the lab takes the lock back and the next in the queue is asked instead, as the direct path does). Never
+   * awaited by the caller that released: a queued holder learns the answer when its `lock` resolves.
+   */
   promote(target: string) {
     const granted = transaction(this.k.db, () => {
       if (this.held(target) || this.occupant(target)) return null
@@ -311,11 +319,32 @@ export class Locks {
       return { id: waiter.id, ...this.grant(target, waiter.holder, waiter.purpose) }
     })
     if (!granted) return
-    this.waiting.get(granted.id)?.({ lease: granted.lease, token: granted.token, gateToken: this.gated(target) ? granted.gateToken : null, queued: null })
-    this.waiting.delete(granted.id)
-    this.k.emit({ type: 'lease-granted', board: target, holder: granted.lease.holder })
-    this.k.changed(target)
-    this.stir(target)
+    const settle = async () => {
+      // What the followers are asked for reaches this lock, so their answer is the lab's: a binding one refusing it
+      // takes the lock back before the waiter hears about it — no command runs on a lease the lab never gave.
+      this.followers.forEach((follower, index) => { if (!follower.binding) void this.follow(index, target) })
+      const answers = await Promise.all(this.followers.map((follower, index) => follower.binding ? this.follow(index, target) : null))
+      const refused = answers.find(Boolean)
+      // The lease that was handed out is no longer the target's (released meanwhile, say): nothing to announce.
+      if (this.held(target)?.id !== granted.lease.id) return
+      if (refused) {
+        // The lab refused the lease a promotion handed out, as the direct path's lock is refused: the waiter is told,
+        // and the next in line gets its turn (asked here, since no one released this one).
+        this.end(granted.lease, 'released', `实验室拒绝：${refused}`)
+        this.k.record(granted.lease.holder, target, 'lock', granted.lease.purpose, false, refused, null, { title: '拿锁' })
+        this.waiting.get(granted.id)?.({ refused: new BoardError('locked', `实验室没有让出 ${target}：${refused}`) })
+        this.waiting.delete(granted.id)
+        this.k.changed(target)
+        this.stir(target)
+        this.promote(target)
+        return
+      }
+      this.waiting.get(granted.id)?.({ lease: granted.lease, token: granted.token, gateToken: this.gated(target) ? granted.gateToken : null, queued: null })
+      this.waiting.delete(granted.id)
+      this.k.emit({ type: 'lease-granted', board: target, holder: granted.lease.holder })
+      this.k.changed(target)
+    }
+    void settle()
   }
 
   /** The caller's held lease. A token proves it; people may instead be matched by their own holder name. A person
@@ -323,7 +352,9 @@ export class Locks {
    *  the holder's own token is not accepted again until that operation ends. */
   authorize(target: string, caller: Caller): Lease {
     const held = this.held(target)
-    if (!held) throw new BoardError('locked', `请先拿 ${target} 的锁`)
+    // A board that is not there is not one to unlock; say that, not "take its lock first" (an unlock of a board a
+    // restart or a rename took away said the latter, which sent the caller looking for a lock it never held).
+    if (!held) { this.assertTarget(target); throw new BoardError('locked', `请先拿 ${target} 的锁`) }
     const stepping = this.steppingIn(target, caller)
     const holder = caller.token ? hash(caller.token) === held.tokenHash : isHuman(caller.holder) && caller.holder === held.holder
     // One person drives the board: while someone steps in, the holder's own operations wait for it to end. Their lock is
@@ -338,6 +369,9 @@ export class Locks {
 
   unlock(target: string, caller: Caller): void {
     this.assertTarget(target)
+    // An unlock of a board nobody holds is not an unlock: say the board is free, not "take its lock first" (that advice,
+    // meant for the operations `authorize` guards, sent the caller looking for a lock it never had).
+    if (!this.held(target)) throw new BoardError('conflict', `${target} 现在空闲，没有锁可放`)
     const lease = this.authorize(target, caller)
     // Letting go is the holder's own: a person stepping in ends their step-in, never the lock under it.
     if (this.steppingIn(target, caller)) { this.finishOperation(target); return }
