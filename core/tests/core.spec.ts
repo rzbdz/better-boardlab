@@ -2526,6 +2526,11 @@ describe('the bare distribution', () => {
     expect(cli.usage('download')).toMatch(/停在 boot ROM 的下载模式/)
     expect(cli.usage('boot')).toMatch(/加载成功不等于起来了/)
     expect(cli.usage('flash')).toMatch(/flash <board> <链接\|文件> \[--flasher <工具>\][\s\S]*flash <board> --sdk <SDK>/)
+    // A command whose synopsis carries flags also says what each does, not only the shape (feedback #110: `help send`
+    // used to print the synopsis alone, so an agent had to guess what `--wait`/`--eol`/`--raw` mean).
+    expect(cli.usage('send')).toMatch(/send <board>\[\.<die>\] <text>[\s\S]*--wait[\s\S]*--eol[\s\S]*--raw/)
+    expect(cli.usage('send')).toMatch(/等不到退出码 2/)
+    expect(cli.help('send')).toMatchObject({ groups: [{ commands: [{ lines: [{ about: expect.stringMatching(/--eol/) }] }] }] })
     expect(cli.usage('nope')).toMatch(/没有这个命令或分组：nope/)
     // --all leads with a word index, so a reader scans for the one command or flag it needs instead of reading it whole.
     expect(all).toMatch(/\n\n索引：[^\n]*\n\n/)

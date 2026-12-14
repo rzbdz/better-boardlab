@@ -240,7 +240,9 @@ const commands: Command[] = [
     },
   },
   {
-    name: 'send', usage: ['send <board>[.<die>] <text> [--wait <正则>] [--timeout 10s] [--eol cr|lf|crlf|none] [--raw]'],
+    name: 'send', usage: [
+      'send <board>[.<die>] <text> [--wait <正则>] [--timeout 10s] [--eol cr|lf|crlf|none] [--raw]\t往串口发一行：--wait 等输出里出现这段正则（最多 --timeout，等不到退出码 2）；--eol 换行用 cr（默认，UEFI Shell 只认它）、lf、crlf 或 none；--raw 原样发 <text>（要自己写行尾）',
+    ],
     async run({ client, args, flag, flags, json, out, target, token }) {
       const text = args[1]
       if (text === undefined) throw new Error('缺少要发送的内容')
