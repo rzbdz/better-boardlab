@@ -145,6 +145,12 @@ export interface BoardInLab {
   /** The lab sees the board's own system running, as of its last listing. */
   online: boolean
   ip: string | null
+  /**
+   * The lab could not be reached for its latest listing (`syncMessage`), so `online`, the console state and everything
+   * else here are the last ones it gave, from `since` — not what the board is doing now. `null` when fresh. A page or
+   * the CLI says so rather than showing a stale "online" as if it were now.
+   */
+  stale: { since: string | null, message: string | null } | null
   /** Someone holds the board in the lab itself, outside boardd; locking waits until they let go. */
   heldBy: string | null
   /** Why the lab's own lease does not follow the board's lock, when it does not. */

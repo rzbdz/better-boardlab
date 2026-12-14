@@ -16,7 +16,7 @@ function labBoard(mediaBoot: NonNullable<Board['lab']>['mediaBoot']): Board {
     name: 'lab-board', slot: null, serial: null, product: null, baseMac: null, soc: null, notes: null, source: 'lab', mode: 'normal',
     chips: [], lease: null, waiters: [], lastSeenAt: null, backend: 'boardctrl', slotRef: 'host-b/s3', busy: null,
     lab: {
-      id: 'boardctrl', device: 'lab-board', online: false, ip: null, heldBy: null, leaseError: null, leaseLapsedAt: null,
+      id: 'boardctrl', device: 'lab-board', online: false, ip: null, stale: null, heldBy: null, leaseError: null, leaseLapsedAt: null,
       attention: null, attentionRequest: null, canConfirm: true, empty: false, slotGone: false, canRefresh: true,
       mediaBoot, sdks: [], progress: null, packages: null, canFlashPackage: false,
     },
@@ -40,5 +40,32 @@ describe('what list says a reset does', () => {
 
   it('keeps the line quiet when a plain reset is the whole story', () => {
     expect(presentation.boardDetails!(labBoard({ method: 'reset', available: true, why: null }))).not.toContain('复位')
+  })
+})
+
+describe('what list says when the lab could not be reached', () => {
+  const board = (stale: NonNullable<Board['lab']>['stale']) => {
+    const b = labBoard({ method: 'reset', available: true, why: null })
+    b.lab = { ...b.lab!, stale }
+    b.chips = [{ board: b.name, die: 'die0', serialPath: 'h1:s1', baud: 115200, alias: null, downloadUsbPath: '1-2.1', usbId: null, lastSeenAt: null, online: true, gateError: null }]
+    return b
+  }
+
+  it('says the console state is the lab\'s last word, not now (feedback #110)', () => {
+    // The state boardd still holds says the console is online, but the lab has not answered since: the line must not
+    // read as "online now", and must say why it cannot say.
+    const detail = presentation.boardDetails!(board({ since: '2026-12-14T08:00:00.000Z', message: '连不上 boardctrl' }))
+    expect(detail).toContain('问不到')
+    expect(detail).toContain('连不上 boardctrl')
+    expect(detail).toContain('上次说的')
+    const chip = presentation.chipDetails!(board({ since: null, message: null }), board({ since: null, message: null }).chips[0]!)
+    // Not "在线" as if it were now: the stale marker says this is the last word, not the present.
+    expect(chip).toContain('上次说')
+  })
+
+  it('says nothing extra when the lab answered its last listing', () => {
+    const fresh = board(null)
+    expect(presentation.boardDetails!(fresh)).not.toContain('问不到')
+    expect(presentation.chipDetails!(fresh, fresh.chips[0]!)).not.toContain('上次说')
   })
 })

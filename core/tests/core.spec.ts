@@ -89,7 +89,9 @@ class FakeLab implements Backend {
     this.calls.push(`verify ${config.username} ${config.jump}`)
     return '后台登录正常，3 台设备'
   }
-  async devices() { return this.listed.map(device => ({ ...device })) }
+  async devices() { if (this.down) throw new Error('连不上实验室'); return this.listed.map(device => ({ ...device })) }
+  /** Set to make the lab unreachable for its next listing: boardd keeps the last one it gave, and says it is stale. */
+  down = false
   async reset(_config: LabConfig, device: string, _lease?: string | null, _notice?: (message: string | null) => void): Promise<void> { this.calls.push(`reset ${device}`) }
   /** Set for a lab that learns a board's download port when it appears. */
   learned: string | null = null
@@ -277,8 +279,8 @@ describe('remote labs', () => {
     expect(lab.calls).toEqual(['verify admin ubuntu@lab.test'])
     const listed = svc.boards.list().filter(board => board.lab)
     expect(listed.map(board => [board.name, board.lab, board.source, board.soc, board.slot])).toEqual([
-      ['lab1-sub0-0', { id: 'lab1', device: 'sub0-0', online: true, ip: '10.0.0.10', heldBy: null, leaseError: null, leaseLapsedAt: null, attention: null, attentionRequest: null, canConfirm: false, empty: false, slotGone: false, canRefresh: false, mediaBoot: null, sdks: [], progress: null, canFlashPackage: false, packages: null, canPlan: false, debug: null, can: null }, 'lab', 'test-soc', null],
-      ['lab1-sub0-1', { id: 'lab1', device: 'sub0-1', online: true, ip: '10.0.0.11', heldBy: null, leaseError: null, leaseLapsedAt: null, attention: null, attentionRequest: null, canConfirm: false, empty: false, slotGone: false, canRefresh: false, mediaBoot: null, sdks: [], progress: null, canFlashPackage: false, packages: null, canPlan: false, debug: null, can: null }, 'lab', 'test-soc', null],
+      ['lab1-sub0-0', { id: 'lab1', device: 'sub0-0', online: true, ip: '10.0.0.10', stale: null, heldBy: null, leaseError: null, leaseLapsedAt: null, attention: null, attentionRequest: null, canConfirm: false, empty: false, slotGone: false, canRefresh: false, mediaBoot: null, sdks: [], progress: null, canFlashPackage: false, packages: null, canPlan: false, debug: null, can: null }, 'lab', 'test-soc', null],
+      ['lab1-sub0-1', { id: 'lab1', device: 'sub0-1', online: true, ip: '10.0.0.11', stale: null, heldBy: null, leaseError: null, leaseLapsedAt: null, attention: null, attentionRequest: null, canConfirm: false, empty: false, slotGone: false, canRefresh: false, mediaBoot: null, sdks: [], progress: null, canFlashPackage: false, packages: null, canPlan: false, debug: null, can: null }, 'lab', 'test-soc', null],
     ])
     expect(listed.map(board => board.chips.map(chip => [chip.serialPath, chip.downloadUsbPath, chip.online, chip.alias]))).toEqual([[['/dev/ttyS_0', '1-2.1', true, null]], [['/dev/ttyS_1', '1-2.2', false, null]]])
     // Missing inventory fields do not erase the model or SoC already known.
@@ -286,6 +288,15 @@ describe('remote labs', () => {
     lab.listed[0]!.soc = undefined
     await svc.backends.sync('lab1')
     expect(svc.boards.get('lab1-sub0-0')).toMatchObject({ product: 'board-a', soc: 'test-soc' })
+    // A listing that fails keeps the board's last state, but says it is stale rather than passing it off as now
+    // (feedback #110): `stale` carries the lab's own words, and clearing on the next good listing.
+    expect(svc.boards.get('lab1-sub0-0').lab!.stale).toBeNull()
+    lab.down = true
+    await expect(svc.backends.sync('lab1')).rejects.toThrow(/连不上实验室/)
+    expect(svc.boards.get('lab1-sub0-0').lab).toMatchObject({ stale: { since: expect.any(String), message: '连不上实验室' } })
+    lab.down = false
+    await svc.backends.sync('lab1')
+    expect(svc.boards.get('lab1-sub0-0').lab!.stale).toBeNull()
     // The password stays write-only, a wrong one is reported without echoing it, and saving without one keeps it.
     const bad = await enable(svc, { password: 'wrong-password' })
     expect(bad).toMatchObject({ verifyOk: false, verifyMessage: '后台拒绝了账号或密码（401）' })

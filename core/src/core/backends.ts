@@ -223,7 +223,7 @@ export class Backends {
       for (const chip of board.chips) chip.online = !!device?.serialConnected
       board.lab = {
         id: instance.id, device: record.device ?? board.name, online: !!device?.online, ip: device?.ip ?? null,
-        heldBy: device?.heldBy ?? null, leaseError: this.leases.errors.get(board.name) ?? null,
+        stale: this.settings(instance.id).flag('sync_ok') === false ? { since: this.settings(instance.id).get('synced_at'), message: this.settings(instance.id).get('sync_message') } : null, heldBy: device?.heldBy ?? null, leaseError: this.leases.errors.get(board.name) ?? null,
         leaseLapsedAt: str(this.lab.kernel.db.prepare('SELECT lab_lapsed_at FROM boards WHERE name=?').get(board.name)?.lab_lapsed_at),
         empty: !!device?.empty, slotGone: !!device?.slotGone, canRefresh: !!instance.backend.inventory.refresh && !device?.empty,
         mediaBoot: device?.mediaBoot ? { method: device.mediaBoot.method, available: device.mediaBoot.available, why: device.mediaBoot.why ?? null } : null,
