@@ -65,6 +65,7 @@ export class Download {
   /** Load one of boardd's own firmware files into a chip's RAM through its download port. Never flashes. */
   async stage(board: string, caller: Caller, input: { die?: string, firmware: string }, signal?: AbortSignal): Promise<string> {
     const lease = this.lab.locks.authorize(board, caller)
+    this.wired(board)
     const { board: target, chip, route } = this.port(board, input.die)
     const image = this.verifiedFirmware(input.firmware, target.soc)
     try {
@@ -87,6 +88,7 @@ export class Download {
    */
   async boot(board: string, caller: Caller, input: { die?: string, files: string[], noReset?: boolean }, signal?: AbortSignal): Promise<string> {
     const lease = this.lab.locks.authorize(board, caller)
+    this.wired(board)
     const { board: target, chip, route } = this.port(board, input.die)
     if (!input.files.length) throw new BoardError('invalid', '要按顺序给出启动文件：boardd 自带固件的名字，或文件的绝对路径')
     const files: BootFile[] = input.files.map(path => {
@@ -144,6 +146,20 @@ export class Download {
     return [...listing, ...outputs].join('\n')
   }
 
+  /** A lab board whose latest listing never came back: its state is the last one the lab gave, not what it is now. */
+  private unreachable(board: string): string | null {
+    const lab = this.lab.boards.get(board).lab
+    return lab?.stale ? `实验室现在联系不上（${lab.stale.message ?? '没有回答最近一次列表'}），它的状态是上次说的：先确认实验室主机在线` : null
+  }
+
+  /** Refuse before touching a board whose lab says its slot (its cable/adapter) is gone: the wait would only time out. */
+  private wired(board: string) {
+    const lab = this.lab.boards.get(board).lab
+    if (lab?.slotGone) {
+      throw new BoardError('hardware', `${board} 的槽位串口不在线（适配器被拔掉或换位了）：板子可能被拔线了，先看线，再刷新/重建这块板子`)
+    }
+  }
+
   /** Wait for the stage just started to bring the download port back. */
   private async portBack(download: DownloadCapability, config: LabConfig, target: BoardTarget, settleMs: number, signal?: AbortSignal): Promise<void> {
     await this.lab.kernel.sleep(settleMs)
@@ -189,14 +205,17 @@ export class Download {
     const title = wayTitle(way, method)
     const kind = way ? way.writes ? 'flash' : 'boot' : method === 'download' ? 'flash' : 'boot'
     const detail = `${input.sdk}${methods && methods.length > 1 ? ` ${method}` : ''}${input.variant ? ` ${input.variant}` : ''}${input.brk ? ` 停在 ${input.brk}` : ''}${args ? ` 参数 ${args.length > 60 ? `${args.slice(0, 57)}…` : args}` : ''}`
+    this.wired(board)
     try {
       const output = await builds.boot(route.config, route.target, { sdk: input.sdk, method, variant: input.variant ?? null, brk: input.brk ?? null, bootArgs: input.bootArgs ?? null }, this.follow(board, line), signal, report)
-      this.lab.kernel.record(lease.holder, board, kind, detail, true, null, null, { title })
+      this.lab.kernel.record(lease.holder, board, kind, detail, true, logged(output), null, { title })
       return output
     } catch (error) {
       const failure = failed(error, signal, `${input.sdk} ${title}没有成功：`)
-      this.lab.kernel.record(lease.holder, board, kind, detail, false, failure.message, null, { title })
-      throw failure
+      const why = this.unreachable(board)
+      const message = why ? `${failure.message}（${why}）` : failure.message
+      this.lab.kernel.record(lease.holder, board, kind, detail, false, message, null, { title })
+      throw why ? new BoardError(failure.code, message) : failure
     } finally { this.ended(board) }
   }
 
@@ -243,13 +262,16 @@ export class Download {
     let output: string
     // A file of the store stays while its flash reads it, however long ago it was sent.
     const release = pkg.path ? this.lab.files.hold(pkg.path) : () => {}
+    this.wired(board)
     try {
       output = await builds.flash!(route.config, route.target, pkg, this.follow(board, line), signal, report)
-      this.lab.kernel.record(lease.holder, board, 'flash', detail, true, null, data, { title: '刷机包' })
+      this.lab.kernel.record(lease.holder, board, 'flash', detail, true, logged(output), data, { title: '刷机包' })
     } catch (error) {
       const failure = failed(error, signal, `${detail} 没有刷成功：`)
-      this.lab.kernel.record(lease.holder, board, 'flash', detail, false, failure.message, data, { title: '刷机包' })
-      throw failure
+      const why = this.unreachable(board)
+      const message = why ? `${failure.message}（${why}）` : failure.message
+      this.lab.kernel.record(lease.holder, board, 'flash', detail, false, message, data, { title: '刷机包' })
+      throw why ? new BoardError(failure.code, message) : failure
     } finally { release(); this.ended(board) }
     if (!input.reset) return output
     // Written: a reset boots what was written, as the board's own reset does it (its media, through the backend).
@@ -269,10 +291,10 @@ export class Download {
     const route = this.lab.backends.route(board)
     const builds = route.backend.builds
     if (!builds?.flash) throw new BoardError('invalid', `${board} 所在的后端 ${route.id} 不能用刷机包刷机`)
-    if (!builds.plan) throw new BoardError('invalid', `${board} 所在的后端 ${route.id} 不能先看刷机包里有什么`)
+    if (!builds.planPackage) throw new BoardError('invalid', `${board} 所在的后端 ${route.id} 不能先看刷机包里有什么`)
     const { pkg } = await this.package(board, builds.accepts ?? DEFAULT_PACKAGES, input, signal, line)
     const release = pkg.path ? this.lab.files.hold(pkg.path) : () => {}
-    try { return await builds.plan(route.config, route.target, pkg, text => line?.(text), signal) }
+    try { return await builds.planPackage(route.config, route.target, pkg, text => line?.(text), signal) }
     catch (error) { throw failed(error, signal, '看不了刷机包里有什么：') }
     finally { release() }
   }
@@ -326,6 +348,12 @@ export class Download {
 
 /** What a way is called: the backend's title for it, or the contract's own two names when it reports none. */
 function wayTitle(way: BuildMethod | null | undefined, method: string) { return way?.title ?? (method === 'download' ? '刷机' : '内存启动') }
+
+/** A run's output as the history keeps it: the whole of a short one, the end of a long one (the run's record has the rest). */
+function logged(output: string): string {
+  const text = output.trim()
+  return text.length > 12_000 ? `…${text.slice(-12_000)}` : text
+}
 
 /** A cancelled run ends here, before its next step. */
 function stopped(signal?: AbortSignal) {

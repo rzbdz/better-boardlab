@@ -1306,6 +1306,40 @@ describe('remote labs', () => {
     await expect(svc.download.build('com260', { holder: 'user:alice' }, { sdk: 'sdk-a' })).rejects.toThrow()
   })
 
+  it('reads a boot plan from the backend without touching the board, and refuses one from a backend that cannot plan', async () => {
+    class PlanAgainLab extends FakeLab {
+      planned: unknown[] = []
+      builds = {
+        boot: async () => 'booted',
+        plan: async (_config: LabConfig, target: BoardTarget, build: { sdk: string, method: string, variant: string | null, brk?: string | null }) => {
+          this.planned.push({ device: target.device, ...build })
+          return [{ do: 'stage', command: 'fastboot -s usb:1-1 stage FSBL.bin', artifact: 'fsbl' }, { do: 'continue', command: 'fastboot -s usb:1-1 continue' }]
+        },
+      }
+    }
+    const lab = new PlanAgainLab()
+    lab.listed = lab.listed.map(device => ({ ...device, sdks: ['sdk-a'] }))
+    const { svc } = labService(lab)
+    await enable(svc)
+    const board = 'lab1-sub0-0'
+    await expect(svc.download.bootPlan(board, { holder: 'claude:s1' }, { sdk: 'sdk-a' })).rejects.toThrow(/请先拿/)
+    const { token } = await svc.locks.lock(board, 'claude:s1', '启动')
+    const claude = { holder: 'claude:s1', token }
+    const plan = await svc.download.bootPlan(board, claude, { sdk: 'sdk-a', method: 'load', brk: 'spl' })
+    expect(plan).toEqual({ sdk: 'sdk-a', method: 'load', variant: null, break: 'spl', steps: [
+      { do: 'stage', command: 'fastboot -s usb:1-1 stage FSBL.bin', artifact: 'fsbl' },
+      { do: 'continue', command: 'fastboot -s usb:1-1 continue' },
+    ] })
+    expect(lab.planned).toEqual([{ device: 'sub0-0', sdk: 'sdk-a', method: 'load', variant: null, brk: 'spl' }])
+    // A dry run resets nothing and starts no boot (the lab was verified once when it was switched on).
+    expect(lab.calls).toEqual(['verify admin ubuntu@lab.test'])
+    expect(await call(svc, '/api/boot/sdk/plan', 'claude:s1', { board, token, sdk: 'sdk-a' })).toMatchObject({ sdk: 'sdk-a', method: 'load', steps: plan.steps })
+    // A backend without a boot plan says so rather than guessing.
+    const builds = lab.builds
+    lab.builds = { boot: builds.boot } as typeof lab.builds
+    await expect(svc.download.bootPlan(board, claude, { sdk: 'sdk-a' })).rejects.toThrow(/不能先说启动会做什么/)
+  })
+
   it('starts a build the way the backend reports, with the options it reports, and refuses what it does not offer', async () => {
     class WaysLab extends FakeLab {
       boots: unknown[] = []
@@ -1513,7 +1547,7 @@ describe('remote labs', () => {
       builds = {
         boot: async () => '',
         flash: async (_config: LabConfig, target: BoardTarget, pkg: unknown) => { this.flashed.push({ device: target.device, pkg }); return 'written' },
-        plan: async (_config: LabConfig, target: BoardTarget, pkg: unknown, progress: (line: string) => void) => { this.planned.push({ device: target.device, pkg }); progress('fetching pkg.zip 50%'); return plan },
+        planPackage: async (_config: LabConfig, target: BoardTarget, pkg: unknown, progress: (line: string) => void) => { this.planned.push({ device: target.device, pkg }); progress('fetching pkg.zip 50%'); return plan },
       }
     }
     const lab = new PlanLab()
@@ -1581,7 +1615,7 @@ describe('remote labs', () => {
     expect(lab.flashed.at(-1)).toEqual({ device: 'sub0-0', pkg: { url, flasher: null, partitions: ['env', 'boot'] } })
     expect(lab.calls.at(-1)).toBe('reset sub0-0')
     // A backend that cannot read a package first says so.
-    lab.builds = { ...lab.builds, plan: undefined } as unknown as typeof lab.builds
+    lab.builds = { ...lab.builds, planPackage: undefined } as unknown as typeof lab.builds
     await expect(svc.download.plan(board, { holder: 'user:alice' }, { url })).rejects.toThrow(/不能先看刷机包里有什么/)
   })
 
@@ -1619,6 +1653,49 @@ describe('remote labs', () => {
     } finally { console.log = log; await running.close() }
     expect(lines[0]).toMatch(/^sub0-0\/power +relay +on +on off pulse$/)
     expect(lab.switched.at(-1)).toBe('sub0-0 sub0-0/power off null')
+  })
+
+  it('refuses a boot, reset or download on a board whose slot adapter is gone, and keeps the run output in history', async () => {
+    // A lab that reports its slot gone refuses before the backend is called.
+    class GoneLab extends FakeLab {
+      called = false
+      constructor() { super(); this.listed = this.listed.map(d => d.name === 'sub0-0' ? { ...d, slotGone: true } : d) }
+      override async stage() { this.called = true; return 'OKAY' }
+    }
+    const gone = new GoneLab()
+    const other = labService(gone)
+    await enable(other.svc)
+    const { token } = await other.svc.locks.lock('lab1-sub0-0', 'claude:s1', '测试')
+    await expect(other.svc.download.stage('lab1-sub0-0', { holder: 'claude:s1', token }, { firmware: 'fsbl' })).rejects.toThrow(/槽位串口不在线/)
+    await expect(other.svc.relay.reset('lab1-sub0-0', { holder: 'claude:s1', token })).rejects.toThrow(/槽位串口不在线/)
+    expect(gone.called).toBe(false)
+  })
+
+  it('keeps a run\'s output in the history message and prints it with --verbose', async () => {
+    class OutputLab extends FakeLab {
+      builds = {
+        boot: async () => 'step 2/11 stage: fastboot -s usb:2-1.2 stage /tmp/FSBL.bin\nstep 3/11 continue: oem speed:super-speed',
+        flash: async () => 'flashed',
+      }
+    }
+    const lab = new OutputLab()
+    lab.listed = lab.listed.map(d => ({ ...d, sdks: ['sdk-a'] }))
+    const { svc } = labService(lab)
+    await enable(svc)
+    const board = 'lab1-sub0-0'
+    const { token } = await svc.locks.lock(board, 'claude:s1', '启动')
+    await svc.download.build(board, { holder: 'claude:s1', token }, { sdk: 'sdk-a' })
+    const action = svc.boards.detail(board).actions.find(a => a.kind === 'boot')!
+    expect(action.message).toContain('oem speed:super-speed')
+    const socketPath = join(dir, 'boardd.sock')
+    const running = await serve(svc, { port: 0, socketPath, uiDir: null })
+    const printed: string[] = []
+    const log = console.log
+    console.log = (text: string) => printed.push(text)
+    try {
+      await main(['history', board, '--verbose', '--state-dir', dir, '--as', 'user:alice'])
+    } finally { console.log = log; await running.close() }
+    expect(printed.join('\n')).toContain('    step 2/11 stage: fastboot -s usb:2-1.2 stage /tmp/FSBL.bin')
   })
 
   it('rebuilds a re-cabled host, never while one of its boards is held, and greys boards whose slot is gone', async () => {

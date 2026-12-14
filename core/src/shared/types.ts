@@ -481,7 +481,7 @@ export interface BuildMethod {
 }
 
 /**
- * One step of a boot or flash, as a backend reports what it would do (`BuildsCapability.plan`): the verb (`stage`,
+ * One step of a boot or flash, as a backend reports what it would do (`BuildsCapability.plan` and `planPackage`): the verb (`stage`,
  * `continue`, `oem`, `wait`, `enter-fdl`, `reset`, `hook`…) and either the exact command it runs (`command`, e.g.
  * `fastboot -s <usb> oem speed:super-speed`) or a plain description of it, plus whatever the recipe attaches — the
  * artifact, a console/port pattern to wait for, a timeout. The core shows it as the backend says; it knows no verb.

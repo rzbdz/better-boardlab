@@ -61,6 +61,7 @@ export class Relay {
 
   async control(target: string, caller: Caller, kind: 'reset' | 'download', signal?: AbortSignal) {
     const lease = this.lab.locks.authorize(target, caller)
+    if (this.lab.boards.get(target).lab?.slotGone) throw new BoardError('hardware', `${target} 的槽位串口不在线（适配器被拔掉或换位了）：板子可能被拔线了，先看线，再刷新/重建这块板子`)
     const route = this.lab.backends.route(target)
     const action = kind === 'reset' ? 'reset' : 'download'
     const detail = route.backend.relay.describe?.(route.target, action) ?? `${route.id} ${route.target.device}`

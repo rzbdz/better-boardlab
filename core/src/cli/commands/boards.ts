@@ -332,8 +332,8 @@ const commands: Command[] = [
     },
   },
   {
-    name: 'history', usage: ['history <board> [--kind boot|flash] [--limit N]\t这块板子最近做过什么：谁、什么时候、做了什么（启动、刷机、复位、锁…），失败和原因也在；--kind flash 只看刷过什么（镜像链接、SDK、分区），--kind boot 只看启动'],
-    async run({ client, flag, out, target }) {
+    name: 'history', usage: ['history <board> [--kind boot|flash] [--limit N] [--verbose]\t这块板子最近做过什么：谁、什么时候、做了什么（启动、刷机、复位、锁…），失败和原因也在；--kind flash 只看刷过什么（镜像链接、SDK、分区），--kind boot 只看启动；--verbose 连同每一步的输出和主机日志一起打印'],
+    async run({ client, flag, flags, out, target }) {
       const { board } = target()
       const limit = Number(flag('limit') ?? 0)
       if (flag('limit') !== undefined && !(Number.isInteger(limit) && limit > 0)) throw new Error('--limit 要是正整数')
@@ -351,6 +351,10 @@ const commands: Command[] = [
         for (const action of shown) {
           const detail = action.detail ? ` ${action.detail}` : ''
           console.log(`${action.at}  ${action.actor}  ${actionTitle(action)}${detail}${action.ok ? '' : `  失败：${action.message ?? ''}`}`)
+          // The output a run kept in its record (feedback #107): `--verbose` prints it under the action, indented.
+          if (flags.has('verbose') && action.ok && action.message) {
+            for (const line of action.message.split('\n')) console.log(`    ${line}`)
+          }
         }
         console.error(`${shown.length} 条${detail.actions.length > shown.length ? `，共 ${detail.actions.length} 条（--limit 看更多）` : ''}`)
       })

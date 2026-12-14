@@ -124,7 +124,12 @@ function usageOf(groups: CommandGroup[], topic?: string): string {
 function helpData(groups: CommandGroup[], topic?: string) {
   const lines = (commands: Command[]) => commands.map(command => ({
     name: command.name,
-    lines: command.usage.map(line => { const [synopsis, about] = line.split('\t') as [string, string | undefined]; return { synopsis, about: about ?? null } }),
+    lines: command.usage.map(line => {
+      const [synopsis, about] = line.split('\t') as [string, string | undefined]
+      // Every --flag the synopsis names, as data, so an agent reads what a flag is without parsing the prose.
+      const flags = [...new Set(synopsis!.match(/--[a-z][a-z-]*/g) ?? [])]
+      return { synopsis, about: about ?? null, ...(flags.length ? { flags } : {}) }
+    }),
   }))
   const word = topic?.split('\0')[0]
   if (!topic || topic === '--all' || topic === 'all') return { groups: groups.map(group => ({ id: groupId(group), title: group.title, summary: group.summary ?? null, commands: lines(group.commands) })) }
@@ -159,7 +164,7 @@ function forwarded(argv: string[]): string[] {
 export function parseArgs(argv: string[]): Args {
   const positional: string[] = []
   const flags = new Map<string, string | true>()
-  const booleans = new Set(['json', 'wait', 'yes', 'raw', 'all', 'confirm', 'token-stdin', 'password-stdin', 'help', 'human', 'agents', 'interactive', 'global', 'no-ui', 'clear', 'supervisor', 'worker', 'cancel-on-interrupt', 'refresh', 'plan', 'reset', 'no-reset', 'targets', 'regex', 'first', 'hits', 'numbers', 'timestamps', 'dry-run'])
+  const booleans = new Set(['json', 'wait', 'yes', 'raw', 'all', 'confirm', 'token-stdin', 'password-stdin', 'help', 'human', 'agents', 'interactive', 'global', 'no-ui', 'clear', 'supervisor', 'worker', 'cancel-on-interrupt', 'refresh', 'plan', 'reset', 'no-reset', 'targets', 'regex', 'first', 'hits', 'numbers', 'timestamps', 'dry-run', 'verbose'])
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!
     if (arg === '-i') { flags.set('interactive', true); continue }

@@ -417,7 +417,7 @@ export interface BuildsCapability {
    * What flashing `pkg` would write, without touching the board: its media and their partitions, as the backend reads
    * the package. It may have to fetch the package first (`progress` says so).
    */
-  plan?(config: LabConfig, target: BoardTarget, pkg: FlashPackage, progress: Progress, signal?: AbortSignal): Promise<FlashPlan>
+  planPackage?(config: LabConfig, target: BoardTarget, pkg: FlashPackage, progress: Progress, signal?: AbortSignal): Promise<FlashPlan>
 }
 
 export type { FlashMedium, FlashPartition, FlashPlan } from '../shared/types.ts'

@@ -15,24 +15,13 @@ import { BoardError, BusyError, CancelledError } from './errors.ts'
 import type { BoardLab } from './lab.ts'
 import type { Caller } from './locks.ts'
 import { BOARD_NAME, str } from './text.ts'
+import type { Instance, Route } from './backend-route.ts'
+export type { Instance, Route } from './backend-route.ts'
 
-export interface Instance {
-  id: string
-  backend: Backend
-  /** Configured on the page with access settings and switched on there; the default one has none. */
-  configurable: boolean
-  /** The kind it was added as, at runtime (see `offer`); null for one a module registered itself. */
-  kind: string | null
-  /** The module that brought this backend (its id), or null for one boardd's own code registers: a page groups a module's labs under that module's section. */
-  owner: string | null
-}
 
 /** Re-exported from `labkind.ts` for the callers that already name it here. */
 export type { LabKind } from './labkind.ts'
 import type { LabKind } from './labkind.ts'
-
-/** A lock target as its backend addresses it, with what reaching the backend takes. */
-export interface Route { id: string, backend: Backend, config: LabConfig, target: BoardTarget, isBoard: boolean }
 
 /** Free ports heard this recently are shown without asking the backend again. */
 const PORTS_FRESH_MS = 10_000
@@ -234,7 +223,7 @@ export class Backends {
         sdks: device?.sdks ?? [], progress: this.lab.download.progress(board.name),
         canFlashPackage: !!instance.backend.builds?.flash && !device?.empty,
         packages: instance.backend.builds?.flash && !device?.empty ? instance.backend.builds.accepts ?? DEFAULT_PACKAGES : null,
-        canPlan: !!instance.backend.builds?.flash && !!instance.backend.builds.plan && !device?.empty,
+        canPlan: !!instance.backend.builds?.flash && !!instance.backend.builds.planPackage && !device?.empty,
         // What its slot can do, as the device's own report says (a local slot's driver; a lab's reset).
         can: device?.can ?? null,
         // Kept for a page loaded before `Board.debug`: a lab reads it where it always did.
