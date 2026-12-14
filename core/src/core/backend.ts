@@ -4,8 +4,8 @@
  * offers is the same three things, a relay to reset boards, a USB download path and a serial port; the rest is optional
  * and the core offers it only for backends that have it.
  */
-import type { BootMark, BuildMethod, Channel as WireChannel, DiscoveryContext, DiscoveryMethod, DiscoveryValues, FlashPlan, LabFields, LogRange } from '../shared/types.ts'
-export type { BuildMethod } from '../shared/types.ts'
+import type { BoardStep, BootMark, BuildMethod, Channel as WireChannel, DiscoveryContext, DiscoveryMethod, DiscoveryValues, FlashPlan, LabFields, LogRange } from '../shared/types.ts'
+export type { BoardStep, BuildMethod } from '../shared/types.ts'
 import type { ConsoleSession } from './console.ts'
 import type { DebugCapability } from './debug.ts'
 
@@ -385,6 +385,14 @@ export interface BuildsCapability {
    * `dyndbg` term without editing the SDK's configuration). `variant` is one of the way's variants, when it has any.
    */
   boot(config: LabConfig, target: BoardTarget, build: { sdk: string, method: string, variant: string | null, brk?: string | null, bootArgs?: string | null }, progress: Progress, signal?: AbortSignal, report?: RunReport): Promise<string>
+  /**
+   * What `boot` would do, without doing it: the steps and the exact command each runs, in the backend's own words
+   * (`BoardStep`). It touches nothing — no reset, no artifact fetched — so a person can see a stage that only the boot
+   * ROM can take (a U-Boot verb that is never sent because the recipe expected the SPL) before running it, and an agent
+   * can check a recipe instead of reverse-engineering a failed boot. Absent: the backend cannot say, and a dry run is
+   * refused rather than guessed.
+   */
+  plan?(config: LabConfig, target: BoardTarget, build: { sdk: string, method: string, variant: string | null, brk?: string | null }): Promise<BoardStep[]>
   /**
    * Where a build's way can stop early (`breaker: NAME` in the recipe), for debugging one stage on its own: the steps a
    * person may choose to stop at, in the backend's words. `method` is the way's id (a backend with no `methods` gets

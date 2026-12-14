@@ -286,6 +286,10 @@ export function coreEndpoints(lab: BoardLab): Endpoint[] {
       },
     },
     {
+      method: 'POST', path: '/api/boot/sdk/plan', about: 'SDK 启动会做什么（dry run）：每一步和它执行的命令，由后端报告；不复位、不取产物（要拿着锁）',
+      handle: ({ body, caller }) => lab.download.bootPlan(board(body), who(caller.holder, body), { sdk: required(body.sdk, 'sdk'), method: optional(body.method) ?? undefined, variant: optional(body.variant), brk: optional(body.brk) }),
+    },
+    {
       method: 'POST', path: '/api/flash/package', about: '用刷机包刷机：镜像市场里的镜像（image: {market, path}）、链接（url，后端自己取，板子上的 packages 说它收哪些）或传上来的文件（sha256），flasher 选刷机工具，refresh 让后端不用它缓存的这个链接、重新下载；partitions 只刷这些分区（名字照 /api/flash/plan 给的），reset 刷完复位', handle: async ({ body, caller }) => {
         const name = board(body)
         const partitions = Array.isArray(body.partitions) ? body.partitions.map(String) : null

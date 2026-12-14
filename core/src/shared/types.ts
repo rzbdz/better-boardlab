@@ -474,6 +474,26 @@ export interface BuildMethod {
   writes?: boolean
 }
 
+/**
+ * One step of a boot or flash, as a backend reports what it would do (`BuildsCapability.plan`): the verb (`stage`,
+ * `continue`, `oem`, `wait`, `enter-fdl`, `reset`, `hook`…) and either the exact command it runs (`command`, e.g.
+ * `fastboot -s <usb> oem speed:super-speed`) or a plain description of it, plus whatever the recipe attaches — the
+ * artifact, a console/port pattern to wait for, a timeout. The core shows it as the backend says; it knows no verb.
+ */
+export interface BoardStep {
+  do: string
+  /** The exact command the step runs, when it runs one (a `stage`, `oem`, `continue`…). */
+  command?: string
+  /** What the step does in words, when it runs no single command (an `enter-fdl`, a `wait`, a `hook`). */
+  what?: string
+  artifact?: string
+  /** What a check or wait looks for on the console, or the fastboot product it waits to see. */
+  serial?: string
+  product?: string
+  timeout?: number
+  [key: string]: unknown
+}
+
 /** A relay, button or line wired to a board, as its backend's relay controller names it (`<board>/power`). */
 export interface Channel {
   id: string

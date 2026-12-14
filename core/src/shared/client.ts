@@ -10,7 +10,7 @@ import { Duplex } from 'node:stream'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import type {
-  BoardChannels, BoardDetail, BuildMethod, ConsoleTail, DebugPath, DebugResult, DiscoveryContext, DiscoveryMethod, LabPorts, LabSettings, BootMark, Lease, FlashPlan, LockResult, LogResult, Market, MarketListing, MarketSearch, MarketTarget, Run, SendResult, State,
+  BoardChannels, BoardDetail, BoardStep, BuildMethod, ConsoleTail, DebugPath, DebugResult, DiscoveryContext, DiscoveryMethod, LabPorts, LabSettings, BootMark, Lease, FlashPlan, LockResult, LogResult, Market, MarketListing, MarketSearch, MarketTarget, Run, SendResult, State,
 } from './types.ts'
 import { CLIENT_RELEASE_HEADER, clientRelease, RELEASE_BEHIND_HEADER } from './release.ts'
 
@@ -535,6 +535,10 @@ export class BoardsClient {
   bootMethods(board: string, sdk: string) { return this.call<{ methods: BuildMethod[] }>('GET', `/api/boot/methods?board=${encodeURIComponent(board)}&sdk=${encodeURIComponent(sdk)}`) }
   /** What a way offers: where it can stop early, and its variants. */
   bootOptions(board: string, sdk: string, method?: string) { return this.call<{ breaks: string[], variants: Array<{ id: string, title: string, about?: string | null }> }>('GET', `/api/boot/options?board=${encodeURIComponent(board)}&sdk=${encodeURIComponent(sdk)}${method ? `&method=${encodeURIComponent(method)}` : ''}`) }
+  /** What an SDK boot would do, without doing it: each step and its command, in the backend's words. */
+  bootSdkPlan(board: string, input: { sdk: string, method?: string, variant?: string | null, brk?: string | null }, token?: string | null) {
+    return this.call<{ sdk: string, method: string, variant: string | null, break: string | null, steps: BoardStep[] }>('POST', '/api/boot/sdk/plan', { board, ...input, token })
+  }
   /** The tools a board's backend can write a package with (empty: it picks one). */
   flashTools(board: string) { return this.call<{ tools: Array<{ id: string, title: string, ready?: boolean, why?: string | null }> }>('GET', `/api/flash/tools?board=${encodeURIComponent(board)}`) }
   /** Agents waiting for a person to let go of a board. */

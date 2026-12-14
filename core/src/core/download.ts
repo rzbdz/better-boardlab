@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { basename, isAbsolute } from 'node:path'
 import type { Firmware } from '../shared/types.ts'
-import { DEFAULT_PACKAGES, takesPackage, type BootFile, type BuildMethod, type DownloadCapability, type FlashPackage, type LabConfig, type BoardTarget, type FlashPlan, type PackageKinds, type Progress, type RunReport } from './backend.ts'
+import { DEFAULT_PACKAGES, takesPackage, type BoardStep, type BootFile, type BuildMethod, type DownloadCapability, type FlashPackage, type LabConfig, type BoardTarget, type FlashPlan, type PackageKinds, type Progress, type RunReport } from './backend.ts'
 import { BoardError, CancelledError, isCancelled } from './errors.ts'
 import { firmwareOf, verifiedFirmware } from './firmware.ts'
 import type { BoardLab } from './lab.ts'
@@ -198,6 +198,27 @@ export class Download {
       this.lab.kernel.record(lease.holder, board, kind, detail, false, failure.message, null, { title })
       throw failure
     } finally { this.ended(board) }
+  }
+
+  /**
+   * What `build` would do, without doing it: the steps and the command each runs, in the backend's words, so a boot is
+   * not a black box and a recipe's own ordering (an SPL-only `oem speed`, say) can be read before the board is touched.
+   * Reads the board's lock only to check the caller holds it — nothing is reset or fetched.
+   */
+  async bootPlan(board: string, caller: Caller, input: { sdk: string, method?: string, variant?: string | null, brk?: string | null }): Promise<{ sdk: string, method: string, variant: string | null, break: string | null, steps: BoardStep[] }> {
+    this.lab.locks.authorize(board, caller)
+    const route = this.lab.backends.route(board)
+    if (!route.backend.builds) throw new BoardError('invalid', `${board} 所在的后端 ${route.id} 不能用 SDK 启动板子；用 boardlab boot ${board} <文件>… 从文件启动`)
+    if (!NAME.test(input.sdk)) throw new BoardError('invalid', `SDK 名不合法：${input.sdk}`)
+    const known = this.lab.backends.builds(board)
+    if (known.length && !known.includes(input.sdk)) throw new BoardError('invalid', `${board} 不能跑 SDK ${input.sdk}（可以：${known.join('、')}）`)
+    const methods = await this.lab.backends.buildMethods(board, input.sdk)
+    const method = input.method ?? methods?.find(item => item.ready)?.id ?? methods?.[0]?.id ?? 'load'
+    const way = methods ? methods.find(item => item.id === method) : null
+    if (methods && !way) throw new BoardError('invalid', `这个 SDK 没有这种方式：${method}（有：${methods.map(item => `${item.id}（${item.title}）`).join('、') || '没有'}）`)
+    const steps = await this.lab.backends.buildPlan(board, input.sdk, { method, variant: input.variant ?? null, brk: input.brk ?? null })
+    if (!steps) throw new BoardError('invalid', `${board} 所在的后端不能先说启动会做什么（没有 plan）；这是它第一次做，直接 boot 看日志`)
+    return { sdk: input.sdk, method, variant: input.variant ?? null, break: input.brk ?? null, steps }
   }
 
   /**

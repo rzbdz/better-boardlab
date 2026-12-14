@@ -360,6 +360,7 @@ const commands: Command[] = [
     name: 'boot',
     usage: [
       'boot <board> --sdk <SDK> [--method <方式>] [--variant V] [--break 名字]\t用 SDK 的产物启动或刷机，方式由后端报告（load、download 或它自己的），板子所在主机自己去构建服务器取',
+      'boot <board> --sdk <SDK> --dry-run\t只列出这次启动会做的每一步和它执行的命令（由后端报告），不复位、不取产物；先看清配方（比如某条只该 SPL 阶段执行的 oem 命令）再动手',
       'boot <board>[.<die>] <固件名|http(s)链接|host:/板卡主机路径|本机文件>...\t按顺序内存启动，不写板子；加载成功不等于起来了，自己看串口确认；URL 和 host: 路径由板卡主机取，本机文件上传是兜底；只改内核：boot <board> <firmware> … <image>',
       'boot <board> <文件>… --no-reset\t板子已经停在下载模式（SPL/fastboot 等待）时直接接着加载，不先复位；默认先用 download 复位进下载模式（要保证停在下载模式时也是用它）',
       '（boot、flash：Ctrl-C 只是不再跟着看，操作在 boardd 里继续，用 boardlab cancel <board> 停下它；--cancel-on-interrupt 让 Ctrl-C 直接取消；boardd 中途重启时操作不丢，命令行会重新连上并跟到它结束，按它的结果退出）',
@@ -483,6 +484,19 @@ async function booting({ client, args, flag, flags, json, out, remote, target, t
     const way = methods.find(item => item.id === method)
     if (methods.length && !way) throw new Error(`${board} 的 ${sdk} 没有这种方式：${method}（有：${methods.map(item => `${item.id}（${item.title}${item.ready ? '' : `，${item.why ?? '现在不能用'}`}）`).join('、')}）`)
     if (way && !way.ready) throw new Error(`${sdk} 的 ${way.title}现在不能用${way.why ? `：${way.why}` : ''}`)
+    // `--dry-run`: what the boot would do, step by step, without resetting or fetching anything — so a stage that only
+    // the boot ROM can take (an SPL-only `oem speed`), or a step that never runs, is seen before the board is touched.
+    if (flags.has('dry-run')) {
+      const plan = await client.bootSdkPlan(board, { sdk, method, variant: flag('variant'), ...(flag('break') ? { brk: flag('break')! } : {}) }, token())
+      return out(plan, () => {
+        console.log(`${board}：${sdk} 的 ${way?.title ?? (method === 'download' ? '刷机' : '内存启动')}（${method}${plan.variant ? `/${plan.variant}` : ''}），${plan.steps.length} 步，dry run 什么也没做：`)
+        plan.steps.forEach((step, index) => {
+          const what = step.command ?? step.what ?? step.do
+          const extra = [step.artifact ? `（${step.artifact}）` : '', step.serial ? ` 等 /${step.serial}/` : '', step.product ? ` 等 fastboot /${step.product}/` : '', step.when ? ` [when ${step.when}]` : '', step.only_if ? ` [only ${step.only_if}]` : '', step.unless ? ` [unless ${step.unless}]` : '', step.timeout ? ` ${step.timeout}s` : ''].join('')
+          console.log(`  ${String(index + 1).padStart(2)}. ${step.do.padEnd(10)} ${what}${extra}`)
+        })
+      })
+    }
     if (!json) console.error(`${board}：${way?.title ?? (method === 'download' ? '刷机' : '内存启动')} ${sdk}，板子所在主机自己从构建服务器取产物…`)
     const result = await client.bootSdk(board, { sdk, method, variant: flag('variant'), ...(flag('break') ? { brk: flag('break')! } : {}), ...(flag('boot-args') ? { bootArgs: flag('boot-args')! } : {}) }, token())
     return out(result, () => console.log(result.output))

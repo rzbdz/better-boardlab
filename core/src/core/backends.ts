@@ -5,7 +5,7 @@
  */
 import { randomUUID } from 'node:crypto'
 import type { Board, DiscoveryContext, DiscoveryMethod, DiscoveryValues, LabPorts, LabSettings, Proposal } from '../shared/types.ts'
-import { DEFAULT_PACKAGES, DEVICE_PATTERN, deviceFilter, JUMP, noticing, type Backend, type BoardTarget, type BuildMethod, type LabConfig, type LabDevice, type LabFinding, type LabNews, type LabSlots, type Progress } from './backend.ts'
+import { DEFAULT_PACKAGES, DEVICE_PATTERN, deviceFilter, JUMP, noticing, type Backend, type BoardStep, type BoardTarget, type BuildMethod, type LabConfig, type LabDevice, type LabFinding, type LabNews, type LabSlots, type Progress } from './backend.ts'
 import { transaction } from './db.ts'
 import { checkDiscoveryContext, checkedValues, chosenMethod, HOST } from './discovery.ts'
 import { customValues, labConfig, missingLabels, readableValues, savedFields } from './labfields.ts'
@@ -263,6 +263,15 @@ export class Backends {
   async bootOptions(board: string, sdk: string, method?: string) {
     const { config, backend } = this.route(board), builds = backend.builds
     return { breaks: builds?.breaks ? await builds.breaks(config, sdk, method) : [], variants: builds?.variants ? await builds.variants(config, sdk, method) : [] }
+  }
+  /**
+   * What a build's boot would do, as the backend reports it, without doing it (a dry run): `null` when the backend
+   * cannot say (no `plan`), which the caller turns into a refusal rather than a guess.
+   */
+  async buildPlan(board: string, sdk: string, input: { method: string, variant?: string | null, brk?: string | null }): Promise<BoardStep[] | null> {
+    const { config, target, backend } = this.route(board), builds = backend.builds
+    if (!builds?.plan) return null
+    return builds.plan(config, target, { sdk, method: input.method, variant: input.variant ?? null, brk: input.brk ?? null })
   }
   flashers(board: string) {
     const { config, target, backend } = this.route(board), builds = backend.builds
