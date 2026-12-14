@@ -1502,7 +1502,13 @@ describe('the frontend', () => {
       await waitFor(() => expect(reads()).toBeGreaterThan(before), wait)
       await waitFor(() => expect(reloads.length).toBe(1), wait)
     } finally {
+      // The page remembers the set it last read, and this file mounts the shell once: restore the set *and* let one read
+      // see it again while reload is still stubbed, or the next read (the restored set differing from the remembered one)
+      // calls the real `location.reload()` and leaves the shell desynced for every later test.
       state.modules = modules
+      const seen = reads()
+      source.emit('changed', {})
+      await waitFor(() => expect(reads()).toBeGreaterThan(seen), wait)
       Object.defineProperty(window, 'location', { configurable: true, value: original })
     }
   })
