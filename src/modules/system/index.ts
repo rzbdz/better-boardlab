@@ -12,7 +12,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { BoardError } from 'boardlab-core/core/errors.ts'
 import type { Module } from 'boardlab-core/core/module.ts'
-import { compareReleases } from 'boardlab-core/shared/release.ts'
+import { compareReleases, sameRelease } from 'boardlab-core/shared/release.ts'
 
 /**
  * Where releases come from, as install.sh takes it: a directory over http(s), a git repository and its branch
@@ -21,10 +21,12 @@ import { compareReleases } from 'boardlab-core/shared/release.ts'
  */
 export const sourcePattern = /^(https?:\/\/[\w.:@-]+(\/[\w.~%+-]*)*|git@[\w.-]+:[\w.~\/-]+\.git|ssh:\/\/[\w.@:-]+(\/[\w.~-]+)+\.git)(#[\w.\/-]+)?$/
 
-/** Whether `latest` is newer than `mine`: a later version, or the same one with another revision. */
+/** Whether `latest` is newer than `mine`: a later version, or the same version from another commit. A revision one of
+ *  them writes short is the same commit when it is a prefix of the other — the same rule the gateway's "you are behind"
+ *  reply and `boardlab version` use, so a source publishing a short revision does not look newer forever. */
 export function newerRelease(latest: { version: string, revision: string }, mine: { version: string, revision: string }): boolean {
   const order = compareVersions(latest.version, mine.version)
-  return order > 0 || (order === 0 && latest.revision !== mine.revision)
+  return order > 0 || (order === 0 && !sameRelease({ version: latest.version, revision: latest.revision }, { version: mine.version, revision: mine.revision }))
 }
 
 /**
@@ -41,8 +43,9 @@ const mask = (token: string) => token.length > 8 ? `••••${token.slice(-4
  * A URL's text over `node:http`/`node:https`, not the built-in `fetch`: on the riscv64 Node of the X60 (`feedback`
  * #102) undici's response parser refuses an answer the plain client reads — `Response does not match the HTTP/1.1
  * protocol` on an ordinary `Date` header — so every check of the release source failed there, silently. A server-side
- * read of another service goes through this, as boardctrl reads its own. A redirect is followed (a release directory
- * answers `…/boardlab` with `…/boardlab/`), and the caller's headers go with it, as they did with `fetch`.
+ * read of another service goes through this (a module market's own host reads go through `node:http` too). A redirect
+ * is followed (a release directory answers `…/boardlab` with `…/boardlab/`), and the caller's headers go with it, as
+ * they did with `fetch`.
  */
 export function readUrl(url: string, headers: Record<string, string> = {}, timeoutMs = 15_000, redirects = 5): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -72,8 +75,9 @@ export function readUrl(url: string, headers: Record<string, string> = {}, timeo
 
 export interface Version { version: string, revision: string, source: string | null, latest: { version: string, revision: string } | null, checkedAt: string | null, error: string | null, updating: boolean, newer: boolean }
 
-/** `root`: the installed program (…/releases/<v>, `current` links it), found from the CLI's own place. */
-export function system(options: { root: string | null, release?: { version: string, revision: string }, ttlMs?: number, fetch?: (url: string, headers?: Record<string, string>) => Promise<string> }): Module {
+/** `root`: the installed program (…/releases/<v>, `current` links it), found from the CLI's own place; `stateDir`:
+ *  boardd's state directory, where the supervisor writes `serving.json` (not the install prefix, beside `install.sh`). */
+export function system(options: { root: string | null, stateDir?: string, release?: { version: string, revision: string }, ttlMs?: number, fetch?: (url: string, headers?: Record<string, string>) => Promise<string> }): Module {
   const ttl = options.ttlMs ?? 6 * 3600_000
   const read = (file: string) => { try { return readFileSync(file, 'utf8').trim() } catch { return null } }
   const root = options.root
@@ -116,11 +120,12 @@ export function system(options: { root: string | null, release?: { version: stri
       // How the handover that put this release in service stands, for an update or a page that wants to say it exactly
       // rather than "starting": `serving` is what the supervisor's `serving.json` says is handed connections, and
       // `handoff` the moment the worker it replaced stopped reading requests — the first moment a caller's next command
-      // reaches this release. A boardd with no supervisor has neither, and says so by leaving them null.
+      // reaches this release. The supervisor writes it into boardd's state directory, not the install prefix. A boardd
+      // with no supervisor has neither, and says so by leaving them null.
       const handover = () => {
-        if (!prefix) return { serving: null, handoff: null, stable: false }
+        if (!prefix || !options.stateDir) return { serving: null, handoff: null, stable: false }
         try {
-          const state = JSON.parse(readFileSync(join(prefix, 'serving.json'), 'utf8')) as { version?: string, revision?: string, pid?: number, handoff?: string | null }
+          const state = JSON.parse(readFileSync(join(options.stateDir, 'serving.json'), 'utf8')) as { version?: string, revision?: string, pid?: number, handoff?: string | null }
           const serving = state.version && state.revision ? { version: state.version, revision: state.revision } : null
           const stable = !!serving && serving.version === version && serving.revision === revision
           return { serving, handoff: state.handoff ?? null, stable }

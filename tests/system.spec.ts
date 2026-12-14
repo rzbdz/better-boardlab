@@ -80,6 +80,8 @@ describe('versions', () => {
     expect(newerRelease({ version: '0.3.29', revision: 'aaa1111' }, { version: '0.4.0rc1', revision: 'bbb2222' })).toBe(false)
     // The same version rebuilt is new.
     expect(newerRelease({ version: '0.4.0rc1', revision: 'bbb2222' }, { version: '0.4.0rc1', revision: 'aaa1111' })).toBe(true)
+    // The same commit is not: a source that publishes a short revision, and a client install that writes one, agree.
+    expect(newerRelease({ version: '1.0.0rc37', revision: '79f612d' }, { version: '1.0.0rc37', revision: '79f612de0aa893fa3fa1e1cb7509772885f481c7' })).toBe(false)
   })
 })
 
@@ -101,17 +103,23 @@ describe('the system module', () => {
 
   it('reports the handover that put this release in service, and nothing for a boardd with no supervisor', async () => {
     const root = installed('0.2.0', 'aaa1111', 'https://example.test/boardlab/')
-    const prefix = dirname(dirname(root))
-    const lab = () => new BoardLab({ db: openDatabase(join(dir, 'h.sqlite')), modules: [system({ root })] })
+    // The supervisor writes serving.json into boardd's state directory, not the install prefix: the test puts it where
+    // the real handover does, so a module reading the wrong directory fails here (it did: the update never saw one).
+    const state = join(dir, 'state'); mkdirSync(state, { recursive: true })
+    const lab = () => new BoardLab({ db: openDatabase(join(dir, 'h.sqlite')), modules: [system({ root, stateDir: state })] })
     // No serving.json: a boardd started by hand has no supervisor and no handover to report.
     expect(await call(lab(), 'GET', '/api/system/version')).toMatchObject({ handover: { serving: null, handoff: null, stable: false } })
     // Another release's worker is still the one handed connections: not this one, so nothing is called complete.
-    writeFileSync(join(prefix, 'serving.json'), JSON.stringify({ version: '0.1.0', revision: 'bbb2222', pid: 1, handoff: null }))
+    writeFileSync(join(state, 'serving.json'), JSON.stringify({ version: '0.1.0', revision: 'bbb2222', pid: 1, handoff: null }))
     expect(await call(lab(), 'GET', '/api/system/version')).toMatchObject({ handover: { serving: { revision: 'bbb2222' }, handoff: null, stable: false } })
     // This release serves and the handover marked the commit point: the moment a caller's next command reaches it.
     const handoff = '2026-11-11T00:00:00.000Z'
-    writeFileSync(join(prefix, 'serving.json'), JSON.stringify({ version: '0.2.0', revision: 'aaa1111', pid: 2, handoff }))
+    writeFileSync(join(state, 'serving.json'), JSON.stringify({ version: '0.2.0', revision: 'aaa1111', pid: 2, handoff }))
     expect(await call(lab(), 'GET', '/api/system/version')).toMatchObject({ handover: { serving: { version: '0.2.0', revision: 'aaa1111' }, handoff, stable: true } })
+    // And the prefix's own copy is not read: a stale one written beside an install (the old mistake) changes nothing.
+    const prefix = dirname(dirname(root))
+    writeFileSync(join(prefix, 'serving.json'), JSON.stringify({ version: '0.9.0', revision: 'ccc3333', pid: 3, handoff: null }))
+    expect(await call(lab(), 'GET', '/api/system/version')).toMatchObject({ handover: { serving: { version: '0.2.0', revision: 'aaa1111' }, stable: true } })
   })
 
   it('says when a newer release is out, asking the release source at most once per ttl unless asked to check', async () => {

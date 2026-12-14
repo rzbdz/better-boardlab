@@ -4,6 +4,7 @@ import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { BoardsClient, DEFAULT_PORT, remoteConfigPath, socketPathFor, transportFor, type RemoteConfig } from '../../shared/client.ts'
+import { sameRelease } from '../../shared/release.ts'
 import { API_VERSION, type DatabaseRestore } from '../../shared/types.ts'
 import type { Command, CommandGroup } from '../command.ts'
 import { installedAgentSkills, noAgentsMessage } from '../../shared/agents.ts'
@@ -180,8 +181,7 @@ function differsFrom(release: { system: { version?: string, revision?: string } 
   const mine = cliVersion()
   const served = release.system?.version ? { version: release.system.version, revision: release.system.revision } : release.api ? { version: release.api.version, revision: release.api.revision } : null
   if (!served) return null
-  const sameCommit = (a: string, b: string) => a === b || (a.length < b.length ? b.startsWith(a) : a.startsWith(b))
-  return served.version !== mine.version || (!!served.revision && !sameCommit(served.revision, mine.revision))
+  return served.version !== mine.version || (!!served.revision && !sameRelease({ version: served.version, revision: served.revision }, mine))
 }
 
 const version: Command = {
