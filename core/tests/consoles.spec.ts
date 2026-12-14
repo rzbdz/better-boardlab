@@ -19,6 +19,8 @@ class Flaky implements Backend {
   kind = 'flaky'
   working = false
   opens = 0
+  /** How its console stamps a line, when it does (its hello): the format a page strips and draws the time by. */
+  stamp: string | undefined = undefined
   closers: Array<(reason: string) => void> = []
   relay: Backend['relay'] = { reset: async () => {}, enterDownload: async () => {} }
   download: Backend['download'] = { stage: async () => '', present: async () => false }
@@ -34,7 +36,7 @@ class Flaky implements Backend {
       const outputs = new Set<(data: Buffer) => void>()
       this.writers.push(data => outputs.forEach(fn => fn(data)))
       const session: ConsoleSession = {
-        hello: { alias: 'b', device: null, baud: 115200, transport: 'test' }, history: ['boot'],
+        hello: { alias: 'b', device: null, baud: 115200, transport: 'test', ...(this.stamp ? { stamp: this.stamp } : {}) }, history: ['boot'],
         send: () => {}, onOutput: fn => { outputs.add(fn); return () => outputs.delete(fn) }, onClose: fn => { closes.push(fn) }, close: () => {},
       }
       return session
@@ -246,6 +248,16 @@ describe('a console line\'s receive time', () => {
     expect(all.lines).toEqual(['boot', 'one', 'two', 'three'])
     expect(all.total).toBe(4)
     session.close()
+  })
+
+  it('answers a buffer log with the backend\'s own time format, so a page draws the time without knowing whose console it is', async () => {
+    // A backend that stamps its lines its own way reports how (ConsoleHello.stamp). The log answers carry that format
+    // back, so the page strips and draws the time by it rather than by one baked in (a second backend's format works).
+    const { svc, backend } = lab(() => Date.UTC(2026, 11, 9, 12, 0, 0))
+    backend.working = true
+    backend.stamp = '^(\\w{3} \\d\\d \\d\\d:\\d\\d:\\d\\d) '
+    await expect(svc.consoles.logs('b', undefined, { since: 'Nov 10 08:00:00', until: 'Nov 10 08:00:59' }))
+      .resolves.toMatchObject({ source: 'buffer', stamp: '^(\\w{3} \\d\\d \\d\\d:\\d\\d:\\d\\d) ' })
   })
 
   it('writes that time before each line it prints, and says a line it holds no time for as it is', async () => {

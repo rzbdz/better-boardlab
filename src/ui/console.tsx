@@ -524,8 +524,10 @@ function ConsoleBoots({ live, board, die, className }: { live: Live, board: stri
   // says a render is owed for it (the addon's `onChange` bumps it).
   void revision
   const lines: BootLine[] = live.boots.lines.map(item => ({ line: item.marker.line, id: item.id, text: item.text }))
+  // `stamp`: how the backend prefixes a line with its time, read from its hello — the rail dates a boot by the same
+  // format the console does, not by one baked into the page (a second backend that stamps another way still dates its).
   return <BootRail board={board} die={die} marks={live.marks} lines={lines} first={0} count={view.count} current={view.current}
-    go={line => live.scrollTo(line)} spin={pixels => live.wheel(pixels)} className={className} />
+    stamp={live.stamp() ?? undefined} go={line => live.scrollTo(line)} spin={pixels => live.wheel(pixels)} className={className} />
 }
 
 /** `onStatus` gets the console's status and, when it is not live, why (as `consoleStatusText` shows it). */

@@ -68,6 +68,9 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
   const [searching, setSearching] = useState(false)
   const [current, setCurrent] = useState(-1)
   const [source, setSource] = useState<LogResult['source'] | null>(null)
+  // How the backend prefixes a line with its time, as boardd reports it: the view strips and draws it by this format, not
+  // one of its own. A log from before this answer, or a backend that stamps nothing, keeps the common `[YYYY-MM-DD …]`.
+  const [sourceStamp, setSourceStamp] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   // Whether the first read is in AND the lines in view have been read: the veil stays until the person has text to
   // read, not just the log's size — the size arrives first, and the lines are a second read after it.
@@ -144,6 +147,7 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
       // A range that closes where a person said does not grow; an open one grows with the log.
       else if (!spanRef.current.until) { const from = Math.max(start, end.base ?? 0); pages.show(from, Math.max(0, logEnd - from)) }
       setSource(end.source)
+      setSourceStamp(end.stamp ?? null)
       setError(null)
     } catch (failure) { if (key === keyRef.current) setError((failure as Error).message) }
     // Boardd has said how long the log is: the rows exist now, and the page that fills them is asked for next.
@@ -319,9 +323,14 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
   const bootLines = useMemo(() => ranged ? boots.filter(line => line.line >= pages.base && line.line < pages.end) : boots, [ranged, boots, pages.base, pages.total])
 
   const lines: JSX.Element[] = []
+  // The time at a line's start, by the backend's own declared format when it named one (else the common bracket).
+  const stampRx = useMemo(() => {
+    if (!sourceStamp) return STAMP
+    try { return new RegExp(sourceStamp) } catch { return STAMP }
+  }, [sourceStamp])
   for (let number = shown.from; number < shown.to; number++) {
     const line = pages.line(number)
-    const stamp = line ? STAMP.exec(line.text) : null
+    const stamp = line ? stampRx.exec(line.text) : null
     const body = line ? plain(stamp ? line.text.slice(stamp[0].length) : line.text) : ''
     const hit = !!found && isHit(hits, number)
     lines.push(<div key={number} className={`ll${hit ? ' hit' : ''}${hit && hits[current] === number ? ' on' : ''}${line ? '' : ' wait'}`} style={{ top: (number - pages.base) * ROW * scale }} data-line={number}>

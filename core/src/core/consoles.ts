@@ -3,7 +3,7 @@
  * which keeps recent output for late arrivals and closes a while after the last viewer leaves. Typing goes through one
  * session per board, chip and lock, kept open while typing goes on, so keystrokes are not each a new connection.
  */
-import type { ConsoleTail, SendResult } from '../shared/types.ts'
+import type { ConsoleTail, LogResult, SendResult } from '../shared/types.ts'
 import type { LogQuery, LogRange } from './backend.ts'
 import type { ConsolePlace, ConsoleSession, ConsoleView } from './console.ts'
 import { BoardError } from './errors.ts'
@@ -224,7 +224,7 @@ export class Consoles {
    * A chip's log over a time range, searched, for export and search: from the backend when it keeps logs it can read
    * back, else from what this console has buffered.
    */
-  async logs(board: string, die: string | undefined, query: LogQuery): Promise<LogRange & { source: 'backend' | 'buffer' }> {
+  async logs(board: string, die: string | undefined, query: LogQuery): Promise<LogResult> {
     const chip = this.lab.boards.chip(board, die)
     const route = this.lab.backends.route(board, chip.die)
     const limit = Math.max(1, Math.min(query.limit ?? 20000, 200000))
@@ -260,10 +260,12 @@ export class Consoles {
     // Read in place: a line is taken (and its colours stripped) only when the answer needs it.
     const held = watch.lines, partial = watch.partial
     const lines: LogLines = { length: held.length + (partial ? 1 : 0), at: index => stripAnsi(index < held.length ? held.get(held.base + index)! : partial) }
-    // The range is read where the backend stamps the time, by that backend's own pattern (the console's `stamp`).
+    // The range is read where the backend stamps the time, by that backend's own pattern (the console's `stamp`). The
+    // same format goes back in the answer, so a page strips and draws it without knowing whose console it is.
     const read = readLog(lines, held.base, watch.epoch, asked, session.hello.stamp)
     session.close()
-    return { ...(bounds ? inRange(read) : read), source: 'buffer' }
+    const stamp = session.hello.stamp ?? null
+    return { ...(bounds ? inRange(read) : read), source: 'buffer', stamp }
   }
 
   /**

@@ -546,7 +546,12 @@ export interface BootMark {
 export interface BootLine { line: number, id: string, text: string }
 
 /** A log as boardd answers: a `LogRange`, and whether it came from the backend's log or the console's buffer. */
-export interface LogResult extends LogRange { source: 'backend' | 'buffer' }
+export interface LogResult extends LogRange {
+  source: 'backend' | 'buffer'
+  /** How the backend prefixes a line with its time (its `ConsoleHello.stamp`), for a page to strip and draw it: null when
+   *  it declared none, or when the answer is a backend's own log that keeps no such prefix. The page knows no format. */
+  stamp?: string | null
+}
 
 /**
  * A console's latest lines (`GET /api/log`), as `/api/console` hands them over: what the board wrote, in order, each
