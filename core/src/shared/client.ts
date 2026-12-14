@@ -325,7 +325,10 @@ export class BoardsClient {
   /** A command run by boardd's own CLI for this holder (for commands this client does not know). */
   async proxy(args: string[], json: boolean, onOutput: (stream: 'stdout' | 'stderr', text: string) => void) {
     const id = this.runId()
-    const send = () => this.streamCommand('/api/cli', { args, json, ...(Object.keys(this.lockTokens).length ? { tokens: this.lockTokens } : {}) }, onOutput, { 'x-boards-run': id })
+    // The caller's own working directory, for a command that answers about "here" (`boardlab sdk where` with no path):
+    // boardd's CLI would otherwise look in boardd's directory, which is not where the person is.
+    const cwd = process.cwd()
+    const send = () => this.streamCommand('/api/cli', { args, json, cwd, ...(Object.keys(this.lockTokens).length ? { tokens: this.lockTokens } : {}) }, onOutput, { 'x-boards-run': id })
     let answer: { code: number, download: string | null }
     for (let attempt = 0; ; attempt++) {
       try { answer = await send(); break }

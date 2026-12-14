@@ -334,8 +334,11 @@ async function run(argv: string[], COMMANDS: Map<string, Command>, present: () =
     resolved = { board: (await client.board(ref!)).board.name, die }
   }
   const named = resolved ? () => resolved! : target
+  // Where the person typed the command: this process's own directory, unless boardd started this CLI for a caller further
+  // away and told it the caller's (`BOARDS_CWD`, set by `POST /api/cli`), so a command that answers about "here" is right.
+  const cwd = process.env.BOARDS_CWD || process.cwd()
   const context: CommandContext = {
-    ...base, client, holder, remote, target: named,
+    ...base, client, holder, remote, target: named, cwd,
     token: board => tokens.get(holder, board ?? named().board),
     keepToken: (board, token) => tokens.set(holder, board, token),
   }

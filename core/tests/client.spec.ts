@@ -107,6 +107,30 @@ describe('the client while boardd is away', () => {
     } finally { rmSync(dir, { recursive: true, force: true }) }
   })
 
+  it('carries the caller\'s working directory to the command it has boardd run', async () => {
+    // A command that answers about "here" (`boardlab sdk where` with no path) is run by boardd's CLI, in boardd's own
+    // directory; the caller's cwd has to travel with it, or the answer is about the wrong machine's tree.
+    const dir = mkdtempSync(join(tmpdir(), 'boardlab-client-'))
+    try {
+      let body: { cwd?: string } = {}
+      const server = createServer((request, response) => {
+        let text = ''
+        request.on('data', chunk => { text += chunk })
+        request.on('end', () => {
+          try { body = JSON.parse(text) } catch {}
+          response.writeHead(200, { 'Content-Type': 'text/event-stream' })
+          response.end('event: exit\ndata: {"code":0,"download":null}\n\n')
+        })
+      })
+      await new Promise<void>(resolve => server.listen(join(dir, 'boardd.sock'), resolve))
+      try {
+        const client = new BoardsClient(join(dir, 'boardd.sock'))
+        await client.proxy(['sdk', 'where'], false, () => {})
+        expect(body.cwd).toBe(process.cwd())
+      } finally { server.close() }
+    } finally { rmSync(dir, { recursive: true, force: true }) }
+  })
+
   it('fails a read at once when its caller asks for no waits', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'boardlab-client-'))
     try {

@@ -300,9 +300,15 @@ function cliEndpoint(options: GatewayOptions): Endpoint {
         if (typeof value === 'string' && value && key.startsWith(`${caller.holder} `)) tokens[key] = value
       }
       return new EventStream((emit, end, signal) => {
+        // The caller's own working directory, when it sent one: a command that answers about "here" (`boardlab sdk where`
+        // with no path) then looks where the person typed it, not where boardd runs. A path that is not a directory here is
+        // ignored (another machine's path), so the command falls back to boardd's own and says what it found.
+        const cwd = typeof body.cwd === 'string' && body.cwd.startsWith('/') ? body.cwd : null
+        const runIn = cwd && existsSync(cwd) ? { cwd } : {}
         // The same Node flags as boardd itself (on some CPUs it needs --no-sparkplug to run at all).
         const child = spawn(process.execPath, [...process.execArgv, options.cli!, ...(args as string[]), ...(body.json === true ? ['--json'] : [])], {
-          env: { ...process.env, BOARDS_HOLDER: caller.holder, BOARDS_STATE_DIR: options.stateDir, BOARDS_REMOTE: '', BOARDS_PROXIED: '1', BOARDS_RUN: runId(headers), ...(Object.keys(tokens).length ? { BOARDS_LOCK_TOKENS: JSON.stringify(tokens) } : {}), ...(options.marketCli ? { BOARDLAB_MARKET_CLI: options.marketCli } : {}), ...(options.marketSdk ? { BOARDLAB_SDK: options.marketSdk } : {}) },
+          ...runIn,
+          env: { ...process.env, BOARDS_HOLDER: caller.holder, BOARDS_STATE_DIR: options.stateDir, BOARDS_REMOTE: '', BOARDS_PROXIED: '1', BOARDS_RUN: runId(headers), ...(cwd ? { BOARDS_CWD: cwd } : {}), ...(Object.keys(tokens).length ? { BOARDS_LOCK_TOKENS: JSON.stringify(tokens) } : {}), ...(options.marketCli ? { BOARDLAB_MARKET_CLI: options.marketCli } : {}), ...(options.marketSdk ? { BOARDLAB_SDK: options.marketSdk } : {}) },
           stdio: ['ignore', 'pipe', 'pipe'],
         })
         child.stdout.setEncoding('utf8').on('data', text => emit('out', { stream: 'stdout', text }))

@@ -61,6 +61,13 @@ export interface RemoteContext {
   holder: string
   /** boardd is on another machine (its files are not this machine's). */
   remote: boolean
+  /**
+   * The working directory of the CLI the person typed the command in, when this command runs on a boardd that was told it
+   * (`POST /api/cli` carries the caller's cwd; a command run on this machine's own boardd has `process.cwd()`): a command
+   * that answers about "here" (`boardlab sdk where` with no path) looks here, not on boardd's machine. Undefined when it
+   * could not be told, so the command falls back to its own directory and says what it found.
+   */
+  cwd?: string
   /** The board (and chip) named first: `<board>[.<die>]`. */
   target(): { board: string, die: string | undefined }
   /** The lock token this CLI holds for a board, if any, and keeping or forgetting one. */
