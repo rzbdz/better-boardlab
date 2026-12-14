@@ -344,10 +344,10 @@ function open(board: string, die: string | undefined): Live {
     }),
     onStatus: (status, reason) => { live.status = status; live.reason = reason; live.onStatus(status, reason) },
     // A reconnect landed on a new watch, whose history is the whole log: the screen is this watch's now, not the old
-    // one's (the session clears before drawing the replay). The times and the boots go with it (the replay the session
-    // draws next is scanned again as it lands), and the view is taken to the newest line — a person returning to a board
-    // wants its console where it is now.
-    onReset: () => { gutter.clear(); boots.reset(); live.bottom() },
+    // one's, so it is emptied first — drawing the replay over the old screen repeated the whole log on it. The times and
+    // the boots go with it (the replay the session draws next is scanned again as it lands), and the view is taken to
+    // the newest line — a person returning to a board wants its console where it is now.
+    onReset: () => { term.clear(); gutter.clear(); boots.reset(); settle(true) },
     onError: error => live.onError(consoleErrorText(error)),
   })
   term.onData(session.input)

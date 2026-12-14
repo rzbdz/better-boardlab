@@ -21,6 +21,8 @@ const addon = vi.hoisted(() => ({
 }))
 /** Every read of the board's log that the page made (`logcache.ts`), so a test can say the rail took none of it. */
 const logcopy = vi.hoisted(() => ({ reads: 0 }))
+/** The session's `onReset`, captured so a test can fire it as a reconnect onto a new watch does. */
+const session = vi.hoisted(() => ({ onReset: undefined as undefined | (() => void) }))
 vi.mock('@xterm/xterm', () => ({
   Terminal: class {
     cols = 80; rows = 24
@@ -46,7 +48,8 @@ vi.mock('@xterm/xterm', () => ({
 vi.mock('@xterm/addon-fit', () => ({ FitAddon: class { proposeDimensions() { return { cols: 100, rows: 30 } } } }))
 vi.mock('@xterm/addon-search', () => ({ SearchAddon: class { onDidChangeResults() {} clearDecorations() {} findNext() { return false } findPrevious() { return false } } }))
 vi.mock('../src/ui/console-session.ts', () => ({
-  createConsoleSession: () => ({ input: () => {}, reconnect: () => {}, dispose: () => {}, stamp: null }),
+  // The session's `onReset` is kept, so a test can fire it as a reconnect landing on a new watch does.
+  createConsoleSession: (options: { onReset?: () => void }) => { session.onReset = options.onReset; return { input: () => {}, reconnect: () => {}, dispose: () => {}, stamp: null } },
   consoleErrorText: (e: unknown) => String(e),
   CONSOLE_WORDS: { connecting: '连接中', live: '实时', closed: '串口断开，重连中', retry: '重连中' },
 }))
@@ -88,7 +91,7 @@ const tick = (container: HTMLElement, label: string) => [...container.querySelec
 describe('the boot rail over the live console', () => {
   beforeEach(() => {
     localStorage.clear()
-    addon.live = []; addon.marks = SHOWN; addon.listeners.clear(); addon.resets = 0; logcopy.reads = 0
+    addon.live = []; addon.marks = SHOWN; addon.listeners.clear(); addon.resets = 0; logcopy.reads = 0; session.onReset = undefined
   })
 
   it('counts the boots in the console\'s buffer, numbered as the console numbers its rows', async () => {
@@ -130,5 +133,16 @@ describe('the boot rail over the live console', () => {
     expect(addon.resets).toBe(1)
     await act(async () => { await new Promise(done => setTimeout(done, 400)) })
     expect(container.querySelector('.tboots')).toBeNull()
+  })
+
+  it('empties the screen when a reconnect lands on a new watch, so the log is not drawn a second time', async () => {
+    // A new watch replays its whole log; drawing that over the screen already on hand repeated it. `onReset` is the page
+    // being told the screen is another watch's now: it clears the terminal before the replay is drawn onto it.
+    render(<SerialConsole board="boots-d" bootsClassName="tboots" />)
+    await act(async () => {})
+    const cleared = term.clear.mock.calls.length, resets = addon.resets
+    act(() => session.onReset!())
+    expect(term.clear.mock.calls.length).toBe(cleared + 1)
+    expect(addon.resets).toBe(resets + 1)
   })
 })
