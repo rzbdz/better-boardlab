@@ -9,7 +9,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { api } from '../../src/ui/api.ts'
 import { uploadFile, type Uploaded } from '../../src/ui/upload.ts'
 import type { Action, Board, FlashPlan, Market, MarketEntry, MarketSearch } from 'boardlab-core/shared/types.ts'
-import type { FlashPackage } from './actions.tsx'
+import { withSingleLock, type FlashPackage } from './actions.tsx'
 import { PlanMap, sizeText } from './flashmap.tsx'
 import { Icon, slotRefFor, upper, useUI } from './kit.tsx'
 
@@ -317,9 +317,12 @@ export function FlashDialog({ board, boards = [], close, onPackage, onSdk, initi
     const stop = new AbortController()
     planStop.current = stop
     setPlan(null); setPlanError(null); setPlanLine('读取刷机包…')
-    try { const got = await api.flashPlan(board.name, { ...pkg, ...(flasher.trim() ? { flasher: flasher.trim() } : {}) }, text => { if (!stop.signal.aborted) setPlanLine(text.trim() || null) }, stop.signal); if (!stop.signal.aborted) { setPlan(got); setPlanLine(null) } }
-    catch (error) { if (!stop.signal.aborted) { setPlanError((error as Error).message); setPlanLine(null) } }
-    finally { if (planStop.current === stop) planStop.current = null }
+    const result = await withSingleLock(board, () => api.flashPlan(board.name, { ...pkg, ...(flasher.trim() ? { flasher: flasher.trim() } : {}) }, text => { if (!stop.signal.aborted) setPlanLine(text.trim() || null) }, stop.signal))
+    if (!stop.signal.aborted) {
+      if (result.ok) { setPlan(result.value as FlashPlan); setPlanLine(null) }
+      else { setPlanError(result.refused ? '拿锁失败，请排队或等待' : (result.error as Error).message); setPlanLine(null) }
+    }
+    if (planStop.current === stop) planStop.current = null
   }
   // The partitions a person may pick, one entry per name: a package that places a partition on two media (a flash
   // and a disk) writes it on both when it is chosen — the backend's own unit of a choice — so it is one tile with

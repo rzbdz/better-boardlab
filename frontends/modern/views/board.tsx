@@ -10,7 +10,7 @@ import { consoleStatusText } from '../../../src/ui/console-session.ts'
 import { actionTitle, lastRun, PURPOSES } from '../../../src/ui/format.ts'
 import { prefs } from '../../../src/ui/notify.ts'
 import type { Board, BoardChannels, BoardDetail, BuildMethod } from 'boardlab-core/shared/types.ts'
-import { canRediscover, useBoardActions } from '../actions.tsx'
+import { canRediscover, useBoardActions, withSingleLock } from '../actions.tsx'
 import { FlashDialog } from '../flash.tsx'
 import { age, ArtIcon, clock, copyText, hhmm, holder, Icon, model, refreshNow, slotOf, Ticking, upper, useUI, where, Who, type Model } from '../kit.tsx'
 import { ViewPanel, viewsFor } from '../render.tsx'
@@ -146,7 +146,8 @@ function ConsoleHint({ board, m }: { board: Board, m: Model }) {
 
 function Rail({ board, m }: { board: Board, m: Model }) {
   const act = useBoardActions(board)
-  const off = !m.own || m.flags.gone || !!act.busy
+  const locked = m.lock !== 'free' && m.lock !== 'mine' && !m.forced
+  const off = locked || m.flags.gone || !!act.busy
   return <>
     <a className="pill icon" href="#/" title="回到板子" aria-label="回到板子"><Icon name="back" /></a>
     <span className={`dot ${m.tone}`} title={m.word} />
@@ -207,10 +208,11 @@ function Side({ state, board, m, watched, openLogs }: { state: PageState, board:
     const onKey = (e: KeyboardEvent) => {
       if ((e.target as HTMLElement).closest('input, textarea, select, .xterm, [role=dialog]') || e.metaKey || e.ctrlKey || e.altKey || act.busy) return
       const k = e.key.toLowerCase()
-      if (m.own && !m.flags.gone && k === 'r') act.reset()
-      else if (m.own && !m.flags.gone && k === 'd') act.download()
-      else if (m.own && !m.flags.gone && k === 'b') bootDialog()
-      else if (m.own && !m.flags.gone && k === 'w' && canFlash) flashDialog()
+      const canAct = m.lock === 'free' || m.own
+      if (canAct && !m.flags.gone && k === 'r') act.reset()
+      else if (canAct && !m.flags.gone && k === 'd') act.download()
+      else if (canAct && !m.flags.gone && k === 'b') bootDialog()
+      else if (canAct && !m.flags.gone && k === 'w' && canFlash) flashDialog()
       else if (k === 'l' && m.lock === 'free') act.lock()
     }
     window.addEventListener('keydown', onKey)
@@ -259,7 +261,7 @@ function Side({ state, board, m, watched, openLogs }: { state: PageState, board:
       <div className="menu" onClick={e => e.stopPropagation()}>
         <button className="pill sm icon" aria-label="更多" onClick={() => setMenu(!menu)}><Icon name="more" /></button>
         {menu && <div className="pop" onClick={() => setMenu(false)}>
-          {board.lab?.canRefresh && <button disabled={!m.own} title={m.own ? undefined : '先拿锁'} onClick={act.refresh}><Icon name="rebuild" />重新读取型号</button>}
+          {board.lab?.canRefresh && <button disabled={!(m.own || m.lock === 'free')} title={m.own || m.lock === 'free' ? undefined : '锁在别人手里'} onClick={act.refresh}><Icon name="rebuild" />重新读取型号</button>}
           <button onClick={noteDialog}><Icon name="doc" />{board.notes ? '改备注…' : '加备注…'}</button>
           <button disabled={!canRename} title={renameWhy} onClick={renameDialog}><Icon name="doc" />给板子改名…</button>
           <button onClick={() => prefs.watch(board.name, !watchedOn)}><Icon name="bell" />{watchedOn ? '不再关注' : '空闲时通知我'}</button>
@@ -280,16 +282,16 @@ function Side({ state, board, m, watched, openLogs }: { state: PageState, board:
         // wait for it. A boot the lab reports with no run here (started on the host) counts as a boot too.
         const starts = key === 'boot' || key === 'flash'
         const running = act.busy === 'boot' || act.busy === 'flash' ? act.busy : !act.busy && m.own && !!m.flags.booting ? 'boot' : null
-        const locked = needsLock && !m.own, spinning = starts ? running === key : act.busy === key
+        const locked = needsLock && !m.own && m.lock !== 'free', spinning = starts ? running === key : act.busy === key
         const off = locked || (needsLock && m.flags.gone) || (needsLock && !!act.busy && !(starts && running) && act.busy !== key) || (starts && (!!m.flags.booting || running !== null))
         return (
           <button key={key} className={`ctl${spinning ? ' busy' : ''}`} disabled={off || spinning} onClick={go}>
             <span className="ctl-ico"><Icon name={icon} />{spinning ? <i className="corner"><span className="spin" /></i> : locked ? <i className="corner"><Icon name="lock" /></i> : null}</span>
-            <span className="ctl-txt"><span className="ctl-lbl"><b>{label}</b>{kbd && m.own && <kbd>{kbd}</kbd>}</span><span>{spinning ? '进行中…' : locked ? '先拿锁' : sub[key]}</span></span>
+            <span className="ctl-txt"><span className="ctl-lbl"><b>{label}</b>{kbd && (m.own || m.lock === 'free') && <kbd>{kbd}</kbd>}</span><span>{spinning ? '进行中…' : locked ? '锁在别人手里' : sub[key]}</span></span>
           </button>
         )
       })}</div>
-      {m.own && last && !last.writes && sdks.includes(last.sdk) && !m.flags.booting && <button className="pill wide retry-boot" disabled={!!act.busy} onClick={() => void act.boot(last.sdk, last.method)}><Icon name="rebuild" />再来一次：{last.sdk}{last.title ? ` · ${last.title}` : ''}</button>}
+      {(m.own || m.lock === 'free') && last && !last.writes && sdks.includes(last.sdk) && !m.flags.booting && <button className="pill wide retry-boot" disabled={!!act.busy} onClick={() => void act.boot(last.sdk, last.method)}><Icon name="rebuild" />再来一次：{last.sdk}{last.title ? ` · ${last.title}` : ''}</button>}
     </>}
     {extra.map(view => <ViewPanel key={view.id} view={view} />)}
     <div className="sect">这块板子</div><Facts board={board} />
@@ -356,7 +358,7 @@ function LockBox({ state, board, m, act }: { state: PageState, board: Board, m: 
     <p>{m.flags.busy ? <>{holder(m.flags.busy.by).name} {hhmm(m.flags.busy.since)} 开始{m.flags.busy.line ? <>：<span className="mono">{m.flags.busy.line}</span></> : '，等第一条进展'}</> : '这个槽位现在没有板子。插上板子后，让 boardd 在这个槽位上找一下。'}</p>
     <div className="acts"><button className="pill dark" disabled={!!act.busy} onClick={act.discoverSlot}>{act.busy === 'discover' ? <span className="spin" /> : <Icon name="radar" />}{act.busy === 'discover' ? '发现中…' : '发现这块板'}</button></div></div>
   return (
-    <div className="tilebox"><div className="lbl"><span className="dot ok" />空闲</div><p>拿锁时说一下用来做什么，别人看得到：</p>
+    <div className="tilebox"><div className="lbl"><span className="dot ok" />空闲</div><p>点击动作会自动取放锁（用途：用户前端单次动作接管）。想长时间拿着锁时，说一下用来做什么，别人看得到：</p>
       <div className="chips">{PURPOSES.map(p => <button key={p} className={`chip${purpose === p ? ' on' : ''}`} onClick={() => setPurpose(p)}>{p}</button>)}</div>
       <input className="input" value={purpose} onChange={e => setPurpose(e.target.value)} placeholder="或者自己写一句" onKeyDown={e => { if (e.key === 'Enter' && purpose.trim()) void act.lockWith(purpose.trim()) }} />
       <div className="acts"><button className="pill dark" disabled={!purpose.trim() || !!act.busy} onClick={() => void act.lockWith(purpose.trim())}>{act.busy === 'lock' ? <span className="spin" /> : <Icon name="lock" />}拿锁</button></div></div>
@@ -427,14 +429,14 @@ function RenameDialog({ board, close }: { board: Board, close: () => void }) {
   const submit = async () => {
     if (!wanted || busy) return
     setBusy(true)
-    try {
-      const out = await api.renameBoard(board.name, wanted)
-      close()
-      ui.toast('改名好了', out?.message)
-      const after = out?.board || wanted
-      if (after !== board.name) location.hash = `#/board/${encodeURIComponent(after)}`
-      await refreshNow().catch(() => {})
-    } catch (error) { ui.fail('改名失败', error); setBusy(false) }
+    const result = await withSingleLock(board, () => api.renameBoard(board.name, wanted), out => out?.board || wanted)
+    if (!result.ok) { ui.fail(result.refused ? '拿锁失败，请排队或等待' : '改名失败', result.error); setBusy(false); return }
+    const out = result.value
+    close()
+    ui.toast('改名好了', out?.message)
+    const after = out?.board || wanted
+    if (after !== board.name) location.hash = `#/board/${encodeURIComponent(after)}`
+    await refreshNow().catch(() => {})
   }
   return <form onSubmit={event => { event.preventDefault(); void submit() }}>
     <h2>给板子改名</h2>
@@ -521,8 +523,14 @@ function RelayDialog({ board, close }: { board: Board, close: () => void }) {
   const [ms, setMs] = useState('300')
   const load = () => void api.channels(board.name).then(setChannels).catch(e => ui.fail('读不到继电器', e))
   useEffect(load, [board.name])
-  const fire = (channel: string, action: string) => void api.setChannel(board.name, channel, action, action === 'pulse' || action === 'click' ? Number(ms) || null : null)
-    .then(out => { ui.toast(`${channel}：${RELAY[action] ?? action}`, out.message); load() }, e => ui.fail(`${channel}：${RELAY[action] ?? action}失败`, e))
+  const fire = (channel: string, action: string) => {
+    const label = `${channel}：${RELAY[action] ?? action}`
+    void withSingleLock(board, () => api.setChannel(board.name, channel, action, action === 'pulse' || action === 'click' ? Number(ms) || null : null))
+      .then(result => {
+        if (!result.ok) { ui.fail(result.refused ? '拿锁失败，请排队或等待' : `${label}失败`, result.error); return }
+        ui.toast(label, (result.value as { message?: string } | undefined)?.message); load()
+      })
+  }
   return <>
     <h2>继电器</h2><p className="lead"><b>{upper(board.name)}</b> · 直接拨这块板子的电源和按键。</p>
     {!channels ? <p className="sub">读取中…</p> : !channels.supported || !channels.channels.length ? <div className="mv-note">这块板子没有可以拨的通道。</div>

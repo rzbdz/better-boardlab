@@ -106,11 +106,10 @@ function ImageDetail({ state, market, entry }: { state: PageState, market: Marke
   )
 }
 
-/** The boards an image can go onto, from boardd: yours, then free ones (locked for you when picked), the rest with why not. */
+/** The boards an image can go onto, from boardd: yours, then free ones, the rest with why not. */
 function PickBoard({ state, market, entry, close }: { state: PageState, market: string, entry: MarketEntry, close: () => void }) {
   const ui = useUI()
   const [targets, setTargets] = useState<MarketTarget[] | null>(null)
-  const [busy, setBusy] = useState<string | null>(null)
   const [chosen, setChosen] = useState<Board | null>(null)
   useEffect(() => {
     let live = true
@@ -118,34 +117,20 @@ function PickBoard({ state, market, entry, close }: { state: PageState, market: 
     return () => { live = false }
   }, [market, entry.path])
   const board = (name: string) => state.boards.find(item => item.name === name) ?? null
-  const pick = async (target: MarketTarget) => {
-    const found = board(target.board)
-    if (!found) return
-    if (!target.mine) {
-      setBusy(target.board)
-      try {
-        const got = await api.lock(target.board, `刷机 ${entry.name}`.slice(0, 120))
-        if (got.queued) { ui.fail(`${upper(target.board)} 刚被人拿走了`, `已经帮你排队，第 ${got.queued.position} 位`, true); setBusy(null); return }
-        ui.toast(`拿到了 ${upper(target.board)}`, '锁会一直是你的，刷完记得释放')
-        await refreshNow().catch(() => {})
-      } catch (error) { ui.fail(`拿不到 ${upper(target.board)} 的锁`, error); setBusy(null); return }
-      setBusy(null)
-    }
-    setChosen(found)
-  }
+  const pick = (target: MarketTarget) => { const found = board(target.board); if (found) setChosen(found) }
   if (chosen) return <FlashOnto board={state.boards.find(item => item.name === chosen.name) ?? chosen} boards={state.boards} market={market} entry={entry} close={close} />
   const rank = (t: MarketTarget) => t.mine ? '你拿着' : t.free ? '空闲' : t.why ?? '不能用'
   return <>
     <h2>刷到哪块板子</h2>
-    <p className="lead"><b>{entry.name}</b> · 只列出后端收这种包、SoC 对得上的板子。空闲的板子会替你拿锁，刷完锁还是你的。</p>
+    <p className="lead"><b>{entry.name}</b> · 只列出后端收这种包、SoC 对得上的板子。点击动作会自动取放锁，点开始刷机时拿锁，刷完自动放锁。</p>
     {targets === null ? <p className="sub"><span className="spin" /> 读取中…</p>
       : !targets.length ? <div className="mv-note">没有能刷这个镜像的板子：后端不收这种包，或者 SoC 对不上。</div>
       : <div className="mv-list">{targets.map(target => (
         <div key={target.board}>
           <div className="grow"><b>{upper(target.board)}</b> <span className="sub small">{target.soc ? upper(target.soc) : ''} · {rank(target)}</span></div>
-          <button className={`pill sm${target.mine || target.free ? ' dark' : ''}`} disabled={!(target.mine || target.free) || !!busy}
-            title={target.why ?? undefined} onClick={() => void pick(target)}>
-            {busy === target.board ? <span className="spin" /> : <Icon name={target.mine ? 'flash' : 'lock'} />}{target.mine ? '刷这块' : target.free ? '拿锁并刷' : '不能刷'}
+          <button className={`pill sm${target.mine || target.free ? ' dark' : ''}`} disabled={!(target.mine || target.free)}
+            title={target.why ?? undefined} onClick={() => pick(target)}>
+            <Icon name="flash" />{target.free || target.mine ? '刷这块' : '不能刷'}
           </button>
         </div>
       ))}</div>}

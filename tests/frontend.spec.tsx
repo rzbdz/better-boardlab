@@ -128,6 +128,8 @@ describe('the frontend', () => {
   it('shows every board as a card with its state, in upper case', async () => {
     const musecard = await card('boardctrl-k1-musecard')
     expect(musecard.textContent).toContain('K1-MUSECARD')
+    // A card nobody holds says that clicking an action will take and release the lock for it.
+    expect(musecard.textContent).toContain('点击动作会自动取放锁')
     expect((await card('boardctrl-k1-cm1')).textContent).toContain('使用中')
     expect((await card('boardctrl-k3-gone')).textContent).toContain('串口离线')
     expect((await card('boardctrl-k1-pico')).textContent).toContain('等人操作')
@@ -267,6 +269,59 @@ describe('the frontend', () => {
     await waitFor(() => expect(calls.some(c => c.path === 'api/confirm' && (c.body as { board: string }).board === 'boardctrl-k1-pico')).toBe(true), wait)
   })
 
+  it('runs a free board\'s action under a single-action lock, shows it held while it runs, and releases it afterwards', async () => {
+    const original = globalThis.fetch
+    let release!: () => void
+    const gate = new Promise<void>(resolve => { release = resolve })
+    globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const path = new URL(String(input), 'http://localhost/').pathname
+      if (path.endsWith('/api/reset')) await gate
+      return original(input, init)
+    }) as typeof fetch
+    try {
+      go('#/board/boardctrl-k1-musecard')
+      await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K1-MUSECARD'), wait)
+      // The free board's lock card says actions take and release the lock; its controls are usable without a lock.
+      expect(document.querySelector('.tilebox')?.textContent).toContain('点击动作会自动取放锁')
+      const control = await button(/^复位/, document.querySelector('.controls') as HTMLElement)
+      expect(control.disabled).toBe(false)
+      expect(control.querySelector('.corner')).toBeNull()
+      fireEvent.click(control)
+      fireEvent.click(await button('复位', await screen.findByRole('dialog', {}, wait)))
+      await waitFor(() => expect(calls.find(c => c.path === 'api/lock' && (c.body as { board?: string }).board === 'boardctrl-k1-musecard')?.body)
+        .toEqual({ board: 'boardctrl-k1-musecard', purpose: '用户前端单次动作接管' }), wait)
+      // While the action runs the lock card shows it held, as it does for any lock the person holds.
+      await waitFor(() => expect(document.querySelector('.tilebox.dark')?.textContent).toContain('你持有锁'), wait)
+      expect(calls.some(c => c.path === 'api/unlock' && (c.body as { board?: string }).board === 'boardctrl-k1-musecard')).toBe(false)
+      release()
+      await waitFor(() => expect(calls.some(c => c.path === 'api/reset' && (c.body as { board?: string }).board === 'boardctrl-k1-musecard')).toBe(true), wait)
+      await waitFor(() => expect(calls.some(c => c.path === 'api/unlock' && (c.body as { board?: string }).board === 'boardctrl-k1-musecard')).toBe(true), wait)
+      await waitFor(() => expect(state.boards.find(b => b.name === 'boardctrl-k1-musecard')!.lease).toBeNull(), wait)
+      go('#/')
+    } finally { globalThis.fetch = original; go('#/') }
+  })
+
+  it('tells the person to queue or wait when the single-action lock is refused, and runs the action only then', async () => {
+    const original = globalThis.fetch
+    const resets = () => calls.filter(c => c.path === 'api/reset').length
+    const before = resets()
+    globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestInit) => {
+      const path = new URL(String(input), 'http://localhost/').pathname
+      if (path.endsWith('/api/lock')) return new Response(JSON.stringify({ error: 'boardctrl-k1-musecard 正被 user:bob 使用（临时调试）', code: 'locked' }), { status: 423, headers: { 'content-type': 'application/json' } })
+      return original(input, init)
+    }) as typeof fetch
+    try {
+      go('#/board/boardctrl-k1-musecard')
+      await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K1-MUSECARD'), wait)
+      fireEvent.click(await button(/^复位/, document.querySelector('.controls') as HTMLElement))
+      fireEvent.click(await button('复位', await screen.findByRole('dialog', {}, wait)))
+      await waitFor(() => expect(document.querySelector('.toast.error')?.textContent).toContain('拿锁失败，请排队或等待'), wait)
+      expect(resets()).toBe(before)
+      expect(document.querySelector('.tilebox.dark')).toBeNull()
+      go('#/')
+    } finally { globalThis.fetch = original; go('#/') }
+  })
+
   it('takes a lock from a card with a one-click purpose', async () => {
     const free = await card('boardctrl-k1-musecard')
     const lock = within(free).queryAllByRole('button').find(b => b.textContent?.includes('拿锁'))
@@ -275,7 +330,7 @@ describe('the frontend', () => {
     const dialog = await screen.findByRole('dialog', {}, wait)
     fireEvent.click(await button('临时开发任务', dialog))
     fireEvent.click(await button('拿锁', dialog))
-    await waitFor(() => expect(calls.find(c => c.path === 'api/lock' && (c.body as { board: string }).board === 'boardctrl-k1-musecard')?.body).toEqual({ board: 'boardctrl-k1-musecard', purpose: '临时开发任务' }), wait)
+    await waitFor(() => expect(calls.find(c => c.path === 'api/lock' && (c.body as { board: string }).board === 'boardctrl-k1-musecard' && (c.body as { purpose?: string }).purpose === '临时开发任务')?.body).toEqual({ board: 'boardctrl-k1-musecard', purpose: '临时开发任务' }), wait)
   })
 
   it('lets a person step in on a board an agent holds for one action, behind a red double warning, without taking its lock', async () => {
@@ -881,7 +936,7 @@ describe('the frontend', () => {
     go('#/')
   })
 
-  it('browses an image market by SoC, and flashes an image onto a free board, locked for the person', async () => {
+  it('browses an image market by SoC, and flashes an image onto a free board with the lock taken for that action only', async () => {
     const dialog = () => document.querySelector('[role=dialog]') as HTMLElement
     go('#/')
     await waitFor(() => expect([...document.querySelectorAll('.nav a')].some(a => a.textContent === '镜像')).toBe(true), wait)
@@ -896,11 +951,13 @@ describe('the frontend', () => {
     expect(document.querySelector('.mk-detail')!.textContent).toContain('3 MiB')
     fireEvent.click(await button('刷机…'))
     await waitFor(() => expect(dialog()?.textContent).toContain('刷到哪块板子'), wait)
-    // Boardd says where it can go: yours, a free one, one held by someone else that cannot be picked.
+    // Boardd says where it can go: yours, a free one, one held by someone else that cannot be picked. No lock is taken
+    // to pick the board: the lock is taken when the flash starts and released when it ends.
     expect((await button('不能刷', dialog())).disabled).toBe(true)
-    expect(await button('刷这块', dialog())).toBeTruthy()
-    fireEvent.click(await button('拿锁并刷', dialog()))
-    await waitFor(() => expect(calls.find(c => c.path === 'api/lock' && (c.body as { board?: string }).board === 'boardctrl-k1-pico')?.body).toMatchObject({ board: 'boardctrl-k1-pico', purpose: '刷机 new.zip' }), wait)
+    const picoRow = [...dialog().querySelectorAll('.mv-list > div')].find(row => row.textContent?.includes('BOARDCTRL-K1-PICO'))
+    expect(picoRow).toBeTruthy()
+    fireEvent.click(within(picoRow as HTMLElement).getByRole('button'))
+    expect(calls.some(c => c.path === 'api/lock' && (c.body as { board?: string }).board === 'boardctrl-k1-pico')).toBe(false)
     // The flash dialog opens on the image picked, for that board.
     await waitFor(() => expect(dialog()?.querySelector('h2')?.textContent).toBe('刷机'), wait)
     expect(dialog().textContent).toContain('BOARDCTRL-K1-PICO')
@@ -1176,7 +1233,7 @@ describe('the frontend', () => {
     const dialog = await waitFor(() => document.querySelector('[role=dialog]') as HTMLElement, wait)
     expect(dialog.textContent).toContain('释放')
     fireEvent.click(await button('释放锁', dialog))
-    await waitFor(() => expect(calls.find(c => c.method === 'POST' && c.path === 'api/unlock')?.body).toEqual({ board: 'boardctrl-k1-deb1' }), wait)
+    await waitFor(() => expect(calls.find(c => c.method === 'POST' && c.path === 'api/unlock' && (c.body as { board?: string }).board === 'boardctrl-k1-deb1')?.body).toEqual({ board: 'boardctrl-k1-deb1' }), wait)
     await waitFor(() => expect(document.querySelector('.toast')?.textContent).toContain('实验室的租约还回去时结束了：console、debug'), wait)
     go('#/')
   })

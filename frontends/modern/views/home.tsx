@@ -127,11 +127,12 @@ function lines(board: Board, m: Model, you: string): [JSX.Element | null, JSX.El
   const first = m.flags.attn ? <span className="ell" title={m.flags.attn}>{m.flags.attn}</span>
     : m.flags.gone ? <span>串口不见了，可能重新布线了</span>
     : holderLine ?? <span className="ell">{board.lab?.sdks?.slice(0, 3).join(' · ') || board.product || '—'}</span>
-  const second = m.flags.attn || m.flags.gone ? (holderLine ?? <span>没人拿锁</span>)
+  const second = m.flags.attn || m.flags.gone ? (holderLine ?? <span>点击动作会自动取放锁</span>)
     : m.flags.progress ? <span className="ell">{m.flags.progress}</span>
     // A board in use shows what it is being used for and, after it, what it is: the note is how same-model slots
     // tell apart, so it is not dropped just because someone has the lock.
-    : m.purpose ? <><span className="ell" title={m.purpose}>{m.purpose}</span>{board.waiters.length ? <><span>·</span><span className="no-shrink">{board.waiters.length} 人排队</span></> : null}{note && <>{' '}{note}</>}</> : note
+    : m.purpose ? <><span className="ell" title={m.purpose}>{m.purpose}</span>{board.waiters.length ? <><span>·</span><span className="no-shrink">{board.waiters.length} 人排队</span></> : null}{note && <>{' '}{note}</>}</>
+    : note ?? (m.lock === 'free' ? <span>点击动作会自动取放锁</span> : null)
   return [first, second]
 }
 
