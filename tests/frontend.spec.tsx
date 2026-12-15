@@ -408,6 +408,43 @@ describe('the frontend', () => {
     go('#/')
   })
 
+  it('offers both 详情 and 取消 on a running boot or flash, including while a person steps in on an agent\'s board', async () => {
+    const flash = state.boards.find(b => b.name === 'boardctrl-k1-flash')!
+    const was = flash
+    const original = globalThis.fetch
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      if (String(input).includes('/api/cancel')) return new Response(JSON.stringify({ message: '让 boardctrl-k1-flash 的刷机停下：正在做的那一步结束后就停', cancelled: true }), { headers: { 'content-type': 'application/json' } })
+      return original(input, init)
+    }) as typeof fetch
+    try {
+      // The holder's own running flash: both buttons, in the run row.
+      go('#/board/boardctrl-k1-flash')
+      await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K1-FLASH'), wait)
+      const row = () => document.querySelector('.flag.run') as HTMLElement
+      expect(within(row()).getByRole('button', { name: '详情' })).toBeTruthy()
+      const stop = within(row()).getByRole('button', { name: /取消/ })
+      fireEvent.click(stop)
+      await waitFor(() => expect(calls.some(c => c.path === 'api/cancel' && (c.body as { target?: string }).target === 'boardctrl-k1-flash')).toBe(true), wait)
+      // A person stepping in on an agent-held board: the lock is the agent's, but the run is theirs to stop.
+      const board = state.boards.find(b => b.name === 'boardctrl-k1-flash')!
+      const lease = board.lease
+      board.lease = { ...lease!, holder: 'codex:fix-usb' }
+      board.stepping = state.you
+      const source = await stateStream()
+      source.emit('changed', { board: board.name })
+      await waitFor(() => expect(within(row()).getByRole('button', { name: /取消/ })).toBeTruthy(), wait)
+      expect(within(row()).getByRole('button', { name: '详情' })).toBeTruthy()
+      // Once the step-in is over and another agent holds the board, the person has no stop button, but 详情 stays.
+      board.stepping = null
+      source.emit('changed', { board: board.name })
+      await waitFor(() => expect(within(row()).queryByRole('button', { name: /取消/ })).toBeNull(), wait)
+      expect(within(row()).getByRole('button', { name: '详情' })).toBeTruthy()
+      board.lease = lease
+      source.emit('changed', { board: board.name })
+      go('#/')
+    } finally { globalThis.fetch = original; void was }
+  })
+
   it('spins the boot control for a boot only, and shows every other operation as the board\'s state', async () => {
     const { model } = await import('../frontends/modern/kit.tsx')
     const { mockState } = await import('./mock-boardd.ts')

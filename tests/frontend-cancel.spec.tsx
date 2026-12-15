@@ -161,6 +161,10 @@ describe('a busy board has a stop button when what runs can be stopped', () => {
     expect(as({ ...flash.busy!, cancellable: false })).toBe(false)
     expect(as({ ...flash.busy!, cancellable: true }, flash.lease, 'user:someone-else')).toBe(false)
     expect(as({ ...flash.busy!, cancellable: true }, null, 'user:someone-else')).toBe(true)
+    // A person stepping in on an agent-held board (forced takeover) is operating the run they started: they can stop it.
+    const stepping = { ...flash, busy: { ...flash.busy!, cancellable: true }, lease: flash.lease, stepping: 'user:someone-else' }
+    expect(canStop(stepping, model(stepping, 'user:someone-else'))).toBe(true)
+    expect(canStop(stepping, model(stepping, 'user:another'))).toBe(false)
     expect(as(null)).toBe(false)
   })
 })

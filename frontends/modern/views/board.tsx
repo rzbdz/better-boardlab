@@ -309,10 +309,11 @@ function RunDetailButton({ board, run }: { board: Board, run: string }) {
 }
 
 /**
- * Whatever boardd is doing to the board can be stopped when it says so (`busy.cancellable`), by the lock's holder, or
- * by anyone while nobody holds the board (a lab's search, a load whose lock was given back).
+ * Whatever boardd is doing to the board can be stopped when it says so (`busy.cancellable`), by the lock's holder or
+ * a person stepping in on it for this operation (forced takeover), or by anyone while nobody holds the board (a lab's
+ * search, a load whose lock was given back).
  */
-export const canStop = (board: Board, m: Model) => !!m.flags.busy?.cancellable && (m.mine || !board.lease)
+export const canStop = (board: Board, m: Model) => !!m.flags.busy?.cancellable && (m.own || !board.lease)
 
 function Flags({ board, m, act }: { board: Board, m: Model, act: ReturnType<typeof useBoardActions> }) {
   const ended = lastRun(board)

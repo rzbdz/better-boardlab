@@ -153,7 +153,10 @@ export class Relay {
     }
     this.lab.kernel.record(actor, board, 'confirm', note || null, true, message, null, { title: '确认人工操作' })
     this.lab.kernel.changed(board)
-    this.lab.locks.finishOperation(board)
+    // A confirmation inside a running operation is one step of it, not its end: a person stepping in keeps the board
+    // until that operation finishes (its run's end, or the relay returning). With nothing running, the confirmation
+    // itself was their one action.
+    if (!this.lab.kernel.busy.has(board)) this.lab.locks.finishOperation(board)
     return message
   }
 }

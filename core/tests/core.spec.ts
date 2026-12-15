@@ -2337,6 +2337,35 @@ describe('stepping in on a board for one operation', () => {
     expect(svc.boards.get('com260').stepping).toBeNull()
   })
 
+  it('keeps a step-in across a confirmation inside the operation, and ends it when that run ends or is cancelled', async () => {
+    class ConfirmLab extends FakeLab {
+      async confirm(_config: LabConfig, device: string, _note: string, _request?: string | null) { this.calls.push(`confirm ${device}`); return '已确认' }
+      constructor() { super(); this.relay.confirm = (config, target, note, request) => this.confirm(config, target.device, note, request) }
+    }
+    const { svc } = coreLab({ lab: new ConfirmLab() })
+    await enable(svc)
+    const { lease: held } = await svc.locks.lock('lab1-sub0-0', 'claude:s1', '启动看看')
+    await call(svc, '/api/take-over', 'user:alice', { board: 'lab1-sub0-0' })
+    const booting = svc.kernel.doing(['lab1-sub0-0'], 'boot', '启动中', 'user:alice', (_line, signal) => new Promise<void>((resolve) => {
+      signal.addEventListener('abort', () => resolve(), { once: true })
+    }), { lease: held!.id, cancellable: true })
+    await new Promise(resolve => setTimeout(resolve, 5))
+    // A confirmation inside the running boot is one step of it, not its end: the person still drives the board.
+    expect(await svc.relay.confirm('lab1-sub0-0', 'user:alice')).toBe('已确认')
+    expect(svc.boards.get('lab1-sub0-0').stepping).toBe('user:alice')
+    // The person stepping in can cancel the run they started, even though the lock underneath is the agent's.
+    await expect(call(svc, '/api/cancel', 'user:alice', { target: 'lab1-sub0-0' })).resolves.toMatchObject({ cancelled: true })
+    await booting.catch(() => {})
+    // The run ended: now the step-in is over and the agent has its lock back.
+    expect(svc.boards.get('lab1-sub0-0').stepping).toBeNull()
+    expect(svc.locks.held('lab1-sub0-0')).toMatchObject({ id: held!.id, holder: 'claude:s1' })
+    // With nothing running, a confirmation is itself the person's one action and ends the step-in.
+    await call(svc, '/api/take-over', 'user:alice', { board: 'lab1-sub0-0' })
+    expect(svc.boards.get('lab1-sub0-0').stepping).toBe('user:alice')
+    await svc.relay.confirm('lab1-sub0-0', 'user:alice')
+    expect(svc.boards.get('lab1-sub0-0').stepping).toBeNull()
+  })
+
   it('ends a step-in once, however many times it is told the operation ended, and never outlives a restart', async () => {
     const { svc } = coreLab()
     const { lease: held } = await svc.locks.lock('com260', 'claude:s1', '调东西')
