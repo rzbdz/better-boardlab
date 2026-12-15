@@ -68,6 +68,12 @@ export interface PluginContext {
   service<T>(name: string): T
   /** A line in boardd's log, with the module's id in front. */
   log(line: string): void
+  /**
+   * Describe each boot record further (fields a backend or a site knows: the SDK and method it booted, a board's
+   * model): called for every boot with what the core knows, returns the fields to merge into the record's `extra`.
+   * Removed when the module is taken down.
+   */
+  bootInfo(provider: (boot: { board: string, die?: string, at: string, line: number, position?: string | null, marks: unknown[], lock: unknown, cause: unknown }) => Record<string, unknown> | null | undefined | Promise<Record<string, unknown> | null | undefined>): Dispose
 }
 
 /** A module as boardd loads it: what a catalog entry makes, with its settings already applied. */
@@ -127,6 +133,7 @@ export interface Registry {
   backend(id: string, backend: unknown, options?: { configurable?: boolean, isDefault?: boolean, kind?: string, owner?: string | null }): Dispose
   labKind(kind: unknown): Dispose
   event(event: string, listener: (payload: unknown) => void): Dispose
+  bootInfo(provider: unknown): Dispose
 }
 
 class Context implements PluginContext {
@@ -213,6 +220,9 @@ class Context implements PluginContext {
   }
 
   on(event: string, listener: (payload: unknown) => void): Dispose { return this.effect(() => this.loader.registry.event(event, listener)) }
+  bootInfo(provider: (boot: any) => Record<string, unknown> | null | undefined | Promise<Record<string, unknown> | null | undefined>): Dispose {
+    return this.effect(() => this.loader.registry.bootInfo(provider))
+  }
 
   provide<T>(name: string, service: T): T {
     if (this.loader.services.has(name)) throw new Error(`service ${name} is provided twice (${this.id})`)

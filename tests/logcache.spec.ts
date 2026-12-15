@@ -7,7 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { bootMarks, forgetBootMarks } from '../src/ui/boots.ts'
 import { forgetLogCopy, logCopy, prepareLog, refreshLogCopy } from '../src/ui/logcache.ts'
-import { LogPages, PAGE } from '../src/ui/logview.ts'
+import { CHUNK, LogPages, PAGE } from '../src/ui/logview.ts'
 
 /** A log of `total` lines, stamped a second apart, read as boardd answers a page or the boot lines. */
 function boardd(total: number, long = 320) {
@@ -56,10 +56,10 @@ describe('the board\'s copy of its last day of log', () => {
     expect(copy).toBeTruthy()
     expect(copy.base).toBe(0)
     expect(copy.total).toBe(20_000)
-    // The first page read is the one that holds the newest line.
+    // The first chunk read is the one that holds the newest line (the aligned chunk's start).
     const firstRead = fake.asked.find(item => item.includes('at='))!
-    expect(firstRead).toContain(`at=line%3A${Math.floor((20_000 - 1) / PAGE) * PAGE + PAGE - 1}`)
-    expect(copy.holds(Math.floor(19_999 / PAGE))).toBe(true)
+    expect(firstRead).toContain(`at=line%3A${Math.floor((20_000 - 1) / CHUNK) * CHUNK}`)
+    expect(copy.holds(Math.floor(19_999 / CHUNK))).toBe(true)
     // The boot lines came with it (one read of their own), so a jump needs no read.
     expect(copy.boots.map(line => line.id)).toEqual(['spl', 'linux'])
   })
@@ -72,16 +72,24 @@ describe('the board\'s copy of its last day of log', () => {
     let reads = 0
     const pages = new LogPages(async () => { reads++; throw new Error('a read the copy should have answered') }, () => {}, page => copy.page(page))
     const last = PAGE * 20
-    pages.copyOf(copy.base, copy.total)
+    void last
+    pages.copyOf(copy.base, copy.total, copy.origin)
     pages.show(copy.base, copy.total)
-    // The boot's page: served from the copy, with the boot's own line in it.
+    // The boot's chunk: served from the copy, with the boot's own line in it (the copy read the whole range the view
+    // serves, chunk by chunk).
     const boot = copy.boots[0]!
+    await pages.need(copy.base + copy.total - 3, copy.base + copy.total)
     await pages.need(boot.line - 3, boot.line + 3)
     expect(reads).toBe(0)
     expect(pages.line(boot.line)?.text).toContain('U-Boot SPL')
-    // A page the copy does not hold (the oldest of the log) is read as always from the server.
-    await pages.need(0, 10).catch(() => {})
-    expect(reads).toBeGreaterThanOrEqual(1)
+    // A chunk the copy does not hold (one outside its window: a 25,000-line log's oldest chunk) is read as always from
+    // the server.
+    let asked = 0
+    const outside = new LogPages(async () => { asked++; return { lines: [], numbers: [], positions: [], matched: 0, truncated: false, base: 0, total: 25_000, source: 'backend' } }, () => {}, page => copy.page(page))
+    outside.copyOf(copy.base, copy.total)
+    outside.show(0, 25_000)
+    await outside.need(20_000, 20_010)
+    expect(asked).toBe(1)
     // The read it would have taken from boardd is not made either: only the one page outside the copy.
     expect(fake.asked.filter(item => item.includes('at=')).length).toBeGreaterThan(0)
   })
@@ -107,10 +115,11 @@ describe('the board\'s copy of its last day of log', () => {
     const fake = boardd(12_000)
     await prepareLog('board-g')
     const copy = logCopy('board-g')!
-    expect(copy.holds(0)).toBe(true)
-    expect(copy.holds(Math.floor(11_999 / 500))).toBe(true)
-    // Twelve windows of the range, tail first, and no more.
-    expect(fake.asked.filter(item => item.includes('at=')).length).toBe(12_000 / (PAGE * 4))
+    // The budget keeps the newer chunks: chunk 0 (old lines) is behind the byte budget for long lines, and the newest
+    // chunk is held whole.
+    expect(copy.holds(Math.floor(11_999 / CHUNK))).toBe(true)
+    // Twelve aligned chunks of the range (1000 lines each), tail first, and no more.
+    expect(fake.asked.filter(item => item.includes('at=')).length).toBe(Math.ceil(12_000 / CHUNK))
   })
 
   it('adds only the pages in front when an old copy is read again', async () => {
@@ -121,7 +130,7 @@ describe('the board\'s copy of its last day of log', () => {
     const copy = logCopy('board-h')!
     expect(copy.first).toBe(0)
     const first = fake.asked.filter(item => item.includes('at=')).length
-    expect(first).toBe(16_000 / (PAGE * 4))
+    expect(first).toBe(Math.ceil(16_000 / CHUNK))
     // The copy is old: the next visit asks boardd again, and takes only a few windows in front of what it holds (not
     // the whole range a second time). There is nothing in front of a copy that already reaches the start, so nothing more
     // is read — but the question was asked, and the pages it holds are kept.
@@ -166,7 +175,7 @@ describe('the board\'s copy of its last day of log', () => {
     expect(after.total).toBe(20_002)
     expect(after.base).toBe(0)
     // The pages of a copy that kept its numbering are still served: the size was taken, the lines were not read again.
-    expect(after.holds(Math.floor(19_999 / PAGE))).toBe(true)
+    expect(after.holds(Math.floor(19_999 / CHUNK))).toBe(true)
     expect(fake.asked.filter(item => item.includes('at=')).length).toBe(reads)
     // Asked again at once: nothing more is asked (a view redrawing in a burst is one ask).
     await refreshLogCopy('board-d')

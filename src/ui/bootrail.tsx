@@ -8,6 +8,7 @@
  * count - 1`). Every frontend can use it, styled by its `className`.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { BootRecord } from 'boardlab-core/shared/types.ts'
 import { type Boot, type BootLine, type BootMark, bootNear, groupBoots, hiddenMarks, setHiddenMarks } from './boots.ts'
 
 export interface BootRailProps {
@@ -30,12 +31,14 @@ export interface BootRailProps {
    *  page. */
   spin?: (pixels: number) => void
   className?: string
+  /** Boot records (`api/boots`), named date-time-lock-bootinfo: a boot starting at a recorded line is listed by its name. */
+  records?: readonly BootRecord[]
 }
 
 /** The most ticks drawn: more boot lines than this share ticks by position, so the rail costs the same however many. */
 const MAX_TICKS = 400
 
-export function BootRail({ board, die, marks, lines, first, count, current, go, stamp, spin, className = 'bl-boots' }: BootRailProps) {
+export function BootRail({ board, die, marks, lines, first, count, current, go, stamp, spin, className = 'bl-boots', records = [] }: BootRailProps) {
   const [hidden, setHidden] = useState(() => hiddenMarks(board, die))
   const [open, setOpen] = useState(false)
   const panel = useRef<HTMLDivElement>(null)
@@ -140,7 +143,7 @@ export function BootRail({ board, die, marks, lines, first, count, current, go, 
           <div className="kinds">{present.map(mark => (
             <button key={mark.id} type="button" className={`kind t-${mark.tone}${hidden.includes(mark.id) ? '' : ' on'}`} aria-pressed={!hidden.includes(mark.id)} onClick={() => toggle(mark.id)}>{mark.title}</button>
           ))}</div>
-          <div className="blist">{[...boots].reverse().slice(0, 200).map(boot => <BootRow key={boot.line} boot={boot} byId={byId} hidden={hidden} now={boot === now} stamp={stamp} go={line => { go(line); setOpen(false) }} />)}</div>
+          <div className="blist">{[...boots].reverse().slice(0, 200).map(boot => <BootRow key={boot.line} boot={boot} byId={byId} hidden={hidden} now={boot === now} stamp={stamp} record={recordNear(records, boot.line)} go={line => { go(line); setOpen(false) }} />)}</div>
           {boots.length > 200 && <div className="more">只列了最近 200 次</div>}
         </div>}
       </div>
@@ -166,14 +169,22 @@ export function bootTime(text: string, source?: string): string | undefined {
 }
 const safely = (source: string): RegExp | null => { try { return source && source.length <= 400 && !/\(\?<|\(\?P/.test(source) ? new RegExp(source) : null } catch { return null } }
 
-function BootRow({ boot, byId, hidden, now, stamp: source, go }: { boot: Boot, byId: Map<string, BootMark>, hidden: string[], now: boolean, stamp?: string, go: (line: number) => void }) {
+/** The boot record whose first line is `line` (or starts on that line), when one was recorded. */
+function recordNear(records: readonly BootRecord[], line: number): BootRecord | null {
+  let lo = 0, hi = records.length
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (records[mid]!.line < line) lo = mid + 1; else hi = mid }
+  const found = records[lo]
+  return found && found.line === line ? found : null
+}
+
+function BootRow({ boot, byId, hidden, now, stamp: source, record, go }: { boot: Boot, byId: Map<string, BootMark>, hidden: string[], now: boolean, stamp?: string, record?: BootRecord | null, go: (line: number) => void }) {
   const stages = boot.stages.filter(stage => !hidden.includes(stage.id))
   if (!stages.length) return null
   // The time the boot began, where the console's lines carry it in the backend's own form.
-  const stamp = bootTime(boot.stages[0]!.text, source)
+  const stamp = record?.at || bootTime(boot.stages[0]!.text, source)
   return (
     <div className={`boot${now ? ' now' : ''}`}>
-      <button type="button" className="head" onClick={() => go(stages[0]!.line)}><span className="n">#{boot.number}</span>{stamp ? <span className="ts">{stamp.slice(5)}</span> : <span className="ts">第 {boot.line + 1} 行</span>}</button>
+      <button type="button" className="head" title={record?.name ?? undefined} onClick={() => go(stages[0]!.line)}><span className="n">{record ? record.name : `#${boot.number}`}</span>{record ? null : stamp ? <span className="ts">{stamp.slice(5)}</span> : <span className="ts">第 {boot.line + 1} 行</span>}</button>
       <span className="stages">{stages.map(stage => <button key={stage.line} type="button" className={`st t-${byId.get(stage.id)?.tone ?? 'loader'}`} title={stage.text} onClick={() => go(stage.line)}>{byId.get(stage.id)?.title ?? stage.id}</button>)}</span>
     </div>
   )

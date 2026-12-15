@@ -121,6 +121,7 @@ export class Download {
       try {
         const output = await download.boot(route.config, route.target, files, this.timing, signal, input.noReset === true, this.follow(board, line), report)
         this.lab.kernel.record(lease.holder, board, 'boot', `${chip.die}: ${names}`, true, files.map(file => file.path).join(' '), runData(null, report), { title: '内存启动' })
+        this.lab.boots.trigger(board, lease, { kind: 'boot', title: '内存启动', detail: `${chip.die}: ${names}` })
         return [...listing, output].join('\n')
       } catch (error) {
         const failure = failed(error, signal, '实验室没能内存启动：')
@@ -140,6 +141,7 @@ export class Download {
           if (index) await this.portBack(download, route.config, route.target, index === 1 ? this.timing.firstMs : this.timing.laterMs, signal)
           outputs.push(await download.stage(route.config, route.target, file, this.timing.stageMs, signal))
           this.lab.kernel.record(lease.holder, board, 'boot', step, true, file.path, null, { title: '内存启动' })
+          if (index === 0) this.lab.boots.trigger(board, lease, { kind: 'boot', title: '内存启动', detail: `${chip.die}: ${files.map(file => basename(file.path)).join(' ')}` })
         } catch (error) {
           const failure = failed(error, signal, `第 ${index + 1} 个文件 ${file.path} 没有加载成功：`)
           const why = this.unreachable(board)
@@ -215,6 +217,7 @@ export class Download {
     try {
       const output = await builds.boot(route.config, route.target, { sdk: input.sdk, method, variant: input.variant ?? null, brk: input.brk ?? null, bootArgs: input.bootArgs ?? null }, this.follow(board, line), signal, report)
       this.lab.kernel.record(lease.holder, board, kind, detail, true, logged(output), runData(null, report), { title })
+      this.lab.boots.trigger(board, lease, { kind, title, detail, fields: { sdk: input.sdk, method, ...(input.variant ? { variant: input.variant } : {}) } })
       return output
     } catch (error) {
       const failure = failed(error, signal, `${input.sdk} ${title}没有成功：`)
@@ -273,6 +276,7 @@ export class Download {
     try {
       output = await builds.flash!(route.config, route.target, pkg, this.follow(board, line), signal, report)
       this.lab.kernel.record(lease.holder, board, 'flash', detail, true, logged(output), recorded, { title: '刷机包' })
+      this.lab.boots.trigger(board, lease, { kind: 'flash', title: '刷机包', detail })
     } catch (error) {
       const failure = failed(error, signal, `${detail} 没有刷成功：`)
       const why = this.unreachable(board)

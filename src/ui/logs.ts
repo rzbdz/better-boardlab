@@ -3,7 +3,7 @@
  * `wget` command that fetches the same file from a terminal. URLs are absolute (from the page's own address), so the
  * command works wherever the page does, behind a reverse proxy under `/boardlab/` too.
  */
-import type { LogResult } from 'boardlab-core/shared/types.ts'
+import type { BootRecord, LogMeta, LogResult } from 'boardlab-core/shared/types.ts'
 import { call } from './api.ts'
 
 export interface LogSearch {
@@ -17,7 +17,7 @@ export interface LogSearch {
   limit?: number
 }
 
-export type { LogResult } from 'boardlab-core/shared/types.ts'
+export type { BootRecord, LogMeta, LogResult } from 'boardlab-core/shared/types.ts'
 
 /** Where to read: a window around `at` (a position, `line:<n>`, `start` or `end`), lines before and after it. */
 export interface LogWindow { board: string, die?: string, at: string, before?: number, after?: number }
@@ -50,6 +50,31 @@ export const logs = {
     if (at.fromLine !== undefined) p.set('fromLine', String(at.fromLine))
     if (at.maxMarks) p.set('maxMarks', String(at.maxMarks))
     return call<LogResult>('GET', `api/logs?${p}`)
+  },
+  /**
+   * What the log is now, without reading its lines: its size (`base`, `total`), the stable anchor of its oldest line
+   * (`origin`, which changes only when old lines are purged or the log is renumbered) and how its lines are stamped.
+   */
+  meta: (at: { board: string, die?: string }) => {
+    const p = new URLSearchParams({ board: at.board, meta: '1' })
+    if (at.die) p.set('die', at.die)
+    return call<LogMeta>('GET', `api/logs?${p}`)
+  },
+  /** Every boot record of a board's log, newest first, optionally only those starting in `[since, until]`. */
+  records: (at: { board: string, die?: string, since?: string, until?: string, limit?: number }) => {
+    const p = new URLSearchParams({ board: at.board })
+    if (at.die) p.set('die', at.die)
+    if (at.since) p.set('since', at.since)
+    if (at.until) p.set('until', at.until)
+    if (at.limit) p.set('limit', String(at.limit))
+    return call<{ board: string, die?: string, boots: BootRecord[] }>('GET', `api/boots?${p}`)
+  },
+  /** The log's tail stream path (relative, like the other calls): new lines as they are written. */
+  tailUrl: (at: { board: string, die?: string, fromLine?: number }) => {
+    const p = new URLSearchParams({ board: at.board })
+    if (at.die) p.set('die', at.die)
+    if (at.fromLine !== undefined) p.set('fromLine', String(at.fromLine))
+    return `api/logs/tail?${p}`
   },
   /** The lines around a place in the log, each with its number. */
   window: (at: LogWindow) => {

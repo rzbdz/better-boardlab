@@ -244,6 +244,7 @@ export class Consoles {
     // Where a range's lines are: a plain search over it that asks for one number instead of the lines. An indexed
     // backend answers this from its own files without reading them (its log answers a range with its ends).
     const bounds = query.bounds === true
+    const metaOnly = query.meta === true
     const asked: LogQuery = bounds
       ? { since: query.since, until: query.until, hits: true, maxHits: 1 }
       : {
@@ -267,6 +268,10 @@ export class Consoles {
     // Read in place: a line is taken (and its colours stripped) only when the answer needs it.
     const held = watch.lines, partial = watch.partial
     const lines: LogLines = { length: held.length + (partial ? 1 : 0), at: index => stripAnsi(index < held.length ? held.get(held.base + index)! : partial) }
+    if (metaOnly) {
+      session.close()
+      return { lines: [], matched: lines.length, truncated: false, total: lines.length, base: held.base, origin: `base:${held.base}`, positions: [], numbers: [], source: 'buffer', stamp: session.hello.stamp ?? null }
+    }
     // The range is read where the backend stamps the time, by that backend's own pattern (the console's `stamp`). The
     // same format goes back in the answer, so a page strips and draws it without knowing whose console it is.
     const read = readLog(lines, held.base, watch.epoch, asked, session.hello.stamp)
@@ -484,7 +489,7 @@ const span = (value: number | undefined) => Math.max(0, Math.min(Math.floor(Numb
  */
 export function inRange(found: LogRange): LogRange {
   const first = found.hits?.[0]
-  return { lines: [], matched: found.matched, truncated: false, total: found.matched, ...(first === undefined ? {} : { base: first }), hits: [], numbers: [], positions: [] }
+  return { lines: [], matched: found.matched, truncated: false, total: found.matched, ...(first === undefined ? {} : { base: first }), ...(found.origin !== undefined ? { origin: found.origin } : {}), hits: [], numbers: [], positions: [] }
 }
 
 /**

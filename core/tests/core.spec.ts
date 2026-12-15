@@ -2581,7 +2581,7 @@ describe('a board\'s history', () => {
       expect(parsed.actions).toHaveLength(1)
       expect(parsed.actions[0]!.kind).toBe('flash')
       // The package a client flashes again is the record's own data: the link as the log names it, without a signed query.
-      expect((parsed.actions[0] as unknown as { data: unknown }).data).toEqual({ package: { url: 'https://images.test/k1/image.zip' } })
+      expect((parsed.actions[0] as unknown as { data: Record<string, unknown> }).data).toMatchObject({ package: { url: 'https://images.test/k1/image.zip' } })
       await expect(cli('history', board, '--limit', '0')).rejects.toThrow(/--limit/)
       // an unknown kind is a typo, not "nothing happened"
       await expect(cli('history', board, '--kind', 'flsh')).rejects.toThrow(/--kind/)
@@ -2693,6 +2693,11 @@ describe('boardd API', () => {
     })
     try {
       expect(JSON.parse((await get('/api/logs?board=lab1-sub0-0&grep=lab')).body)).toMatchObject({ matched: 1, source: 'backend' })
+      // The log's meta without reading its lines, and its boot records: answered by core's log and boot services.
+      const meta = JSON.parse((await get('/api/logs?board=lab1-sub0-0&meta=1')).body) as { total?: number, lines?: string[] }
+      expect(meta.lines).toEqual([])
+      const boots = JSON.parse((await get('/api/boots?board=lab1-sub0-0')).body) as { boots: unknown[] }
+      expect(Array.isArray(boots.boots)).toBe(true)
       const file = await get('/api/logs?board=lab1-sub0-0&since=2026-11-10%2009:00:00&until=2026-11-10%2010:00:00&download=1')
       expect(file.headers['content-disposition']).toBe('attachment; filename="lab1-sub0-0-202611100900-202611101000.log"')
       expect(file.body).toBe('[2026-11-10 09:00:00] from the lab\n')

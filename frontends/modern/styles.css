@@ -451,10 +451,16 @@ body.console-full .detail{flex:1}
 .gap-l{color:color-mix(in srgb,var(--console-fg,var(--term-fg)) 34%,transparent);padding:1px 4px}
 /* the whole log as one tall list: rows are placed by line number, only those in view exist */
 .logs.virt{position:relative;padding:0;overflow:auto;overflow-anchor:none}
-.logs.virt .vspace{position:relative;min-width:100%;width:max-content}
-.logs.virt .ll{position:absolute;left:0;right:0;height:19px;line-height:19px;white-space:pre;word-break:normal;padding:0 34px 0 6px;border-radius:0}
+/* The rows' surface spans the whole viewport (no dark band to the right of a wide log); a line wider than the view
+   scrolls sideways with the list, its row painted across its own width. */
+.logs.virt .vspace{position:relative;width:100%;min-height:100%}
+.logs.virt .ll{position:absolute;left:0;right:0;min-width:100%;width:max-content;height:19px;line-height:19px;white-space:pre;word-break:normal;padding:0 34px 0 6px;border-radius:0}
 .logs.virt .ll .no{display:inline-block;min-width:7ch;text-align:right;color:color-mix(in srgb,var(--console-fg,var(--term-fg)) 30%,transparent);margin-right:10px;user-select:none}
-.logs.virt .ll.wait{background:linear-gradient(90deg,transparent 9ch,color-mix(in srgb,var(--console-fg,var(--term-fg)) 5%,transparent) 9ch 40%,transparent 40%)}
+/* A row whose chunk is still on its way: a faint bar, never a numbered blank line that reads as the log being empty. */
+.logs.virt .ll.pending{background:color-mix(in srgb,var(--console-fg,var(--term-fg)) 4%,transparent)}
+.logs.virt .ll.pending .no{opacity:.35}
+.ljump{position:sticky;left:50%;bottom:10px;width:max-content;transform:translateX(-50%);padding:4px 12px;border-radius:999px;background:color-mix(in srgb,var(--console-fg,var(--term-fg)) 18%,var(--console-bg,var(--bg)));color:var(--console-fg,var(--term-fg));font-size:11.5px;z-index:2}
+.lq .lbootnote{font:11px var(--mono);color:color-mix(in srgb,var(--console-fg,var(--term-fg)) 55%,transparent);max-width:34ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .logs.virt .ll.hit{background:rgba(250,204,21,.07)}
 .logs.virt .ll.on{background:rgba(250,204,21,.18);box-shadow:inset 2px 0 0 #facc15}
 .lq .lcount{color:color-mix(in srgb,var(--console-fg,var(--term-fg)) 78%,transparent);font:12px var(--mono);min-width:6ch;text-align:right}

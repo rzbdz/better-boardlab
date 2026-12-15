@@ -217,6 +217,12 @@ export interface SerialCapability {
  */
 export interface LogQuery {
   since?: string | null, until?: string | null, grep?: string | null, regex?: boolean, limit?: number, first?: boolean
+  /**
+   * Only the log's own shape, reading no lines: the answer's `total`, `base` and `origin` (the stable position of its
+   * oldest kept line, when the backend can name one); `lines` is empty. A backend that does not know it answers an
+   * ordinary search, so a caller reads only what it asked for.
+   */
+  meta?: boolean
   hits?: boolean, maxHits?: number
   at?: string | null, before?: number, after?: number
   /** Find these boot lines too (`LogRange.marks`), at most `maxMarks`; without `grep`, only them. */

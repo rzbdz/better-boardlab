@@ -226,6 +226,17 @@ globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestIni
   if (path === '/api/boot-marks') return reply([
     { id: 'spl', title: 'U-Boot SPL', pattern: 'U-Boot SPL', stage: 1, tone: 'spl' }, { id: 'linux', title: 'Linux', pattern: 'Linux version', stage: 4, tone: 'kernel' },
   ])
+  // The log's tail stream: one connection; a test emits `hello`, `lines` and `reset` frames on it as boardd does.
+  if (path === '/api/logs/tail') return new Response('', { headers: { 'content-type': 'text/event-stream' } }) as unknown as Response
+  if (path === '/api/boots') {
+    const since = url.searchParams.get('since') ?? '', until = url.searchParams.get('until') ?? ''
+    const boots = [
+      { id: 'b-1', board: 'boardctrl-k1-cm1', die: 'die0', name: '2026-11-10_08-00-00-alice-reset-调试', at: '2026-11-10 08:00:00', line: 100, position: 'd:100', marks: [{ line: 100, id: 'spl', text: 'U-Boot SPL 2022.10' }, { line: 140, id: 'linux', text: 'Linux version 6.6.36' }], lock: { holder: 'user:alice', purpose: '调试' }, cause: { kind: 'reset', title: '复位', detail: null, by: 'user:alice', at: '2026-11-10T07:59:59.000Z' } },
+      { id: 'b-2', board: 'boardctrl-k1-cm1', die: 'die0', name: '2026-11-10_09-00-00-unknown-manual', at: '2026-11-10 09:00:00', line: 2000, position: 'd:2000', marks: [{ line: 2000, id: 'linux', text: 'Linux version 6.6.36' }], lock: null, cause: null },
+      { id: 'b-3', board: 'boardctrl-k1-cm1', die: 'die0', name: '2026-11-09_22-00-00-bob-sdk-k1x-load-刷内核', at: '2026-11-09 22:00:00', line: 4000, position: 'd:4000', marks: [{ line: 4000, id: 'spl', text: 'U-Boot SPL 2022.10' }, { line: 4050, id: 'linux', text: 'Linux version 6.6.36' }], lock: { holder: 'user:bob', purpose: '刷内核' }, cause: { kind: 'boot', title: '内存启动', detail: 'k1x load', by: 'user:bob', at: '2026-11-09T21:59:59.000Z' }, extra: { sdk: 'k1x', method: 'load' } },
+    ].filter(item => (!since || item.at >= since) && (!until || item.at <= until))
+    return reply({ board: url.searchParams.get('board'), die: url.searchParams.get('die') ?? 'die0', boots })
+  }
   if (path === '/api/logs') {
     // A log of 5000 lines a second apart, read as boardd reads one: a window around a line, where every match is, or
     // where a time range's lines are.
@@ -235,35 +246,38 @@ globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestIni
     const at = url.searchParams.get('at'), grep = url.searchParams.get('grep')?.toLowerCase()
     // The lines of the log held back, so a page that lifted its veil on the size alone is caught showing blanks.
     if (at?.startsWith('line:') && logsGate.open) await logsGate.open
+    if (url.searchParams.get('meta') === '1') {
+      return reply({ lines: [], matched: total, truncated: false, total, base: 0, origin: '2026-11-10:0', positions: [], numbers: [], source: 'backend', stamp: null })
+    }
     if (at) {
       // A window around a row: `line:<n>`, `start` or `end`.
       const n = at === 'end' ? total - 1 : at === 'start' ? 0 : Number(at.slice('line:'.length))
       const from = Math.max(0, n - Number(url.searchParams.get('before') ?? 0)), to = Math.min(total, n + Number(url.searchParams.get('after') ?? 0) + 1)
       const numbers = Array.from({ length: to - from }, (_, i) => from + i)
-      return reply({ lines: numbers.map(text), numbers, positions: numbers.map(i => `d:${i}`), matched: numbers.length, truncated: false, total, base: 0, moreBefore: from > 0, moreAfter: to < total, source: 'backend' })
+      return reply({ lines: numbers.map(text), numbers, positions: numbers.map(i => `d:${i}`), matched: numbers.length, truncated: false, total, base: 0, origin: '2026-11-10:0', moreBefore: from > 0, moreAfter: to < total, source: 'backend' })
     }
     // Three boots: two stages of the first, the kernel of the second and third.
     if (url.searchParams.get('marks') === '1') {
       const all = [{ line: 100, id: 'spl', text: 'U-Boot SPL 2022.10' }, { line: 140, id: 'linux', text: 'Linux version 6.6.36 (b@h)' }, { line: 2000, id: 'linux', text: 'Linux version 6.6.36 (b@h)' }, { line: 4000, id: 'spl', text: 'U-Boot SPL 2022.10' }, { line: 4050, id: 'linux', text: 'Linux version 6.6.36 (b@h)' }]
       const from = Number(url.searchParams.get('fromLine') ?? 0)
-      return reply({ lines: [], matched: 0, truncated: false, total, base: 0, marks: all.filter(mark => mark.line >= from), marksTruncated: false, source: 'backend' })
+      return reply({ lines: [], matched: 0, truncated: false, total, base: 0, origin: '2026-11-10:0', marks: all.filter(mark => mark.line >= from), marksTruncated: false, source: 'backend' })
     }
     if (url.searchParams.get('hits') === '1') {
       const hits = Array.from({ length: total }, (_, i) => i).filter(i => !grep || text(i).toLowerCase().includes(grep))
-      return reply({ lines: [], matched: hits.length, truncated: false, hits, hitsTruncated: false, total, base: 0, source: 'backend' })
+      return reply({ lines: [], matched: hits.length, truncated: false, hits, hitsTruncated: false, total, base: 0, origin: '2026-11-10:0', source: 'backend' })
     }
     // Where a time range's lines are: the first one inside it and how many it holds, read no lines.
     if (url.searchParams.get('bounds') === '1') {
       const since = url.searchParams.get('since') ?? '', until = url.searchParams.get('until') ?? ''
       const inside = Array.from({ length: total }, (_, i) => i).filter(i => (!since || stampOf(i) >= since) && (!until || stampOf(i) <= until))
-      return reply({ lines: [], matched: inside.length, truncated: false, total: inside.length, ...(inside.length ? { base: inside[0] } : {}), source: 'backend' })
+      return reply({ lines: [], matched: inside.length, truncated: false, total: inside.length, ...(inside.length ? { base: inside[0] } : {}), origin: '2026-11-10:0', source: 'backend' })
     }
     // A window around where a time range starts: the lines numbered inside it, as boardd answers for `at=line:<n>`.
     if (url.searchParams.get('line') != null) {
       const n = Number(url.searchParams.get('line')), before = Number(url.searchParams.get('before') ?? 0), after = Number(url.searchParams.get('after') ?? 0)
       const from = Math.max(0, n - before), to = Math.min(total, n + after + 1)
       const numbers = Array.from({ length: to - from }, (_, i) => from + i)
-      return reply({ lines: numbers.map(text), numbers, positions: numbers.map(i => `d:${i}`), matched: numbers.length, truncated: false, total, base: 0, moreBefore: from > 0, moreAfter: to < total, source: 'backend' })
+      return reply({ lines: numbers.map(text), numbers, positions: numbers.map(i => `d:${i}`), matched: numbers.length, truncated: false, total, base: 0, origin: '2026-11-10:0', moreBefore: from > 0, moreAfter: to < total, source: 'backend' })
     }
     return reply({ lines: [text(0), text(1)], matched: 2, truncated: false, source: 'backend' })
   }
