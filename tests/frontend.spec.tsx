@@ -439,10 +439,12 @@ describe('the frontend', () => {
     // it is in the range. Choosing 全部 draws the whole log by its own size.
     fireEvent.change(document.querySelector('select[aria-label="搜索的时间范围"]') as HTMLSelectElement, { target: { value: 'all' } })
     await waitFor(() => expect(document.querySelector('.lfoot')?.textContent).toContain('共 5,000 行'), wait)
-    expect(calls.some(c => /^api\/logs\?board=boardctrl-k1-cm1&at=end/.test(c.path))).toBe(true)
+    expect(calls.some(c => /^api\/logs\?board=boardctrl-k1-cm1&meta=1/.test(c.path))).toBe(true)
     await waitFor(() => expect(screen.getByTestId('log-lines').textContent).toContain('U-Boot SPL line 4999'), wait)
     const reads = calls.filter(c => c.path.startsWith('api/logs?') && /at=line%3A/.test(c.path))
-    expect(reads.length).toBeLessThanOrEqual(2)
+    // The visible chunk and the ones read ahead around it (a chunk is 1000 lines, not the old 500-line page).
+    expect(reads.length).toBeLessThanOrEqual(8)
+    expect(reads.some(c => c.path.includes('at=line%3A4000'))).toBe(true)
     expect(document.querySelectorAll('.ll').length).toBeLessThan(300)
     // A search: boardd says where every match is, the count shows, and the next one is scrolled to and read.
     fireEvent.change(document.querySelector('.lq input') as HTMLInputElement, { target: { value: 'mmc0' } })
@@ -526,7 +528,7 @@ describe('the frontend', () => {
     // The panel: the boots, newest first, and the kinds of line to show; showing only kernels is remembered.
     fireEvent.click(rail().querySelector('.kn')!)
     const panel = () => rail().querySelector('.panel') as HTMLElement
-    expect([...panel().querySelectorAll('.boot .n')].map(n => n.textContent)).toEqual(['#3', '#2', '#1'])
+    expect([...panel().querySelectorAll('.boot .n')].map(n => n.textContent)).toEqual(['2026-11-09_22-00-00-bob-sdk-k1x-load-刷内核', '2026-11-10_09-00-00-unknown-manual', '2026-11-10_08-00-00-alice-reset-调试'])
     fireEvent.click(within(panel()).getByRole('button', { name: 'U-Boot SPL', pressed: true }))
     await waitFor(() => expect(rail().querySelectorAll('.tick').length).toBe(3), wait)
     expect(JSON.parse(localStorage.getItem('boardlab.boots.shown')!)).toEqual({ 'boardctrl-k1-cm1.die0': ['spl'] })
@@ -538,6 +540,45 @@ describe('the frontend', () => {
     go('#/board/boardctrl-k1-cm1')
     await waitFor(() => expect(document.querySelector('.logwrap .lboots')?.querySelectorAll('.tick').length).toBe(3), wait)
     localStorage.removeItem('boardlab.boots.shown')
+    go('#/')
+  })
+
+  it('lists boot records in the range picker, filters them by date, and picks a boot as the log range', async () => {
+    go('#/board/boardctrl-k1-cm1')
+    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K1-CM1'), wait)
+    fireEvent.click(await button('日志'))
+    const picker = () => document.querySelector('select[aria-label="搜索的时间范围"]') as HTMLSelectElement
+    await waitFor(() => expect(picker()?.querySelectorAll('optgroup[label="历史启动"] option').length).toBe(3), wait)
+    const names = [...picker().querySelectorAll('optgroup option')].map(option => option.textContent)
+    expect(names).toContain('2026-11-10_08-00-00-alice-reset-调试')
+    // The date picker filters the boot list to one day.
+    const day = () => document.querySelector('select[aria-label="按日期筛选启动"]') as HTMLSelectElement
+    fireEvent.change(day(), { target: { value: '2026-11-10' } })
+    await waitFor(() => expect(picker().querySelectorAll('optgroup option').length).toBe(2), wait)
+    expect([...picker().querySelectorAll('optgroup option')].map(option => option.textContent)).not.toContain('2026-11-09_22-00-00-bob-sdk-k1x-load-刷内核')
+    // Picking a boot narrows the list to that boot's lines (one read of its window, then the rows in view).
+    fireEvent.change(picker(), { target: { value: 'boot:b-2' } })
+    await waitFor(() => expect(document.querySelector('.lfoot')?.textContent).toContain('这段时间 2,000 行'), wait)
+    await waitFor(() => expect(document.querySelector('.ll[data-line="2000"]')).toBeTruthy(), wait)
+    expect(document.querySelector('.lfoot')?.textContent).toContain('这段时间 2,000 行')
+    go('#/')
+  })
+
+  it('keeps the rendered lines while jumping to a boot whose chunk is still on its way', async () => {
+    go('#/board/boardctrl-k1-cm1')
+    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K1-CM1'), wait)
+    fireEvent.click(await button('日志'))
+    await waitFor(() => expect(document.querySelector('.ll[data-line="4999"]')).toBeTruthy(), wait)
+    // The log has no cached lines for the old chunk yet: the jump asks for it once and shows a hint, keeping what is
+    // on screen until the lines arrive (no blank numbered rows).
+    const before = calls.filter(c => c.path.startsWith('api/logs?') && /at=line%3A0&/.test(c.path)).length
+    // The jump reads the target's chunk; while it is on its way the hint shows and the list is not blanked.
+    fireEvent.click(document.querySelector('.logwrap .lboots .tick') as HTMLElement)
+    await waitFor(() => expect(document.querySelector('.ll[data-line="100"]')).toBeTruthy(), wait)
+    await waitFor(() => expect(document.querySelector('.lfoot')?.textContent).toContain('5,000 行'), wait)
+    expect(document.querySelectorAll('.ll.pending').length).toBe(0)
+    expect(document.querySelector('.logwrap .loading')).toBeNull()
+    expect(calls.filter(c => c.path.startsWith('api/logs?') && /at=line%3A0&/.test(c.path)).length).toBeGreaterThanOrEqual(before)
     go('#/')
   })
 

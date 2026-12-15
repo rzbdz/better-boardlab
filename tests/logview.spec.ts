@@ -72,7 +72,8 @@ describe('the pages of a log', () => {
     const pages = new LogPages(fake.read)
     pages.show(0, PAGE * (KEEP_PAGES + 10))
     await pages.need(0, PAGE)
-    for (let page = 1; page <= KEEP_PAGES + 5; page++) { pages.line(0); await pages.need(page * PAGE, page * PAGE + 1) }
+    // Touching a chunk (as reading it again does) keeps it in the LRU; drawing only reads.
+    for (let page = 1; page <= KEEP_PAGES + 5; page++) { await pages.need(0, 1); await pages.need(page * PAGE, page * PAGE + 1) }
     // The first page was used all along, so it stays; the ones read and left behind went.
     expect(pages.line(0)).not.toBeNull()
     expect(pages.line(PAGE)).toBeNull()
