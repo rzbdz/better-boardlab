@@ -8,10 +8,13 @@ import type { DatabaseSync } from 'node:sqlite'
 import type { BoardEvent, Busy } from '../shared/types.ts'
 import { BoardError, BusyError, CancelledError } from './errors.ts'
 import { addColumn } from './db.ts'
-import { alive, BEAT_MS, requestedRun, RunStore, type RunRow } from './runs.ts'
+import { alive, BEAT_MS, MAX_LOG_TOTAL, requestedRun, RunStore, type RunRow } from './runs.ts'
 
-/** What a run is told about itself: its id, and how to report the backend's own handle on it (`Backend.follow`). */
-export interface RunContext { id: string, handle(handle: string): void }
+/**
+ * What a run is told about itself: its id, how to report the backend's own handle on it (`Backend.follow`), the tool
+ * (`source`) whose complete log lines (`line`) follow, and one log line itself (command sequences and their output).
+ */
+export interface RunContext { id: string, run: string, handle(handle: string): void, source(name: string | null): void, line(text: string): void }
 
 export interface KernelOptions {
   db: DatabaseSync
@@ -44,9 +47,13 @@ export class Kernel {
     this.db = options.db
     this.now = options.now ?? Date.now
     this.alive = options.alive ?? alive
-    this.runs = new RunStore(this.db, this.now)
+    this.runs = new RunStore(this.db, this.now, () => {
+      const set = Number(this.setting('logs.maxBytes'))
+      return Number.isFinite(set) && set > 0 ? set : MAX_LOG_TOTAL
+    })
     this.sleep = options.sleep ?? (ms => new Promise(resolve => setTimeout(resolve, ms)))
     this.events.setMaxListeners(100)
+    try { this.runs.trimLogs() } catch { /* a log trim must never keep boardd from starting */ }
   }
 
   /** What is being done to each board right now (`doing`). */
@@ -131,7 +138,17 @@ export class Kernel {
     changed()
     const cancelled = () => stop.signal.aborted && stop.signal.reason instanceof CancelledError && !stop.signal.reason.refused ? stop.signal.reason : null
     try {
-      const result = await run(text => { entry.line = text; this.runs.line(id, text); changed() }, stop.signal, { id, handle: handle => this.runs.handle(id, handle) })
+      let source: string | null = null
+      const context: RunContext = {
+        id,
+        run: id,
+        handle: handle => this.runs.handle(id, handle),
+        source: name => { source = name },
+        line: text => {
+          try { this.runs.log(id, source, text) } catch { /* a log line must never fail the run */ }
+        },
+      }
+      const result = await run(text => { entry.line = text; this.runs.line(id, text); changed() }, stop.signal, context)
       this.runs.end(id, 'succeeded', said(result), entry.line)
       return result
     } catch (error) {

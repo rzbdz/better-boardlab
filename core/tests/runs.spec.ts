@@ -193,4 +193,53 @@ describe('runs', () => {
     expect(Date.parse(svc.kernel.runs.get('client-run-0006')!.beat!)).toBe(Date.parse(first) + 20_000)
     flashes[0]!.ok(); await running
   })
+
+  it('keeps a run\'s complete log from what its backend reports, read after a seq and marked truncated when cut', async () => {
+    const lines: string[] = []
+    let end!: () => void
+    const fake: Backend = {
+      kind: '测试', relay: { reset: async () => {}, enterDownload: async () => {} }, serial: { open: async () => { throw new Error('none') } },
+      download: { stage: async () => 'OKAY', present: async () => true },
+      builds: {
+        boot: async () => '',
+        flash: (_c, _t, _p, progress, _s, report) => new Promise<string>(resolve => {
+          report?.source?.('tool-a')
+          report?.line?.('$ tool-a flash rootfs')
+          report?.line?.('flashing rootfs')
+          report?.handle('job-9')
+          end = () => resolve('written')
+        }),
+      },
+    }
+    const svc = lab(fake)
+    const { running } = await flash(svc, 'client-run-0010')
+    const during = await call(svc, 'GET', '/api/run/log', 'claude:s1', {}, 'id=client-run-0010') as { lines: Array<{ seq: number, source: string | null, text: string }>, status: string, next: number, truncated: boolean }
+    expect(during).toMatchObject({ status: 'running', truncated: false })
+    expect(during.lines.map(line => [line.source, line.text])).toEqual([['tool-a', '$ tool-a flash rootfs'], ['tool-a', 'flashing rootfs']])
+    // Only the lines after a seq: a page following the log reads what it has not seen.
+    const after = await call(svc, 'GET', '/api/run/log', 'claude:s1', {}, `id=client-run-0010&since=${during.lines[0]!.seq}`) as typeof during
+    expect(after.lines.map(line => line.text)).toEqual(['flashing rootfs'])
+    // A source change marks the lines that follow.
+    end(); await running
+    const done = await call(svc, 'GET', '/api/run/log', 'claude:s1', {}, 'id=client-run-0010') as typeof during
+    expect(done.status).toBe('succeeded')
+    // The history record points at the run its detail reads.
+    expect(svc.boards.detail('b1').actions[0]!.data).toMatchObject({ run: 'client-run-0010' })
+    await expect(call(svc, 'GET', '/api/run/log', 'claude:s1', {}, 'id=nothing-like-it')).rejects.toThrow(/没有这次运行的日志/)
+  })
+
+  it('keeps all run logs within the global quota and drops the oldest run\'s log first', () => {
+    const svc = lab(backend().fake)
+    const logs = svc.kernel.runs
+    svc.kernel.runs.start({ id: 'run-old-0001', boards: ['b1'], kind: 'boot', label: '启动', by: 'x', since: '2026-01-01T00:00:00.000Z', cancellable: false, boot: 'b', pid: 1 })
+    svc.kernel.runs.start({ id: 'run-new-0002', boards: ['b1'], kind: 'boot', label: '启动', by: 'x', since: '2026-01-02T00:00:00.000Z', cancellable: false, boot: 'b', pid: 1 })
+    logs.log('run-old-0001', 'tool-a', 'x'.repeat(60))
+    logs.log('run-new-0002', 'tool-b', 'y'.repeat(60))
+    // A quota of 100 bytes: the older run's log goes, and its run says it was truncated; the newer stays.
+    svc.kernel.setSetting('logs.maxBytes', '100')
+    logs.trimLogs()
+    expect(svc.kernel.runs.logOf('run-old-0001')).toMatchObject({ lines: [], truncated: true })
+    expect(svc.kernel.runs.logOf('run-new-0002')!.lines).toHaveLength(1)
+    expect(svc.kernel.runs.logOf('run-new-0002')!.lines[0]).toMatchObject({ source: 'tool-b', text: 'y'.repeat(60) })
+  })
 })

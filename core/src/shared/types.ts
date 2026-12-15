@@ -81,6 +81,26 @@ export interface Run {
   endedAt: string | null
 }
 
+/** One line of a run's complete log: the backend's command sequences and their output, as it reported them. */
+export interface RunLogLine {
+  seq: number
+  at: string
+  /** The backend's own name for the tool that wrote this line (a flasher, say), or null when it gave none. */
+  source: string | null
+  text: string
+}
+
+/** A run's log as `GET /api/run/log` answers: lines after `since`, how the run stands, and whether earlier lines were dropped. */
+export interface RunLog {
+  id: string
+  status: RunStatus
+  lines: RunLogLine[]
+  /** Whether some earlier lines are gone (the per-run bound, or the global log quota). */
+  truncated: boolean
+  /** The seq to pass as `since` for the next read. */
+  next: number
+}
+
 export interface Chip {
   board: string
   die: string

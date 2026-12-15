@@ -107,6 +107,16 @@ export function coreEndpoints(lab: BoardLab): Endpoint[] {
       },
     },
     {
+      method: 'GET', path: '/api/run/log', about: '一次运行的完整日志（后端上报的命令序列和输出）：id 运行编号，since 只要 seq 大于它的行',
+      handle: ({ query }) => {
+        const id = required(query.get('id'), 'id')
+        const since = Math.max(0, Math.floor(Number(query.get('since') ?? 0) || 0))
+        const log = lab.kernel.runs.logOf(id, since)
+        if (!log) throw new BoardError('not-found', `没有这次运行的日志：${id}`)
+        return log
+      },
+    },
+    {
       method: 'GET', path: '/api/history', about: '最近的操作和锁（kind 只看一种；limit 多少条）',
       handle: ({ query }) => lab.history(Math.min(Math.max(Number(query.get('limit') ?? 200) || 200, 1), 2000), query.get('kind')),
     },
@@ -235,7 +245,7 @@ export function coreEndpoints(lab: BoardLab): Endpoint[] {
         const name = board(body)
         // A backend that runs the whole boot itself stops it if it says so; boardd's own file-by-file boot stops between files.
         const operation = lab.backends.route(name).backend.download.boot ? 'boot' as const : true
-        return { output: await doing(name, 'boot', '启动中', caller.holder, body, signal => lab.download.boot(name, who(caller.holder, body), { die: body.die, files: body.files, noReset: body.noReset === true }, signal), true, operation) }
+        return { output: await doing(name, 'boot', '启动中', caller.holder, body, (signal, line, context) => lab.download.boot(name, who(caller.holder, body), { die: body.die, files: body.files, noReset: body.noReset === true }, signal, line, context), true, operation) }
       },
     },
     {

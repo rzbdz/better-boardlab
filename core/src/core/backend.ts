@@ -252,7 +252,7 @@ export interface DownloadCapability {
    * `noReset` is a board a person left waiting in its download mode: the run continues into it instead of resetting
    * the board first. A backend that cannot see that state refuses with its own message rather than resetting anyway.
    */
-  boot?(config: LabConfig, target: BoardTarget, files: BootFile[], timing: PortTiming, signal?: AbortSignal, noReset?: boolean): Promise<string>
+  boot?(config: LabConfig, target: BoardTarget, files: BootFile[], timing: PortTiming, signal?: AbortSignal, noReset?: boolean, progress?: Progress, report?: RunReport): Promise<string>
 }
 
 /** The boards of a backend that lists them itself; the rest register boards through boardd. */
@@ -373,7 +373,15 @@ export interface PackageKinds { schemes: string[], suffixes: string[] }
  * How a long run tells boardd the backend's own name for it (a host's job id), as soon as it has one: a boardd that
  * restarts while the run goes on follows it again by that handle (`Backend.follow`). Core keeps it as it is given.
  */
-export interface RunReport { handle(handle: string): void }
+export interface RunReport {
+  handle(handle: string): void
+  /** The id of the run this report belongs to, when core started it: a history record points at it. */
+  run?: string
+  /** The tool whose output the lines that follow come from, as the backend names it (a flasher, say); null when none. */
+  source?(name: string | null): void
+  /** One line of the run's complete log (command sequences and their output), beside the progress summaries. */
+  line?(text: string): void
+}
 
 export interface BuildsCapability {
   /** The ways this backend starts a board from a build (an SDK's load and flash, say); absent: the backend keeps the
@@ -483,7 +491,7 @@ export interface Backend {
    * said when it succeeded, throw when it failed (a `CancelledError` when it was cancelled). `signal` aborts when someone
    * cancels it. A backend without this leaves such a run marked interrupted.
    */
-  follow?(config: LabConfig, target: BoardTarget, handle: string, progress: Progress, signal: AbortSignal): Promise<string>
+  follow?(config: LabConfig, target: BoardTarget, handle: string, progress: Progress, signal: AbortSignal, report?: RunReport): Promise<string>
   news?: NewsCapability
   /** A backend whose own record names the board: renaming it there too. */
   rename?: RenameCapability

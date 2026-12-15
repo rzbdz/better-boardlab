@@ -10,7 +10,7 @@ import { Duplex } from 'node:stream'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import type {
-  BoardChannels, BoardDetail, BoardStep, BuildMethod, ConsoleTail, DebugPath, DebugResult, DiscoveryContext, DiscoveryMethod, LabPorts, LabSettings, BootMark, Lease, FlashPlan, LockResult, LogResult, Market, MarketListing, MarketSearch, MarketTarget, Run, SendResult, State,
+  BoardChannels, BoardDetail, BoardStep, BuildMethod, ConsoleTail, DebugPath, DebugResult, DiscoveryContext, DiscoveryMethod, LabPorts, LabSettings, BootMark, Lease, FlashPlan, LockResult, LogResult, Market, MarketListing, MarketSearch, MarketTarget, Run, RunLog, SendResult, State,
 } from './types.ts'
 import { CLIENT_RELEASE_HEADER, clientRelease, RELEASE_BEHIND_HEADER } from './release.ts'
 
@@ -369,6 +369,8 @@ export class BoardsClient {
 
   /** A run's state by its id (`GET /api/run`). */
   run(id: string) { return this.call<Run>('GET', `/api/run?id=${encodeURIComponent(id)}`) }
+  /** A run's complete log, the lines after sequence `since` (`GET /api/run/log`). */
+  runLog(id: string, since = 0) { return this.call<RunLog>('GET', `/api/run/log?id=${encodeURIComponent(id)}&since=${since}`) }
 
   /**
    * Follow run `id` to its end, after the connection that started it dropped (`lost`): its output when it succeeded;

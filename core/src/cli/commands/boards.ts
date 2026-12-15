@@ -346,15 +346,24 @@ const commands: Command[] = [
       const detail = await client.board(board)
       const actions = kinds.length ? detail.actions.filter(action => kinds.includes(action.kind)) : detail.actions
       const shown = limit ? actions.slice(0, limit) : actions
+      const logs = new Map<string, string[]>()
+      if (flags.has('verbose')) {
+        for (const action of shown) {
+          const run = action.data?.run
+          if (typeof run !== 'string' || logs.has(run)) continue
+          // The complete log the backend reported for the run (commands and output); a boardd without it falls back to the record.
+          try { logs.set(run, (await client.runLog(run)).lines.map(line => line.source ? `[${line.source}] ${line.text}` : line.text)) } catch { logs.set(run, []) }
+        }
+      }
       out({ board, actions: shown }, () => {
         if (!shown.length) { console.error(`${board} 还没有记录${kind ? `（${kind}）` : ''}`); return }
         for (const action of shown) {
           const detail = action.detail ? ` ${action.detail}` : ''
           console.log(`${action.at}  ${action.actor}  ${actionTitle(action)}${detail}${action.ok ? '' : `  失败：${action.message ?? ''}`}`)
-          // The output a run kept in its record (feedback #107): `--verbose` prints it under the action, indented.
-          if (flags.has('verbose') && action.ok && action.message) {
-            for (const line of action.message.split('\n')) console.log(`    ${line}`)
-          }
+          // The complete log of the run, or the output its record kept (feedback #107): `--verbose` prints it under the action, indented.
+          const run = action.data?.run
+          const lines = typeof run === 'string' && logs.get(run)?.length ? logs.get(run)! : flags.has('verbose') && action.ok && action.message ? action.message.split('\n') : []
+          if (lines.length) for (const line of lines) console.log(`    ${line}`)
         }
         console.error(`${shown.length} 条${detail.actions.length > shown.length ? `，共 ${detail.actions.length} 条（--limit 看更多）` : ''}`)
       })

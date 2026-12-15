@@ -45,7 +45,7 @@ function follower(lab: BoardLab, row: RunRow): (() => Promise<string>) | null {
   const detail = `${row.label.replace(/中$/, '')}（boardd 重启后接着跟）`
   return async () => {
     try {
-      const output = await lab.kernel.doing([board], row.kind, row.label, row.by, (line, signal) => follow.call(route.backend, route.config, route.target, row.handle!, lab.download.follow(board, line), signal),
+      const output = await lab.kernel.doing([board], row.kind, row.label, row.by, (line, signal, context) => follow.call(route.backend, route.config, route.target, row.handle!, lab.download.follow(board, line), signal, context),
         { resume: { id: row.id, since: row.since }, cancellable: row.cancellable })
       lab.kernel.record(row.by, board, row.kind, detail, true, null, null, { title: row.label.replace(/中$/, '') })
       return output

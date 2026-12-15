@@ -88,7 +88,7 @@ export class Download {
    * CLI sent. A backend that declares `backendFiles` can also fetch an HTTP(S) URL or read `host:/absolute/path`
    * itself. Anything else is a file on this machine. Never flashes.
    */
-  async boot(board: string, caller: Caller, input: { die?: string, files: string[], noReset?: boolean }, signal?: AbortSignal): Promise<string> {
+  async boot(board: string, caller: Caller, input: { die?: string, files: string[], noReset?: boolean }, signal?: AbortSignal, line?: (text: string) => void, report?: RunReport): Promise<string> {
     const lease = this.lab.locks.authorize(board, caller)
     this.wired(board)
     const { board: target, chip, route } = this.port(board, input.die)
@@ -119,14 +119,14 @@ export class Download {
       // The backend runs the whole sequence, under its own busy guard and log.
       const names = files.map((file, index) => `${index + 1}/${files.length} ${basename(file.path)} ${file.sha256.slice(0, 12) || '板卡主机取文件'}`).join('，')
       try {
-        const output = await download.boot(route.config, route.target, files, this.timing, signal, input.noReset === true)
-        this.lab.kernel.record(lease.holder, board, 'boot', `${chip.die}: ${names}`, true, files.map(file => file.path).join(' '), null, { title: '内存启动' })
+        const output = await download.boot(route.config, route.target, files, this.timing, signal, input.noReset === true, this.follow(board, line), report)
+        this.lab.kernel.record(lease.holder, board, 'boot', `${chip.die}: ${names}`, true, files.map(file => file.path).join(' '), runData(null, report), { title: '内存启动' })
         return [...listing, output].join('\n')
       } catch (error) {
         const failure = failed(error, signal, '实验室没能内存启动：')
         const why = this.unreachable(board)
         const message = why ? `${failure.message}（${why}）` : failure.message
-        this.lab.kernel.record(lease.holder, board, 'boot', `${chip.die}: ${names}`, false, message, null, { title: '内存启动' })
+        this.lab.kernel.record(lease.holder, board, 'boot', `${chip.die}: ${names}`, false, message, runData(null, report), { title: '内存启动' })
         throw why ? new BoardError(failure.code, message) : failure
       } finally { this.unknown(board) }
     }
@@ -214,13 +214,13 @@ export class Download {
     this.wired(board)
     try {
       const output = await builds.boot(route.config, route.target, { sdk: input.sdk, method, variant: input.variant ?? null, brk: input.brk ?? null, bootArgs: input.bootArgs ?? null }, this.follow(board, line), signal, report)
-      this.lab.kernel.record(lease.holder, board, kind, detail, true, logged(output), null, { title })
+      this.lab.kernel.record(lease.holder, board, kind, detail, true, logged(output), runData(null, report), { title })
       return output
     } catch (error) {
       const failure = failed(error, signal, `${input.sdk} ${title}没有成功：`)
       const why = this.unreachable(board)
       const message = why ? `${failure.message}（${why}）` : failure.message
-      this.lab.kernel.record(lease.holder, board, kind, detail, false, message, null, { title })
+      this.lab.kernel.record(lease.holder, board, kind, detail, false, message, runData(null, report), { title })
       throw why ? new BoardError(failure.code, message) : failure
     } finally { this.ended(board) }
   }
@@ -264,19 +264,20 @@ export class Download {
     // (An uploaded file is one this boardd still has: a `data` that only names a sha256 would leave a record pointing
     // at a file later cleaned up, so only a link and a market image keep one; a file's own text keeps what it was.)
     const keep = input.image ? { image: input.image } : input.url ? { url: what } : null
-    const data = keep ? { package: { ...keep, ...(pkg.flasher ? { flasher: pkg.flasher } : {}), ...(partitions ? { partitions } : {}) } } : null
+    const data = (keep ? { package: { ...keep, ...(pkg.flasher ? { flasher: pkg.flasher } : {}), ...(partitions ? { partitions } : {}) } } : null) as Record<string, unknown> | null
+    const recorded = runData(data, report)
     let output: string
     // A file of the store stays while its flash reads it, however long ago it was sent.
     const release = pkg.path ? this.lab.files.hold(pkg.path) : () => {}
     this.wired(board)
     try {
       output = await builds.flash!(route.config, route.target, pkg, this.follow(board, line), signal, report)
-      this.lab.kernel.record(lease.holder, board, 'flash', detail, true, logged(output), data, { title: '刷机包' })
+      this.lab.kernel.record(lease.holder, board, 'flash', detail, true, logged(output), recorded, { title: '刷机包' })
     } catch (error) {
       const failure = failed(error, signal, `${detail} 没有刷成功：`)
       const why = this.unreachable(board)
       const message = why ? `${failure.message}（${why}）` : failure.message
-      this.lab.kernel.record(lease.holder, board, 'flash', detail, false, message, data, { title: '刷机包' })
+      this.lab.kernel.record(lease.holder, board, 'flash', detail, false, message, recorded, { title: '刷机包' })
       throw why ? new BoardError(failure.code, message) : failure
     } finally { release(); this.ended(board) }
     if (!input.reset) return output
@@ -350,6 +351,12 @@ export class Download {
     this.lab.relay.attend(board, null)
     this.unknown(board)
   }
+}
+
+/** An action's payload with the run it belongs to, so its history detail can read the run's complete log. */
+function runData(data: Record<string, unknown> | null, report?: RunReport): Record<string, unknown> | null {
+  if (!report?.run) return data
+  return { ...(data ?? {}), run: report.run }
 }
 
 /** What a way is called: the backend's title for it, or the contract's own two names when it reports none. */

@@ -11,7 +11,7 @@ import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, re
 import { basename, dirname, join } from 'node:path'
 import type { DatabaseRestore } from '../shared/types.ts'
 
-const SCHEMA_VERSION = 13
+const SCHEMA_VERSION = 14
 
 export interface OpenOptions {
   /** Check the file first and, when it fails, restore it from the newest good copy in this directory (see `recoverDatabase`). */
@@ -80,6 +80,11 @@ export function openDatabase(file: string, options: OpenOptions = {}): DatabaseS
     CREATE TABLE IF NOT EXISTS run_boards (
       run TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE, board TEXT NOT NULL, PRIMARY KEY(board, run)
     );
+    -- Version 14: each run's complete log, as its backend reported it (command sequences and their output).
+    CREATE TABLE IF NOT EXISTS run_logs (
+      run TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE, seq INTEGER NOT NULL, at TEXT NOT NULL,
+      source TEXT, text TEXT NOT NULL, PRIMARY KEY(run, seq)
+    );
     -- Firmware used to be registered here; a release's now ships in firmware/ and a vendor's comes from a module.
     DROP TABLE IF EXISTS images;
   `)
@@ -108,6 +113,8 @@ export function openDatabase(file: string, options: OpenOptions = {}): DatabaseS
   // Version 13: what to call the action's kind to a person, in the words of whoever recorded it (see `Action.title`).
   // A row from before has none: a reader falls back to its kind.
   addColumn(db, 'actions', 'title', 'TEXT')
+  // Version 14: whether earlier lines of a run's log were dropped (its per-run bound or the global log quota).
+  addColumn(db, 'runs', 'log_truncated', 'INTEGER NOT NULL DEFAULT 0')
   db.exec(`PRAGMA user_version=${SCHEMA_VERSION}`)
   // A restore loses what changed after the copy: it is written down in the database it made, so boardd reports it (in
   // its state, to the page and `boardlab status`) until someone has seen it, not only in a log nobody reads.

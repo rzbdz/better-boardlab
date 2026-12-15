@@ -5,7 +5,7 @@
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { DatabaseSync } from 'node:sqlite'
-import type { Run, RunStatus } from '../shared/types.ts'
+import type { Run, RunLog, RunLogLine, RunStatus } from '../shared/types.ts'
 
 /** The ids a client may choose for a run it starts (`x-boards-run`); any other is replaced by one boardd makes. */
 export const RUN_ID = /^[A-Za-z0-9_-]{8,64}$/
@@ -25,6 +25,14 @@ export function withRunId<T>(id: string | null | undefined, handle: () => T): T 
 const KEPT = 10
 /** A run's progress line is written at most this often (the latest one is written when it ends). */
 const LINE_MS = 2000
+/** What one run's complete log may hold before its oldest lines go. */
+export const MAX_LOG_BYTES = 4 * 1024 * 1024
+/** How much all run logs together keep when `logs.maxBytes` does not say: the oldest runs' logs go first. */
+export const MAX_LOG_TOTAL = 64 * 1024 * 1024
+/** A run's log is kept this long after it ended (the same week a console log keeps, like serial-mux's default). */
+export const LOG_KEEP_MS = 7 * 86_400_000
+/** The longest single log line kept (a long line is cut, it is a progress/output line, not a file). */
+export const LOG_LINE_MAX = 16 * 1024
 
 /** A boardd running a run writes down that it still does this often (`Kernel` beats while it runs any). */
 export const BEAT_MS = 15_000
@@ -42,9 +50,79 @@ export function alive(pid: number): boolean {
 
 export class RunStore {
   private readonly written = new Map<string, number>()
-  constructor(private readonly db: DatabaseSync, private readonly now: () => number) {}
+  /** The next seq and bytes held, per run that logged in this process. */
+  private readonly logSeq = new Map<string, number>()
+  private readonly logBytes = new Map<string, number>()
+  private prunedAt = 0
+  constructor(private readonly db: DatabaseSync, private readonly now: () => number, private readonly totalQuota: () => number = () => MAX_LOG_TOTAL) {}
 
   private iso() { return new Date(this.now()).toISOString() }
+
+  /** Append one line to a run's complete log; past the run's bound its oldest lines go, past the quota the oldest runs' logs go. */
+  log(id: string, source: string | null, text: string) {
+    const line = text.length > LOG_LINE_MAX ? `${text.slice(0, LOG_LINE_MAX)} …` : text
+    const at = this.iso()
+    let seq = this.logSeq.get(id) ?? 0
+    let held = this.logBytes.get(id) ?? 0
+    if (!seq) {
+      const row = this.db.prepare('SELECT MAX(seq) AS seq, COALESCE(SUM(LENGTH(text)), 0) AS bytes FROM run_logs WHERE run=?').get(id)
+      seq = Number(row?.seq ?? 0); held = Number(row?.bytes ?? 0)
+    }
+    this.db.prepare('INSERT INTO run_logs(run, seq, at, source, text) VALUES(?,?,?,?,?)').run(id, seq + 1, at, source, line)
+    this.logSeq.set(id, seq + 1)
+    const size = Buffer.byteLength(line)
+    held += size
+    // The run's own bound: drop its oldest lines until it fits.
+    let cut = false
+    while (held > MAX_LOG_BYTES) {
+      const old = this.db.prepare('SELECT seq FROM run_logs WHERE run=? ORDER BY seq LIMIT 1').get(id)
+      if (!old) break
+      const row = this.db.prepare('SELECT text FROM run_logs WHERE run=? AND seq=?').get(id, old.seq)
+      held -= row ? Buffer.byteLength(String(row.text)) : 0
+      this.db.prepare('DELETE FROM run_logs WHERE run=? AND seq=?').run(id, old.seq)
+      cut = true
+    }
+    if (cut) this.db.prepare('UPDATE runs SET log_truncated=1 WHERE id=?').run(id)
+    this.logBytes.set(id, Math.max(0, held))
+    // The global quota (and the age policy), checked every so often: the oldest runs' logs go first.
+    const now = this.now()
+    if (now - this.prunedAt > 5000) {
+      this.prunedAt = now
+      this.trimLogs()
+    }
+  }
+
+  /** Keep all run logs within the quota and the age policy: the oldest runs' logs go first, marked truncated on their run. */
+  trimLogs() {
+    this.db.prepare("DELETE FROM run_logs WHERE run IN (SELECT id FROM runs WHERE status != 'running' AND ended_at IS NOT NULL AND ended_at < ?)").run(new Date(this.now() - LOG_KEEP_MS).toISOString())
+    this.db.prepare('UPDATE runs SET log_truncated=1 WHERE log_truncated=0 AND id IN (SELECT run FROM run_logs) AND NOT EXISTS (SELECT 1 FROM run_logs l WHERE l.run=runs.id AND l.seq=1)')
+    const quota = Math.max(0, this.totalQuota())
+    let total = Number(this.db.prepare('SELECT COALESCE(SUM(LENGTH(text)), 0) AS n FROM run_logs').get()?.n ?? 0)
+    if (total <= quota) return
+    const runs = this.db.prepare(`SELECT l.run AS run, MAX(r.since) AS since, SUM(LENGTH(l.text)) AS bytes FROM run_logs l JOIN runs r ON r.id=l.run GROUP BY l.run ORDER BY since ASC`).all()
+    const drop: string[] = []
+    for (const row of runs) {
+      if (total <= quota) break
+      total -= Number(row.bytes ?? 0)
+      drop.push(String(row.run))
+    }
+    const del = this.db.prepare('DELETE FROM run_logs WHERE run=?')
+    const cut = this.db.prepare('UPDATE runs SET log_truncated=1 WHERE id=?')
+    for (const run of drop) { del.run(run); cut.run(run); this.logSeq.delete(run); this.logBytes.delete(run) }
+    // A run's own bound may have cut its first line before its quota trim: tell a reader its start is gone.
+    this.db.prepare('UPDATE runs SET log_truncated=1 WHERE log_truncated=0 AND id IN (SELECT l.run FROM run_logs l WHERE l.seq > 1)').run()
+  }
+
+  /** A run's complete log after `since` (seq > since), its status and whether earlier lines are gone. */
+  logOf(id: string, since = 0): RunLog | null {
+    const row = this.db.prepare('SELECT status, log_truncated FROM runs WHERE id=?').get(id)
+    if (!row) return null
+    const lines = this.db.prepare('SELECT seq, at, source, text FROM run_logs WHERE run=? AND seq>? ORDER BY seq').all(id, since)
+      .map(item => ({ seq: Number(item.seq), at: String(item.at), source: item.source === null || item.source === undefined ? null : String(item.source), text: String(item.text) } as RunLogLine))
+    const last = lines.at(-1)?.seq ?? since
+    const truncated = Number(row.log_truncated ?? 0) === 1 || (since === 0 && Number(this.db.prepare('SELECT MIN(seq) AS m FROM run_logs WHERE run=?').get(id)?.m ?? 1) > 1)
+    return { id, status: String(row.status) as RunStatus, lines, truncated, next: last }
+  }
 
   /** Write a run down as started; false when the id is already written (another run, or one boardd kept: never reused). */
   start(run: { id: string, boards: string[], kind: string, label: string, by: string, since: string, cancellable: boolean, boot: string, pid: number }): boolean {
