@@ -6,7 +6,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { bootMarks, forgetBootMarks } from '../src/ui/boots.ts'
-import { forgetLogCopy, logCopy, prepareLog, refreshLogCopy } from '../src/ui/logcache.ts'
+import { cachedPage, fillRange, forgetLogCopy, logCopy, prepareLog, refreshLogCopy, sessionReader } from '../src/ui/logcache.ts'
 import { forgetChunkStorage } from '../src/ui/logstore.ts'
 import { CHUNK, LogPages, PAGE } from '../src/ui/logview.ts'
 
@@ -190,5 +190,53 @@ describe('the board\'s copy of its last day of log', () => {
     await refreshLogCopy('board-b')
     expect(logCopy('board-b')).toBeNull()
     expect(fake.asked).toEqual([])
+  })
+})
+
+describe('the session read scheduler', () => {
+  it('answers rows in view before the background fill and does not spin on a failing window', async () => {
+    const total = 25_000
+    const started: string[] = []
+    const failing = new Set<number>([3])
+    let release = () => {}
+    const held = new Promise<void>(done => { release = done })
+    globalThis.fetch = vi.fn(async (input: string | URL | Request) => {
+      const url = new URL(String(input), 'http://localhost/')
+      const q = url.searchParams
+      const json = (value: unknown) => new Response(JSON.stringify(value), { headers: { 'content-type': 'application/json' } })
+      if (url.pathname.endsWith('/api/boots')) return json({ board: q.get('board'), boots: [] })
+      if (url.pathname.endsWith('/api/boot-marks')) return json([])
+      if (q.get('bounds') === '1') return json({ lines: [], matched: total, truncated: false, total, base: 0, source: 'backend', origin: 'o' })
+      if (q.get('at') == null) return json({ lines: [], matched: 0, truncated: false, total, base: 0, source: 'backend' })
+      const at = q.get('at')!
+      const start = Number(at.slice('line:'.length))
+      const w = Math.floor(start / (CHUNK * 5))
+      started.push(at)
+      await held
+      if (failing.has(w)) return new Response(JSON.stringify({ error: 'boom' }), { status: 500, headers: { 'content-type': 'application/json' } })
+      const after = Number(q.get('after') ?? 0)
+      const from = start, to = Math.max(from, Math.min(total, start + after + 1))
+      const numbers = Array.from({ length: to - from }, (_, i) => from + i)
+      return json({ lines: numbers.map(n => `line ${n}`), numbers, positions: numbers.map(n => `p:${n}`), matched: numbers.length, truncated: false, total, base: 0, origin: 'o', source: 'backend' })
+    }) as unknown as typeof fetch
+    // Fill starts from the newest window; while it is blocked, a view asks for line 0 (the oldest window): that demand
+    // takes the next slot ahead of the remaining background windows.
+    fillRange('board-sched', undefined, { base: 0, total, origin: 'o' })
+    await until(() => started.length >= 2)
+    const pages = new LogPages(sessionReader('board-sched'), () => {}, page => cachedPage('board-sched', undefined, page))
+    pages.show(0, total, 'o')
+    pages.copyOf(0, total, 'o')
+    const viewRead = pages.need(0, CHUNK).catch(() => undefined)
+    await until(() => started.length >= 3)
+    release()
+    await viewRead
+    await new Promise(done => setTimeout(done, 150))
+    // The view's window is the third asked for: two background windows filled the background slots, and the demand
+    // started at once in the remaining total slot ahead of the rest of the range. The failing window 3 is tried once
+    // now, not in a tight loop.
+    expect(started.slice(0, 3)).toContain('line:0')
+    expect(started.filter(at => at === 'line:15000').length).toBe(1)
+    expect(started.length).toBeLessThanOrEqual(8)
+    release()
   })
 })

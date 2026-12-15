@@ -490,17 +490,22 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
   const shown = inView(rowAt(view.top) * ROW, view.height, ROW, pages.base, rows, Math.max(200, Math.ceil(view.height / ROW) * 2))
   useEffect(() => { pages.need(shown.from, shown.to).catch(failure => setError((failure as Error).message)) }, [pages, shown.from, shown.to, linesTick])
   // Rows about to scroll into view are read ahead, as many screens as the read time says is safe (a fast scroll reads
-  // further ahead; a slow link needs fewer screens to cover the same time).
+  // further ahead; a slow link needs fewer screens to cover the same time), and only while the tab is visible: a tab
+  // in the background neither needs the lines nor should spend the host's reads for them.
   useEffect(() => {
     if (rows <= 0) return
-    const screen = Math.max(1, Math.ceil((view.height || 400) / ROW))
-    const latency = pages.latencyMs
-    // 300 ms is a couple of screens; a second of latency asks for several; bounded so a slow backend is not flooded.
-    const screens = Math.max(2, Math.min(6, Math.ceil((latency || 200) / 150) + 1))
-    const extra = screen * screens
-    const onScroll = () => pages.prefetchAround(shown.from, shown.to, extra)
-    onScroll()
-    return () => { void onScroll }
+    const run = () => {
+      if (document.hidden) return
+      const screen = Math.max(1, Math.ceil((view.height || 400) / ROW))
+      const latency = pages.latencyMs
+      // 300 ms is a couple of screens; a second of latency asks for several; bounded so a slow backend is not flooded.
+      const screens = Math.max(2, Math.min(6, Math.ceil((latency || 200) / 150) + 1))
+      const extra = screen * screens
+      pages.prefetchAround(shown.from, shown.to, extra)
+    }
+    run()
+    document.addEventListener('visibilitychange', run)
+    return () => document.removeEventListener('visibilitychange', run)
   }, [pages, rows, view.height, shown.from, shown.to, revision])
   // The rows the view shows are read and on screen: the veil lifts only after a frame has actually painted them (so
   // it never leaves a blank grid behind or flashes an empty frame between the veil and the text). A cached view sets
@@ -539,15 +544,17 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
     const before = lastTop.current
     lastTop.current = top
     pending.current = { top, height: height_, follow: top + height_ >= height - ROW }
-    // The direction and speed of the scroll decide how far ahead to read.
+    // A scroll tells the session where the person is looking (that window is read ahead of the rest of the range).
+    // The rows about to be shown are read by the view's `need`; only a short read-ahead is started directly here, so a
+    // fast flick does not queue a screen's worth of windows behind the rows the person is looking at now.
     if (top !== before) {
       const first = pages.base + Math.floor(rowAt(top)), last = pages.base + Math.ceil(rowAt(top + height_))
       const screen = Math.max(1, Math.ceil(height_ / ROW))
       const fast = Math.abs(top - before) > height_
       const ahead = screen * (fast ? 4 : 2)
       focusLine(board, die, Math.floor((first + last) / 2))
-      if (top > before) pages.prefetch(last, last + ahead)
-      else pages.prefetch(first - ahead, first)
+      if (top > before) pages.prefetch(last, Math.min(pages.end, last + ahead))
+      else pages.prefetch(Math.max(pages.base, first - ahead), first)
     }
     if (!frame.current) {
       frame.current = requestAnimationFrame(() => {
@@ -611,8 +618,10 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
     focusLine(board, die, number)
     if (pages.line(number)) { move(); return }
     setJumping(true)
-    pages.prefetch(row - 100, row + 100)
-    pages.need(row - 100, row + 100).then(move, move)
+    // The line's place in the list is its own number (`number - pages.base`), not a page index; a jump reads the chunk
+    // holding it and its neighbours, and `need` starts that read as foreground.
+    const from = Math.max(pages.base, number - 100), to = Math.min(pages.end, number + 101)
+    pages.need(from, to).then(move, move)
   }
   const step = (direction: 'next' | 'previous') => {
     if (!hits.length) return

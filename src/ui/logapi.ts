@@ -12,9 +12,9 @@ export const boundsOf = (board: string, die: string | undefined, span: { since?:
 }
 export const bootsOf = (board: string, die?: string) => call<LogResult & { marks?: BootLine[] }>('GET', `api/logs?${at(board, die)}&marks=1`)
 export const recordsOf = (board: string, die?: string) => call<{ board: string, die?: string, boots: BootRecord[] }>('GET', `api/boots?${at(board, die)}&limit=20000`)
-export const windowOf = (board: string, die: string | undefined, at: string, before: number, after: number) => {
+export const windowOf = (board: string, die: string | undefined, at: string, before: number, after: number, signal?: AbortSignal) => {
   const p = new URLSearchParams({ board, ...(die ? { die } : {}), at, before: String(before), after: String(after) })
-  return call<LogResult>('GET', `api/logs?${p}`)
+  return call<LogResult>('GET', `api/logs?${p}`, undefined, signal)
 }
 export const logsMeta = (board: string, die?: string) => call<LogMeta>('GET', `api/logs?${at(board, die)}&meta=1`)
 
