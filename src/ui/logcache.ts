@@ -1,177 +1,295 @@
 /**
- * A board's last day of log, read into the browser as the board's page opens, so the 日志 tab and the boot jump are
- * there when a person asks for them instead of reading chunk after chunk from boardd first.
+ * A board's log kept in the browser for the session, and across reloads in the persistent chunk store:
  *
- * The copy is per board (and chip) and lives in this module as chunks (`logview.ts`'s CHUNK), keyed by the log's
- * generation (`origin`, the stable position of its oldest kept line): the log grows at its end without changing its
- * numbering, and only when its oldest lines are purged (or the log is cut) does the generation change and the copy
- * become another log's. The copy is read tail first (the lines a person opens a log for) and then backwards, a few
- * chunks at a time, until it reaches the day or its budget; what it read is also written to the page's persistent
- * chunk store, so the next visit renders at once without a request.
+ * - `meta`, the bounds of time ranges, the boot lines and the boot records are cached in memory (stale-while-revalidate)
+ *   and in IndexedDB, so opening the log tab again — after another tab, another page, or a reload — draws at once and
+ *   fails nothing over the network to do it;
+ * - lines are cached in aligned chunks of `CHUNK` lines, read from boardd in server-aligned windows (up to `BATCH`
+ *   chunks, 5000 lines, per backend call), shared across every view of the same board, written to memory and in batches
+ *   to IndexedDB;
+ * - a selected range (the last day when a board's page opens, or the range/boot picked in the log tab) is filled in the
+ *   background from the newest chunk back, after the newest screen is there: a person scrolling anywhere in the range
+ *   finds rows already cached;
+ * - a generation (`origin`) of the log owns its chunks: while the log only grows the numbering holds; when its oldest
+ *   lines are purged (origin moves) the old chunks are dropped.
+ *
+ * Every frontend can use it: it knows nothing of pages, only boards, ranges, chunks and boot records.
  */
-import type { LogResult } from 'boardlab-core/shared/types.ts'
-import { call } from './api.ts'
-import { bootMarks, type BootLine } from './boots.ts'
-import { CHUNK, MAX_BYTES, type LocalPage } from './logview.ts'
+import type { BootLine } from './boots.ts'
+import type { BootRecord, LogMeta, LogResult } from 'boardlab-core/shared/types.ts'
+import { bootMarks } from './boots.ts'
+import { CHUNK } from './logview.ts'
 import { browserChunkStorage, chunkStorageNow, type ChunkStorage } from './logstore.ts'
+import { boundsOf, bootsOf, logsMeta, recordsOf } from './logapi.ts'
 
-/** How far back a board's page prefetches: the range the 日志 tab opens on. */
-export const PREPARE_MS = 24 * 60 * 60_000
-/** At most this much text is kept for one board, two bytes a character (the view's own bound, `MAX_BYTES`). */
-const CACHE_BYTES = MAX_BYTES
-/** The whole copy is checked again rather than served after this long: a board's log can be busy while nobody watches. */
-const FRESH_MS = 10 * 60_000
-/** Chunks read at once in the background (bounded, so the first screen is never queued behind the rest). */
-const FILL_INFLIGHT = 3
+/** A range's bounds read in flight (per scope): a view and `prepareLog` asking at once share one request. */
+const boundsReads = new Map<string, Promise<BoundsBox | null>>()
+import {
+  BATCH, BATCH_LINES, BOOTS_TTL, BOUNDS_TTL, FRESH_MS, META_TTL, PREPARE_MS, RECORDS_TTL,
+  alive, cachedPage, copyOf, copies, fill, focusLine, invalidate, keyOf, lineOf, makeCopy, notify, onCopyCreated,
+  sessionReader, view, windowContaining, type BoundsBox, type Copy, type LogCopy, type ViewState,
+} from './logsession.ts'
 
-const copies = new Map<string, Copy>()
+export { BATCH, BATCH_LINES, PREPARE_MS, cachedPage, focusLine, onLogCopy, sessionReader } from './logsession.ts'
+export type { BoundsBox, LogCopy, ViewState } from './logsession.ts'
+export { fillRange } from './logsession.ts'
 
-interface Copy {
-  key: string
-  board: string
-  die: string | undefined
-  /** The log's first line and how many it holds, as the copy's reads said. */
-  base: number
-  total: number
-  origin: string | null
-  /** The lines read, by chunk: chunk `n` holds lines `n * CHUNK` .. `n * CHUNK + CHUNK - 1`. */
-  chunks: Map<number, LocalPage['lines']>
-  /** Every boot line of the log, as `api/logs?marks=1` lists them: a jump to a boot needs no read of its own. */
-  boots: BootLine[]
-  bytes: number
-  /** Where the copy begins: the first line read (tail first, so this is the later part of the window). */
-  from: number
-  /** The time range it was read for, and when (a range's own answer, not `since` recomputed). */
-  span: { since?: string, until?: string }
-  /** Bumped every time the range is read afresh: reads begun under an older number write nothing. */
-  generation: number
-  at: number
-  /** When its size and boot lines were last asked for again (`refreshLogCopy`). */
-  refreshed: number
-  ready: Promise<void> | null
-  /** Stops the reads of a copy the page no longer wants (another board, or this one read again). */
-  stop: boolean
-  storage: ChunkStorage | null
+export function sessionOf(board: string, die?: string): LogCopy {
+  const key = keyOf(board, die)
+  let copy = copies.get(key)
+  if (!copy || copy.stop) copy = makeCopy(board, die)
+  return view(copy)
 }
 
-const keyOf = (board: string, die?: string) => `${board}\0${die ?? ''}`
-const listeners = new Set<(board: string, die?: string) => void>()
-
-/** Told whenever a board's copy has more lines (so a view drawing it can take them). Returns the unsubscribe. */
-export function onLogCopy(fn: (board: string, die?: string) => void): () => void {
-  listeners.add(fn)
-  return () => { listeners.delete(fn) }
-}
-
-/** The copy a board's page has for its log: lines by chunk, from where it starts to the log's end. */
-export interface LogCopy {
-  /** The log's size when the copy was read: line `n` of the log is line `n` of the copy. */
-  base: number
-  total: number
-  origin: string | null
-  /** The range the copy was read for, so a log view of the same range can serve from it. */
-  span: { since?: string, until?: string }
-  /** The copy's chunks, oldest kept first. */
-  holds(page: number): boolean
-  page(page: number): LocalPage | null
-  /** Every boot line of the log (`api/logs?marks=1`), oldest first. */
-  boots: readonly BootLine[]
-  /** The first line the copy holds. */
-  first: number
-  /** Whether the copy is still being read. */
-  reading(): boolean
-  /** The persistent store it also writes to (when open). */
-  storage(): ChunkStorage | null
-  /** Reads begun are stopped, and what was read is let go: the board's page went away. */
-  release(): void
-}
-
-/** The copy of a board's log, if its page has begun one. */
+/** The copy of a board's log, if a session exists for it. */
 export function logCopy(board: string, die?: string): LogCopy | null {
   const copy = copies.get(keyOf(board, die))
-  return copy ? view(copy) : null
+  return copy && !copy.stop ? view(copy) : null
 }
 
-function view(copy: Copy): LogCopy {
-  return {
-    base: copy.base, total: copy.total, origin: copy.origin, span: copy.span, boots: copy.boots, first: copy.from,
-    holds: page => copy.chunks.has(page),
-    page(page) {
-      const lines = copy.chunks.get(page)
-      return lines ? { base: copy.base, total: copy.total, origin: copy.origin, lines } : null
-    },
-    reading: () => !!copy.ready && !copy.stop,
-    storage: () => copy.storage,
-    release: () => { copy.stop = true; copies.delete(copy.key) },
-  }
+
+/** Waits for the persistent store (memory-only after the first time). A view mounting after a reload waits on this
+ *  before treating itself as a cold start, so restored bounds and lines draw without a veil. */
+export function whenHydrated(board: string, die?: string): Promise<void> {
+  const copy = copies.get(keyOf(board, die))
+  if (!copy) return Promise.resolve()
+  return copy.hydrating ?? Promise.resolve()
+}
+export function cachedView(board: string, die?: string): ViewState | null {
+  return copies.get(keyOf(board, die))?.view ?? null
+}
+export function noteView(board: string, die: string | undefined, view: ViewState): void {
+  const copy = copyOf(board, die)
+  const prev = copy.view
+  if (prev && prev.range === view.range && prev.since === view.since && prev.until === view.until && prev.bootId === view.bootId && prev.bootDate === view.bootDate) return
+  copy.view = { ...view }
+  if (copy.storage?.putMeta) void copy.storage.putMeta(copy.key, 'view', copy.view).catch(() => {})
+}
+export function metaFresh(board: string, die?: string): boolean {
+  const copy = copies.get(keyOf(board, die))
+  return !!copy?.meta && Date.now() - copy.metaAt < META_TTL
+}
+
+/** Synchronous cache views: what the session already knows, without waiting on the network. */
+export function cachedMeta(board: string, die?: string): LogMeta | null {
+  return copies.get(keyOf(board, die))?.meta ?? null
+}
+export function cachedBounds(board: string, die: string | undefined, scope: string): BoundsBox | null {
+  return copies.get(keyOf(board, die))?.bounds.get(scope) ?? null
+}
+export function cachedRecords(board: string, die?: string): readonly BootRecord[] {
+  return copies.get(keyOf(board, die))?.records ?? []
+}
+export function cachedBoots(board: string, die?: string): readonly BootLine[] {
+  return copies.get(keyOf(board, die))?.boots ?? []
+}
+/** The session's load state (`at` when it last read anything): tells a view whether the cache holds lines to show. */
+export function sessionHasLines(board: string, die?: string): boolean {
+  const copy = copies.get(keyOf(board, die))
+  return !!copy && copy.chunks.size > 0
+}
+
+/** Whether the session holds lines for a range's rows (at least one chunk covering it), for a veil that lifts at once. */
+export function sessionHasRange(board: string, die?: string, base = 0, total = 0): boolean {
+  const copy = copies.get(keyOf(board, die))
+  if (!copy || !copy.chunks.size) return false
+  if (total <= 0) return false
+  return copy.chunks.has(Math.floor(base / CHUNK)) || copy.chunks.has(Math.floor((base + total - 1) / CHUNK))
+}
+
+/** Whether the session has metadata for the board's log (its first paint knows how long it is). */
+export function sessionHasMeta(board: string, die?: string): boolean {
+  return !!copies.get(keyOf(board, die))?.meta
 }
 
 /**
- * Start reading the last day of a board's log into the browser (a board's page opening): first its meta and the newest
- * chunk (so the log's first screen is there at once), then the chunks before it, a few at a time, until the window or
- * the copy's budget is reached. A copy read a moment ago is kept and only added to. The promise settles when this
- * start's reads have begun (it does not wait for the whole log).
+ * Show a range (or boot) in the session: its bounds come from the cache when fresh, else from boardd; once known the
+ * range becomes the copy's shown range and the background fill reads it, newest first. Returns the bounds (or the old
+ * cached one when the read failed).
+ */
+export async function selectRange(board: string, die: string | undefined, span: { since?: string, until?: string }, scope: string, force = false): Promise<BoundsBox | null> {
+  const copy = copyOf(board, die)
+  const gen = copy.generation
+  copy.span = span
+  const box = await loadBounds(copy, span, scope, gen, force)
+  if (box && alive(copy, gen)) applyRange(copy, box)
+  return box ?? copy.bounds.get(scope) ?? null
+}
+
+/** Show a cached range at once (a tab reopened on the same range): sets the shown range and starts its fill. */
+export function showCachedRange(board: string, die: string | undefined, scope: string): BoundsBox | null {
+  const copy = copies.get(keyOf(board, die))
+  if (!copy || copy.stop) return null
+  const box = copy.bounds.get(scope)
+  if (!box) return null
+  applyRange(copy, box)
+  return box
+}
+
+function applyRange(copy: Copy, box: BoundsBox): void {
+  const nextOrigin = box.origin ?? copy.origin
+  const moved = copy.base !== box.base || copy.total !== box.total || copy.origin !== nextOrigin
+  copy.base = box.base; copy.total = box.total; copy.origin = nextOrigin
+  fill(copy, { base: box.base, total: box.total, origin: box.origin })
+  if (moved) notify(copy)
+}
+
+/** Keep the session in step with the tail stream's meta (the log grew, or was cut): returns whether the log moved. */
+export function noteTail(board: string, die: string | undefined, meta: { base?: number, total?: number, origin?: string | null, source?: LogMeta['source'], stamp?: string | null }): boolean {
+  const copy = copies.get(keyOf(board, die))
+  if (!copy || copy.stop) return false
+  const base = meta.base ?? copy.logBase, total = meta.total ?? copy.logTotal
+  const origin = meta.origin !== undefined ? meta.origin : copy.origin
+  const moved = (copy.origin !== null && origin !== null && origin !== copy.origin) || (copy.logTotal > 0 && total < copy.logTotal)
+  if (moved) {
+    invalidate(copy, base, origin ?? null)
+    copy.base = Math.max(base, copy.base); copy.total = Math.max(0, base + total - copy.base)
+    notify(copy)
+    return true
+  }
+  copy.logBase = base; copy.logTotal = total
+  if (origin !== null && copy.origin === null) copy.origin = origin
+  if (copy.meta) {
+    const next = { ...copy.meta, base, total, origin: origin ?? copy.meta.origin, ...(meta.source ? { source: meta.source } : {}), ...(meta.stamp !== undefined ? { stamp: meta.stamp } : {}) }
+    const changed = next.base !== copy.meta.base || next.total !== copy.meta.total || next.origin !== copy.meta.origin || next.source !== copy.meta.source || next.stamp !== copy.meta.stamp
+    copy.meta = next; copy.metaAt = Date.now()
+    if (changed) notify(copy)
+  }
+  return false
+}
+
+/** Write the meta a view's own `/api/logs?meta=1` answer reported into the session. */
+export function noteMeta(board: string, die: string | undefined, meta: LogMeta): void {
+  const copy = copyOf(board, die)
+  const prev = copy.meta
+  copy.meta = meta; copy.metaAt = Date.now()
+  copy.logBase = meta.base; copy.logTotal = meta.total
+  if (meta.origin != null && copy.origin === null) copy.origin = meta.origin
+  if (prev && ((prev.origin ?? null) !== (meta.origin ?? null) || prev.base !== meta.base || meta.total < prev.total)) {
+    copy.chunks.clear(); copy.bytes = 0; copy.windows.clear()
+  }
+  if (copy.storage?.putMeta) void copy.storage.putMeta(copy.key, 'meta', meta).catch(() => {})
+  notify(copy)
+}
+
+/** Take a `/api/boots` answer from a view (or read it through the session's cache path). */
+export function noteRecords(board: string, die: string | undefined, records: BootRecord[]): void {
+  const copy = copyOf(board, die)
+  copy.records = records; copy.recordsAt = Date.now()
+  if (copy.storage?.putMeta) void copy.storage.putMeta(copy.key, 'records', { list: records }).catch(() => {})
+  notify(copy)
+}
+export function noteBoots(board: string, die: string | undefined, boots: BootLine[]): void {
+  const copy = copyOf(board, die)
+  copy.boots = boots; copy.bootsAt = Date.now()
+  if (copy.storage?.putMeta) void copy.storage.putMeta(copy.key, 'boots', { list: boots }).catch(() => {})
+  notify(copy)
+}
+
+/** Restore metadata kept from an earlier visit (a reload): the first paint then knows the shape and ranges at once. */
+async function hydrate(copy: Copy): Promise<void> {
+  if (copy.hydrated) return
+  try {
+    copy.storage ??= chunkStorageNow() ?? await browserChunkStorage().catch(() => null)
+    const storage = copy.storage
+    if (!storage?.getMeta) return
+    const [meta, bounds, boots, records, view] = await Promise.all([
+      storage.getMeta(copy.key, 'meta').catch(() => null),
+      storage.getMeta(copy.key, 'bounds').catch(() => null),
+      storage.getMeta(copy.key, 'boots').catch(() => null),
+      storage.getMeta(copy.key, 'records').catch(() => null),
+      storage.getMeta(copy.key, 'view').catch(() => null),
+    ])
+    if (copy.stop) return
+    let changed = false
+    const savedMeta = meta as (LogMeta & { metaAt?: number } | null)
+    if (savedMeta && typeof savedMeta === 'object' && !copy.meta) {
+      copy.meta = savedMeta; copy.metaAt = Date.now() - META_TTL // stale: shown now, refreshed in the background
+      copy.logBase = savedMeta.base ?? 0; copy.logTotal = savedMeta.total ?? 0
+      changed = true
+    }
+    const savedBounds = bounds as { map?: Record<string, BoundsBox> } | null
+    if (savedBounds?.map && !copy.bounds.size) {
+      for (const [key, box] of Object.entries(savedBounds.map)) if (box && typeof box.base === 'number') copy.bounds.set(key, { ...box, at: Date.now() - BOUNDS_TTL })
+      changed = true
+    }
+    const savedBoots = boots as { list?: BootLine[], base?: number } | null
+    if (savedBoots?.list && !copy.boots.length) { copy.boots = savedBoots.list; copy.bootsAt = 0; changed = true }
+    const savedRecords = records as { list?: BootRecord[] } | null
+    if (savedRecords?.list && !copy.records.length) { copy.records = savedRecords.list; copy.recordsAt = 0; changed = true }
+    const savedView = view as ViewState | null
+    if (savedView && !copy.view && typeof savedView.range === 'string') { copy.view = savedView; changed = true }
+    if (changed) notify(copy)
+  } catch { /* the store is a cache: no metadata is only a slower first paint */ }
+  finally { copy.hydrated = true }
+}
+
+/**
+ * Start reading the last day of a board's log into the browser (a board's page opening): bounds, the newest window,
+ * then the rest of the range in the background. A copy read a moment ago is kept and only added to. The promise settles
+ * when this start's first window is there (it does not wait for the whole range).
  */
 export function prepareLog(board: string, die?: string): Promise<void> {
-  const key = keyOf(board, die)
-  const known = copies.get(key)
-  if (known && !known.stop) {
-    if (known.ready) return known.ready
-    if (Date.now() - known.at < FRESH_MS) return Promise.resolve()
-    return readMore(known)
-  }
+  const copy = copyOf(board, die)
+  // The session outlives the board page: a copy read a moment ago (a page reopened, a tab switched) is kept as it is,
+  // and the log is read again only when its last read is old.
+  if (copy.ready) return copy.ready
+  if (Date.now() - copy.at < FRESH_MS && !copy.stop && copy.chunks.size > 0) return Promise.resolve()
   const since = new Date(Date.now() - PREPARE_MS)
-  const copy: Copy = {
-    key, board, die, base: 0, total: 0, origin: null, chunks: new Map(), boots: [], bytes: 0, from: Infinity,
-    span: { since: stampOf(since) }, generation: 0, at: Date.now(), refreshed: 0, ready: null, stop: false, storage: chunkStorageNow(),
-  }
-  copies.set(key, copy)
-  const ready = readRange(copy).finally(() => { copy.ready = null })
+  const prevSpan = copy.span
+  copy.span = { since: stampOf(since) }
+  const gen = ++copy.generation
+  const stale = Date.now() - copy.at >= FRESH_MS
+  const ready = (async () => {
+    try {
+      copy.storage ??= chunkStorageNow() ?? await browserChunkStorage().catch(() => null)
+      // Bounds restored from the persistent store draw at once; the network revalidates them in the background.
+      const had = copy.bounds.get('range:1440')
+      if (had && had.total > 0) {
+        copy.base = had.base; copy.total = had.total; copy.origin = had.origin
+        fill(copy, { base: had.base, total: had.total, origin: had.origin })
+      }
+      const box = had && !stale ? had : await loadBounds(copy, copy.span, 'range:1440', gen, true)
+      if (!box || !alive(copy, gen)) return
+      const { base, total } = box
+      const moved = copy.base !== base || copy.total !== total || copy.origin !== box.origin
+      copy.base = base; copy.total = total; copy.origin = box.origin
+      if (moved || !had) fill(copy, { base, total, origin: box.origin })
+      if (!total) return
+      // The newest window first, so the log's first screen is there as soon as possible; the rest is background.
+      const last = Math.floor((base + total - 1) / CHUNK)
+      await windowContaining(copy, last, gen).catch(() => false)
+    } catch { /* the log view reads what the copy does not hold */ }
+  })().finally(() => { if (copy.ready === ready) copy.ready = null })
   copy.ready = ready
+  void loadMeta(copy, gen).catch(() => {})
+  void loadBoots(copy, gen).catch(() => {})
+  void bootMarks(board, die).catch(() => undefined)
   return ready
 }
+
 
 /** An old copy of the same range: checked afresh, adding chunks in front of the ones it holds. */
-function readMore(copy: Copy): Promise<void> {
-  const ready = readRange(copy).finally(() => { copy.ready = null })
-  copy.ready = ready
-  return ready
-}
-
-const REFRESH_MS = 15_000
-/**
- * Ask boardd again for the copy's size and its boot lines, and no lines: small answers, so a view redrawn at once (the
- * console's screen cleared, the log tab reopened) draws the boots the log has now, without waiting for the whole range
- * to be read again. A copy read a moment ago is left as it is.
- */
 export function refreshLogCopy(board: string, die?: string): Promise<void> {
   const copy = copies.get(keyOf(board, die))
-  // No copy: the board's page has not read one (or let it go), and a console's clear must not start reading a day of log
-  // for a view nobody opened. The log tab prepares its own copy when it is shown.
   if (!copy || copy.stop) return Promise.resolve()
   const now = Date.now()
-  if (copy.ready || now - copy.refreshed < REFRESH_MS) return copy.ready ?? Promise.resolve()
+  if (copy.ready || now - copy.refreshed < 15_000) return copy.ready ?? Promise.resolve()
   copy.refreshed = now
-  const generation = copy.generation
-  const alive = () => !copy.stop && copy.generation === generation
+  const gen = copy.generation
   return Promise.all([
-    boundsOf(board, die, copy.span).then(bounds => {
-      if (!alive()) return
-      const total = bounds.total ?? 0, base = bounds.base ?? 0, origin = bounds.origin ?? null
-      copy.at = Date.now()
-      // The range moved (the log grew into it, or its start fell off): what was read by number no longer holds.
-      if (base !== copy.base || origin !== copy.origin) { copy.chunks.clear(); copy.bytes = 0; copy.from = Infinity; copy.base = base; copy.total = total; copy.origin = origin }
-      else if (total !== copy.total) copy.total = total
-      else return
-      for (const fn of listeners) fn(board, die)
+    loadBounds(copy, copy.span, 'range:1440', gen, true).then(box => {
+      if (!box || !alive(copy, gen)) return
+      if (box.base !== copy.base || box.origin !== copy.origin) { invalidate(copy, box.base, box.origin) }
+      copy.base = box.base; copy.total = box.total; copy.origin = box.origin
+      notify(copy)
     }),
-    bootsOf(board, die).then(result => {
-      if (!alive() || !Array.isArray(result.marks)) return
-      copy.boots = result.marks
-      for (const fn of listeners) fn(board, die)
-    }),
+    loadBoots(copy, gen, true).then(() => { if (alive(copy, gen)) notify(copy) }),
+    loadRecords(copy, gen, true).then(() => { if (alive(copy, gen)) notify(copy) }),
   ]).then(() => undefined, () => undefined)
 }
+
+
 
 /** The stamp a range is written in, as `logs.rangeOf` writes it. */
 function stampOf(date: Date): string {
@@ -179,111 +297,123 @@ function stampOf(date: Date): string {
   return `${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())} ${p(date.getHours())}:${p(date.getMinutes())}:${p(date.getSeconds())}`
 }
 
-/**
- * Read the copy's time range: the meta of its bounds, then the newest chunk first, then the chunks before it in a
- * small window of concurrent reads, until the window's start or the budget is reached. Chunks the persistent store
- * already holds are taken from there (no request); the rest are read once and stored.
- */
-async function readRange(copy: Copy): Promise<void> {
-  const { board, die } = copy
-  const generation = ++copy.generation
-  const alive = () => !copy.stop && copy.generation === generation
+// ------------------------------------------------------------- metadata --
+/** Read the log's meta (shape, origin, stamp): cached for a moment and revalidated in the background. */
+export function loadMeta(copy: Copy, gen = copy.generation, force = false): Promise<LogMeta | null> {
+  return loadMetaOf(copy, gen, force)
+}
+
+export async function ensureMeta(board: string, die?: string, force = false): Promise<LogMeta | null> {
+  const copy = copyOf(board, die)
+  return loadMetaOf(copy, copy.generation, force)
+}
+
+async function loadMetaOf(copy: Copy, gen: number, force: boolean): Promise<LogMeta | null> {
+  const now = Date.now()
+  if (!force && copy.meta && now - copy.metaAt < META_TTL) return copy.meta
+  if (!force && copy.meta && copy.metaAt >= now - META_TTL) return copy.meta
   try {
-    copy.storage ??= chunkStorageNow()
-    const bounds = await boundsOf(board, die, copy.span)
-    if (!alive()) return
-    const total = bounds.total ?? 0
-    const base = bounds.base ?? 0
-    const origin = bounds.origin ?? null
-    if (base !== copy.base || origin !== copy.origin) { copy.chunks.clear(); copy.bytes = 0; copy.from = Infinity }
-    copy.base = base
-    copy.total = total
-    copy.origin = origin
-    void bootsOf(board, die).then(result => {
-      if (!alive() || !Array.isArray(result.marks)) return
-      copy.boots = result.marks
-      for (const fn of listeners) fn(board, die)
-    }, () => undefined)
-    void bootMarks(board, die).catch(() => undefined)
-    if (!total) return
-    const firstChunk = Math.floor(copy.base / CHUNK)
-    const lastChunk = Math.floor((copy.base + copy.total - 1) / CHUNK)
-    patchStorage(copy)
-    // The newest chunk first, so the log's first screen is there as soon as possible.
-    const newest = await ensureChunk(copy, lastChunk, alive)
-    if (!alive()) return
-    if (!newest) return
-    // The chunks before it, a few at a time from the newest back, until the window's start or the budget.
-    let chunk = lastChunk - 1
-    while (alive() && chunk >= firstChunk && copy.bytes < CACHE_BYTES) {
-      const batch: number[] = []
-      for (let i = 0; i < FILL_INFLIGHT && chunk - i >= firstChunk; i++) {
-        const index = chunk - i
-        if (!copy.chunks.has(index)) batch.push(index)
-      }
-      if (!batch.length) { chunk -= FILL_INFLIGHT; continue }
-      const got = await Promise.all(batch.map(index => ensureChunk(copy, index, alive)))
-      if (!alive()) return
-      if (got.every(item => !item)) break
-      chunk -= batch.length
+    const meta = await logsMeta(copy.board, copy.die)
+    if (!alive(copy, gen)) return copy.meta
+    const prev = copy.meta
+    copy.meta = meta; copy.metaAt = Date.now()
+    copy.logBase = meta.base; copy.logTotal = meta.total
+    if (prev && (prev.origin !== meta.origin || prev.base !== meta.base || meta.total < prev.total)) {
+      // The numbering generation changed: chunks of the old one are another log's.
+      copy.chunks.clear(); copy.bytes = 0; copy.windows.clear()
     }
-  } catch {
-    // boardd did not answer (an older one with no window read, a log too large to carry): the copy is what it is, and
-    // the log view reads what it does not hold as it always did.
-  }
+    if (copy.storage?.putMeta) void copy.storage.putMeta(copy.key, 'meta', meta).catch(() => {})
+    notify(copy)
+  } catch { /* keep the old metadata */ }
+  return copy.meta
 }
 
-/** Keep the persistent store in step with this generation: chunks of an older one of this log are dropped. */
-function patchStorage(copy: Copy): void {
-  const storage = copy.storage
-  if (!storage || !copy.origin) return
-  void storage.keep(copy.key, copy.origin).catch(() => {})
+export async function ensureBounds(board: string, die: string | undefined, span: { since?: string, until?: string }, scope: string, force = false): Promise<BoundsBox | null> {
+  const copy = copyOf(board, die)
+  return loadBounds(copy, span, scope, copy.generation, force)
 }
 
-/** One chunk of the copy (from memory, the persistent store or boardd); null when it could not be had. */
-async function ensureChunk(copy: Copy, index: number, alive: () => boolean): Promise<boolean> {
-  const held = copy.chunks.get(index)
-  if (held) return true
-  const start = index * CHUNK
-  if (start >= copy.base + copy.total) return false
-  const storage = copy.storage
-  if (storage && copy.origin) {
-    try {
-      const stored = await storage.get(copy.key, copy.origin, index)
-      if (!alive()) return false
-      if (stored && stored.origin === copy.origin && stored.base === copy.base && stored.total <= copy.total) {
-        copy.chunks.set(index, stored.lines)
-        copy.bytes += stored.lines.reduce((sum, line) => sum + 2 * line.text.length, 0)
-        copy.from = Math.min(copy.from, stored.lines[0]?.number ?? copy.from)
-        notify(copy)
-        return true
+async function loadBounds(copy: Copy, span: { since?: string, until?: string }, scope: string, gen: number, force = false): Promise<BoundsBox | null> {
+  const had = copy.bounds.get(scope)
+  const now = Date.now()
+  if (!force && had && now - had.at < BOUNDS_TTL) return had
+  const flight = `${copy.key}\0${scope}`
+  let running = boundsReads.get(flight)
+  if (!running) {
+    running = boundsOf(copy.board, copy.die, span).then(got => {
+      if (copy.stop) return had ?? null
+      const box: BoundsBox = { base: got.total ? got.base ?? 0 : 0, total: got.total ?? 0, origin: got.origin ?? null, at: Date.now() }
+      copy.bounds.set(scope, box)
+      if (copy.storage?.putMeta) {
+        const map: Record<string, BoundsBox> = {}
+        for (const [k, v] of copy.bounds) map[k] = v
+        void copy.storage.putMeta(copy.key, 'bounds', { map }).catch(() => {})
       }
-    } catch { /* fall through to boardd */ }
+      notify(copy)
+      return box
+    }, () => had ?? null).finally(() => { if (boundsReads.get(flight) === running) boundsReads.delete(flight) })
+    boundsReads.set(flight, running)
   }
-  const result = await windowOf(copy.board, copy.die, `line:${start}`, 0, CHUNK - 1)
-  if (!alive()) return false
-  if ((result.base ?? 0) !== copy.base || (result.origin ?? null) !== copy.origin) {
-    // The log moved under the read: the copy's numbering no longer holds.
-    copy.chunks.clear(); copy.bytes = 0; copy.from = Infinity
-    return false
-  }
-  const lines = (result.lines ?? []).flatMap((text, at) => {
-    const number = result.numbers?.[at]
-    return number === undefined ? [] : [{ number, text, position: result.positions?.[at] ?? null }]
-  }).filter(line => Math.floor(line.number / CHUNK) === index)
-  if (!lines.length) return false
-  copy.chunks.set(index, lines)
-  copy.bytes += lines.reduce((sum, line) => sum + 2 * line.text.length, 0)
-  copy.from = Math.min(copy.from, lines[0]!.number)
-  copy.at = Date.now()
-  if (storage && copy.origin) void storage.put(copy.key, copy.origin, index, { base: copy.base, total: copy.total, origin: copy.origin, lines }).catch(() => {})
-  notify(copy)
-  return true
+  const box = await running
+  return box ?? copy.bounds.get(scope) ?? null
 }
 
-function notify(copy: Copy): void { for (const fn of listeners) fn(copy.board, copy.die) }
+/** Boot lines (`api/logs?marks=1`): shown stale, refreshed in the background; appended incrementally from this base. */
+export async function ensureBoots(board: string, die?: string, force = false): Promise<BootLine[]> {
+  const copy = copyOf(board, die)
+  const now = Date.now()
+  if (!force && copy.bootsAt && now - copy.bootsAt < BOOTS_TTL) return copy.boots
+  return loadBoots(copy, copy.generation, force).then(() => copy.boots)
+}
+async function loadBoots(copy: Copy, gen: number, force = false): Promise<void> {
+  const now = Date.now()
+  if (!force && copy.bootsAt && now - copy.bootsAt < BOOTS_TTL) return
+  if (copy.bootsFailed) return
+  try {
+    const result = await bootsOf(copy.board, copy.die)
+    if (!alive(copy, gen)) return
+    const base = result.base ?? 0, total = result.total ?? 0
+    if (copy.logTotal && (base !== copy.logBase || total < copy.logTotal)) copy.boots = []
+    copy.boots = (result.marks ?? []).filter(mark => mark.line >= base && mark.line < base + total)
+    copy.bootsAt = Date.now()
+    if (copy.storage?.putMeta) void copy.storage.putMeta(copy.key, 'boots', { list: copy.boots, base, total }).catch(() => {})
+    notify(copy)
+  } catch { copy.bootsFailed = true; copy.bootsAt = Date.now() }
+}
 
-/** Forget a board's copy (its page went away, or a test starts clean). */
+/** `api/boots` records: shown stale, refreshed in memory and IndexedDB. */
+export async function ensureRecords(board: string, die?: string, force = false): Promise<BootRecord[]> {
+  const copy = copyOf(board, die)
+  const now = Date.now()
+  if (!force && copy.recordsAt && now - copy.recordsAt < RECORDS_TTL && copy.records.length) return copy.records
+  return loadRecords(copy, copy.generation, force).then(() => copy.records)
+}
+async function loadRecords(copy: Copy, gen: number, force = false): Promise<void> {
+  const now = Date.now()
+  if (!force && copy.recordsAt && now - copy.recordsAt < RECORDS_TTL && copy.records.length) return
+  if (copy.recordsAt && now - copy.recordsAt < RECORDS_TTL) return
+  try {
+    const got = await recordsOf(copy.board, copy.die)
+    if (!alive(copy, gen)) return
+    copy.records = got.boots ?? []
+    copy.recordsAt = Date.now()
+    if (copy.storage?.putMeta) void copy.storage.putMeta(copy.key, 'records', { list: copy.records }).catch(() => {})
+    notify(copy)
+  } catch { copy.recordsAt = Date.now() - RECORDS_TTL + 5000 }
+}
+
+export function noteBounds(board: string, die: string | undefined, scope: string, box: { base: number, total: number, origin: string | null }): void {
+  const copy = copyOf(board, die)
+  const stored: BoundsBox = { ...box, at: Date.now() }
+  copy.bounds.set(scope, stored)
+  if (copy.storage?.putMeta) {
+    const map: Record<string, BoundsBox> = {}
+    for (const [k, v] of copy.bounds) map[k] = v
+    void copy.storage.putMeta(copy.key, 'bounds', { map }).catch(() => {})
+  }
+  notify(copy)
+}
+
 export function forgetLogCopy(board?: string, die?: string): void {
   if (board === undefined) { for (const copy of copies.values()) copy.stop = true; copies.clear(); return }
   const copy = copies.get(keyOf(board, die))
@@ -291,21 +421,13 @@ export function forgetLogCopy(board?: string, die?: string): void {
   copies.delete(keyOf(board, die))
 }
 
-const at = (board: string, die?: string) => `board=${encodeURIComponent(board)}${die ? `&die=${encodeURIComponent(die)}` : ''}`
-/** Where the copy's range's lines are (`api/logs?bounds=1`): its first line number, how many it holds, the log's size. */
-const boundsOf = (board: string, die: string | undefined, span: { since?: string, until?: string }) => {
-  const p = new URLSearchParams({ board, ...(die ? { die } : {}), bounds: '1' })
-  if (span.since) p.set('since', span.since)
-  if (span.until) p.set('until', span.until)
-  return call<LogResult>('GET', `api/logs?${p}`)
-}
-/** Every boot line of the log (`api/logs?marks=1`), read once with the copy so a jump to a boot needs no read. */
-const bootsOf = (board: string, die?: string) => call<LogResult & { marks?: BootLine[] }>('GET', `api/logs?board=${encodeURIComponent(board)}${die ? `&die=${encodeURIComponent(die)}` : ''}&marks=1`)
-/** The lines of one chunk: `after` lines from `at`. */
-const windowOf = (board: string, die: string | undefined, at: string, before: number, after: number) => {
-  const p = new URLSearchParams({ board, ...(die ? { die } : {}), at, before: String(before), after: String(after) })
-  return call<LogResult>('GET', `api/logs?${p}`)
-}
 
 /** Open the page's persistent store ahead of a view that will want it (the board page opening). */
 export function openLogStorage(): Promise<ChunkStorage> { return browserChunkStorage() }
+
+
+onCopyCreated(copy => {
+  const own = hydrate(copy)
+  copy.hydrating = own
+  void own.finally(() => { if (copy.hydrating === own) copy.hydrating = null })
+})

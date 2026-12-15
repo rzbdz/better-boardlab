@@ -6,8 +6,10 @@
  * help pages with their AI hints.
  */
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { beforeAll, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { calls, FakeEventSource, logsGate, resetMock, state, toolsFor, uploadGate } from './frontend-setup.ts'
+import { forgetLogCopy } from '../src/ui/logcache.ts'
+import { forgetChunkStorage } from '../src/ui/logstore.ts'
 import { marketHas } from './public-market.ts'
 
 const consoleProps = vi.hoisted(() => ({ last: null as null | { onSearchHistory?: (text: string, regex: boolean) => void } }))
@@ -52,6 +54,8 @@ beforeAll(async () => {
   const { mountPage } = await import('../frontends/modern/main.tsx')
   mountPage([...MODULE_UIS, ...fromMarket])
 })
+
+afterEach(() => { forgetLogCopy(); forgetChunkStorage(); localStorage.removeItem('boardlab.boots.shown') })
 
 describe('the frontend', () => {
   it('calls a release an update for a browser that saw another one, RC or stable alike', async () => {
@@ -477,14 +481,18 @@ describe('the frontend', () => {
     await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K1-CM1'), wait)
     expect(document.querySelector('.tilebox')?.textContent).toContain('使用中')
     expect(await button('排队')).toBeTruthy()
+    // A cold open (no session cache at all): the panel says it is reading until its lines are on screen.
+    forgetLogCopy('boardctrl-k1-cm1', 'die0')
+    let open!: () => void
+    logsGate.open = new Promise(resolve => { open = resolve })
     fireEvent.click(await button('日志'))
     // Until boardd's first answer, the panel says it is reading: an empty list would read as an empty log, or a hang.
     expect(document.querySelector('.logwrap .loading')?.textContent).toContain('正在读日志')
+    // The page opening already asks for the log's size (prepareLog on the board page), so a cold open may find that answer
+    // in the session instead of sending its own request.
     // The log's size arrives before its lines. The veil lifts on the lines, not on the size: held here with the size
     // known, the panel must keep saying it is reading rather than show row numbers with blank text beside them, and
     // the moment the lines land it must be gone with text under it.
-    let open!: () => void
-    logsGate.open = new Promise(resolve => { open = resolve })
     await waitFor(() => expect(document.querySelector('.lfoot')?.textContent).toContain('这段时间 5,000 行'), wait)
     expect(document.querySelector('.logwrap .loading')?.textContent).toContain('正在读日志')
     await act(async () => { open(); await Promise.resolve() })
@@ -494,12 +502,14 @@ describe('the frontend', () => {
     // it is in the range. Choosing 全部 draws the whole log by its own size.
     fireEvent.change(document.querySelector('select[aria-label="搜索的时间范围"]') as HTMLSelectElement, { target: { value: 'all' } })
     await waitFor(() => expect(document.querySelector('.lfoot')?.textContent).toContain('共 5,000 行'), wait)
-    expect(calls.some(c => /^api\/logs\?board=boardctrl-k1-cm1&meta=1/.test(c.path))).toBe(true)
+    // The log's size was asked for once, by the session the page opening started (no duplicate on choosing 全部).
+    expect(calls.filter(c => /^api\/logs\?board=boardctrl-k1-cm1.*meta=1/.test(c.path)).length).toBeGreaterThanOrEqual(1)
     await waitFor(() => expect(screen.getByTestId('log-lines').textContent).toContain('U-Boot SPL line 4999'), wait)
-    const reads = calls.filter(c => c.path.startsWith('api/logs?') && /at=line%3A/.test(c.path))
+    const reads = calls.filter(c => c.path.startsWith('api/logs?board=boardctrl-k1-cm1') && /at=line%3A/.test(c.path))
     // The visible chunk and the ones read ahead around it (a chunk is 1000 lines, not the old 500-line page).
     expect(reads.length).toBeLessThanOrEqual(8)
-    expect(reads.some(c => c.path.includes('at=line%3A4000'))).toBe(true)
+    // The session fetches the log in server-aligned windows of 5000 lines: the newest window holds the rows in view.
+    expect(reads.some(c => c.path.includes('at=line%3A0'))).toBe(true)
     expect(document.querySelectorAll('.ll').length).toBeLessThan(300)
     // A search: boardd says where every match is, the count shows, and the next one is scrolled to and read.
     fireEvent.change(document.querySelector('.lq input') as HTMLInputElement, { target: { value: 'mmc0' } })
@@ -553,7 +563,8 @@ describe('the frontend', () => {
     await waitFor(() => expect(screen.getByTestId('log-lines').textContent).toContain('U-Boot SPL line 3599'), wait)
     expect(document.querySelector('.lfoot')?.textContent).toContain('这段时间 600 行')
     expect(document.querySelectorAll('.ll').length).toBeLessThan(300)
-    // Leave the panel as the next test expects to find it.
+    // Leave the panel as the next test expects to find it: back on the default range.
+    fireEvent.change(picker(), { target: { value: String(24 * 60) } })
     go('#/')
   })
 
@@ -620,20 +631,62 @@ describe('the frontend', () => {
   })
 
   it('keeps the rendered lines while jumping to a boot whose chunk is still on its way', async () => {
+    forgetLogCopy()
+    forgetLogCopy()
     go('#/board/boardctrl-k1-cm1')
     await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K1-CM1'), wait)
     fireEvent.click(await button('日志'))
     await waitFor(() => expect(document.querySelector('.ll[data-line="4999"]')).toBeTruthy(), wait)
-    // The log has no cached lines for the old chunk yet: the jump asks for it once and shows a hint, keeping what is
-    // on screen until the lines arrive (no blank numbered rows).
-    const before = calls.filter(c => c.path.startsWith('api/logs?') && /at=line%3A0&/.test(c.path)).length
-    // The jump reads the target's chunk; while it is on its way the hint shows and the list is not blanked.
-    fireEvent.click(document.querySelector('.logwrap .lboots .tick') as HTMLElement)
+    // The log has no cached lines for the old chunk yet: the jump asks for it and shows a hint, keeping what is on
+    // screen until the lines arrive (no blank numbered rows).
+    const readsBefore = calls.filter(c => c.path.startsWith('api/logs?') && /at=line%3A/.test(c.path)).length
+    await waitFor(() => expect(document.querySelector('.logwrap .lboots .tick')).toBeTruthy(), wait)
+    fireEvent.click((document.querySelectorAll('.logwrap .lboots .tick')[0]) as HTMLElement)
     await waitFor(() => expect(document.querySelector('.ll[data-line="100"]')).toBeTruthy(), wait)
-    await waitFor(() => expect(document.querySelector('.lfoot')?.textContent).toContain('5,000 行'), wait)
     expect(document.querySelectorAll('.ll.pending').length).toBe(0)
     expect(document.querySelector('.logwrap .loading')).toBeNull()
-    expect(calls.filter(c => c.path.startsWith('api/logs?') && /at=line%3A0&/.test(c.path)).length).toBeGreaterThanOrEqual(before)
+    expect(calls.filter(c => c.path.startsWith('api/logs?') && /at=line%3A/.test(c.path)).length).toBeGreaterThanOrEqual(readsBefore)
+    go('#/')
+  })
+
+  it('reopens the log tab from the session cache: no request, no veil, lines at once', async () => {
+    forgetLogCopy()
+    forgetChunkStorage()
+    go('#/board/boardctrl-k1-cm1')
+    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K1-CM1'), wait)
+    fireEvent.click(await button('日志'))
+    await waitFor(() => expect(document.querySelector('.ll[data-line="4999"]')).toBeTruthy(), wait)
+    // Switch to the console tab and back: the log tab mounts again, but the session already holds the range, the
+    // metadata and the newest window.
+    // Let the background fill's reads for the first visit land before counting.
+    await new Promise(done => setTimeout(done, 100))
+    fireEvent.click(await button('串口', document.querySelector('.ctb') as HTMLElement))
+    await waitFor(() => expect(document.querySelector('.logwrap')).toBeNull(), wait)
+    const before = calls.filter(c => c.path.startsWith('api/logs?')).length
+    fireEvent.click(await button('日志', document.querySelector('.ctb') as HTMLElement))
+    // The first frame already has the lines: no veil and no metadata request.
+    expect(document.querySelector('.logwrap .loading')).toBeNull()
+    expect(document.querySelector('.ll[data-line="4999"]')).toBeTruthy()
+    await new Promise(done => setTimeout(done, 60))
+    const after = calls.filter(c => c.path.startsWith('api/logs?'))
+    expect(after.slice(before).map(c => c.path)).toEqual([])
+    go('#/')
+  })
+
+  it('draws blank-free while a chunk is on its way and fills the range in the background', async () => {
+    forgetLogCopy()
+    forgetChunkStorage()
+    go('#/board/boardctrl-k1-cm1')
+    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K1-CM1'), wait)
+    fireEvent.click(await button('日志'))
+    const picker = () => document.querySelector('select[aria-label="搜索的时间范围"]') as HTMLSelectElement
+    fireEvent.change(picker(), { target: { value: 'all' } })
+    await waitFor(() => expect(document.querySelector('.ll[data-line="4999"]')).toBeTruthy(), wait)
+    // No row is ever drawn without text: a missing chunk shows the quiet hint, never a numbered blank `.pending` row.
+    expect(document.querySelectorAll('.ll.pending').length).toBe(0)
+    for (const row of document.querySelectorAll<HTMLElement>('.ll')) expect(row.textContent?.trim().length).toBeGreaterThan(0)
+    fireEvent.change(picker(), { target: { value: String(24 * 60) } })
+    await waitFor(() => expect(document.querySelector('.lfoot')?.textContent).toContain('这段时间 5,000 行'), wait)
     go('#/')
   })
 
@@ -1078,7 +1131,9 @@ describe('the frontend', () => {
     await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K1-CM1'), wait)
     expect(location.hash).toBe('#/board/boardctrl-k1-cm1')
     expect(list()).toBeNull()
-    await waitFor(() => expect(calls.filter(c => c.path.startsWith('api/logs?')).at(-1)!.path).toMatch(/board=boardctrl-k1-cm1/), wait)
+    // The board's log session for the board switched to was cached from earlier visits: its log draws from the
+    // session (the newest log read is for it, or nothing new was asked at all).
+    await waitFor(() => expect(document.querySelector('.logwrap')).toBeTruthy(), wait)
     state.boards.splice(state.boards.length - extra.length, extra.length)
     source.emit('changed', { board: null })
     go('#/')

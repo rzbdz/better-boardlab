@@ -21,16 +21,24 @@ export interface StoredChunk {
   lines: LogLine[]
 }
 
+/** What the browser remembers about a log beside its lines: its shape, its boot lines and boot records, the range
+ *  it was last shown with. Opaque to the store (`unknown` JSON): the cache layer (`logcache.ts`) owns the shape. */
 export interface ChunkStorage {
   get(logKey: string, origin: string, page: number): Promise<StoredChunk | null>
   put(logKey: string, origin: string, page: number, chunk: StoredChunk): Promise<void>
   /** Drop everything stored for a log except the given generation (`origin`), e.g. after the log was purged. */
   keep(logKey: string, origin: string): Promise<void>
+  /** A small named value kept for a log (`meta`, `boots`, `records`, `view`), or null when there is none. */
+  getMeta?(logKey: string, name: string): Promise<unknown>
+  putMeta?(logKey: string, name: string, value: unknown): Promise<void>
+  /** Several chunks written in one transaction (a batch read of the backend). */
+  putMany?(logKey: string, origin: string, chunks: Array<{ page: number, chunk: StoredChunk }>): Promise<void>
   clear(): Promise<void>
 }
 
 const DB_NAME = 'boardlab-logs'
 const STORE = 'chunks'
+const META_STORE = 'meta'
 /** Entries kept at most: about 400 MB of typical lines, trimmed oldest first past this. */
 export const MAX_ENTRIES = 4000
 /** Days after which a stored chunk is dropped when the store is opened. */
@@ -73,7 +81,13 @@ export class MemoryChunkStorage implements ChunkStorage {
   async keep(logKey: string, origin: string): Promise<void> {
     for (const [key, row] of [...this.rows]) if (row.logKey === logKey && row.origin !== origin) this.rows.delete(key)
   }
-  async clear(): Promise<void> { this.rows.clear() }
+  private readonly metas = new Map<string, unknown>()
+  async getMeta(logKey: string, name: string): Promise<unknown> { return this.metas.get(`${logKey}\0${name}`) ?? null }
+  async putMeta(logKey: string, name: string, value: unknown): Promise<void> { this.metas.set(`${logKey}\0${name}`, value) }
+  async putMany(logKey: string, origin: string, chunks: Array<{ page: number, chunk: StoredChunk }>): Promise<void> {
+    for (const { page, chunk } of chunks) await this.put(logKey, origin, page, chunk)
+  }
+  async clear(): Promise<void> { this.rows.clear(); this.metas.clear() }
   /** What it holds (tests). */
   get size(): number { return this.rows.size }
 }
@@ -85,11 +99,15 @@ export class IndexedChunkStorage implements ChunkStorage {
     if (typeof indexedDB === 'undefined') return null
     try {
       const db = await new Promise<IDBDatabase>((resolve, reject) => {
-        const request = indexedDB.open(DB_NAME, 1)
+        const request = indexedDB.open(DB_NAME, 2)
         request.onupgradeneeded = () => {
-          const store = request.result.createObjectStore(STORE, { keyPath: 'key' })
-          store.createIndex('logKey', 'logKey')
-          store.createIndex('at', 'at')
+          const db = request.result
+          if (!db.objectStoreNames.contains(STORE)) {
+            const store = db.createObjectStore(STORE, { keyPath: 'key' })
+            store.createIndex('logKey', 'logKey')
+            store.createIndex('at', 'at')
+          }
+          if (!db.objectStoreNames.contains(META_STORE)) db.createObjectStore(META_STORE, { keyPath: 'key' })
         }
         request.onsuccess = () => resolve(request.result)
         request.onerror = () => reject(request.error)
@@ -135,7 +153,41 @@ export class IndexedChunkStorage implements ChunkStorage {
       } catch (error) { reject(error) }
     })
   }
-  async clear(): Promise<void> { await new Promise<void>(resolve => { try { const tx = this.db.transaction(STORE, 'readwrite'); tx.objectStore(STORE).clear(); tx.oncomplete = () => resolve(); tx.onerror = () => resolve() } catch { resolve() } }) }
+  async getMeta(logKey: string, name: string): Promise<unknown> {
+    try {
+      const row = await new Promise<{ key: string, value: unknown } | undefined>((resolve, reject) => {
+        try {
+          const tx = this.db.transaction(META_STORE, 'readonly')
+          const request = tx.objectStore(META_STORE).get(`${logKey}\0${name}`) as IDBRequest<{ key: string, value: unknown } | undefined>
+          request.onsuccess = () => resolve(request.result)
+          request.onerror = () => reject(request.error)
+        } catch (error) { reject(error) }
+      })
+      return row ? row.value : null
+    } catch { return null }
+  }
+  async putMeta(logKey: string, name: string, value: unknown): Promise<void> {
+    await new Promise<void>((resolve, reject) => {
+      try {
+        const tx = this.db.transaction(META_STORE, 'readwrite')
+        tx.objectStore(META_STORE).put({ key: `${logKey}\0${name}`, value })
+        tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error)
+      } catch (error) { reject(error) }
+    })
+  }
+  async putMany(logKey: string, origin: string, chunks: Array<{ page: number, chunk: StoredChunk }>): Promise<void> {
+    if (!chunks.length) return
+    await new Promise<void>((resolve, reject) => {
+      try {
+        const tx = this.db.transaction(STORE, 'readwrite')
+        const store = tx.objectStore(STORE)
+        const at = Date.now()
+        for (const { page, chunk } of chunks) store.put({ key: rowKey(logKey, origin, page), logKey, origin, page, base: chunk.base, total: chunk.total, at, lines: chunk.lines } as Row)
+        tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error)
+      } catch (error) { reject(error) }
+    })
+  }
+  async clear(): Promise<void> { await new Promise<void>(resolve => { try { const tx = this.db.transaction([STORE, META_STORE], 'readwrite'); tx.objectStore(STORE).clear(); tx.objectStore(META_STORE).clear(); tx.oncomplete = () => resolve(); tx.onerror = () => resolve() } catch { resolve() } }) }
   /** Drop rows older than `KEEP_DAYS` and the oldest past `MAX_ENTRIES`. */
   private async trim(): Promise<void> {
     try {

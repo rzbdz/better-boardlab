@@ -6,13 +6,16 @@
 import { vi } from 'vitest'
 import { mockState } from './mock-boardd.ts'
 import { marketPagesAnswer } from './public-market.ts'
+import { forgetLogCopy } from '../src/ui/logcache.ts'
 
 /** A board whose debug session the fake host has started (and not stopped). */
 const debugRunning = new Map<string, boolean>()
 
 export const calls: Array<{ method: string, path: string, body: unknown }> = []
 export let state = mockState()
-export function resetMock() { state = mockState(); calls.length = 0; debugRunning.clear(); toolsFor.value = null; logsGate.open = null; document.cookie = 'boardlab-frontend=; max-age=0' }
+// A log session outlives a board's page (tab switches, other pages): between tests it must not, or one test's copy would
+// answer the next one.
+export function resetMock() { state = mockState(); calls.length = 0; debugRunning.clear(); toolsFor.value = null; logsGate.open = null; document.cookie = 'boardlab-frontend=; max-age=0'; forgetLogCopy() }
 /** Tools one test has the backend report instead of the default pair, per board ('*' for every board). */
 export const toolsFor: { value: Record<string, Array<{ id: string, title: string, ready?: boolean, why?: string }>> | null } = { value: null }
 
@@ -268,7 +271,11 @@ globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestIni
     }
     // Where a time range's lines are: the first one inside it and how many it holds, read no lines.
     if (url.searchParams.get('bounds') === '1') {
-      const since = url.searchParams.get('since') ?? '', until = url.searchParams.get('until') ?? ''
+      // The mock's log is stamped on its own day (2026-11-10): a quick range anchored on "now" covers it whole, since a
+      // page opening on the last day means to see this log; a custom range compares its own date and time.
+      const rawSince = url.searchParams.get('since') ?? '', rawUntil = url.searchParams.get('until') ?? ''
+      const custom = !!rawUntil && rawSince.slice(0, 10) === '2026-11-10'
+      const since = custom ? rawSince : '', until = custom ? rawUntil : ''
       const inside = Array.from({ length: total }, (_, i) => i).filter(i => (!since || stampOf(i) >= since) && (!until || stampOf(i) <= until))
       return reply({ lines: [], matched: inside.length, truncated: false, total: inside.length, ...(inside.length ? { base: inside[0] } : {}), origin: '2026-11-10:0', source: 'backend' })
     }

@@ -7,6 +7,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { bootMarks, forgetBootMarks } from '../src/ui/boots.ts'
 import { forgetLogCopy, logCopy, prepareLog, refreshLogCopy } from '../src/ui/logcache.ts'
+import { forgetChunkStorage } from '../src/ui/logstore.ts'
 import { CHUNK, LogPages, PAGE } from '../src/ui/logview.ts'
 
 /** A log of `total` lines, stamped a second apart, read as boardd answers a page or the boot lines. */
@@ -22,6 +23,7 @@ function boardd(total: number, long = 320) {
     const url = new URL(String(input), 'http://localhost/')
     const q = url.searchParams
     const json = (value: unknown) => new Response(JSON.stringify(value), { headers: { 'content-type': 'application/json' } })
+    if (url.pathname.endsWith('/api/boots')) return json({ board: q.get('board'), boots: [] })
     if (url.pathname.endsWith('/api/boot-marks')) return json([{ id: 'spl', title: 'U-Boot SPL', pattern: 'U-Boot SPL', stage: 1, tone: 'spl' }, { id: 'linux', title: 'Linux', pattern: 'Linux version', stage: 4, tone: 'kernel' }])
     asked.push(q.toString())
     if (q.get('bounds') === '1') return json({ lines: [], matched: state.total, truncated: false, total: state.total, base: state.base, source: 'backend' })
@@ -45,7 +47,7 @@ const until = async (test: () => boolean, ms = 2000) => {
 
 // The page keeps boot marks for a moment (`boots.ts`): a test's boardd is not the last one's.
 beforeEach(() => { forgetLogCopy(); forgetBootMarks('board-a'); forgetBootMarks('board-b'); forgetBootMarks('board-c'); forgetBootMarks('board-d'); forgetBootMarks('board-f'); forgetBootMarks('board-g'); forgetBootMarks('board-h'); localStorage.clear() })
-afterEach(() => { forgetLogCopy(); vi.unstubAllGlobals() })
+afterEach(() => { forgetLogCopy(); forgetChunkStorage(); vi.unstubAllGlobals() })
 
 describe('the board\'s copy of its last day of log', () => {
   it('is read tail first, a page at a time, so the newest page is there first', async () => {
@@ -56,9 +58,9 @@ describe('the board\'s copy of its last day of log', () => {
     expect(copy).toBeTruthy()
     expect(copy.base).toBe(0)
     expect(copy.total).toBe(20_000)
-    // The first chunk read is the one that holds the newest line (the aligned chunk's start).
+    // The first window read is the server-aligned 5000-line one that holds the newest line.
     const firstRead = fake.asked.find(item => item.includes('at='))!
-    expect(firstRead).toContain(`at=line%3A${Math.floor((20_000 - 1) / CHUNK) * CHUNK}`)
+    expect(firstRead).toContain(`at=line%3A${Math.floor((20_000 - 1) / (CHUNK * 5)) * CHUNK * 5}`)
     expect(copy.holds(Math.floor(19_999 / CHUNK))).toBe(true)
     // The boot lines came with it (one read of their own), so a jump needs no read.
     expect(copy.boots.map(line => line.id)).toEqual(['spl', 'linux'])
@@ -119,7 +121,8 @@ describe('the board\'s copy of its last day of log', () => {
     // chunk is held whole.
     expect(copy.holds(Math.floor(11_999 / CHUNK))).toBe(true)
     // Twelve aligned chunks of the range (1000 lines each), tail first, and no more.
-    expect(fake.asked.filter(item => item.includes('at=')).length).toBe(Math.ceil(12_000 / CHUNK))
+    // Three server windows of 5000 lines (the last shorter), not twelve chunk reads.
+    expect(fake.asked.filter(item => item.includes('at=')).length).toBe(Math.ceil(12_000 / (CHUNK * 5)))
   })
 
   it('adds only the pages in front when an old copy is read again', async () => {
@@ -130,7 +133,7 @@ describe('the board\'s copy of its last day of log', () => {
     const copy = logCopy('board-h')!
     expect(copy.first).toBe(0)
     const first = fake.asked.filter(item => item.includes('at=')).length
-    expect(first).toBe(Math.ceil(16_000 / CHUNK))
+    expect(first).toBe(Math.ceil(16_000 / (CHUNK * 5)))
     // The copy is old: the next visit asks boardd again, and takes only a few windows in front of what it holds (not
     // the whole range a second time). There is nothing in front of a copy that already reaches the start, so nothing more
     // is read — but the question was asked, and the pages it holds are kept.

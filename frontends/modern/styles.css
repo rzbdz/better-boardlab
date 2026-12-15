@@ -456,9 +456,9 @@ body.console-full .detail{flex:1}
 .logs.virt .vspace{position:relative;width:100%;min-height:100%}
 .logs.virt .ll{position:absolute;left:0;right:0;min-width:100%;width:max-content;height:19px;line-height:19px;white-space:pre;word-break:normal;padding:0 34px 0 6px;border-radius:0}
 .logs.virt .ll .no{display:inline-block;min-width:7ch;text-align:right;color:color-mix(in srgb,var(--console-fg,var(--term-fg)) 30%,transparent);margin-right:10px;user-select:none}
-/* A row whose chunk is still on its way: a faint bar, never a numbered blank line that reads as the log being empty. */
-.logs.virt .ll.pending{background:color-mix(in srgb,var(--console-fg,var(--term-fg)) 4%,transparent)}
-.logs.virt .ll.pending .no{opacity:.35}
+/* A row whose chunk is still on its way is not drawn; the log shows the quiet hint (`.ljump`) instead of blank numbered
+   lines that would read as the log being empty. */
+.ljump .spin{width:11px;height:11px;margin-right:6px;vertical-align:-1px}
 .ljump{position:sticky;left:50%;bottom:10px;width:max-content;transform:translateX(-50%);padding:4px 12px;border-radius:999px;background:color-mix(in srgb,var(--console-fg,var(--term-fg)) 18%,var(--console-bg,var(--bg)));color:var(--console-fg,var(--term-fg));font-size:11.5px;z-index:2}
 .lq .lbootnote{font:11px var(--mono);color:color-mix(in srgb,var(--console-fg,var(--term-fg)) 55%,transparent);max-width:34ch;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .logs.virt .ll.hit{background:rgba(250,204,21,.07)}
@@ -474,7 +474,7 @@ body.console-full .detail{flex:1}
 .logwrap .logs{flex:1;padding-right:var(--sb-w)}
 /* the log's first read: a veil over the list while boardd says how long it is and what its last lines are, so an empty
    panel reads as loading and not as a log with nothing in it (or a page that hung) */
-.loading{position:absolute;inset:0;z-index:4;display:grid;place-items:center;background:var(--console-bg,var(--bg));animation:fade .15s}
+.loading{position:absolute;inset:0;z-index:4;display:grid;place-items:center;background:var(--console-bg,var(--bg))}
 .loading .in{display:flex;align-items:center;gap:10px;color:color-mix(in srgb,var(--console-fg,var(--sub)) 60%,transparent);font-size:12.5px}
 .loading .spin{color:var(--blue)}
 .lboots,.bl-boots,.terminal .tboots{--b-rom:167,139,250;--b-spl:96,165,250;--b-firmware:45,212,191;--b-loader:251,146,60;--b-kernel:74,222,128}

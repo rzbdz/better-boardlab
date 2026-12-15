@@ -261,8 +261,10 @@ export class LogPages {
     }
     if (!slots.size) return false
     void start
+    // Size first: a log whose origin or base is not what the view last knew forgets what it held, and the chunk just
+    // primed must not be among the forgotten.
+    this.size({ base: at.base, total: at.total, origin: at.origin ?? null })
     this.putChunk(page, slots, bytes, page)
-    this.size({ base: at.base, total: at.total, origin: at.origin ?? null }, page)
     this.onChange()
     return true
   }

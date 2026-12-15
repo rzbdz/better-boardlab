@@ -87,8 +87,8 @@ export function BoardPage({ state, name, full, setFull, watched }: { state: Page
   const boardName = board?.name
   useEffect(() => {
     if (!boardName) return
-    prepareLog(boardName, dieName)
-    return () => forgetLogCopy(boardName, dieName)
+    // The session's cache outlives the page: coming back to the board (or switching tabs) draws from it at once.
+    void prepareLog(boardName, dieName)
   }, [boardName, dieName])
   if (!board) return <div className="page"><section className="hero"><h1>没有这块板子</h1><p>可能被移除了。<a href="#/">回到板子</a></p></section></div>
   const m = model(board, state.you)
