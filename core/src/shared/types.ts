@@ -546,6 +546,12 @@ export interface LogRange {
   lines: string[], matched: number, truncated: boolean
   positions?: string[], numbers?: number[]
   total?: number, base?: number
+  /**
+   * A stable anchor of the log's oldest kept line (its backend position, e.g. the first day file's first offset). It
+   * changes only when the oldest lines are purged, which renumbers every line; a client caches lines by `(base, origin)`
+   * and keeps them while the log only grows at its end. Absent when the backend cannot name one.
+   */
+  origin?: string | null
   hits?: number[], hitsTruncated?: boolean
   at?: string | null, moreBefore?: boolean, moreAfter?: boolean, snapped?: boolean
   /** The boot lines a search asked for (`LogQuery.marks`), in line order. */
@@ -569,7 +575,7 @@ export interface BootMark {
 }
 
 /** A boot line found in a log: its line number, which mark, and the line (cut short). */
-export interface BootLine { line: number, id: string, text: string }
+export interface BootLine { line: number, id: string, text: string, position?: string }
 
 /** A log as boardd answers: a `LogRange`, and whether it came from the backend's log or the console's buffer. */
 export interface LogResult extends LogRange {
@@ -577,6 +583,46 @@ export interface LogResult extends LogRange {
   /** How the backend prefixes a line with its time (its `ConsoleHello.stamp`), for a page to strip and draw it: null when
    *  it declared none, or when the answer is a backend's own log that keeps no such prefix. The page knows no format. */
   stamp?: string | null
+}
+
+/**
+ * What a log is right now, without reading its lines: where its numbering starts (`base`) and how many lines it holds
+ * (`total`), the stable anchor of its oldest line (`origin`, absent when the backend cannot name one), and where the
+ * lines came from. `meta=1` on `/api/logs` answers this from a backend's index.
+ */
+export interface LogMeta {
+  source: 'backend' | 'buffer'
+  base: number
+  total: number
+  origin?: string | null
+  stamp?: string | null
+}
+
+/** Who held the lock when a boot started, and the purpose they gave for holding it. */
+export interface BootLock { holder: string, purpose: string }
+/** What caused a boot: a reset, a download mode, an SDK boot or a flash, recorded when boardd performed it. */
+export interface BootCause { kind: string, title: string, detail: string | null, by: string, at: string }
+
+/**
+ * One boot in a board's log, named for people and machines: `YYYY-MM-DD_HH-MM-SS-<lock>-<bootinfo>`. `lock` is who
+ * owned the board's lock (with their purpose) and `cause` the operation boardd ran; both are null for a boot nobody
+ * recorded (a reset button pressed by hand, an external reset). `extra` carries backend- or module-specific fields
+ * added through the extension point (`BootInfoProvider`); the core and generic frontends never interpret them.
+ */
+export interface BootRecord {
+  id: string
+  board: string
+  die?: string
+  name: string
+  /** The time of the boot's first line, as the log stamps it. */
+  at: string
+  /** Its line number now (it moves when the oldest lines of the log are purged). */
+  line: number
+  position?: string | null
+  marks: BootLine[]
+  lock: BootLock | null
+  cause: BootCause | null
+  extra?: Record<string, unknown>
 }
 
 /**

@@ -212,10 +212,19 @@ async function stream(response: ServerResponse, reply: EventStream, abort: Abort
   catch (error) { emit('error', { message: (error as Error).message }); end() }
 }
 
+/** Bodies at least this large are compressed when the caller takes gzip (a log's JSON is mostly repeated text). */
+const GZIP_FROM = 4096
 function send(response: ServerResponse, status: number, body: unknown): void {
   if (response.headersSent) { response.end(); return }
+  const text = JSON.stringify(body)
+  const gzip = text.length >= GZIP_FROM && /\bgzip\b/.test(String(response.req?.headers['accept-encoding'] ?? ''))
+  if (gzip) {
+    response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding' })
+    response.end(gzipSync(text))
+    return
+  }
   response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' })
-  response.end(JSON.stringify(body))
+  response.end(text)
 }
 
 async function readJson(request: IncomingMessage): Promise<any> {

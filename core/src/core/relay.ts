@@ -88,6 +88,8 @@ export class Relay {
       done()
     }
     this.lab.kernel.record(lease.holder, target, kind, detail, true, message, null, { title: kind === 'reset' ? '复位' : '进入下载模式' })
+    // What started this boot, for its per-boot record (who held the lock, what they said they were doing, the action).
+    if (route.isBoard) this.lab.boots.trigger(target, lease, { kind, title: kind === 'reset' ? '复位' : '进入下载模式', detail })
     if (route.isBoard) this.lab.boards.setMode(target, kind === 'reset' ? 'normal' : 'download')
     this.lab.kernel.changed(target)
     // A reset or a download mode is an operation like any other: one a person took the board by force for ends here.

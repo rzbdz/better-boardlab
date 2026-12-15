@@ -2,6 +2,8 @@
 import type { BoardEvent } from '../shared/types.ts'
 import { stops, type CancellableOperation, type ChannelAction } from './backend.ts'
 import { EventStream, FileReply, optional, required, TextReply, type Endpoint } from './api.ts'
+import type { LogResult } from '../shared/types.ts'
+import type { LogQuery } from './backend.ts'
 import { BoardError } from './errors.ts'
 import type { PackageInput } from './download.ts'
 import type { RunContext } from './kernel.ts'
@@ -187,12 +189,17 @@ export function coreEndpoints(lab: BoardLab): Endpoint[] {
     },
     { method: 'GET', path: '/api/consoles', about: '开着的串口会话', handle: () => lab.consoles.reap() },
     {
-      method: 'GET', path: '/api/logs', about: '串口日志：一段时间里的行（since、until：YYYY-MM-DD HH:MM:SS），可搜索（grep，regex=1；hits=1 只给每个匹配的行号），download=1 作为文件下载；at（位置、line:<行号>、start、end）加 before、after 读那里的一段。每行带行号（numbers）和位置（positions），total 是日志一共多少行；bounds=1 只问一段时间占哪几行（base 是它的第一行、total 是它的行数），不读行；marks=1 同时找每次启动的标记行（见 /api/boot-marks），fromLine 只搜这一行以后',
+      method: 'GET', path: '/api/logs', about: '串口日志：一段时间里的行（since、until：YYYY-MM-DD HH:MM:SS），可搜索（grep，regex=1；hits=1 只给每个匹配的行号），download=1 作为文件下载；at（位置、line:<行号>、start、end）加 before、after 读那里的一段。每行带行号（numbers）和位置（positions），total 是日志一共多少行，origin 是最旧保留行的稳定位置（日志只增长时不变，清掉旧行才变）；meta=1 只给日志的大小和 origin，不读行；bounds=1 只问一段时间占哪几行（base 是它的第一行、total 是它的行数），不读行；marks=1 同时找每次启动的标记行（见 /api/boot-marks），fromLine 只搜这一行以后',
       handle: async ({ query }) => {
         const board = named(query.get('board'))
-        const marks = query.get('marks') === '1' ? await lab.consoles.bootMarks(board, query.get('die') ?? undefined) : undefined
+        const die = query.get('die') ?? undefined
+        if (query.get('meta') === '1' && query.get('download') !== '1') {
+          const meta = await lab.logs.meta(board, die)
+          return { ...meta, lines: [], matched: meta.total, truncated: false, positions: [], numbers: [] } satisfies LogResult & { total: number }
+        }
+        const marks = query.get('marks') === '1' ? await lab.consoles.bootMarks(board, die) : undefined
         const stamp = (key: string) => { const value = query.get(key); if (value && !/^\d{4}-\d\d-\d\d( \d\d:\d\d(:\d\d)?)?$/.test(value)) throw new BoardError('invalid', `${key} 要写成 YYYY-MM-DD HH:MM:SS`); return value }
-        const result = await lab.consoles.logs(board, query.get('die') ?? undefined, {
+        const asked: LogQuery = {
           since: stamp('since'), until: stamp('until'), grep: query.get('grep') || null, regex: query.get('regex') === '1',
           // What a request that names no `limit` gets: a download or a time range is every line it asked for (the
           // ranges are the point of asking), while a plain read with neither is the last screenful a page draws.
@@ -202,10 +209,38 @@ export function coreEndpoints(lab: BoardLab): Endpoint[] {
           marks, fromLine: query.get('fromLine') ? Number(query.get('fromLine')) : undefined,
           // A download is the lines themselves: a bounds question answers with none, and an empty file is not an export.
           bounds: query.get('bounds') === '1' && query.get('download') !== '1',
-        })
+        }
+        const result = await lab.logs.query(board, die, asked)
         if (query.get('download') !== '1') return result
         const span = [query.get('since'), query.get('until')].map(value => value?.replace(/[^0-9]/g, '').slice(0, 12) ?? '').filter(Boolean).join('-')
         return new TextReply(result.lines.join('\n') + '\n', 'text/plain; charset=utf-8', `${board}${span ? `-${span}` : ''}.log`)
+      },
+    },
+    {
+      method: 'GET', path: '/api/logs/tail', about: '跟着日志长：事件流先给 hello（日志的大小和 origin），日志变长时给 lines（新行的行号、位置和文本），旧行被清掉或重新编号时给 reset 并从头再来',
+      handle: ({ query }) => {
+        const board = named(query.get('board'))
+        const die = query.get('die') ?? undefined
+        const fromLine = query.get('fromLine') ? Number(query.get('fromLine')) : undefined
+        if (fromLine !== undefined && !(Number.isInteger(fromLine) && fromLine >= 0)) throw new BoardError('invalid', `fromLine 要写行号：${fromLine}`)
+        return new EventStream((emit, end, stop) => {
+          const off = lab.logs.follow(board, die, { fromLine }, (event, data) => emit(event, data))
+          stop.addEventListener('abort', () => { off(); end() }, { once: true })
+        })
+      },
+    },
+    {
+      method: 'GET', path: '/api/boots', about: '每次启动的记录：名字 日期时间-lock-bootinfo（lock 是持锁人，bootinfo 是启动原因与用途），首行时间 at、行号 line、位置 position、启动标记 marks、lock（持有人与用途）、cause（复位、下载模式、SDK 启动、刷机）以及模块经扩展点补充的 extra；since、until 按首行时间筛（YYYY-MM-DD 或 YYYY-MM-DD HH:MM:SS），新到旧',
+      handle: async ({ query }) => {
+        const board = named(query.get('board'))
+        const stamp = (key: string) => { const value = query.get(key); if (value && !/^\d{4}-\d\d-\d\d( \d\d:\d\d(:\d\d)?)?$/.test(value)) throw new BoardError('invalid', `${key} 要写成 YYYY-MM-DD HH:MM:SS`); return value }
+        const die = query.get('die') ?? undefined
+        let since = stamp('since'), until = stamp('until')
+        if (since && since.length === 10) since = `${since} 00:00:00`
+        if (until && until.length === 10) until = `${until} 23:59:59`
+        const limit = query.get('limit') ? Math.max(1, Math.min(Number(query.get('limit')) || 2000, 10_000)) : 2000
+        const records = await lab.boots.list(board, die, { since, until, limit })
+        return { board, die: lab.boards.chip(board, die).die, boots: records }
       },
     },
     { method: 'GET', path: '/api/boot-marks', about: '这块板子的串口上，哪些行是一次启动的开头：核心自带的（U-Boot SPL、OpenSBI、EDK2、U-Boot、Linux），加上它的后端添的', handle: ({ query }) => lab.consoles.bootMarks(named(query.get('board')), query.get('die') ?? undefined) },

@@ -226,7 +226,7 @@ describe('the loader on its own', () => {
         endpoint: () => () => { done.push('a') },
         view: () => () => { done.push('b') }, lockTarget: () => () => {}, lockOccupant: () => () => {}, lockFollower: () => () => {},
         state: () => () => {}, history: () => () => {}, service: () => () => {}, backend: () => () => {}, labKind: () => () => {},
-        event: () => () => {},
+        event: () => () => {}, bootInfo: () => () => {},
       },
       report: () => {},
     })

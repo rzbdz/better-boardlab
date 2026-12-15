@@ -10,6 +10,8 @@ import { Backends } from './backends.ts'
 import { BoardError } from './errors.ts'
 import { Boards } from './boards.ts'
 import { Consoles, type ConsoleTiming } from './consoles.ts'
+import { LogService, type LogTiming } from './logs.ts'
+import { Boots, type BootInfoProvider } from './boots.ts'
 import { Download, type BootTiming } from './download.ts'
 import { acknowledgeRestore, restoreRecord } from './db.ts'
 import { debugEndpoints } from './debug-endpoints.ts'
@@ -38,6 +40,7 @@ export interface BoardLabOptions extends KernelOptions {
   filesDir?: string
   bootTiming?: Partial<BootTiming>
   consoleTiming?: Partial<ConsoleTiming>
+  logTiming?: Partial<LogTiming>
   /** Distribution-owned product knowledge; core does not infer SoCs from model names. */
   socFromProduct?: (product: string) => string | null
   modules?: Module[]
@@ -77,6 +80,10 @@ export class BoardLab {
   readonly files: Files
   readonly backends: Backends
   readonly consoles: Consoles
+  /** A board's log read through the chunk, mark and tail caches (`logs.ts`). */
+  readonly logs: LogService
+  /** Per-boot records: what started each boot, named and filtered (`boots.ts`). */
+  readonly boots: Boots
   readonly markets: Markets
   /** The module markets boardd was started with: what they offer, and which modules came from one. */
   readonly moduleMarkets: ModuleMarket[]
@@ -127,6 +134,8 @@ export class BoardLab {
     this.files = new Files(this.kernel, options.filesDir)
     this.backends = new Backends(this)
     this.consoles = new Consoles(this, options.consoleTiming)
+    this.logs = new LogService(this, options.logTiming)
+    this.boots = new Boots(this)
     this.markets = new Markets(this.kernel)
     this.moduleMarkets = options.moduleMarkets ?? []
     this.loadProblems = options.loadProblems ?? []
@@ -206,6 +215,12 @@ export class BoardLab {
     this.track(drop)
     return drop
   }
+
+  /** Add a provider of extra boot description fields (see `Boots.addProvider`); untracked callers get the undo. */
+  addBootInfo(provider: BootInfoProvider): Dispose {
+    return this.boots.addProvider(provider)
+  }
+  removeBootInfo(provider: BootInfoProvider): void { this.boots.removeProvider(provider) }
 
   /** Run something while boardd runs (see `start`). */
   addService(service: Service) { this.services.push(service); this.track(() => this.removeService(service)) }
