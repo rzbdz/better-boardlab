@@ -98,6 +98,10 @@ export class LogPages {
   private released = false
   /** How long the last network read took, smoothed: how far ahead a fast scroll should prefetch. */
   private latency = 0
+  /** The latest viewport demand (`need`): an older one still waiting does not start a retry of its stale rows. */
+  private needSeq = 0
+  /** The chunks the last `need` showed: a new viewport demotes the old viewport's queued demands, not a redraw of the same rows. */
+  private needSpan = ''
 
   constructor(private readonly read: ReadWindow, private readonly onChange: () => void = () => {}, local: ReadLocal | null = null, options: LogPagesOptions = {}) {
     this.local = local
@@ -159,7 +163,7 @@ export class LogPages {
   }
 
   /** Forget every line read in memory: the next `need` reads them again (persistent storage and the local copy stay). */
-  forget(): void { this.chunks.clear(); this.bytes = 0; this.reading.clear(); this.generation++ }
+  forget(): void { this.chunks.clear(); this.bytes = 0; this.reading.clear(); this.generation++; this.needSpan = '' }
 
   /** Stop all reads and forget what was kept: the view went away. */
   release(): void { this.released = true; this.forget() }
@@ -185,11 +189,18 @@ export class LogPages {
     if (this.released) return
     const lo = Math.max(from, this.base), hi = Math.min(to, this.end)
     if (hi <= lo) return
-    // A new viewport is being shown: reads queued for the one it replaced become read-ahead, so these rows start first.
-    this.read.demote?.()
+    // A new viewport is being shown: reads queued for the one it replaced become read-ahead, so these rows start first,
+    // and an older `need` that is still waiting does not start a second pass for rows nobody shows.
+    const demand = ++this.needSeq
+    const spanKey = `${this.chunkOf(lo)}:${this.chunkOf(hi - 1)}`
+    if (spanKey !== this.needSpan) {
+      this.needSpan = spanKey
+      this.read.demote?.()
+    }
     // A chunk read may push another out of the budget: the range asked for is read again, once, so the view is never
     // left with blanks because a neighbour arrived after it.
     for (let pass = 0; pass < 2; pass++) {
+      if (pass > 0 && demand !== this.needSeq) return
       const reads: Array<Promise<void>> = []
       for (let chunk = this.chunkOf(lo); chunk <= this.chunkOf(hi - 1); chunk++) {
         if (this.chunks.has(chunk)) { this.touch(chunk); continue }
