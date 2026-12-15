@@ -11,12 +11,11 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { logs, rangeOf, RANGES, type BootRecord, type LogMeta, type LogResult, type LogSearch } from '../../../src/ui/logs.ts'
-import { inView, isHit, LogPages, nextHit } from '../../../src/ui/logview.ts'
+import { CHUNK, inView, isHit, LogPages, nextHit } from '../../../src/ui/logview.ts'
 import { segments } from '../../../src/ui/highlight.ts'
 import { BootRail } from '../../../src/ui/bootrail.tsx'
 import { bootMarks, type BootLine, type BootMark } from '../../../src/ui/boots.ts'
-import { logCopy, onLogCopy, openLogStorage } from '../../../src/ui/logcache.ts'
-import { browserChunkStorage, type ChunkStorage } from '../../../src/ui/logstore.ts'
+import { cachedBoots, cachedBounds, cachedMeta, cachedPage, cachedRecords, cachedView, focusLine, metaFresh, noteBoots, noteBounds, noteMeta, noteRecords, noteTail, noteView, onLogCopy, openLogStorage, selectRange, sessionOf, sessionReader, sessionHasMeta, sessionHasRange, showCachedRange, ensureBoots, ensureRecords, ensureMeta, fillRange } from '../../../src/ui/logcache.ts'
 import { copyText, Icon, useUI } from '../kit.tsx'
 
 const STAMP = /^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\] ?/
@@ -59,9 +58,9 @@ export interface LogQuery { grep: string, regex: boolean, line?: number }
 const dateOf = (stamp: string) => stamp.slice(0, 10)
 
 /** The range picker: quick ranges, a custom range, and the board's boot records (grouped by date, filterable by date). */
-function RangePicker({ range, onRange, boots, boot, onBoot, bootDate, onBootDate }: {
+function RangePicker({ range, onRange, boots, boot, onBoot, bootDate, onBootDate, bootsLoading }: {
   range: string, onRange: (value: string) => void, boots: BootRecord[], boot: BootRecord | null, onBoot: (id: string) => void,
-  bootDate: string, onBootDate: (value: string) => void,
+  bootDate: string, onBootDate: (value: string) => void, bootsLoading?: boolean,
 }) {
   const dates = useMemo(() => [...new Set(boots.map(item => dateOf(item.at)))].sort().reverse(), [boots])
   const shown = useMemo(() => boots.filter(item => !bootDate || dateOf(item.at) === bootDate), [boots, bootDate])
@@ -74,8 +73,9 @@ function RangePicker({ range, onRange, boots, boot, onBoot, bootDate, onBootDate
     }} aria-label="搜索的时间范围">
       {RANGES.map(item => <option key={item.label} value={item.minutes === null ? 'all' : String(item.minutes)}>{item.label}</option>)}
       <option value="custom">自定义…</option>
-      {boots.length > 0 && <optgroup label="历史启动">
+      {(boots.length > 0 || bootsLoading) && <optgroup label="历史启动">
         {shown.map(item => <option key={item.id} value={`boot:${item.id}`}>{item.name}</option>)}
+        {!boots.length && <option value="" disabled>正在读启动记录…</option>}
       </optgroup>}
     </select>
     {boots.length > 0 && <select value={bootDate} onChange={event => onBootDate(event.target.value)} aria-label="按日期筛选启动">
@@ -90,9 +90,25 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
   const ui = useUI()
   // The log opens on the last day, not on all of it: a console's log grows for months, and reading all of it is a
   // wait and a half-scrolled page before anything is seen. A person who wants older lines picks a range or 全部.
-  const [range, setRange] = useState(String(24 * 60))
-  const [since, setSince] = useState('')
-  const [until, setUntil] = useState('')
+  // The view the board's log was last on (range, custom bounds, the boot picked): restored from the session or the
+  // persistent store, so switching tabs or reloading opens where the person was, on cached rows.
+  const saved = useMemo(() => cachedView(board, die), [board, die])
+  // The range the view opens on, from what the session already knows: a cached range's bounds (or the whole log's
+  // metadata). Seeded into the pages before the first frame so a cached view draws its rows at once, never an empty
+  // "no rows" frame.
+  const savedRange = saved?.range ?? String(24 * 60)
+  const savedBoot = saved?.bootId ? cachedRecords(board, die).find(item => item.id === saved.bootId) : undefined
+  const initScope = savedBoot ? `boot:${savedBoot.id}` : savedRange === 'all' ? 'range:all' : savedRange === 'custom' ? `custom:${asStamp(saved?.since ?? '') ?? ''}|${asStamp(saved?.until ?? '') ?? ''}` : `range:${savedRange}`
+  const initBox = (() => {
+    const box = cachedBounds(board, die, initScope)
+    if (box) return box
+    if (savedBoot) return null
+    const meta = cachedMeta(board, die)
+    return meta && (savedRange === 'all' || !saved || savedRange === String(24 * 60)) ? { base: meta.base, total: meta.total, origin: meta.origin ?? null, at: 0 } : null
+  })()
+  const [range, setRange] = useState(savedRange)
+  const [since, setSince] = useState(saved?.since ?? '')
+  const [until, setUntil] = useState(saved?.until ?? '')
   const [grep, setGrep] = useState(query?.grep ?? '')
   const [regex, setRegex] = useState(query?.regex ?? false)
   const [found, setFound] = useState<LogResult | null>(null)
@@ -105,48 +121,34 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
   const [error, setError] = useState<string | null>(null)
   // Whether the first read is in AND the lines in view have been read: the veil stays until the person has text to
   // read, not just the log's size — the size arrives first, and the lines are a second read after it.
-  const [sized, setSized] = useState(false)
-  const [loaded, setLoaded] = useState(false)
+  const [sized, setSized] = useState(() => !!initBox)
+  // Whether the first screen has text to show: on a cached board (the session or IndexedDB holds its range and lines)
+  // the first frame already has it, so the veil never shows at all; a cold log shows the veil until its visible chunks
+  // are read and drawn.
+  const [loaded, setLoaded] = useState(() => !!initBox && sessionHasRange(board, die, initBox.base, initBox.total))
   const [follow, setFollow] = useState(true)
   const [jumping, setJumping] = useState(false)
   const [view, setView] = useState({ top: 0, height: 400 })
   const [marks, setMarks] = useState<BootMark[]>([])
-  const [bootLines, setBootLines] = useState<BootLine[]>([])
-  const [records, setRecords] = useState<BootRecord[]>([])
+  const [bootLines, setBootLines] = useState<BootLine[]>(() => [...cachedBoots(board, die)])
+  const [records, setRecords] = useState<BootRecord[]>(() => [...cachedRecords(board, die)])
+  const [recordsLoading, setRecordsLoading] = useState(() => cachedRecords(board, die).length === 0)
   const [linesTick, setLinesTick] = useState(0)
-  const [bootId, setBootId] = useState('')
-  const [bootDate, setBootDate] = useState('')
+  const [bootId, setBootId] = useState(saved?.bootId ?? '')
+  const [bootDate, setBootDate] = useState(saved?.bootDate ?? '')
   const boot = useMemo(() => records.find(item => item.id === bootId) ?? null, [records, bootId])
   // Bumped when a chunk of lines is read: what the veil waits for is a chunk arriving, which changes nothing else the
   // view is drawn from.
   const [revision, redraw] = useReducer((n: number) => n + 1, 0)
   const box = useRef<HTMLDivElement>(null)
-  const storage = useRef<ChunkStorage | null>(logCopy(board, die)?.storage() ?? null)
-  // The board's page read the last day of this log as it opened (`logcache.ts`): the chunks it holds are served from
-  // there, so the log and a jump to a boot are drawn without a read as long as that copy covers them.
-  const pages = useMemo(() => {
-    const copy = logCopy(board, die)
-    const found = new LogPages((where, before, after) => logs.window({ board, die, at: where, before, after }), redraw, page => logCopy(board, die)?.page(page) ?? null,
-      { storage: storage.current, logKey: `${board}\0${die ?? ''}` })
-    if (copy) found.copyOf(copy.base, copy.total, copy.origin)
-    return found
-  }, [board, die])
-  // The persistent store opens lazily: once it is there, the store keeps what it reads.
-  useEffect(() => {
-    let live = true
-    void browserChunkStorage().then(opened => { if (!live) return; storage.current = opened; pages.setStorage(opened) }).catch(() => {})
-    void openLogStorage()
-    return () => { live = false }
-  }, [pages])
-  useEffect(() => () => { pages.release() }, [pages])
-  // The copy's numbering moves as the log grows, or a chunk's own re-read renumbers it (`logcache.ts`): the view is told
-  // the copy's size again as it changes, so a chunk the copy still holds is served after the move rather than refused
-  // as another log's.
-  useEffect(() => {
-    const bind = () => { const copy = logCopy(board, die); if (copy) pages.copyOf(copy.base, copy.total, copy.origin) }
-    bind()
-    return onLogCopy((who, chip) => { if (who === board && (chip ?? '') === (die ?? '')) bind() })
-  }, [pages, board, die])
+  // The shared session of this board's log (`logcache.ts`): it lives across tab switches, other pages and reloads
+  // (IndexedDB holds chunks, metadata, boot lines and records). A view reads its lines through it, and a cached range
+  // renders on the first frame without a request or a veil.
+  const session = useMemo(() => sessionOf(board, die), [board, die])
+  const pages = useMemo(() => new LogPages(sessionReader(board, die), redraw, page => cachedPage(board, die, page)), [board, die])
+  useEffect(() => { void openLogStorage() }, [])
+  // Every change the session reports (a background window landed, metadata or bounds refreshed) redraws the view.
+  useEffect(() => onLogCopy((who, chip) => { if (who === board && (chip ?? '') === (die ?? '')) { redraw(); setLinesTick(t => t + 1) } }), [board, die])
   const span = useMemo(() => {
     if (boot) return {}
     return range === 'custom' ? { since: asStamp(since), until: asStamp(until) } : rangeOf(range === 'all' ? null : Number(range))
@@ -159,14 +161,13 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
     return { since: boot.at, ...(next ? { until: next.at } : {}) }
   }, [boot, records])
   const search: LogSearch = { board, die, ...(bootSpan ?? span), grep: text || undefined, regex }
+  const scope = boot ? `boot:${boot.id}` : range === 'all' ? 'range:all' : range === 'custom' ? `custom:${span.since ?? ''}|${span.until ?? ''}` : `range:${range}`
 
   // A search handed over from the console: take it as this panel's own.
   useEffect(() => { if (query) { setGrep(query.grep); setRegex(query.regex) } }, [query])
 
-  // The log's size, and the lines at its end; then, while following, again as the tail stream says it grew. With a
-  // time range the list is the range's rows: it starts where boardd said it does, and grows with the log when the range
-  // is open. Only this and a range's bounds set what the list shows: a window answer says how big the *log* is, and
-  // taking it as the view would put the whole log back the first time a chunk was read.
+  // The view's rows: the whole log (`base`/`total` of its metadata), or a range's (the cached bounds of the selected
+  // range/boot). Only `meta` and bounds answers set them; a window answer says how big the *log* is, not the list.
   const rangeBase = useRef<number | null>(null)
   const rangeEmpty = useRef(false)
   const spanRef = useRef(span)
@@ -177,60 +178,138 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
   const keyRef = useRef('')
   keyRef.current = `${board}\0${die ?? ''}`
 
-  /** Ask boardd where the time range's lines are, and draw exactly those rows. */
-  const readRange = useCallback(async () => {
+  /** Show a range's rows from the session's bounds (cache first) and let its fill begin; returns the bounds. */
+  const showRange = useCallback(async (live: () => boolean, force = false) => {
     const key = keyRef.current
     try {
-      const got = await logs.bounds({ board, die, ...spanRef.current })
-      if (key !== keyRef.current) return
-      const total = got.total ?? 0
-      // An empty range has no first line; it stays empty until lines fall inside it.
-      rangeBase.current = total ? got.base ?? 0 : null
-      rangeEmpty.current = total === 0
-      pages.show(rangeBase.current ?? 0, total, got.origin ?? null)
+      const box = await selectRange(board, die, spanRef.current, scope, force)
+      if (key !== keyRef.current || !live() || !box) return
+      rangeBase.current = box.total ? box.base : null
+      rangeEmpty.current = box.total === 0
+      pages.show(rangeBase.current ?? 0, box.total, box.origin ?? null)
       setError(null)
-    } catch (failure) { if (key === keyRef.current) setError((failure as Error).message) }
-  }, [pages, board, die])
+    } catch (failure) { if (key === keyRef.current && live()) setError((failure as Error).message) }
+    finally { if (key === keyRef.current && live()) setSized(true) }
+  }, [pages, board, die, scope])
 
-  const readEnd = useCallback(async (options: { fresh?: boolean } = {}) => {
+  /** The whole log: its metadata from the session (cache first) drawn at once; when the session's answer is not fresh
+   *  it is revalidated in the background (the session notifies every view, no request blocks the first screen). */
+  const readEnd = useCallback((options: { fresh?: boolean } = {}) => {
     const key = keyRef.current
-    try {
-      const meta: LogMeta = await logs.meta({ board, die })
-      if (key !== keyRef.current) return
-      setSource(meta.source)
-      setSourceStamp(meta.stamp ?? null)
+    const cached = cachedMeta(board, die)
+    const apply = (meta: LogMeta) => {
+      setSource(meta.source); setSourceStamp(meta.stamp ?? null)
       const start = rangeBase.current
       const end = meta.base + meta.total
-      if (start === null) pages.show(meta.base, meta.total, meta.origin ?? null)
+      if (start === null) {
+        pages.show(meta.base, meta.total, meta.origin ?? null)
+        // 全部: the background fill reads the whole log after the newest screen is there.
+        if (!ranged && !bootRef.current) fillRange(board, die, { base: meta.base, total: meta.total, origin: meta.origin ?? null })
+      }
       // A range that closes where a person said does not grow; an open one grows with the log.
       else if (!spanRef.current.until && !bootRef.current) { const from = Math.max(start, meta.base); pages.show(from, Math.max(0, end - from), meta.origin ?? null) }
-      setError(null)
-      void options
-    } catch (failure) { if (key === keyRef.current) setError((failure as Error).message) }
-    // Boardd has said how long the log is: the rows exist now, and the chunk that fills them is asked for next.
-    finally { if (key === keyRef.current) setSized(true) }
-  }, [pages, board, die])
+      setError(null); setSized(true)
+    }
+    if (cached) apply(cached)
+    if (cached && !options.fresh && metaFresh(board, die)) return
+    void ensureMeta(board, die, !!options.fresh).then(meta => {
+      if (!meta || key !== keyRef.current) return
+      apply(meta)
+    }).catch(failure => { if (key === keyRef.current && !cached) setError((failure as Error).message) })
+  }, [pages, board, die, ranged])
 
-  // A time range: where its lines are, asked once and drawn as those rows.
-  useEffect(() => {
+  // The rows the panel opens on. A cached range draws on the first frame (its bounds and chunks in memory or IndexedDB),
+  // then is validated in the background; an uncached one waits for the persistent store to restore before it calls
+  // itself cold, then reads its bounds once and shows the veil until its lines land.
+  useLayoutEffect(() => {
     let live = true
     rangeBase.current = null
     rangeEmpty.current = false
-    if (!ranged) { void readEnd(); return () => { live = false } }
-    // A range is read by `readRange`, which tells of its answer through the pages it draws; the veil comes off once
-    // those rows' lines are read too (the effect below).
-    void readRange().finally(() => { if (live) setSized(true) })
+    const key = keyRef.current
+    const cachedBox = boot ? null : cachedBounds(board, die, scope)
+    const meta = cachedMeta(board, die)
+    if (boot && cachedRecords(board, die).some(item => item.id === boot.id) && meta) {
+      // A boot's bounds are known (or read below): the effect below shows them. Nothing to block the first frame here.
+      const box = cachedBounds(board, die, scope)
+      if (box) { pages.show(box.base, box.total, box.origin ?? null); setSized(true) }
+      return () => { live = false }
+    }
+    if (cachedBox) {
+      rangeBase.current = cachedBox.total ? cachedBox.base : null
+      rangeEmpty.current = cachedBox.total === 0
+      pages.show(rangeBase.current ?? 0, cachedBox.total, cachedBox.origin ?? null)
+      setSized(true)
+      if (ranged) void showRange(() => live)
+      else void readEnd()
+      return () => { live = false }
+    }
+    if (!ranged) {
+      // The whole log: cached metadata (when there is one) draws now; the fresh answer is asked in the background.
+      if (meta) {
+        rangeBase.current = meta.base
+        pages.show(meta.base, meta.total, meta.origin ?? null)
+        setSource(meta.source); setSourceStamp(meta.stamp ?? null)
+        setSized(true)
+        void readEnd()
+        return () => { live = false }
+      }
+      // After a reload the index still holds the range and metadata: wait for it before showing the veil.
+      if (session.hydrating) {
+        setSized(false)
+        void session.hydrating.then(() => {
+          if (!live || key !== keyRef.current) return
+          const box = cachedBounds(board, die, scope)
+          const got = cachedMeta(board, die)
+          if (box) {
+            rangeBase.current = box.total ? box.base : null
+            rangeEmpty.current = box.total === 0
+            pages.show(rangeBase.current ?? 0, box.total, box.origin ?? null)
+            setSized(true)
+            if (ranged) void showRange(() => live)
+            else void readEnd()
+          } else if (got) {
+            rangeBase.current = got.base
+            pages.show(got.base, got.total, got.origin ?? null)
+            setSource(got.source); setSourceStamp(got.stamp ?? null)
+            setSized(true)
+            void readEnd()
+          } else {
+            setSized(false)
+            void readEnd()
+          }
+        })
+        return () => { live = false }
+      }
+      setSized(false)
+      void readEnd()
+      return () => { live = false }
+    }
+    setSized(false)
+    void showRange(() => live)
     return () => { live = false }
-  }, [board, die, span.since, span.until, pages, readEnd, readRange, ranged])
+  }, [board, die, scope, ranged, pages, readEnd, showRange, session])
 
-  // A boot picked in the dropdown: its range is the boot's first line to the next boot's (or the log's end), read once.
+  // A boot picked in the dropdown: its range is the boot's first line to the next boot's (or the log's end). The boot's
+  // line is looked up once for the log's shape and its bounds cached, so returning to the boot draws at once too.
   useEffect(() => {
     if (!boot) return
+    const cachedBox = cachedBounds(board, die, scope)
+    if (cachedBox) {
+      rangeBase.current = cachedBox.total ? cachedBox.base : null
+      rangeEmpty.current = cachedBox.total === 0
+      pages.show(rangeBase.current ?? 0, cachedBox.total, cachedBox.origin ?? null)
+      fillRange(board, die, { base: cachedBox.base, total: cachedBox.total, origin: cachedBox.origin ?? null })
+      setSized(true)
+      setFollow(false)
+      const el = box.current
+      if (el) { el.scrollTop = 0; setView({ top: 0, height: el.clientHeight || 400 }) }
+      // Validate and keep the fill going in the background.
+      if (ranged) void showRange(() => true, true)
+      return
+    }
+    if (rangeBase.current === boot.line) return
     let live = true
-    rangeBase.current = null
-    rangeEmpty.current = false
-    // The boot's window is read before the rows exist; the veil waits for those rows and their first chunk.
-    setSized(false); setLoaded(false)
+    setSized(false)
     const key = keyRef.current
     void (async () => {
       try {
@@ -239,13 +318,16 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
         const got = await logs.window({ board, die, at: `line:${boot.line}`, before: 0, after: 0 })
         if (!live || key !== keyRef.current) return
         const start = boot.line
-        let end = (got.total ?? 0) + (got.base ?? 0)
+        const origin = got.origin ?? null
+        const total = got.total ?? 0, base = got.base ?? 0
+        let end = total + base
         if (next) end = Math.min(end, next.line)
-        // A range that closes at the next boot does not grow; the newest boot's runs to the log's end.
+        noteBounds(board, die, scope, { base: start, total: Math.max(0, end - start), origin })
+        fillRange(board, die, { base: start, total: Math.max(0, end - start), origin: origin ?? null })
         rangeBase.current = start
         rangeEmpty.current = false
         setFollow(false)
-        pages.show(start, Math.max(0, end - start), got.origin ?? null)
+        pages.show(start, Math.max(0, end - start), origin)
         const el = box.current
         if (el) { el.scrollTop = 0; setView({ top: 0, height: el.clientHeight || 400 }) }
         setError(null)
@@ -253,77 +335,65 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
       finally { if (live && key === keyRef.current) setSized(true) }
     })()
     return () => { live = false }
-  }, [boot?.id, board, die, pages, records])
+  }, [boot?.id, board, die, pages, records, scope])
 
-  // Another board's log is another first read: the veil comes back until boardd has said how long it is and the lines
-  // in view are read.
-  useEffect(() => { setSized(false); setLoaded(false); setBootId(''); setRecords([]); setBootDate('') }, [board, die])
+  const boardRef = useRef(board); boardRef.current = board
+  const dieRef = useRef(die); dieRef.current = die
 
-  // Every boot line in the log, read once; then only what is new, as the log grows. A read that fails as a whole (an
-  // answer too large for boardd to carry, say) is not tried again every few seconds: the rail keeps what it has, and
-  // the log itself is unaffected.
-  const bootsRead = useRef<{ key: string, next: number, base: number }>({ key: '', next: 0, base: 0 })
-  const bootsFailed = useRef(false)
-  const readBootLines = useCallback(async () => {
-    const key = `${board}\0${die ?? ''}`
-    if (bootsFailed.current) return
-    const known = bootsRead.current.key === key ? bootsRead.current : { key, next: 0, base: 0 }
-    try {
-      const result = await logs.boots({ board, die, maxMarks: MAX_BOOTS, ...(known.next ? { fromLine: known.next } : {}) })
-      if (keyRef.current !== key) return
-      const base = result.base ?? 0, end = base + (result.total ?? 0)
-      const found = result.marks ?? []
-      // The oldest lines went (or this is the first read): all of them, else the new ones after those known.
-      setBootLines(now => {
-        const all = known.next && known.next >= base ? [...now.filter(line => line.line >= base), ...found] : found
-        const kept = all.length > MAX_BOOTS ? all.slice(all.length - MAX_BOOTS) : all
-        // Nothing new (the usual answer while the log is quiet): the same list, so the rail is not rebuilt every few
-        // seconds for an answer that says what it already had.
-        return !found.length && kept.length === now.length && kept.every((line, i) => line === now[i]) ? now : kept
-      })
-      bootsRead.current = { key, next: end, base }
-    } catch { if (keyRef.current === key) bootsFailed.current = true }
-  }, [board, die])
-  // Boot records (`api/boots`): what started each boot, named. Read when the log opens and when its boot marks grow
-  // (a new boot at the end), without blocking the log's first screen.
-  const recordsRead = useRef<{ key: string, at: number }>({ key: '', at: 0 })
-  const readRecords = useCallback(async (force = false) => {
-    const key = `${board}\0${die ?? ''}`
-    const now = Date.now()
-    if (!force && recordsRead.current.key === key && now - recordsRead.current.at < 5000) return
-    recordsRead.current = { key, at: now }
-    try {
-      const got = await logs.records({ board, die, limit: MAX_BOOTS })
-      if (keyRef.current !== key) return
-      setRecords(got.boots ?? [])
-    } catch { /* an older boardd has no /api/boots: the rail works from the marks alone */ }
-  }, [board, die])
+  // Another board's log is another view: its own boot and range. The session's cache carries across tabs and pages.
+  useEffect(() => { setBootId(''); setBootDate(''); setRange(String(24 * 60)); setSince(''); setUntil(''); setLinesTick(0) }, [board, die])
+
+  // Remember the view picked for this board (restored on the next mount/reload).
+  useEffect(() => { noteView(board, die, { range, since, until, bootId, bootDate }) }, [board, die, range, since, until, bootId, bootDate])
+
+  // Boot lines, boot records and the boot mark definitions: from the session at once (cached in memory and IndexedDB),
+  // revalidated in the session's background. Nothing here blocks the log's first screen. One listener keeps both the
+  // cache and the view in step (an effect that reads the snapshot is run again on every change, no second listener).
+  const bootCountRef = useRef(0)
+  const recordsKey = useRef('')
   useEffect(() => {
     let live = true
-    setBootLines([]); bootsRead.current = { key: '', next: 0, base: 0 }; bootsFailed.current = false; recordsRead.current = { key: '', at: 0 }
+    const meta = cachedMeta(board, die)
+    if (meta) { setSource(meta.source); setSourceStamp(meta.stamp ?? null) }
     void bootMarks(board, die).then(found => { if (live) setMarks(found) }, () => {})
-    // The board's page read the log's boot lines as it opened (`logcache.ts`): the rail has them at once, and boardd is
-    // asked only for what came after them.
-    const take = () => {
-      const copy = logCopy(board, die)
-      if (!live || !copy?.boots.length) return
-      // The rail is drawn with these while boardd answers for the whole log (`readBootLines`): a boot in the copy is
-      // there at once, and the answer's own list replaces it when it comes.
-      setBootLines(now => now.length ? now : [...copy.boots])
+    // The session reads them in the background when stale (or already holds fresh ones): no response here is waited on.
+    void ensureBoots(board, die).then(list => {
+      if (!live || !list.length) return
+      noteBoots(board, die, [...list])
+    }).catch(() => {})
+    void ensureRecords(board, die).then(list => {
+      if (!live) return
+      setRecordsLoading(false)
+      if (!list.length) return
+      noteRecords(board, die, [...list])
+    }).catch(() => { if (live) setRecordsLoading(false) })
+    return () => { live = false }
+  }, [board, die])
+  useEffect(() => {
+    const apply = () => {
+      if (board !== boardRef.current || (die ?? '') !== dieRef.current) return
+      const nextBoots = [...cachedBoots(board, die)]
+      setBootLines(prev => prev.length === nextBoots.length && prev.every((line, i) => line === nextBoots[i]) ? prev : nextBoots)
+      const nextRecords = [...cachedRecords(board, die)]
+      setRecords(prev => prev.length === nextRecords.length && prev.every((r, i) => r === nextRecords[i]) ? prev : nextRecords)
+      const meta = cachedMeta(board, die)
+      if (meta) { setSource(meta.source); setSourceStamp(meta.stamp ?? null) }
+      // A new boot record: the range picker's selected boot may have been restored from the last visit.
+      const list = nextRecords.map(item => item.id).join(',')
+      if (recordsKey.current && recordsKey.current !== list && bootId && !nextRecords.some(item => item.id === bootId)) setBootId('')
+      recordsKey.current = list
     }
-    take()
-    const off = onLogCopy((who, chip) => { if (who === board && (chip ?? '') === (die ?? '')) take() })
-    void readBootLines()
-    void readRecords(true)
-    return () => { live = false; off() }
-  }, [board, die, readBootLines, readRecords])
-  useEffect(() => { void readEnd() }, [readEnd])
-  // A new boot line arrived (the tail stream saw the log grow): the records are read again, and the rail's marks.
+    const off = onLogCopy((who, chip) => { if (who === board && (chip ?? '') === (die ?? '')) apply() })
+    return off
+  }, [board, die, bootId])
+
+  // A new boot line arrived (the tail stream saw the log grow): read the records again for the new boot.
   const bootCount = bootLines.length
   useEffect(() => {
-    if (bootCount === 0) return
-    void readRecords()
-  }, [bootCount, readRecords])
+    if (!bootCount) return
+    if (bootCount > bootCountRef.current) void ensureRecords(board, die, true).then(list => { if (list.length) noteRecords(board, die, [...list]) }).catch(() => {})
+    bootCountRef.current = bootCount
+  }, [bootCount, board, die])
 
   // Following: one long-lived tail stream per board while the panel is open and the tab is visible. The stream says the
   // log's meta (`hello`), new lines as they are written, and a reset when its oldest lines were purged or it was cut.
@@ -351,6 +421,7 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
       })
       on('hello', data => {
         tailMeta.current = data
+        noteTail(board, die, data)
         if (data.source !== source) setSource(data.source)
         if (data.stamp !== undefined) setSourceStamp(data.stamp ?? null)
       })
@@ -359,6 +430,7 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
         // chunk) — what was read before is cached. The follow effect at the bottom scrolls there.
         const metaNow = tailMeta.current
         if (metaNow && data.origin !== undefined && metaNow.origin !== null && data.origin !== null && metaNow.origin !== data.origin) return
+        noteTail(board, die, data)
         const start = rangeBase.current
         const end = (data.base ?? 0) + (data.total ?? 0)
         const before = pages.total
@@ -369,20 +441,21 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
           pages.prefetch(Math.max(pages.base, pages.base + before), pages.end)
           setLinesTick(t => t + 1)
         }
-        void readBootLines()
+        void ensureBoots(board, die, true).then(list => { if (list.length) noteBoots(board, die, list) }).catch(() => {})
       })
       on('reset', data => {
         tailMeta.current = data
         // The log's numbering changed: what the view showed is another log's now. Draw the new one from its end.
-        setSized(false); setLoaded(false)
+        setSized(false)
         rangeBase.current = null
         pages.forget()
+        noteTail(board, die, data)
         pages.show(data.base ?? 0, data.total ?? 0, data.origin ?? null)
-        bootsRead.current = { key: '', next: 0, base: 0 }
         setBootLines([])
-        if (ranged) void readRange().finally(() => setSized(true))
+        if (ranged) void showRange(() => true)
         else void readEnd()
-        void readBootLines()
+        void ensureBoots(board, die, true).then(list => { if (list.length) noteBoots(board, die, list) }).catch(() => {})
+        void ensureRecords(board, die, true).then(list => { if (list.length) noteRecords(board, die, [...list]) }).catch(() => {})
       })
       source_.onerror = () => {
         if (source_ !== stream) return
@@ -409,7 +482,7 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
       if (timer) clearTimeout(timer)
       if (stream) stream.close()
     }
-  }, [follow, board, die, pages, ranged, readBootLines, readEnd, readRange])
+  }, [follow, board, die, pages, ranged, showRange, readEnd])
 
   // Scaled when the log is taller than a browser scrolls: a row's place is still its number, times `scale`.
   const rows = pages.total, height = Math.min(rows * ROW, MAX_HEIGHT), scale = rows * ROW > MAX_HEIGHT ? MAX_HEIGHT / (rows * ROW) : 1
@@ -429,15 +502,20 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
     onScroll()
     return () => { void onScroll }
   }, [pages, rows, view.height, shown.from, shown.to, revision])
-  // The rows the view shows are read: a log with no rows has nothing to read, so it is loaded once its size is known.
-  // Until both are true the veil covers the list, so a person never sees the row numbers with blank text beside them.
+  // The rows the view shows are read and on screen: the veil lifts only after a frame has actually painted them (so
+  // it never leaves a blank grid behind or flashes an empty frame between the veil and the text). A cached view sets
+  // `loaded` on its first render and never shows the veil at all.
   useEffect(() => {
     if (loaded || !sized) return
     // No rows at all (an empty log, an empty range): nothing to read, and the panel says so itself.
     if (pages.total <= 0) { setLoaded(true); return }
     // The view has text once every chunk it spans is read: a chunk boardd answers short at a log's edge leaves its
     // last rows empty and they stay empty, so the veil waits for the chunks, not for a row that will never come.
-    if (pages.have(shown.from, shown.to)) setLoaded(true)
+    if (!pages.have(shown.from, shown.to)) return
+    let frame = requestAnimationFrame(() => {
+      frame = requestAnimationFrame(() => setLoaded(true))
+    })
+    return () => cancelAnimationFrame(frame)
   }, [loaded, sized, pages, revision, shown.from, shown.to, view.top, view.height])
 
   // Following: the newest line stays in view as the log grows. The bottom is where the rows say it is, not where the
@@ -467,6 +545,7 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
       const screen = Math.max(1, Math.ceil(height_ / ROW))
       const fast = Math.abs(top - before) > height_
       const ahead = screen * (fast ? 4 : 2)
+      focusLine(board, die, Math.floor((first + last) / 2))
       if (top > before) pages.prefetch(last, last + ahead)
       else pages.prefetch(first - ahead, first)
     }
@@ -529,6 +608,7 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
       setView({ top, height: el.clientHeight || view.height })
       setJumping(false)
     }
+    focusLine(board, die, number)
     if (pages.line(number)) { move(); return }
     setJumping(true)
     pages.prefetch(row - 100, row + 100)
@@ -556,15 +636,27 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
     try { return new RegExp(sourceStamp) } catch { return STAMP }
   }, [sourceStamp])
   const hitsSet = useMemo(() => new Set(hits), [found])
+  // Take any chunk the session already holds for the rows in view before drawing them, so a cached range (or the
+  // background fill that has reached this part) draws on this very frame rather than after a read.
+  useMemo(() => {
+    if (!pages.total) return
+    for (let page = Math.floor(shown.from / CHUNK); page <= Math.floor((shown.to - 1) / CHUNK); page++) {
+      if (pages.line(page * CHUNK) || pages.line(Math.min(page * CHUNK + CHUNK - 1, shown.to - 1))) continue
+      const cached = cachedPage(board, die, page)
+      if (cached) pages.prime(page, cached)
+    }
+  }, [pages, board, die, shown.from, shown.to, revision])
+  let missing = 0
   for (let number = shown.from; number < shown.to; number++) {
     const line = pages.line(number)
-    // A row not read yet (a jump into a region still on its way) is not drawn as a blank numbered line: its place is
-    // kept with a faint placeholder bar, and the current content stays until the chunk lands.
-    const stamp = line ? stampRx.exec(line.text) : null
-    const body = line ? plain(stamp ? line.text.slice(stamp[0].length) : line.text) : ''
+    // A row not read yet is not drawn: no blank numbered lines. The area shows a quiet loading hint instead until the
+    // chunk arrives (the background fill normally has it long before the scroll gets here).
+    if (!line) { missing++; continue }
+    const stamp = stampRx.exec(line.text)
+    const body = plain(stamp ? line.text.slice(stamp[0].length) : line.text)
     const hit = hitsSet.has(number)
-    lines.push(<div key={number} className={`ll${hit ? ' hit' : ''}${hit && hits[current] === number ? ' on' : ''}${line ? '' : ' pending'}`} style={{ top: (number - pages.base) * ROW * scale }} data-line={number}>
-      <span className="no">{number + 1}</span><span className="ts">{stamp ? stamp[1]!.slice(5) : ''}</span>{line ? <LogText text={body || ' '} rx={hit && rx !== 'bad' ? rx : null} /> : ' '}
+    lines.push(<div key={number} className={`ll${hit ? ' hit' : ''}${hit && hits[current] === number ? ' on' : ''}`} style={{ top: (number - pages.base) * ROW * scale }} data-line={number}>
+      <span className="no">{number + 1}</span><span className="ts">{stamp ? stamp[1]!.slice(5) : ''}</span><LogText text={body || ' '} rx={hit && rx !== 'bad' ? rx : null} />
     </div>)
   }
   const download: LogSearch = { board, die, ...(bootSpan ?? span), grep: text || undefined, regex }
@@ -578,14 +670,15 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
       <button className="chip" title="上一个（Shift+Enter）" aria-label="上一个匹配" disabled={!hits.length} onClick={() => step('previous')}><Icon name="chev" className="up" /></button>
       <button className="chip" title="下一个（Enter）" aria-label="下一个匹配" disabled={!hits.length} onClick={() => step('next')}><Icon name="chev" className="down" /></button>
       <button className={`chip${regex ? ' on' : ''}`} title="正则" onClick={() => setRegex(!regex)}>.*</button>
-      <RangePicker range={range} onRange={value => { setBootId(''); setRange(value) }} boots={records} boot={boot} onBoot={pickBoot} bootDate={bootDate} onBootDate={setBootDate} />
+      <RangePicker range={range} onRange={value => { setBootId(''); setRange(value) }} boots={records} boot={boot} onBoot={pickBoot} bootDate={bootDate} onBootDate={setBootDate} bootsLoading={recordsLoading} />
       {!boot && range === 'custom' && <><input type="datetime-local" step={1} value={since} onChange={e => setSince(e.target.value)} aria-label="开始" /><span>到</span><input type="datetime-local" step={1} value={until} onChange={e => setUntil(e.target.value)} aria-label="结束" /></>}
     </div>
     <div className="logwrap">
       <div ref={box} className={`logs virt${found ? ' searching' : ''}`} data-testid="log-lines" onScroll={onScroll} title={title || undefined}>
         <div className="vspace" style={{ height }}>{lines}</div>
         {!rows && loaded && <div className="term-empty" style={{ height: '100%' }}>{error ?? (boot ? '这次启动里没有日志' : ranged ? '这段时间里没有日志' : '日志里还没有行')}</div>}
-        {jumping && <div className="ljump" role="status">跳转中…</div>}
+        {missing > 0 && loaded && !jumping && <div className="ljump" role="status"><span className="spin" />正在读这一段…</div>}
+        {jumping && <div className="ljump" role="status"><span className="spin" />跳转中…</div>}
       </div>
       {/* The first read says how long the log is and what its end holds; until then an empty panel would read as a log
           with nothing in it, or a page that hung. It covers the list while the answer is on its way. */}
