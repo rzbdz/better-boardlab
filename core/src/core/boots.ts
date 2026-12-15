@@ -163,7 +163,11 @@ export class Boots {
     const lines = found.marks ?? []
     const boots = groupBootLines(lines, marks)
     const stampRx = this.stampPattern(found.stamp)
+    // What boardd itself recorded when a boot started: its trigger table, and (for boots from before that table had
+    // the entry, or for bootd started elsewhere) the operations and leases it kept all along.
     const triggers = this.triggers(board)
+    const historical = triggers.length ? [] : this.historical(board)
+    const candidates = triggers.length ? triggers : historical
     const used = new Set<number>()
     const stamps = boots.map(stages => {
       const stamp = (stampRx ?? STAMP).exec(stages[0]!.text)?.[1] ?? STAMP.exec(stages[0]!.text)?.[1] ?? ''
@@ -182,7 +186,7 @@ export class Boots {
         const prevMs = index > 0 ? previous[index - 1]! : NaN
         const lo = Math.max(Number.isFinite(prevMs) ? prevMs : bootMs - MATCH_BEFORE_MS, bootMs - MATCH_BEFORE_MS)
         const hi = bootMs + MATCH_AFTER_MS
-        for (const item of triggers) {
+        for (const item of candidates) {
           if (used.has(item.id) || item.atMs < lo || item.atMs > hi) continue
           if (!trigger || item.atMs > trigger.atMs) trigger = item
         }
@@ -218,6 +222,53 @@ export class Boots {
     list.sort((a, b) => b.at.localeCompare(a.at) || b.line - a.line)
     const limit = Math.max(1, Math.min(options.limit ?? 2000, 10_000))
     return list.slice(0, limit)
+  }
+
+  /**
+   * Operations from the action log and the leases (who held the lock, what they were doing, when) as candidate
+   * triggers for boots whose own trigger was never recorded (boardd before per-boot triggers, a boot started from a
+   * host's own CLI): the successful reset, download, boot and flash actions, and the lease covering each action's
+   * start. Only read when a board has no trigger rows at all, so a board that runs newer boardd does not pay for it.
+   */
+  private historical(board: string): TriggerRow[] {
+    const db = this.lab.kernel.db
+    let actions: Array<Record<string, unknown>> = []
+    try {
+      actions = db.prepare(`SELECT * FROM actions WHERE board=? AND ok=1 AND kind IN ('reset','download','boot','flash','stage') ORDER BY id DESC LIMIT 400`).all(board) as unknown as Array<Record<string, unknown>>
+    } catch { return [] }
+    let leases: Array<Record<string, unknown>> = []
+    try {
+      leases = db.prepare('SELECT * FROM leases WHERE board=? ORDER BY started_at DESC LIMIT 400').all(board) as unknown as Array<Record<string, unknown>>
+    } catch { /* older databases: no leases table */ }
+    const leaseSpans = leases.map(row => ({
+      board: String(row.board ?? ''), holder: String(row.holder ?? ''), purpose: String(row.purpose ?? ''),
+      from: Date.parse(String(row.started_at ?? '')) || 0, to: row.ended_at ? (Date.parse(String(row.ended_at ?? '')) || 0) : Infinity,
+    }))
+    const out: TriggerRow[] = []
+    for (const row of actions) {
+      const atMs = Date.parse(String(row.at ?? '')) || 0
+      const kind = String(row.kind ?? ''), detail = row.detail == null ? null : String(row.detail)
+      const actor = String(row.actor ?? '')
+      // A reset or download action was taken by someone holding the lock (or by a person stepping in without one):
+      // the covering lease is the lock, when there is one.
+      const lease = leaseSpans.find(item => item.from <= atMs && atMs <= item.to && item.board === board)
+      const holder = lease?.holder || (actor.startsWith('human:') ? actor : '')
+      const purpose = lease?.purpose ?? ''
+      let fields: Record<string, unknown> | null = null
+      if (kind === 'boot' && detail) {
+        const words = detail.trim().split(/\s+/)
+        if (words[0] && words[0] !== 'die0:' && words[0] !== 'die1:') fields = { sdk: words[0], ...(words[1] && /^(load|download)$/.test(words[1]) ? { method: words[1] } : {}) }
+        else if (detail.includes(': ')) {
+          const rest = detail.slice(detail.indexOf(': ') + 2).trim()
+          if (rest && !rest.includes(' ')) fields = { sdk: rest }
+        }
+      }
+      const title = row.title == null ? '' : String(row.title)
+      out.push({ id: -1 - out.length, at: String(row.at ?? ''), atMs, stamp: '', board, holder, purpose, kind,
+        title: title || (kind === 'reset' ? '复位' : kind === 'download' ? '进入下载模式' : kind === 'boot' ? '内存启动' : kind === 'flash' ? '刷机包' : '加载镜像'), detail, fields })
+    }
+    out.sort((a, b) => a.atMs - b.atMs || a.id - b.id)
+    return out
   }
 
   private stampPattern(source: string | null | undefined): RegExp | null {

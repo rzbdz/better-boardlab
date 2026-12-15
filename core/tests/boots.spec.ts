@@ -140,6 +140,22 @@ describe('the records of a board\'s boots', () => {
     expect(svc.boots.stored('b1').map(item => item.at)).toEqual(['2026-12-15 01:00:00', '2026-12-14 23:00:00'])
   })
 
+  it('recovers the lock and the cause of a boot from the action log and leases when no trigger row was recorded', async () => {
+    const backend = new BotBackend()
+    backend.lines = ['[2026-12-15 10:00:00] U-Boot SPL 2022.10', '[2026-12-15 10:00:02] Linux version 6.6.0']
+    const svc = lab(backend, () => new Date(2026, 11, 15, 10, 0, 1).getTime())
+    const db = svc.kernel.db
+    db.prepare('INSERT INTO leases(id, board, holder, purpose, token_hash, started_at, status, ended_at) VALUES(?,?,?,?,?,?,?,?)')
+      .run('l1', 'b1', 'user:alice', '调试 mmc', 'x', '2026-12-15T01:55:00.000Z', 'released', '2026-12-15T02:05:00.000Z')
+    db.prepare('INSERT INTO actions(at, actor, board, kind, detail, ok, message, data, title) VALUES(?,?,?,?,?,?,?,?,?)')
+      .run('2026-12-15T02:00:00.000Z', 'user:alice', 'b1', 'reset', 'local b1', 1, null, null, '复位')
+    const list = await svc.boots.list('b1')
+    const boot = list.find(item => item.at === '2026-12-15 10:00:00')!
+    expect(boot.name).toBe('2026-12-15_10-00-00-alice-reset-调试-mmc')
+    expect(boot.lock).toEqual({ holder: 'user:alice', purpose: '调试 mmc' })
+    expect(boot.cause).toMatchObject({ kind: 'reset', title: '复位', by: 'user:alice' })
+  })
+
   it('a module registers a boot info provider through the plugin context and takes it away with itself', async () => {
     const backend = new BotBackend()
     backend.lines = ['[2026-12-15 10:00:00] U-Boot SPL 2022.10']

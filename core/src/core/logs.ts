@@ -23,7 +23,7 @@ import { BoardError } from './errors.ts'
 import type { BoardLab } from './lab.ts'
 
 /** Lines in one cached chunk: a window read is aligned to it, so the same chunk is never read twice. */
-export const LOG_CHUNK = 1000
+export const LOG_CHUNK = 5000
 export interface LogTiming {
   /** Bytes of chunks kept across the lab (LRU). */
   maxBytes: number
@@ -43,7 +43,7 @@ export interface LogTiming {
   marksTtlMs: number
 }
 export const LOG_TIMING: LogTiming = {
-  maxBytes: 64 * 1024 * 1024, maxChunks: 256, metaTtlMs: 1000, readahead: 2, readaheadInflight: 2,
+  maxBytes: 128 * 1024 * 1024, maxChunks: 512, metaTtlMs: 2000, readahead: 2, readaheadInflight: 2,
   tailMs: 1000, hitsTtlMs: 15_000, marksTtlMs: 60_000,
 }
 
@@ -308,7 +308,7 @@ export class LogService {
     const state = this.stateOf(board, die)
     const before = span(query.before), after = span(query.after)
     for (let attempt = 0; attempt < 2; attempt++) {
-      const meta = state.meta ?? await this.meta(board, die)
+      const meta = await this.meta(board, die)
       const end = meta.base + meta.total
       let center: number | null = null, snapped = false
       if (at !== 'start' && at !== 'end') {

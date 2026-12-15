@@ -104,49 +104,50 @@ describe('the log service', () => {
     expect(window.lines).toHaveLength(11)
     expect(window.numbers).toEqual([1995, 1996, 1997, 1998, 1999, 2000, 2001, 2002, 2003, 2004, 2005])
     expect(window.origin).toBe('2026-12-15:0')
-    // Two aligned chunks (1000..1999 and 2000..2999), each read once at the chunk's start.
+    // One aligned chunk of the log (0..4999) covers the whole 5000-line log, read once at its start.
     const windows = backend.asks.filter(item => item.includes('"at":"line:')).map(item => JSON.parse(item).at).sort()
-    expect(windows).toEqual(['line:1000', 'line:2000'])
+    expect(windows).toEqual(['line:0'])
     // The same chunk again is answered from memory.
     const again = await svc.logs.query('b1', undefined, { at: 'line:1500', before: 0, after: 0 })
     expect(again.lines).toEqual([backend.line(1500)])
-    expect(backend.asks.filter(item => item.includes('"at":"line:')).length).toBe(2)
+    expect(backend.asks.filter(item => item.includes('"at":"line:')).length).toBe(1)
   })
 
   it('reads a chunk once however many callers wait for it, and reads the chunks around it ahead', async () => {
     const backend = new LogBackend()
     const svc = lab(backend, { readahead: 2, readaheadInflight: 2, metaTtlMs: 60_000 })
+    backend.total = 20_000
     await svc.logs.meta('b1')
-    backend.hold = '"at":"line:2000"'
-    const first = svc.logs.query('b1', undefined, { at: 'line:2100', before: 0, after: 0 })
-    const second = svc.logs.query('b1', undefined, { at: 'line:2500', before: 0, after: 0 })
+    backend.hold = '"at":"line:5000"'
+    const first = svc.logs.query('b1', undefined, { at: 'line:5100', before: 0, after: 0 })
+    const second = svc.logs.query('b1', undefined, { at: 'line:5500', before: 0, after: 0 })
     await new Promise(done => setTimeout(done, 5))
-    expect(backend.asks.filter(item => item.includes('"at":"line:2000"'))).toHaveLength(1)
-    const held = backend.waits.find(item => item.at.includes('"at":"line:2000"'))!
+    expect(backend.asks.filter(item => item.includes('"at":"line:5000"'))).toHaveLength(1)
+    const held = backend.waits.find(item => item.at.includes('"at":"line:5000"'))!
     backend.hold = null
     held.release()
     const [a, b] = await Promise.all([first, second])
-    expect(a.lines[0]).toBe(backend.line(2100))
-    expect(b.lines[0]).toBe(backend.line(2500))
+    expect(a.lines[0]).toBe(backend.line(5100))
+    expect(b.lines[0]).toBe(backend.line(5500))
     await new Promise(done => setTimeout(done, 20))
-    // Around chunk 2: chunks 1 and 3 were fetched ahead without being asked for.
+    // Around chunk 1 (5000..9999): chunks 0 and 2 were fetched ahead without being asked for.
     const started = backend.asks.filter(item => item.includes('"at":"line:')).map(item => JSON.parse(item).at)
-    expect(started).toContain('line:1000')
-    expect(started).toContain('line:3000')
+    expect(started).toContain('line:0')
+    expect(started).toContain('line:10000')
   })
 
   it('drops its cached chunks when the oldest lines are purged (the origin changes), and renumbers them', async () => {
     const backend = new LogBackend()
     const svc = lab(backend, { readahead: 0, metaTtlMs: 0 })
     expect((await svc.logs.query('b1', undefined, { at: 'line:100', before: 0, after: 0 })).lines).toEqual([backend.line(100)])
-    backend.base = 1000; backend.total = 4000; backend.origin = '2026-12-16:0'
+    backend.base = 5000; backend.total = 4000; backend.origin = '2026-12-16:0'
     // A window reads the new log at the new numbering.
-    const moved = await svc.logs.query('b1', undefined, { at: 'line:1100', before: 0, after: 0 })
-    expect(moved.lines).toEqual([backend.line(1100)])
+    const moved = await svc.logs.query('b1', undefined, { at: 'line:6100', before: 0, after: 0 })
+    expect(moved.lines).toEqual([backend.line(6100)])
     expect(moved.origin).toBe('2026-12-16:0')
-    // Chunk 1 (1000..1999) was read at line:1000: the new log's line 1100 is served from it.
+    // Chunk 1 (5000..9999) is read at line:5000: the new log's line 6100 is served from it.
     const chunkAsks = backend.asks.filter(item => item.includes('"at":"line:'))
-    expect(JSON.parse(chunkAsks.at(-1)!).at).toBe('line:1000')
+    expect(JSON.parse(chunkAsks.at(-1)!).at).toBe('line:5000')
   })
 
   it('caches a search\'s hits, and moves them with the log when it grows', async () => {
@@ -177,6 +178,7 @@ describe('the log service', () => {
     expect(grown.marks?.map(mark => mark.line)).toEqual([10, 20, 2000, 2010, 3000])
     const incremental = backend.asks.filter(item => item.includes('"marks":') && item.includes('"fromLine":5000'))
     expect(incremental).toHaveLength(1)
+    expect(LOG_CHUNK).toBe(5000)
   })
 
   it('keeps chunks within its byte and count bounds, forgetting the least recently used', async () => {
