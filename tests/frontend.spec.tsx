@@ -282,7 +282,7 @@ describe('the frontend', () => {
       go('#/board/boardctrl-k1-musecard')
       await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K1-MUSECARD'), wait)
       // The free board's lock card says actions take and release the lock; its controls are usable without a lock.
-      expect(document.querySelector('.tilebox')?.textContent).toContain('点击动作会自动取放锁')
+      expect(document.querySelector('.tilebox')?.textContent).toContain('单步动作会自动拿锁，长期操作建议点击拿锁')
       const control = await button(/^复位/, document.querySelector('.controls') as HTMLElement)
       expect(control.disabled).toBe(false)
       expect(control.querySelector('.corner')).toBeNull()
