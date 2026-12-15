@@ -61,7 +61,9 @@ export class Relay {
 
   async control(target: string, caller: Caller, kind: 'reset' | 'download', signal?: AbortSignal) {
     const lease = this.lab.locks.authorize(target, caller)
-    if (this.lab.boards.get(target).lab?.slotGone) throw new BoardError('hardware', `${target} 的槽位串口不在线（适配器被拔掉或换位了）：板子可能被拔线了，先看线，再刷新/重建这块板子`)
+    // Only a board record carries a lab view; a slot controlled by a module (a relay script, say) is not one.
+    const boardLab = () => this.lab.boards.exists(target) ? this.lab.boards.get(target).lab : null
+    if (boardLab()?.slotGone) throw new BoardError('hardware', `${target} 的槽位串口不在线（适配器被拔掉或换位了）：板子可能被拔线了，先看线，再刷新/重建这块板子`)
     const route = this.lab.backends.route(target)
     const action = kind === 'reset' ? 'reset' : 'download'
     const detail = route.backend.relay.describe?.(route.target, action) ?? `${route.id} ${route.target.device}`
@@ -79,7 +81,7 @@ export class Relay {
       }
     } catch (error) {
       const failure = error instanceof BoardError ? error : new BoardError('hardware', (error as Error).message)
-      const stale = this.lab.boards.get(target).lab?.stale
+      const stale = boardLab()?.stale
       const why = stale ? `实验室现在联系不上（${stale.message ?? '没有回答最近一次列表'}），它的状态是上次说的：先确认实验室主机在线` : null
       const message = why ? `${failure.message}（${why}）` : failure.message
       this.lab.kernel.record(lease.holder, target, kind, detail, false, message, null, { title: kind === 'reset' ? '复位' : '进入下载模式' })

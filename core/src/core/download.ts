@@ -156,13 +156,13 @@ export class Download {
 
   /** A lab board whose latest listing never came back: its state is the last one the lab gave, not what it is now. */
   private unreachable(board: string): string | null {
-    const lab = this.lab.boards.get(board).lab
+    const lab = this.lab.boards.exists(board) ? this.lab.boards.get(board).lab : null
     return lab?.stale ? `实验室现在联系不上（${lab.stale.message ?? '没有回答最近一次列表'}），它的状态是上次说的：先确认实验室主机在线` : null
   }
 
   /** Refuse before touching a board whose lab says its slot (its cable/adapter) is gone: the wait would only time out. */
   private wired(board: string) {
-    const lab = this.lab.boards.get(board).lab
+    const lab = this.lab.boards.exists(board) ? this.lab.boards.get(board).lab : null
     if (lab?.slotGone) {
       throw new BoardError('hardware', `${board} 的槽位串口不在线（适配器被拔掉或换位了）：板子可能被拔线了，先看线，再刷新/重建这块板子`)
     }
