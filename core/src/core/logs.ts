@@ -43,7 +43,7 @@ export interface LogTiming {
   marksTtlMs: number
 }
 export const LOG_TIMING: LogTiming = {
-  maxBytes: 128 * 1024 * 1024, maxChunks: 512, metaTtlMs: 2000, readahead: 2, readaheadInflight: 2,
+  maxBytes: 128 * 1024 * 1024, maxChunks: 512, metaTtlMs: 30_000, readahead: 0, readaheadInflight: 2,
   tailMs: 1000, hitsTtlMs: 15_000, marksTtlMs: 60_000,
 }
 

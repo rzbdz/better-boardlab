@@ -32,8 +32,14 @@ const LINE_FLOOR = 512
 
 export interface LogLine { number: number, text: string, position: string | null }
 
-/** Reads a window of the log: `before` lines before line `at`, the line, and `after` past it. */
-export type ReadWindow = (at: string, before: number, after: number) => Promise<LogResult>
+/** Reads a window of the log: `before` lines before line `at`, the line, and `after` past it. `urgent` marks rows the
+ *  view is showing now (a need) rather than rows it is only reading ahead (a prefetch). A reader that schedules its
+ *  reads may also offer `prefer` (raise a queued read for rows now in view) and `demote` (a new viewport replaced the
+ *  old one, so its queued needs are only read-ahead). */
+export type ReadWindow = ((at: string, before: number, after: number, options?: { urgent?: boolean }) => Promise<LogResult>) & {
+  prefer?: (at: string, before: number, after: number) => void
+  demote?: () => void
+}
 
 /** A chunk the browser already holds (`logcache.ts`): its lines by number, and how big the log was when they were read. */
 export interface LocalPage { base: number, total: number, origin?: string | null, lines: LogLine[] }
@@ -179,16 +185,25 @@ export class LogPages {
     if (this.released) return
     const lo = Math.max(from, this.base), hi = Math.min(to, this.end)
     if (hi <= lo) return
+    // A new viewport is being shown: reads queued for the one it replaced become read-ahead, so these rows start first.
+    this.read.demote?.()
     // A chunk read may push another out of the budget: the range asked for is read again, once, so the view is never
     // left with blanks because a neighbour arrived after it.
     for (let pass = 0; pass < 2; pass++) {
       const reads: Array<Promise<void>> = []
       for (let chunk = this.chunkOf(lo); chunk <= this.chunkOf(hi - 1); chunk++) {
         if (this.chunks.has(chunk)) { this.touch(chunk); continue }
-        reads.push(this.reading.get(chunk) ?? this.readChunk(chunk))
+        const running = this.reading.get(chunk)
+        if (running) {
+          // A read started as a prefetch is now for rows in view: raise its priority instead of starting another.
+          this.read.prefer?.(`line:${chunk * CHUNK}`, 0, CHUNK - 1)
+          reads.push(running)
+        } else reads.push(this.readChunk(chunk, true))
       }
       if (!reads.length) return
-      await Promise.all(reads)
+      // A failed chunk stays unread (the view shows its hint and another read or retry asks again). One failed chunk
+      // must not reject the view's whole wait, which the page would show as an error over the rows it does have.
+      await Promise.allSettled(reads)
     }
   }
 
@@ -204,21 +219,17 @@ export class LogPages {
     for (let chunk = this.chunkOf(lo); chunk <= this.chunkOf(hi - 1); chunk++) {
       if (this.chunks.has(chunk) || this.reading.has(chunk)) continue
       if (this.reading.size >= this.maxInflight) return
-      this.readChunk(chunk).catch(() => {})
+      this.readChunk(chunk, false).catch(() => {})
     }
   }
 
-  /** Prefetch the chunks around a view in both directions, nearest first: what scrolling up or down will ask next. */
+  /** Prefetch the chunks around a view in both directions, nearest first: what scrolling up or down will ask next.
+   *  Only the chunks actually within the `extra` window on either side are asked for: no loop past that window, and
+   *  prefetch never grows past `maxInflight` (the view's own `need` starts its chunk regardless of that bound). */
   prefetchAround(from: number, to: number, extra: number): void {
     if (this.released) return
     const lo = Math.max(this.base, from - extra), hi = Math.min(this.end, to + extra)
     if (hi > lo) this.prefetch(lo, hi)
-    // Past the edge of the requested window, growing outwards in both directions while slots remain, nearest first.
-    const before = Math.max(0, Math.floor((from - lo) / CHUNK))
-    for (let step = 0; step <= before; step++) {
-      this.prefetch(from - (step + 1) * CHUNK, from - step * CHUNK)
-      this.prefetch(to + step * CHUNK, to + (step + 1) * CHUNK)
-    }
   }
 
   private chunkOf(number: number): number { return Math.floor(number / CHUNK) }
@@ -299,7 +310,7 @@ export class LogPages {
     }
   }
 
-  private readChunk(page: number): Promise<void> {
+  private readChunk(page: number, urgent: boolean): Promise<void> {
     if (this.released) return Promise.resolve()
     const generation = this.generation
     const start = page * CHUNK
@@ -307,8 +318,7 @@ export class LogPages {
       // 1. The browser's in-memory copy (`logcache.ts`).
       const copy = this.local?.(page)
       if (copy && !this.chunks.has(page) && this.matches(copy)) {
-        if (generation === this.generation && !this.released) this.prime(page, copy)
-        return
+        if (generation === this.generation && !this.released && (this.prime(page, copy) || this.chunks.has(page))) return
       }
       // 2. The persistent storage of the log's current generation (keyed by origin).
       if (this.storage && this.logKey && this.origin) {
@@ -326,7 +336,7 @@ export class LogPages {
       if (generation !== this.generation || this.released) return
       // 3. boardd: the whole aligned chunk in one request.
       const began = Date.now()
-      const result = await this.read(`line:${start}`, 0, CHUNK - 1)
+      const result = await this.read(`line:${start}`, 0, CHUNK - 1, { urgent })
       this.latency = this.latency ? this.latency * 0.7 + (Date.now() - began) * 0.3 : Date.now() - began
       if (generation !== this.generation || this.released) return
       const freshOrigin = result.origin ?? this.origin

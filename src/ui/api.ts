@@ -77,12 +77,14 @@ export async function call<T>(method: 'GET' | 'POST', path: string, body?: unkno
         // The run's own outcome, in the shape both a boot's `output` and a lab's `message` are read from.
         if (ended) { if (!options.quiet) tellFetched(); return { output: ended.message, message: ended.message, followed: run } as T }
       }
+      if (signal?.aborted) throw error
       if (last) throw error
       await new Promise(resolve => setTimeout(resolve, READ_RETRY_MS[attempt])); continue
     }
     if (last || !AWAY.has(response.status)) break
     // boardd's own answer (a board host that failed is a 502 with its code): an answer, not boardd being away.
     text = await response.text()
+    if (signal?.aborted) throw new DOMException('The operation was aborted.', 'AbortError')
     if (refusal(response.status, text).code) break
     text = null
     await new Promise(resolve => setTimeout(resolve, READ_RETRY_MS[attempt]))

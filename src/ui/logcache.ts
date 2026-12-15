@@ -27,7 +27,7 @@ const boundsReads = new Map<string, Promise<BoundsBox | null>>()
 import {
   BATCH, BATCH_LINES, BOOTS_TTL, BOUNDS_TTL, FRESH_MS, META_TTL, PREPARE_MS, RECORDS_TTL,
   alive, cachedPage, copyOf, copies, fill, focusLine, invalidate, keyOf, lineOf, makeCopy, notify, onCopyCreated,
-  sessionReader, view, windowContaining, type BoundsBox, type Copy, type LogCopy, type ViewState,
+  sessionReader, stopCopy, view, windowContaining, type BoundsBox, type Copy, type LogCopy, type ViewState,
 } from './logsession.ts'
 
 export { BATCH, BATCH_LINES, PREPARE_MS, cachedPage, focusLine, onLogCopy, sessionReader } from './logsession.ts'
@@ -166,7 +166,7 @@ export function noteMeta(board: string, die: string | undefined, meta: LogMeta):
   copy.logBase = meta.base; copy.logTotal = meta.total
   if (meta.origin != null && copy.origin === null) copy.origin = meta.origin
   if (prev && ((prev.origin ?? null) !== (meta.origin ?? null) || prev.base !== meta.base || meta.total < prev.total)) {
-    copy.chunks.clear(); copy.bytes = 0; copy.windows.clear()
+    copy.chunks.clear(); copy.bytes = 0
   }
   if (copy.storage?.putMeta) void copy.storage.putMeta(copy.key, 'meta', meta).catch(() => {})
   notify(copy)
@@ -320,7 +320,7 @@ async function loadMetaOf(copy: Copy, gen: number, force: boolean): Promise<LogM
     copy.logBase = meta.base; copy.logTotal = meta.total
     if (prev && (prev.origin !== meta.origin || prev.base !== meta.base || meta.total < prev.total)) {
       // The numbering generation changed: chunks of the old one are another log's.
-      copy.chunks.clear(); copy.bytes = 0; copy.windows.clear()
+      copy.chunks.clear(); copy.bytes = 0
     }
     if (copy.storage?.putMeta) void copy.storage.putMeta(copy.key, 'meta', meta).catch(() => {})
     notify(copy)
@@ -415,9 +415,9 @@ export function noteBounds(board: string, die: string | undefined, scope: string
 }
 
 export function forgetLogCopy(board?: string, die?: string): void {
-  if (board === undefined) { for (const copy of copies.values()) copy.stop = true; copies.clear(); return }
+  if (board === undefined) { for (const copy of copies.values()) stopCopy(copy); copies.clear(); return }
   const copy = copies.get(keyOf(board, die))
-  if (copy) copy.stop = true
+  if (copy) stopCopy(copy)
   copies.delete(keyOf(board, die))
 }
 
