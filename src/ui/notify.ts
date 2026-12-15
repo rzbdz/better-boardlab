@@ -27,7 +27,7 @@ export interface Note { topic: Topic, board: string, title: string, body: string
  * (a board asking again, or a lock handed over twice, is one thing to look at), but two different failures are two
  * notes — a failure has no board to tell them apart, so its own words do.
  */
-const tagOf = (note: Note) => note.topic === 'failed' ? `boardlab-failed-${hash(`${note.title}\0${note.body}`)}` : `boardlab-${note.topic}-${note.board}`
+export const tagOf = (note: Note) => note.topic === 'failed' ? `boardlab-failed-${hash(`${note.title}\0${note.body}`)}` : `boardlab-${note.topic}-${note.board}`
 const hash = (text: string) => { let h = 0; for (let i = 0; i < text.length; i++) h = (Math.imul(h, 31) + text.charCodeAt(i)) | 0; return (h >>> 0).toString(36) }
 
 interface Prefs { enabled: Record<Topic, boolean>, watched: string[] }
@@ -124,11 +124,26 @@ export const ask = async () => ('Notification' in window ? Notification.requestP
  * Show a note in the operating system (when allowed and its topic is on); `onClick` brings the page back. Returns
  * whether it went to the system, so the frontend can show it in the page instead when not.
  */
+const live = new Map<string, Notification>()
+
 export function show(note: Note, onClick?: () => void): boolean {
   if (!prefs.get().enabled[note.topic] || support().ok === false || Notification.permission !== 'granted') return false
-  const shown = new Notification(note.title, { body: note.body, tag: tagOf(note), requireInteraction: note.topic === 'attention' || note.topic === 'granted' })
-  shown.onclick = () => { window.focus(); onClick?.(); shown.close() }
+  const tag = tagOf(note)
+  // A newer note with the same tag replaces the earlier one in the notification centre.
+  try { live.get(tag)?.close() } catch { /* already gone */ }
+  const shown = new Notification(note.title, { body: note.body, tag, requireInteraction: note.topic === 'attention' || note.topic === 'granted' })
+  live.set(tag, shown)
+  shown.onclick = () => { window.focus(); onClick?.(); shown.close(); live.delete(tag) }
   return true
+}
+
+/** Take a note back from the operating system: what it asked is done (a person confirmed the ask). */
+export function dismiss(note: Note): void {
+  const tag = tagOf(note)
+  const shown = live.get(tag)
+  if (!shown) return
+  live.delete(tag)
+  try { shown.close() } catch { /* already gone */ }
 }
 
 /**

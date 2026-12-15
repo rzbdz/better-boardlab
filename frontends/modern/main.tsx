@@ -10,14 +10,14 @@ import { api, onFetched, type PageState } from '../../src/ui/api.ts'
 import type { Attention } from 'boardlab-core/shared/types.ts'
 import { CORE_EVENTS, events } from '../../src/ui/events.ts'
 import type { ModuleUi } from '../../src/ui/contract.ts'
-import { changes, oneLine, onPrefs, prefs, restoreWarning, show, type Note, type Topic } from '../../src/ui/notify.ts'
+import { changes, dismiss, oneLine, onPrefs, prefs, restoreWarning, show, type Note, type Topic } from '../../src/ui/notify.ts'
 import { alerts as readAlerts, BUS_PAGE, isTopic, type Alert } from '../../src/ui/alerts.ts'
 import { ASK_PAGE, openAsks, resolveAsk } from '../../src/ui/asks.ts'
 import { forgetBoard, lastBoard, visitBoard } from '../../src/ui/nav.ts'
 import { setActionState, useBoardActions } from './actions.tsx'
 import { Celebration } from './celebrate.tsx'
 import { isUpdate, rememberRelease, seenRelease } from '../../src/ui/updates.ts'
-import { hhmm, holder, Icon, model, refreshNow, setAttention, setBoards, setRefresher, UIProvider, upper, useAvatar, useUI, where } from './kit.tsx'
+import { hhmm, holder, Icon, model, refreshNow, setAttention, setBoards, setRefresher, setSettler, settleAsk, UIProvider, upper, useAvatar, useUI, where } from './kit.tsx'
 import { marketUis } from '../../src/ui/market-ui.ts'
 import { applyConsoleSurface } from '../../src/ui/console-themes.ts'
 import { FloatingViews, PanelLayer, registerModuleUis, useModuleUis, ViewPage, viewsFor } from './render.tsx'
@@ -31,6 +31,8 @@ import { ImagesPage } from './views/images.tsx'
 const THEME_KEY = 'boardlab.modern.theme'
 /** The newest bus alert this browser has opened the bell on: a count, not the alerts themselves, so it stays small. */
 const BUS_SEEN = 'boardlab.modern.bus-seen'
+/** Bus alerts this browser has marked read one by one (an ask it answered), beside the newest one it opened the bell on. */
+const BUS_READ = 'boardlab.modern.bus-read'
 /** The board this browser last had open: what the 板子 tab returns to (src/ui/nav.ts). */
 const NAV_KEY = 'boardlab.modern.board'
 // The console's surface (what is seen behind a terminal) is the chosen scheme's own colour from the first paint.
@@ -77,7 +79,7 @@ function Banner({ item, state, fresh }: { item: Attention, state: PageState, fre
   }, [state, item.target])
   const confirm = async () => {
     setBusy(true)
-    try { ui.toast((await api.confirm(item.target, item.request)).message) }
+    try { ui.toast((await api.confirm(item.target, item.request)).message); settleAsk(item.target) }
     catch (error) { ui.fail('没能确认', error) }
     finally { setBusy(false); void refreshNow().catch(() => {}) }
   }
@@ -115,13 +117,26 @@ function Shell() {
   const [full, setFull] = useState(false)
   const [refreshKey, setRefreshKey] = useState(0)
   const [notes, setNotes] = useState<Logged[]>([])
+  const notesRef = useRef<Logged[]>(notes)
+  notesRef.current = notes
   // What boardd's notification bus holds: everything anyone should know, whether this page was open or not. It is read
   // with the state and kept current by the bus's own `alert` event; the bell shows it beside the page's own notices.
   const [bus, setBus] = useState<Alert[]>([])
+  // Which boards wait for a person right now, for the bus's alert list: an attention alert whose board no longer waits
+  // was answered, so it reads as read (a new alert is raised if the board asks again).
+  const [waiting, setWaiting] = useState<Set<string> | null>(null)
   // The newest alert this page knows of (so one `alert` event is read once), and the newest this person has looked at.
   const busAt = useRef(0)
   const [busSeen, setBusSeen] = useState(() => { try { return Number(localStorage.getItem(BUS_SEEN)) || 0 } catch { return 0 } })
-  const newAlerts = bus.filter(alert => alert.id > busSeen).length
+  const [busRead, setBusRead] = useState<Set<number>>(() => { try { const saved = JSON.parse(localStorage.getItem(BUS_READ) ?? '[]'); return new Set(Array.isArray(saved) ? saved.filter((id): id is number => typeof id === 'number') : []) } catch { return new Set() } })
+  // An attention alert for a board that is not waiting any more was answered (or the board moved on): read, like a
+  // local ask that `settle` marked. Once the board waits again a fresh alert is raised and counts anew.
+  const seenAlert = (alert: Alert) => !(waiting && alert.topic === 'attention' && alert.board && !waiting.has(alert.board)) && alert.id > busSeen && !busRead.has(alert.id)
+  const newAlerts = bus.filter(seenAlert).length
+  // Read by `settle` without making its callback change on every alert read (which would restart the event stream).
+  const busRef = useRef(bus); busRef.current = bus
+  const busSeenRef = useRef(busSeen); busSeenRef.current = busSeen
+  const busReadRef = useRef(busRead); busReadRef.current = busRead
   const [watched, setWatched] = useState(prefs.get().watched)
   const [theme, setTheme] = useTheme()
   const last = useRef<PageState | null>(null)
@@ -135,6 +150,23 @@ function Shell() {
     } catch { /* the page says it cannot reach boardd elsewhere */ }
   }, [])
   useEffect(() => { void readBus() }, [readBus])
+  // A person answered what waited for them (confirmed a board's ask, or marked an ask done): its notification is read,
+  // its system notification is taken back, and a bus alert raised for the same board stops counting as new.
+  const settle = useCallback((key: string) => {
+    const notes = notesRef.current.filter(note => note.topic === 'attention' && note.board === key)
+    for (const note of notes) dismiss(note)
+    if (notes.some(note => !note.read)) setNotes(list => list.map(note => note.topic === 'attention' && note.board === key && !note.read ? { ...note, read: true } : note))
+    const alerts = busRef.current.filter(alert => alert.topic === 'attention' && alert.board === key && alert.id > busSeenRef.current && !busReadRef.current.has(alert.id))
+    if (!alerts.length) return
+    for (const alert of alerts) dismiss({ topic: 'attention', board: alert.board ?? key, title: alert.title, body: alert.body })
+    setBusRead(was => {
+      const next = new Set([...was, ...alerts.map(alert => alert.id)])
+      const kept = [...next].slice(-500)
+      try { localStorage.setItem(BUS_READ, JSON.stringify(kept)) } catch {}
+      return new Set(kept)
+    })
+  }, [])
+  useEffect(() => { setSettler(settle) }, [settle])
 
   // The release this page is served, as `api/system/version` last said: the brand's title reads it. In state as well as a
   // ref, because the title is rendered — a person hovering the mark should not be told there is no version on a page that
@@ -179,8 +211,14 @@ function Shell() {
       const key = moduleKey(next)
       if (moduleSet.current !== null && moduleSet.current !== key) location.reload()
       moduleSet.current = key
-      setBoards(next.boards); setAttention(next.attention ?? []); setActionState(next.boards, next.you, next.labs.filter(l => l.canRediscover).map(l => l.id), next.labs, next.attention ?? [])
+      setBoards(next.boards); setAttention(next.attention ?? []); setWaiting(new Set((next.attention ?? []).map(item => item.target))); setActionState(next.boards, next.you, next.labs.filter(l => l.canRediscover).map(l => l.id), next.labs, next.attention ?? [])
       if (last.current) {
+        // A board no longer waiting for a person (confirmed here, from another browser, or by the board's own
+        // progress) and an ask no longer open are answered: their notifications are read, without opening the bell.
+        const stillWaiting = new Set((next.attention ?? []).map(item => item.target))
+        for (const item of last.current.attention ?? []) if (!stillWaiting.has(item.target)) settle(item.target)
+        const openNow = new Set((openAsks(next)?.items ?? []).map(item => item.id))
+        for (const item of openAsks(last.current)?.items ?? []) if (!openNow.has(item.id)) settle(`human-${item.id}`)
         const told = changes(last.current.boards, next.boards, next.you, prefs.get().watched, { before: last.current.attention, after: next.attention })
         if (told.length) setNotes(list => [...told.map(n => ({ ...n, at: new Date().toISOString(), read: false })), ...list].slice(0, 100))
         for (const note of told) {
@@ -203,7 +241,7 @@ function Shell() {
       setState(next); setConnected(true); setError(null)
     } catch (e) { setConnected(false); setError((e as Error).message) }
     setRefreshKey(k => k + 1)
-  }, [greet])
+  }, [greet, settle])
 
   // A module's view that fetched its own data (the site, the certificate) draws it as soon as it arrives.
   useEffect(() => onFetched(() => setRefreshKey(k => k + 1)), [])
@@ -301,7 +339,7 @@ function Shell() {
           <span className={`ic ${n.topic}`}>{n.celebrate ? <span aria-hidden='true'>🎉</span> : <Icon name={NOTE_ICON[n.topic] ?? 'bell'} />}</span><div><b>{n.title}</b><p>{n.body}</p><time>{hhmm(n.at)}</time></div>
         </button>
       ))}{bus.map(alert => (
-        <button key={`bus-${alert.id}`} className="note" onClick={() => { close(); go(`#/p/${BUS_PAGE}`) }}>
+        <button key={`bus-${alert.id}`} className={`note${seenAlert(alert) ? ' unread' : ''}`} onClick={() => { close(); go(`#/p/${BUS_PAGE}`) }}>
           <span className={`ic ${alert.topic}`}><Icon name={NOTE_ICON[alert.topic as Note['topic']] ?? 'bell'} /></span>
           <div><b>{alert.title}</b><p>{[alert.body, alert.board].filter(Boolean).join(' · ')}</p><time>{hhmm(alert.at)}{alert.delivered.length ? ` · ${alert.delivered.map(item => item.channel).join('、')}` : ''}</time></div>
         </button>
@@ -335,7 +373,7 @@ function Shell() {
   const [asking, setAsking] = useState<Set<number>>(() => new Set())
   const answerAsk = async (id: number, status: 'done' | 'canceled') => {
     setAsking(was => new Set([...was, id]))
-    try { ui.toast((await resolveAsk(id, status)).message) }
+    try { ui.toast((await resolveAsk(id, status)).message); settleAsk(`human-${id}`) }
     catch (error) { ui.fail('没能告诉对方', error) }
     finally { setAsking(was => { const next = new Set(was); next.delete(id); return next }); void refresh() }
   }

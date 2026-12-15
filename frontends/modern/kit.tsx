@@ -348,6 +348,11 @@ export function Confirm({ title, children, ok, danger, reason, onOk, close }: { 
 let refresher: () => Promise<void> = async () => {}
 export const setRefresher = (fn: () => Promise<void>) => { refresher = fn }
 export const refreshNow = () => refresher()
+// A person answered what waited for them (a board's 我操作好了, an ask's 我做好了): the shell marks the matching bell
+// note read and takes its system notification back, whichever view made the answer.
+let settle: (key: string) => void = () => {}
+export const setSettler = (fn: (key: string) => void) => { settle = fn }
+export const settleAsk = (key: string) => settle(key)
 const NONE: readonly string[] = []
 const asked = new Map<string, readonly string[]>(), watchers = new Set<() => void>()
 /** This page asked boardd for `key` on `board` (`on`), or heard back from it; several can be waited on at once. */

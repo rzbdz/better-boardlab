@@ -7,7 +7,7 @@ import { useState, type ReactNode } from 'react'
 import { api, isCancelled } from '../../src/ui/api.ts'
 import { PURPOSES } from '../../src/ui/format.ts'
 import type { Board, LabSettings } from 'boardlab-core/shared/types.ts'
-import { Confirm, Icon, holder, refreshNow, setAsked, slotOf, upper, useAsked, useUI, Who } from './kit.tsx'
+import { Confirm, Icon, holder, refreshNow, setAsked, settleAsk, slotOf, upper, useAsked, useUI, Who } from './kit.tsx'
 import { DiscoverBoardDialog } from './discover.tsx'
 import type { Attention } from 'boardlab-core/shared/types.ts'
 
@@ -210,7 +210,7 @@ export function useBoardActions(board: Board) {
     // The lab's id for this ask goes with it: a click after it already saw the board arrive is answered, not an error.
     // The ask is boardd's (its `attention` state); the id it answers by goes with the confirmation, so a click after
     // boardd already saw the board arrive answers that ask instead of failing.
-    confirm: () => void run('confirm', '确认', () => api.confirm(board.name, confirmRequest(board.name)), `${name} 继续了`, false),
+    confirm: () => void run('confirm', '确认', async () => { const out = await api.confirm(board.name, confirmRequest(board.name)); settleAsk(board.name); return out }, `${name} 继续了`, false),
     boot: (sdk: string, method: string, brk?: string, variant?: string) => run('boot', '内存启动', () => api.bootSdk(board.name, sdk, method, brk, variant)),
     cancel: () => run('cancel', '取消', () => api.cancel(board.name), `${name} 正在停下`, false),
     flashPackage: (pkg: FlashPackage) => run('boot', '刷机', () => api.flashPackage(board.name, {

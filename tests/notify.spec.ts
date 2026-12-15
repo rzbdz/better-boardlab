@@ -1,7 +1,7 @@
 /** What the page tells a person about, from two successive states: the rules every frontend's notifications follow. */
 import { describe, expect, it } from 'vitest'
 import type { Attention, Board, Lease, Waiter } from 'boardlab-core/shared/types.ts'
-import { changes, NOTE_BODY, oneLine, show, prefs } from '../src/ui/notify.ts'
+import { changes, dismiss, NOTE_BODY, oneLine, show, prefs } from '../src/ui/notify.ts'
 
 const lease = (holder: string, purpose = '调试'): Lease => ({ id: holder, board: 'b', holder, purpose, startedAt: '2026-11-10T00:00:00Z', status: 'held', endedAt: null, endReason: null })
 const waiter = (holder: string): Waiter => ({ id: holder, board: 'b', holder, purpose: '等', queuedAt: '2026-11-10T00:00:00Z' })
@@ -54,8 +54,14 @@ describe('notifications', () => {
   })
 
   it('two failures are two notes in the operating system, while a board asking again replaces its own', () => {
-    const made: Array<{ title: string, options: { tag?: string } }> = []
-    class FakeNotification { static permission = 'granted'; onclick: (() => void) | null = null; constructor(title: string, options: { tag?: string }) { made.push({ title, options }) } close() {} }
+    const made: Array<{ title: string, options: { tag?: string }, closed: boolean }> = []
+    class FakeNotification {
+      static permission = 'granted'
+      onclick: (() => void) | null = null
+      readonly entry: { title: string, options: { tag?: string }, closed: boolean }
+      constructor(title: string, options: { tag?: string }) { this.entry = { title, options, closed: false }; made.push(this.entry) }
+      close() { this.entry.closed = true }
+    }
     const globals = globalThis as unknown as Record<string, unknown>
     const before = { Notification: globals.Notification, localStorage: globals.localStorage, window: globals.window, isSecureContext: Object.getOwnPropertyDescriptor(globalThis, 'isSecureContext') }
     globals.window = { isSecureContext: true, focus: () => {}, Notification: FakeNotification }
@@ -75,6 +81,12 @@ describe('notifications', () => {
       show({ topic: 'attention', board: 'k3', title: 'k3：需要你操作', body: '按 RESET' })
       show({ topic: 'attention', board: 'k3', title: 'k3：需要你操作', body: '按 RESET 再按一次' })
       expect(made[4]!.options.tag).toBe(made[3]!.options.tag)
+      // A confirm takes the ask's note back from the system; a failure is not taken back by an ask settling.
+      show({ topic: 'attention', board: 'k4', title: 'k4：需要你操作', body: '按 RESET' })
+      const ask = made[5]!
+      dismiss({ topic: 'attention', board: 'k4', title: 'k4：需要你操作', body: '按 RESET' })
+      expect(ask.closed).toBe(true)
+      expect(made[4]!.closed).toBe(false)
     } finally {
       globals.Notification = before.Notification
       globals.localStorage = before.localStorage
