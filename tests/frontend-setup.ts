@@ -18,8 +18,8 @@ export const toolsFor: { value: Record<string, Array<{ id: string, title: string
 
 const history = {
   actions: [
-    { id: 2, at: state.now, actor: 'user:bob', board: 'boardctrl-k1-flash', kind: 'flash', detail: '刷机包 https://example.test/other.zip', ok: true, message: null,
-      data: { package: { url: 'https://example.test/other.zip', flasher: 'goflash' } } },
+    { id: 2, at: state.now, actor: 'user:bob', board: 'boardctrl-k1-flash', kind: 'flash', detail: '刷机包 https://example.test/other.zip', ok: true, message: '刷好了',
+      data: { package: { url: 'https://example.test/other.zip', flasher: 'goflash' }, run: 'run-flash-k1' } },
     { id: 1, at: state.now, actor: 'user:bob', board: 'boardctrl-k1-cm1', kind: 'reset', title: '复位', detail: null, ok: false, message: 'no sign of download mode' },
   ],
   leases: [{ id: 'l1', board: 'boardctrl-k1-deb1', holder: 'user:alice', purpose: '临时调试', startedAt: state.now, status: 'held', endedAt: null, endReason: null }],
@@ -75,6 +75,16 @@ globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestIni
   // The release this mock boardd runs; a page remembers which one it has been served (tests/frontend-modern.spec.tsx).
   if (path === '/api/system/version') return reply({ version: '0.5.2rc4', revision: 'abc1234def5678', source: null, latest: null, checkedAt: state.now, error: null, updating: false, newer: false,
     notes: '# boardlab 0.5.2rc4 (abc1234)\n\n2026-12-03\n\n- The flash history offers the newest links again\n' })
+  if (path === '/api/run/log') {
+    const id = url.searchParams.get('id')
+    if (id !== 'run-flash-k1') return new Response(JSON.stringify({ error: '没有这次运行的日志' }), { status: 404, headers: { 'content-type': 'application/json' } })
+    const since = Number(url.searchParams.get('since') ?? 0)
+    const all = [
+      { seq: 1, at: state.now, source: 'goflash', text: '$ goflash -path pkg -port 2,1,3 --json' },
+      { seq: 2, at: state.now, source: 'goflash', text: 'flash rootfs <- rootfs.ext4' },
+    ]
+    return reply({ id, status: 'succeeded', lines: all.filter(line => line.seq > since), next: all.at(-1)!.seq, truncated: false })
+  }
   if (path === '/api/history') return reply(url.searchParams.get('kind') === 'flash'
     ? { actions: history.actions.filter(action => action.kind === 'flash'), leases: [] }
     : url.searchParams.get('kind') ? { actions: [], leases: [] } : history)

@@ -2,7 +2,7 @@
  * Browser access to boardd's API, for every frontend and for modules' UI parts. The page acts as the local user, so it
  * never handles lease tokens. Paths are relative, so a page also works behind a reverse proxy under `/boardlab/`.
  */
-import type { Action, BoardChannels, BoardDetail, BuildMethod, DiscoveryContext, DiscoveryMethod, FlashPlan, LabPorts, LabSettings, Lease, LockResult, Market, MarketListing, MarketSearch, MarketTarget, Run, SendResult, State } from 'boardlab-core/shared/types.ts'
+import type { Action, BoardChannels, BoardDetail, BuildMethod, DiscoveryContext, DiscoveryMethod, FlashPlan, LabPorts, LabSettings, Lease, LockResult, Market, MarketListing, MarketSearch, MarketTarget, Run, RunLog, SendResult, State } from 'boardlab-core/shared/types.ts'
 
 /**
  * The page state: the core's own (`State`), and the parts modules add beside it, filed by module id (`lab.addState`
@@ -227,6 +227,10 @@ export const api = {
    */
   state: () => call<State & Record<string, unknown>>('GET', 'api/state'),
   board: (name: string) => call<BoardDetail>('GET', `api/board?name=${encodeURIComponent(name)}`),
+  /** A run's complete log (backend-reported command sequences and output), the lines after `since`. */
+  runLog: (id: string, since = 0) => call<RunLog>('GET', `api/run/log?id=${encodeURIComponent(id)}&since=${since}`, undefined, undefined, { quiet: true }),
+  /** A run's state by its id. */
+  run: (id: string) => call<Run>('GET', `api/run?id=${encodeURIComponent(id)}`, undefined, undefined, { quiet: true }),
   /** Models people typed in themselves, most recent first: read once per page, `refresh` to read again. */
   models: (refresh = false) => { if (refresh) { modelsEpoch++; modelsCache = null; modelsRead = null } return readModels() },
   /** Rename a board everywhere (backend names, lock, queue, history); returns the name it has afterwards. */

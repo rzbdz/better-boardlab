@@ -6,6 +6,7 @@ import { actionTitle } from '../../../src/ui/format.ts'
 import { ask, insecureHelp, onPrefs, permission, prefs, support, NOTE_TOPICS, type Topic } from '../../../src/ui/notify.ts'
 import type { Board, LabSettings, Proposal } from 'boardlab-core/shared/types.ts'
 import { age, Confirm, copyText, fmtAt, holder, Icon, model, slotOf, slotRefFor, upper, useUI, Who } from '../kit.tsx'
+import { RunLogDialog, runOf } from '../runlog.tsx'
 import { AddDevicePanel, DiscoverBoardDialog, DiscoverLabDialog } from '../discover.tsx'
 import { sizeText } from '../flashmap.tsx'
 import { ViewPanel, viewsFor } from '../render.tsx'
@@ -139,6 +140,7 @@ export function HistoryPage({ state, refreshKey, initialBoard }: { state: PageSt
   const [query, setQuery] = useState('')
   const [limit, setLimit] = useState(120)
   const [open, setOpen] = useState<number | null>(null)
+  const ui = useUI()
   useEffect(() => { void api.history().then(setHistory).catch(() => {}) }, [refreshKey])
   const boards = useMemo(() => [...new Set((history?.actions ?? []).map(a => a.board).filter((n): n is string => !!n))].sort(), [history])
   const q = query.trim().toLowerCase()
@@ -166,7 +168,8 @@ export function HistoryPage({ state, refreshKey, initialBoard }: { state: PageSt
           <div className="hist">{rows.slice(0, limit).map(({ a, n }) => (
             <div key={a.id} className="hrow"><time>{fmtAt(a.at)}</time><div><Who id={a.actor} you={state.you} max={22} /></div>
               <div className="what">{!a.ok && <><span className="tag bad">失败</span> </>}<b>{actionTitle(a)}</b>{/* A history row leads with the slot, the way a person finds a board at the bench; the name it had is the tooltip. */}{a.board && <> <span className="bd" title={upper(a.board)}>{slotRefFor(a.board, state.boards)}</span></>}{a.detail ? ` · ${a.detail}` : ''}{n > 1 && <> <span className="tag">×{n}</span></>}
-                {a.message && <div className={`m${open === a.id ? ' open' : ''}`} title="点开看全文" onClick={() => setOpen(open === a.id ? null : a.id)}>{a.message}</div>}</div></div>
+                {(a.message || runOf(a)) && <div className={`m${open === a.id ? ' open' : ''}`} title="点开看全文" onClick={() => setOpen(open === a.id ? null : a.id)}>{a.message}</div>}
+                {runOf(a) && <button className="pill sm detail-btn" onClick={() => ui.layer(close => <RunLogDialog action={a} close={close} />, 'wide')}>详情</button>}</div></div>
           ))}{!rows.length && (history.actions.length ? <div className="empty-state"><p>没有符合这个筛选的记录</p><button className="pill sm" onClick={() => { setKind('all'); setBoard(''); setQuery('') }}>清掉筛选</button></div>
             : <div className="empty-state"><Icon name="doc" /><p>还没有操作。先拿一块空闲的板子试试。</p><button className="pill sm dark" onClick={() => { location.hash = '#/' }}>去看板子</button></div>)}</div>
           {rows.length > limit && <div className="more-row"><button className="pill sm" onClick={() => setLimit(limit + 200)}>显示更多（还有 {rows.length - limit} 条）</button></div>}

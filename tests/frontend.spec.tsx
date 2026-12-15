@@ -680,6 +680,23 @@ describe('the frontend', () => {
     go('#/')
   })
 
+  it('opens a run\'s complete log from the history row\'s 详情, showing its tool and lines', async () => {
+    go('#/history')
+    const row = await waitFor(() => {
+      const found = [...document.querySelectorAll('.hrow')].find(el => (el.textContent ?? '').includes('example.test/other.zip'))
+      expect(found).toBeTruthy()
+      return found as HTMLElement
+    }, wait)
+    fireEvent.click(within(row).getByRole('button', { name: '详情' }))
+    const dialog = await waitFor(() => document.querySelector('[role=dialog]') as HTMLElement, wait)
+    await waitFor(() => expect((within(dialog).getByLabelText('运行日志') as HTMLTextAreaElement).value).toContain('goflash -path pkg'), wait)
+    expect((within(dialog).getByLabelText('运行日志') as HTMLTextAreaElement).value).toContain('flash rootfs <- rootfs.ext4')
+    expect(dialog.textContent).toContain('goflash')
+    expect(calls.some(c => c.path.startsWith('api/run/log?id=run-flash-k1'))).toBe(true)
+    fireEvent.click(within(dialog).getByRole('button', { name: /关闭/ }))
+    go('#/')
+  })
+
   it('names boards by slot in the history, with the name it had on hover', async () => {
     // A person finds a board at the bench by its slot (`CoM260-GPIO/s1`); the name a scan gave it is not what they walk
     // to. The name stays as the row's tooltip, so a person who knows the board by name can still find it.
