@@ -1,0 +1,20 @@
+/** The endpoints the browser's log session reads (boardd's log and boot queries). */
+import type { BootLine } from './boots.ts'
+import type { BootRecord, LogMeta, LogResult } from 'boardlab-core/shared/types.ts'
+import { call } from './api.ts'
+
+export const at = (board: string, die?: string) => `board=${encodeURIComponent(board)}${die ? `&die=${encodeURIComponent(die)}` : ''}`
+export const boundsOf = (board: string, die: string | undefined, span: { since?: string, until?: string }) => {
+  const p = new URLSearchParams({ board, ...(die ? { die } : {}), bounds: '1' })
+  if (span.since) p.set('since', span.since)
+  if (span.until) p.set('until', span.until)
+  return call<LogResult>('GET', `api/logs?${p}`)
+}
+export const bootsOf = (board: string, die?: string) => call<LogResult & { marks?: BootLine[] }>('GET', `api/logs?${at(board, die)}&marks=1`)
+export const recordsOf = (board: string, die?: string) => call<{ board: string, die?: string, boots: BootRecord[] }>('GET', `api/boots?${at(board, die)}&limit=20000`)
+export const windowOf = (board: string, die: string | undefined, at: string, before: number, after: number) => {
+  const p = new URLSearchParams({ board, ...(die ? { die } : {}), at, before: String(before), after: String(after) })
+  return call<LogResult>('GET', `api/logs?${p}`)
+}
+export const logsMeta = (board: string, die?: string) => call<LogMeta>('GET', `api/logs?${at(board, die)}&meta=1`)
+
