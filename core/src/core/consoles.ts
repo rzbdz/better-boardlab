@@ -224,7 +224,7 @@ export class Consoles {
    * A chip's log over a time range, searched, for export and search: from the backend when it keeps logs it can read
    * back, else from what this console has buffered.
    */
-  async logs(board: string, die: string | undefined, query: LogQuery): Promise<LogResult> {
+  async logs(board: string, die: string | undefined, query: LogQuery, signal?: AbortSignal): Promise<LogResult> {
     const chip = this.lab.boards.chip(board, die)
     const route = this.lab.backends.route(board, chip.die)
     const limit = Math.max(1, Math.min(query.limit ?? 20000, 200000))
@@ -253,17 +253,22 @@ export class Consoles {
         }
     if (route.backend.serial.logs) {
       try {
-        const found = await route.backend.serial.logs(route.config, route.target, asked)
+        const found = await route.backend.serial.logs(route.config, route.target, asked, signal)
         // A backend that ignored `hits` cannot say where the range is: an answer built from it would name other lines.
         if (bounds && !found.hits) throw new BoardError('invalid', '这个后端说不出时间范围占哪几行（它不支持 hits）')
         return { ...(bounds ? inRange(found) : found), source: 'backend' }
       }
-      catch (error) { throw error instanceof BoardError ? error : new BoardError('hardware', (error as Error).message) }
+      catch (error) {
+        if (signal?.aborted) throw new BoardError('cancelled', '已取消')
+        throw error instanceof BoardError ? error : new BoardError('hardware', (error as Error).message)
+      }
     }
     // No log of its own: the console's buffer, numbered from the first line this watch saw. Each line knows when the
     // console read it (the host's clock, which keeps going while the board's own stands still), and so does the last
     // line still being written.
+    if (signal?.aborted) throw new BoardError('cancelled', '已取消')
     const session = await this.open(board, die)
+    if (signal?.aborted) { session.close(); throw new BoardError('cancelled', '已取消') }
     const watch = this.watches.get(`${board}\0${chip.die}`)!
     // Read in place: a line is taken (and its colours stripped) only when the answer needs it.
     const held = watch.lines, partial = watch.partial
@@ -274,7 +279,7 @@ export class Consoles {
     }
     // The range is read where the backend stamps the time, by that backend's own pattern (the console's `stamp`). The
     // same format goes back in the answer, so a page strips and draws it without knowing whose console it is.
-    const read = readLog(lines, held.base, watch.epoch, asked, session.hello.stamp)
+    const read = readLog(lines, held.base, watch.epoch, asked, session.hello.stamp, signal)
     session.close()
     const stamp = session.hello.stamp ?? null
     return { ...(bounds ? inRange(read) : read), source: 'buffer', stamp }
@@ -499,7 +504,7 @@ export function inRange(found: LogRange): LogRange {
 /** Lines read by index without copying them: an array, or a console's ring. */
 export interface LogLines { length: number, at(index: number): string }
 
-export function readLog(lines: LogLines | string[], base: number, epoch: string, query: LogQuery, stamp?: string): LogRange {
+export function readLog(lines: LogLines | string[], base: number, epoch: string, query: LogQuery, stamp?: string, signal?: AbortSignal): LogRange {
   if (Array.isArray(lines)) { const list = lines; lines = { length: list.length, at: index => list[index]! } }
   const log = lines
   const total = lines.length
@@ -510,7 +515,7 @@ export function readLog(lines: LogLines | string[], base: number, epoch: string,
     const rest: LogLines = skip ? { length: total - skip, at: index => log.at(skip + index) } : log
     const boots = query.marks ? findBootLines(rest, base + skip, query.marks, query.maxMarks) : null
     if (boots && !query.grep) return { lines: [], matched: 0, truncated: false, total, base, positions: [], numbers: [], ...boots }
-    const { indexes, ...found } = filterLog(rest, query, stamp)
+    const { indexes, ...found } = filterLog(rest, query, stamp, signal)
     if (found.hits) found.hits = found.hits.map(index => base + skip + index)
     return { ...found, total, base, positions: indexes.map(index => name(skip + index)), numbers: indexes.map(index => base + skip + index), ...boots }
   }
@@ -543,7 +548,7 @@ export function readLog(lines: LogLines | string[], base: number, epoch: string,
  * Lines stamped within the range (unstamped ones go with the line before), matching the search, capped; with `hits`,
  * the indexes of every match (at most `maxHits`) instead of the lines. `indexes` says where each line kept is in `lines`.
  */
-export function filterLog(lines: LogLines | string[], query: LogQuery, stamp?: string): LogRange & { indexes: number[] } {
+export function filterLog(lines: LogLines | string[], query: LogQuery, stamp?: string, signal?: AbortSignal): LogRange & { indexes: number[] } {
   if (Array.isArray(lines)) { const list = lines; lines = { length: list.length, at: index => list[index]! } }
   const log = lines
   const lo = (query.since ?? '').slice(0, 19), hi = (query.until ?? '9999').slice(0, 19)
@@ -556,6 +561,7 @@ export function filterLog(lines: LogLines | string[], query: LogQuery, stamp?: s
   // A backend that reports how it stamps a line says where its time is; one that does not keeps the common form.
   const pattern = stamp ? stampPattern(stamp) : null
   for (let index = 0; index < lines.length; index++) {
+    if (signal?.aborted && (index & 0x3ff) === 0) throw new BoardError('cancelled', '已取消')
     const line = log.at(index)
     const said = (pattern ?? STAMP).exec(line)?.[1] ?? (pattern ? STAMP.exec(line)?.[1] : undefined)
     if (said) inside = withinRange(said, lo, hi)

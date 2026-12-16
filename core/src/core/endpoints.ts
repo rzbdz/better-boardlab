@@ -1,7 +1,7 @@
 /** The endpoints of the core: state, locks, the relay, consoles, download, files, inventory, backends and proposals. */
 import type { BoardEvent } from '../shared/types.ts'
 import { stops, type CancellableOperation, type ChannelAction } from './backend.ts'
-import { EventStream, FileReply, optional, required, TextReply, type Endpoint } from './api.ts'
+import { EventStream, FileReply, optional, required, StreamTextReply, TextReply, type Endpoint } from './api.ts'
 import type { LogResult } from '../shared/types.ts'
 import type { LogQuery } from './backend.ts'
 import { BoardError } from './errors.ts'
@@ -190,11 +190,11 @@ export function coreEndpoints(lab: BoardLab): Endpoint[] {
     { method: 'GET', path: '/api/consoles', about: '开着的串口会话', handle: () => lab.consoles.reap() },
     {
       method: 'GET', path: '/api/logs', about: '串口日志：一段时间里的行（since、until：YYYY-MM-DD HH:MM:SS），可搜索（grep，regex=1；hits=1 只给每个匹配的行号），download=1 作为文件下载；at（位置、line:<行号>、start、end）加 before、after 读那里的一段。每行带行号（numbers）和位置（positions），total 是日志一共多少行，origin 是最旧保留行的稳定位置（日志只增长时不变，清掉旧行才变）；meta=1 只给日志的大小和 origin，不读行；bounds=1 只问一段时间占哪几行（base 是它的第一行、total 是它的行数），不读行；marks=1 同时找每次启动的标记行（见 /api/boot-marks），fromLine 只搜这一行以后',
-      handle: async ({ query }) => {
+      handle: async ({ query, signal }) => {
         const board = named(query.get('board'))
         const die = query.get('die') ?? undefined
         if (query.get('meta') === '1' && query.get('download') !== '1') {
-          const meta = await lab.logs.meta(board, die)
+          const meta = await lab.logs.meta(board, die, { signal })
           return { ...meta, lines: [], matched: meta.total, truncated: false, positions: [], numbers: [] } satisfies LogResult & { total: number }
         }
         const marks = query.get('marks') === '1' ? await lab.consoles.bootMarks(board, die) : undefined
@@ -210,10 +210,18 @@ export function coreEndpoints(lab: BoardLab): Endpoint[] {
           // A download is the lines themselves: a bounds question answers with none, and an empty file is not an export.
           bounds: query.get('bounds') === '1' && query.get('download') !== '1',
         }
-        const result = await lab.logs.query(board, die, asked)
-        if (query.get('download') !== '1') return result
-        const span = [query.get('since'), query.get('until')].map(value => value?.replace(/[^0-9]/g, '').slice(0, 12) ?? '').filter(Boolean).join('-')
-        return new TextReply(result.lines.join('\n') + '\n', 'text/plain; charset=utf-8', `${board}${span ? `-${span}` : ''}.log`)
+        if (query.get('download') === '1') {
+          // An export is the lines themselves and must not be cut to a search's page: the backend answers in one read.
+          asked.limit = Math.max(asked.limit ?? 0, 200000)
+        }
+        if (query.get('download') === '1') {
+          // Stream the export: boardd starts the read as soon as the request arrives and passes the lines on in pieces;
+          // a caller that cancels closes the connection and the signal stops the backend read.
+          if (signal.aborted) throw new BoardError('cancelled', '已取消')
+          const span = [query.get('since'), query.get('until')].map(value => value?.replace(/[^0-9]/g, '').slice(0, 12) ?? '').filter(Boolean).join('-')
+          return new StreamTextReply(lab.logs.exportLines(board, die, asked, signal), 'text/plain; charset=utf-8', `${board}${span ? `-${span}` : ''}.log`)
+        }
+        return await lab.logs.query(board, die, asked, signal)
       },
     },
     {

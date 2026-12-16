@@ -192,8 +192,10 @@ export interface SerialCapability {
    * says nothing about how the board reads a line.
    */
   ending?: 'cr' | 'lf' | 'crlf'
-  /** Its console's log over a time range, searched (see LogQuery); for a backend that keeps logs it can read back. */
-  logs?(config: LabConfig, target: BoardTarget, query: LogQuery): Promise<LogRange>
+  /** Its console's log over a time range, searched (see LogQuery); for a backend that keeps logs it can read back.
+   *  `signal` aborts the read when its caller went away or cancelled a download: a backend must stop its own work and
+   *  free its connection when it fires. */
+  logs?(config: LabConfig, target: BoardTarget, query: LogQuery, signal?: AbortSignal): Promise<LogRange>
   /**
    * The lines its boards print as a boot starts, beyond the core's (a vendor's ROM banner, its own kernel's): looked
    * for with them. One with a core mark's id takes its place.
