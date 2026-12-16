@@ -7,7 +7,7 @@
  */
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { calls, FakeEventSource, logsGate, resetMock, state, toolsFor, uploadGate } from './frontend-setup.ts'
+import { calls, FakeEventSource, logDownload, logsGate, resetMock, state, toolsFor, uploadGate } from './frontend-setup.ts'
 import { forgetLogCopy } from '../src/ui/logcache.ts'
 import { forgetChunkStorage } from '../src/ui/logstore.ts'
 import { marketHas } from './public-market.ts'
@@ -55,7 +55,7 @@ beforeAll(async () => {
   mountPage([...MODULE_UIS, ...fromMarket])
 })
 
-afterEach(() => { forgetLogCopy(); forgetChunkStorage(); localStorage.removeItem('boardlab.boots.shown') })
+afterEach(() => { forgetLogCopy(); forgetChunkStorage(); logDownload.answer = null; localStorage.removeItem('boardlab.boots.shown') })
 
 describe('the frontend', () => {
   it('calls a release an update for a browser that saw another one, RC or stable alike', async () => {
@@ -586,6 +586,76 @@ describe('the frontend', () => {
     await waitFor(() => expect(document.querySelector('.lfoot')?.textContent).toContain('这段时间 2,000 行'), wait)
     await waitFor(() => expect(document.querySelector('.ll[data-line="2000"]')).toBeTruthy(), wait)
     expect(document.querySelector('.lfoot')?.textContent).toContain('这段时间 2,000 行')
+    go('#/')
+  })
+
+  it('downloads a log through a cancellable progress dialog, and retries a failure', async () => {
+    forgetLogCopy()
+    forgetChunkStorage()
+    go('#/board/boardctrl-k1-cm1')
+    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K1-CM1'), wait)
+    fireEvent.click(await button('日志'))
+    await waitFor(() => expect(document.querySelector('.lfoot')).toBeTruthy(), wait)
+    let aborted = false
+    logDownload.answer = async (_url, init) => {
+      const body = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('[2026-11-10 09:00:00] first\n'))
+          init?.signal?.addEventListener('abort', () => { aborted = true; controller.error(new DOMException('aborted', 'AbortError')) }, { once: true })
+        },
+      })
+      return new Response(body, { headers: { 'content-type': 'text/plain', 'content-disposition': 'attachment; filename="board.log"', 'content-length': '999' } })
+    }
+    fireEvent.click(await button('下载.log'))
+    const dialog = () => document.querySelector('[role=dialog]') as HTMLElement
+    await waitFor(() => expect(dialog()).toBeTruthy(), wait)
+    expect(dialog().textContent).toContain('正在整理并拉取日志')
+    expect(dialog().querySelector('[role=progressbar]')).toBeTruthy()
+    // Cancelling aborts the fetch (boardd stops its backend read) and closes the dialog without a file.
+    fireEvent.click(await button('取消', dialog()))
+    await waitFor(() => expect(dialog()).toBeNull(), wait)
+    expect(aborted).toBe(true)
+    // A failure keeps the dialog and offers retry; success saves the file and says so.
+    let attempts = 0
+    logDownload.answer = async () => {
+      attempts++
+      if (attempts === 1) return new Response(JSON.stringify({ error: '主机连不上' }), { status: 502, headers: { 'content-type': 'application/json' } })
+      return new Response('[2026-11-10 09:00:00] done\n', { headers: { 'content-type': 'text/plain', 'content-disposition': 'attachment; filename="k1.log"' } })
+    }
+    const created: Blob[] = []
+    const originalCreate = URL.createObjectURL
+    URL.createObjectURL = ((blob: Blob) => { created.push(blob); return 'blob:test' }) as typeof URL.createObjectURL
+    const originalRevoke = URL.revokeObjectURL
+    URL.revokeObjectURL = () => {}
+    try {
+      fireEvent.click(await button('下载.log'))
+      await waitFor(() => expect(dialog()?.textContent).toContain('下载没完成'), wait)
+      fireEvent.click(await button('重试', dialog()))
+      await waitFor(() => expect(dialog()).toBeNull(), wait)
+      await waitFor(() => expect(created.length).toBe(1), wait)
+      expect(created[0] instanceof Blob).toBe(true)
+      expect(created[0]!.size).toBeGreaterThan(0)
+    } finally { URL.createObjectURL = originalCreate; URL.revokeObjectURL = originalRevoke }
+    go('#/')
+  })
+
+  it('applies a valid custom range, keeps the last one on an invalid draft, and says why', async () => {
+    go('#/board/boardctrl-k1-cm1')
+    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K1-CM1'), wait)
+    fireEvent.click(await button('日志'))
+    const picker = () => document.querySelector('select[aria-label="搜索的时间范围"]') as HTMLSelectElement
+    fireEvent.change(picker(), { target: { value: 'custom' } })
+    fireEvent.change(document.querySelector('input[aria-label="开始"]')!, { target: { value: '2026-11-10T08:50:00' } })
+    fireEvent.change(document.querySelector('input[aria-label="结束"]')!, { target: { value: '2026-11-10T08:59:59' } })
+    await waitFor(() => expect(document.querySelector('.lfoot')?.textContent).toContain('这段时间 600 行'), wait)
+    // A reversed pair is refused with a message and does not replace the applied range.
+    fireEvent.change(document.querySelector('input[aria-label="开始"]')!, { target: { value: '2026-11-10T09:30:00' } })
+    await waitFor(() => expect(document.querySelector('.lq-err')?.textContent).toContain('开始不能晚于结束'), wait)
+    expect(document.querySelector('.lfoot')?.textContent).toContain('这段时间 600 行')
+    // Picking a quick range leaves custom mode and clears its error/inputs.
+    fireEvent.change(picker(), { target: { value: String(24 * 60) } })
+    await waitFor(() => expect(document.querySelector('.lq-err')).toBeNull(), wait)
+    expect(document.querySelector('input[aria-label="开始"]')).toBeNull()
     go('#/')
   })
 

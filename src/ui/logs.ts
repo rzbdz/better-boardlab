@@ -4,7 +4,7 @@
  * command works wherever the page does, behind a reverse proxy under `/boardlab/` too.
  */
 import type { BootRecord, LogMeta, LogResult } from 'boardlab-core/shared/types.ts'
-import { call } from './api.ts'
+import { call, refusal } from './api.ts'
 
 export interface LogSearch {
   board: string
@@ -97,7 +97,61 @@ export const logs = {
   url: (search: LogSearch, base = location.href) => new URL(`api/logs?${params(search, true)}`, base).toString(),
   /** A shell command fetching the file, named the way the server names it. */
   wget: (search: LogSearch, base = location.href) => `wget --content-disposition '${logs.url(search, base).replace(/'/g, "'\\''")}'`,
-  /** Download in the browser. */
+  /** Fetch a log as a file to download: reports progress as bytes arrive (`onProgress`), supports cancellation through
+   *  `signal` (aborting the fetch closes the connection, and boardd stops reading the backend at once). Resolves with
+   *  the file's name and blob. */
+  async fetchDownload(search: LogSearch, options: { signal?: AbortSignal, onProgress?: (received: number, total: number | null) => void } = {}): Promise<{ name: string, blob: Blob, size: number }> {
+    const { signal, onProgress } = options
+    const response = await fetch(logs.url(search), { signal })
+    if (!response.ok) {
+      const text = await response.text().catch(() => '')
+      throw refusal(response.status, text)
+    }
+    const disposition = response.headers.get('content-disposition') ?? ''
+    const match = /filename="([^"]+)"/.exec(disposition)
+    const name = match?.[1] ?? `${search.board}.log`
+    const totalHeader = response.headers.get('content-length')
+    const total = totalHeader ? Number(totalHeader) : null
+    const type = response.headers.get('content-type') ?? 'text/plain; charset=utf-8'
+    if (!response.body) {
+      const blob = await response.blob()
+      onProgress?.(blob.size, total ?? blob.size)
+      return { name, blob, size: blob.size }
+    }
+    const reader = response.body.getReader()
+    const pieces: BlobPart[] = []
+    let received = 0
+    let last = 0
+    onProgress?.(0, total)
+    try {
+      for (;;) {
+        const { value, done } = await reader.read()
+        if (done) break
+        if (signal?.aborted) throw new DOMException('The operation was aborted.', 'AbortError')
+        pieces.push(value)
+        received += value.byteLength
+        const now = Date.now()
+        if (now - last >= 100) { last = now; onProgress?.(received, total) }
+      }
+      onProgress?.(received, total ?? received)
+      return { name, blob: new Blob(pieces, { type }), size: received }
+    } catch (error) {
+      void reader.cancel().catch(() => {})
+      throw error
+    }
+  },
+  /** Offer a fetched file to the browser's downloader (no server request: the blob is already here). */
+  saveDownload(file: { name: string, blob: Blob }) {
+    const url = URL.createObjectURL(file.blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = file.name
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 30_000)
+  },
+  /** Download in the browser directly (kept for callers that need no progress or cancel). */
   download(search: LogSearch) {
     const link = document.createElement('a')
     link.href = logs.url(search)

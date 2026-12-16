@@ -9,19 +9,20 @@
  * long-lived stream, not a poll per page). A time range or a boot (one of the board's boot records, named
  * `日期时间-lock-bootinfo`) narrows what the list is, drawing a log of just those rows.
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react'
-import { logs, rangeOf, RANGES, type BootRecord, type LogMeta, type LogResult, type LogSearch } from '../../../src/ui/logs.ts'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore } from 'react'
+import { logs, rangeOf, RANGES, stamp, type BootRecord, type LogMeta, type LogResult, type LogSearch } from '../../../src/ui/logs.ts'
 import { CHUNK, inView, isHit, LogPages, nextHit } from '../../../src/ui/logview.ts'
-import { segments } from '../../../src/ui/highlight.ts'
 import { BootRail } from '../../../src/ui/bootrail.tsx'
 import { bootMarks, type BootLine, type BootMark } from '../../../src/ui/boots.ts'
-import { cachedBoots, cachedBounds, cachedMeta, cachedPage, cachedRecords, cachedView, focusLine, metaFresh, noteBoots, noteBounds, noteMeta, noteRecords, noteTail, noteView, onLogCopy, openLogStorage, selectRange, sessionOf, sessionReader, sessionHasMeta, sessionHasRange, showCachedRange, ensureBoots, ensureRecords, ensureMeta, fillRange } from '../../../src/ui/logcache.ts'
+import { cachedBoots, cachedBounds, cachedMeta, cachedPage, cachedRecords, cachedView, focusLine, metaFresh, noteBoots, noteBounds, noteMeta, noteRecords, noteTail, noteView, onLogCopy, openLogStorage, selectRange, sessionOf, sessionReader, sessionHasMeta, sessionHasRange, showCachedRange, ensureBoots, ensureRecords, ensureMeta, fillRange, appendTailLines } from '../../../src/ui/logcache.ts'
 import { copyText, Icon, useUI } from '../kit.tsx'
+import { ExportDialog, RangePicker, type PickerMode } from '../../../src/ui/log-dialogs.tsx'
+import { LogText, plain, pattern } from '../../../src/ui/log-text.tsx'
+import { dateOf, newestBoot } from '../../../src/ui/log-dialogs.tsx'
 
 const STAMP = /^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\] ?/
 /** A range picked in an input, as a serial log stamps a line: `2026-11-10 08:50:00`, without the `.000` a browser may add. */
 const asStamp = (value: string): string | undefined => value ? value.replace('T', ' ').replace(/\.\d+$/, '') : undefined
-const plain = (text: string) => text.replace(/\u0000/g, '').replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').replace(/\x1b./g, '')
 /** One line's height: every line is one row (long lines scroll sideways), so line n is at n rows. */
 const ROW = 19
 /** Browsers stop scrolling an element past a few million pixels: a longer log is scaled into this height. */
@@ -31,60 +32,8 @@ const MAX_HITS = 100_000
 /** Boot records kept: the dropdown groups them by date; a log of many years only fills memory. */
 const MAX_BOOTS = 20_000
 
-function pattern(grep: string, regex: boolean): RegExp | null | 'bad' {
-  if (!grep) return null
-  try { return new RegExp(regex ? grep : grep.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi') } catch { return 'bad' }
-}
-function Marked({ text, rx }: { text: string, rx: RegExp | null }) {
-  if (!rx) return <>{text}</>
-  const parts: Array<string | JSX.Element> = []
-  let last = 0
-  for (const match of text.matchAll(new RegExp(rx.source, 'gi'))) { if (!match[0]) break; parts.push(text.slice(last, match.index), <mark key={match.index}>{match[0]}</mark>); last = match.index! + match[0].length }
-  parts.push(text.slice(last))
-  return <>{parts}</>
-}
-
-/** A line's text with its result words coloured (`highlight.ts`), and the search's matches marked inside them: a word
- *  that both says how the line went and matches the search keeps both, its colour and its mark. */
-function LogText({ text, rx }: { text: string, rx: RegExp | null }) {
-  return <>{segments(text).map((part, index) => part.tone
-    ? <span key={index} className={`e-${part.tone}`}><Marked text={part.text} rx={rx} /></span>
-    : <Marked key={index} text={part.text} rx={rx} />)}</>
-}
-
 /** What the log opens on: a search handed over from the console. */
 export interface LogQuery { grep: string, regex: boolean, line?: number }
-
-const dateOf = (stamp: string) => stamp.slice(0, 10)
-
-/** The range picker: quick ranges, a custom range, and the board's boot records (grouped by date, filterable by date). */
-function RangePicker({ range, onRange, boots, boot, onBoot, bootDate, onBootDate, bootsLoading }: {
-  range: string, onRange: (value: string) => void, boots: BootRecord[], boot: BootRecord | null, onBoot: (id: string) => void,
-  bootDate: string, onBootDate: (value: string) => void, bootsLoading?: boolean,
-}) {
-  const dates = useMemo(() => [...new Set(boots.map(item => dateOf(item.at)))].sort().reverse(), [boots])
-  const shown = useMemo(() => boots.filter(item => !bootDate || dateOf(item.at) === bootDate), [boots, bootDate])
-  const value = boot ? `boot:${boot.id}` : range
-  return <>
-    <select value={value} onChange={event => {
-      const next = event.target.value
-      if (next.startsWith('boot:')) onBoot(next.slice(5))
-      else { onBoot(''); onRange(next) }
-    }} aria-label="搜索的时间范围">
-      {RANGES.map(item => <option key={item.label} value={item.minutes === null ? 'all' : String(item.minutes)}>{item.label}</option>)}
-      <option value="custom">自定义…</option>
-      {(boots.length > 0 || bootsLoading) && <optgroup label="历史启动">
-        {shown.map(item => <option key={item.id} value={`boot:${item.id}`}>{item.name}</option>)}
-        {!boots.length && <option value="" disabled>正在读启动记录…</option>}
-      </optgroup>}
-    </select>
-    {boots.length > 0 && <select value={bootDate} onChange={event => onBootDate(event.target.value)} aria-label="按日期筛选启动">
-      <option value="">全部日期</option>
-      {dates.map(day => <option key={day} value={day}>{day}</option>)}
-    </select>}
-    {boot && <span className="lbootnote" title={boot.name}>{boot.name}</span>}
-  </>
-}
 
 export function LogPanel({ board, die, query }: { board: string, die?: string, query?: LogQuery | null }) {
   const ui = useUI()
@@ -96,9 +45,12 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
   // The range the view opens on, from what the session already knows: a cached range's bounds (or the whole log's
   // metadata). Seeded into the pages before the first frame so a cached view draws its rows at once, never an empty
   // "no rows" frame.
-  const savedRange = saved?.range ?? String(24 * 60)
+  const savedQuick = saved?.range && saved.range !== 'custom' ? saved.range : String(24 * 60)
   const savedBoot = saved?.bootId ? cachedRecords(board, die).find(item => item.id === saved.bootId) : undefined
-  const initScope = savedBoot ? `boot:${savedBoot.id}` : savedRange === 'all' ? 'range:all' : savedRange === 'custom' ? `custom:${asStamp(saved?.since ?? '') ?? ''}|${asStamp(saved?.until ?? '') ?? ''}` : `range:${savedRange}`
+  const savedCustom = saved?.range === 'custom' && asStamp(saved.since ?? '') && asStamp(saved.until ?? '') && asStamp(saved.since!)! <= asStamp(saved.until!)!
+  const savedMode: PickerMode = savedBoot || saved?.bootId ? 'boot' : savedCustom ? 'custom' : 'range'
+  const savedRange = savedQuick
+  const initScope = savedBoot ? `boot:${savedBoot.id}` : savedMode === 'custom' ? `custom:${asStamp(saved!.since!)!}|${asStamp(saved!.until!)!}` : savedRange === 'all' ? 'range:all' : `range:${savedRange}`
   const initBox = (() => {
     const box = cachedBounds(board, die, initScope)
     if (box) return box
@@ -106,9 +58,14 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
     const meta = cachedMeta(board, die)
     return meta && (savedRange === 'all' || !saved || savedRange === String(24 * 60)) ? { base: meta.base, total: meta.total, origin: meta.origin ?? null, at: 0 } : null
   })()
+  const [mode, setMode] = useState<PickerMode>(savedMode)
   const [range, setRange] = useState(savedRange)
-  const [since, setSince] = useState(saved?.since ?? '')
-  const [until, setUntil] = useState(saved?.until ?? '')
+  // Applied custom bounds (what the log shows now) and the input's draft (what the person is typing).
+  const [since, setSince] = useState(savedMode === 'custom' ? asStamp(saved!.since!) ?? '' : '')
+  const [until, setUntil] = useState(savedMode === 'custom' ? asStamp(saved!.until!) ?? '' : '')
+  const [draftSince, setDraftSince] = useState(savedMode === 'custom' ? (saved!.since ?? '').replace(' ', 'T') : '')
+  const [draftUntil, setDraftUntil] = useState(savedMode === 'custom' ? (saved!.until ?? '').replace(' ', 'T') : '')
+  const [customError, setCustomError] = useState<string | null>(null)
   const [grep, setGrep] = useState(query?.grep ?? '')
   const [regex, setRegex] = useState(query?.regex ?? false)
   const [found, setFound] = useState<LogResult | null>(null)
@@ -150,10 +107,11 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
   // Every change the session reports (a background window landed, metadata or bounds refreshed) redraws the view.
   useEffect(() => onLogCopy((who, chip) => { if (who === board && (chip ?? '') === (die ?? '')) { redraw(); setLinesTick(t => t + 1) } }), [board, die])
   const span = useMemo(() => {
-    if (boot) return {}
-    return range === 'custom' ? { since: asStamp(since), until: asStamp(until) } : rangeOf(range === 'all' ? null : Number(range))
-  }, [boot, range, since, until])
-  const ranged = !!(span.since || span.until) && !boot
+    if (boot || mode === 'boot') return {}
+    if (mode === 'custom') return { since: asStamp(since), until: asStamp(until) }
+    return rangeOf(range === 'all' ? null : Number(range))
+  }, [boot, mode, range, since, until])
+  const ranged = !!(span.since || span.until) && !boot && mode !== 'boot'
   const text = grep.trim(), rx = pattern(text, regex)
   const bootSpan = useMemo(() => {
     if (!boot) return null
@@ -161,7 +119,7 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
     return { since: boot.at, ...(next ? { until: next.at } : {}) }
   }, [boot, records])
   const search: LogSearch = { board, die, ...(bootSpan ?? span), grep: text || undefined, regex }
-  const scope = boot ? `boot:${boot.id}` : range === 'all' ? 'range:all' : range === 'custom' ? `custom:${span.since ?? ''}|${span.until ?? ''}` : `range:${range}`
+  const scope = mode === 'boot' && bootId ? `boot:${bootId}` : boot ? `boot:${boot.id}` : mode === 'custom' ? `custom:${span.since ?? ''}|${span.until ?? ''}` : range === 'all' ? 'range:all' : `range:${range}`
 
   // A search handed over from the console: take it as this panel's own.
   useEffect(() => { if (query) { setGrep(query.grep); setRegex(query.regex) } }, [query])
@@ -226,6 +184,9 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
     rangeBase.current = null
     rangeEmpty.current = false
     const key = keyRef.current
+    // A boot picked before the records arrived: wait for the record, not the whole log under a boot's name.
+    if (mode === 'boot' && !boot) { setSized(false); return () => { live = false } }
+    if (mode === 'custom' && (!span.since || !span.until)) { setSized(true); pages.show(0, 0); rangeEmpty.current = true; return () => { live = false } }
     const cachedBox = boot ? null : cachedBounds(board, die, scope)
     const meta = cachedMeta(board, die)
     if (boot && cachedRecords(board, die).some(item => item.id === boot.id) && meta) {
@@ -287,7 +248,7 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
     setSized(false)
     void showRange(() => live)
     return () => { live = false }
-  }, [board, die, scope, ranged, pages, readEnd, showRange, session])
+  }, [board, die, scope, ranged, pages, readEnd, showRange, session, mode, boot])
 
   // A boot picked in the dropdown: its range is the boot's first line to the next boot's (or the log's end). The boot's
   // line is looked up once for the log's shape and its bounds cached, so returning to the boot draws at once too.
@@ -341,10 +302,17 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
   const dieRef = useRef(die); dieRef.current = die
 
   // Another board's log is another view: its own boot and range. The session's cache carries across tabs and pages.
-  useEffect(() => { setBootId(''); setBootDate(''); setRange(String(24 * 60)); setSince(''); setUntil(''); setLinesTick(0) }, [board, die])
+  useEffect(() => {
+    setMode('range'); setBootId(''); setBootDate(''); setRange(String(24 * 60))
+    setSince(''); setUntil(''); setDraftSince(''); setDraftUntil(''); setCustomError(null); setLinesTick(0)
+  }, [board, die])
 
-  // Remember the view picked for this board (restored on the next mount/reload).
-  useEffect(() => { noteView(board, die, { range, since, until, bootId, bootDate }) }, [board, die, range, since, until, bootId, bootDate])
+  // Remember the view picked for this board (restored on the next mount/reload): a custom range keeps its bounds, a boot
+  // its id (with the quick range still remembered as `range` for when the person goes back), a quick range its minutes.
+  useEffect(() => {
+    if (mode === 'boot' && !bootId) return
+    noteView(board, die, { range: mode === 'custom' ? 'custom' : range, since: mode === 'custom' ? since : '', until: mode === 'custom' ? until : '', bootId: mode === 'boot' ? bootId : '', bootDate })
+  }, [board, die, mode, range, since, until, bootId, bootDate])
 
   // Boot lines, boot records and the boot mark definitions: from the session at once (cached in memory and IndexedDB),
   // revalidated in the session's background. Nothing here blocks the log's first screen. One listener keeps both the
@@ -386,6 +354,22 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
     const off = onLogCopy((who, chip) => { if (who === board && (chip ?? '') === (die ?? '')) apply() })
     return off
   }, [board, die, bootId])
+
+  // A boot id that no longer names a record (the log was rotated, or the records failed to load): fall back to the
+  // quick range rather than waiting forever under a boot that is not there.
+  useEffect(() => {
+    if (mode !== 'boot' || boot || recordsLoading) return
+    // The session returned no records (a backend without boot records, or the read failed): the boot cannot be shown.
+    if (!cachedRecords(board, die).length && !records.length) { setMode('range'); setBootId(''); return }
+    if (!bootId) {
+      if (records.length) {
+        const first = newestBoot(records.filter(item => !bootDate || dateOf(item.at) === bootDate))
+        if (first) { setBootId(first.id); return }
+      }
+      setMode('range'); setBootId(''); return
+    }
+    setMode('range'); setBootId('')
+  }, [mode, boot, bootId, records, recordsLoading, bootDate])
 
   // A new boot line arrived (the tail stream saw the log grow): read the records again for the new boot.
   const bootCount = bootLines.length
@@ -431,13 +415,19 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
         const metaNow = tailMeta.current
         if (metaNow && data.origin !== undefined && metaNow.origin !== null && data.origin !== null && metaNow.origin !== data.origin) return
         noteTail(board, die, data)
+        // The new lines' text came with the event: keep it in the session (a window read that lands after this one
+        // grows the partial last chunk too) so the view draws them without another read.
+        if (Array.isArray(data.lines)) appendTailLines(board, die, data.base ?? 0, data.total ?? 0, data.lines, data.numbers, data.positions)
+        // The lines' text came with the event: take them into the chunks already held before the list grows, so the
+        // grown count sees them and the partial last chunk is not dropped and read again.
+        if (Array.isArray(data.lines) && data.lines.length) pages.append(data.lines, data.numbers, data.positions)
         const start = rangeBase.current
         const end = (data.base ?? 0) + (data.total ?? 0)
         const before = pages.total
         if (start === null) pages.show(data.base ?? 0, data.total ?? 0, data.origin ?? null)
         else if (!spanRef.current.until && !bootRef.current) { const from = Math.max(start, data.base ?? 0); pages.show(from, Math.max(0, end - from), data.origin ?? null) }
         if (pages.total > before) {
-          // Read the newly arrived rows (their chunk) without waiting, so the view has text when it scrolls down.
+          // The last chunk may still be short (the tail arrived before a window read): read it without waiting.
           pages.prefetch(Math.max(pages.base, pages.base + before), pages.end)
           setLinesTick(t => t + 1)
         }
@@ -630,13 +620,45 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
     setCurrent(index)
     goTo(hits[index]!)
   }
+  // The picker's transitions: picking a quick range leaves boot mode (the boot id forgotten); custom seeds its draft
+  // from what is applied, and only applies a complete, ordered pair; boot mode keeps the last boot, or the newest one.
+  const chooseRange = (value: string) => {
+    setMode('range'); setBootId(''); setRange(value); setCustomError(null); setFollowers(true)
+  }
+  const chooseCustom = () => {
+    setMode('custom'); setBootId(''); setCustomError(null)
+    const now = new Date()
+    const start = since || (draftSince ? asStamp(draftSince) : '') || stamp(new Date(now.getTime() - 60 * 60_000))
+    const end = until || (draftUntil ? asStamp(draftUntil) : '') || stamp(now)
+    if (!since || !until) { setSince(start); setUntil(end) }
+    setDraftSince(start.replace(' ', 'T')); setDraftUntil(end.replace(' ', 'T'))
+  }
+  const applyCustom = () => {
+    const start = asStamp(draftSince), end = asStamp(draftUntil)
+    if (!start || !end) { setCustomError('开始和结束都要填'); return }
+    if (start > end) { setCustomError('开始不能晚于结束'); return }
+    setCustomError(null); setSince(start); setUntil(end); setDraftSince(start.replace(' ', 'T')); setDraftUntil(end.replace(' ', 'T')); setFollowers(false)
+  }
   const pickBoot = (id: string) => {
+    if (!id) return
+    setMode('boot')
     setFollowers(false)
     setBootId(id)
   }
+  // Custom bounds apply as soon as both are filled and ordered (the explicit 应用 button applies the same pair); an
+  // incomplete or reversed pair keeps the last applied range and says why.
+  useEffect(() => {
+    if (mode !== 'custom') return
+    const start = asStamp(draftSince), end = asStamp(draftUntil)
+    if (!start || !end) { setCustomError('开始和结束都要填'); return }
+    if (start > end) { setCustomError('开始不能晚于结束'); return }
+    setCustomError(null)
+    setSince(start); setUntil(end)
+  }, [mode, draftSince, draftUntil])
 
   // The boots the list shows: with a time range, only those whose lines it holds (the rail places a line by its number).
   const shownBoots = useMemo(() => ranged ? bootLines.filter(line => line.line >= pages.base && line.line < pages.end) : bootLines, [ranged, bootLines, pages.base, pages.total])
+
 
   const lines: JSX.Element[] = []
   // The time at a line's start, by the backend's own declared format when it named one (else the common bracket).
@@ -668,7 +690,66 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
       <span className="no">{number + 1}</span><span className="ts">{stamp ? stamp[1]!.slice(5) : ''}</span><LogText text={body || ' '} rx={hit && rx !== 'bad' ? rx : null} />
     </div>)
   }
+  // A read that failed is retried after a backoff inside `pages`; the hint says why instead of spinning forever, and
+  // offers an immediate retry. Any rows in view still missing with a failure are the hint's error state.
+  const needError = missing > 0 && loaded ? pages.needError : null
   const download: LogSearch = { board, die, ...(bootSpan ?? span), grep: text || undefined, regex }
+  // The export dialog: a person clicks 下载 .log, sees what is being prepared (bytes as they arrive), can cancel at
+  // any time (the fetch's abort closes the connection and boardd stops the backend read), and a failure can be
+  // retried without losing the selection. The file is offered once it has fully arrived, so a failed or cancelled
+  // export never leaves a half file in the downloads folder.
+  // The dialog renders its own state (progress and failure updates re-render the dialog, not the log list): state lives
+  // in this holder, and the layer reads it through `useSyncExternalStore`.
+  const exportAbort = useRef<AbortController | null>(null)
+  const exportActive = useRef(false)
+  const exportState = useRef<{ phase: 'running' | 'error', received: number, total: number | null, error?: string }>({ phase: 'running', received: 0, total: null })
+  const exportVersion = useRef(0)
+  const exportListeners = useRef(new Set<() => void>())
+  const setExportState = (next: typeof exportState.current | null) => {
+    if (next) exportState.current = next
+    exportVersion.current++
+    for (const listener of exportListeners.current) listener()
+  }
+  const subscribeExport = useCallback((listener: () => void) => { exportListeners.current.add(listener); return () => { exportListeners.current.delete(listener) } }, [])
+  const exportSnapshot = useCallback(() => exportVersion.current, [])
+  const DismissExport = ({ close, onStop }: { close: () => void, onStop: () => void }) => {
+    const version = useSyncExternalStore(subscribeExport, exportSnapshot, exportSnapshot)
+    void version
+    const state = exportState.current
+    return <ExportDialog state={state} onCancel={() => { onStop(); close() }} onRetry={() => { void startExport(close) }} onClose={() => { onStop(); close() }} />
+  }
+  const startExport = useCallback(async (close: () => void) => {
+    exportAbort.current?.abort()
+    const stop = new AbortController()
+    exportAbort.current = stop
+    setExportState({ phase: 'running', received: 0, total: null })
+    try {
+      const file = await logs.fetchDownload(download, {
+        signal: stop.signal,
+        onProgress: (received, total) => { if (!stop.signal.aborted) setExportState({ ...exportState.current, received, total }) },
+      })
+      if (stop.signal.aborted) return
+      logs.saveDownload(file)
+      exportActive.current = false
+      close()
+      ui.toast('日志已下载', `${file.name} · ${file.size.toLocaleString()} 字节`)
+    } catch (failure) {
+      if (stop.signal.aborted || (failure as Error)?.name === 'AbortError') return
+      setExportState({ ...exportState.current, phase: 'error', error: (failure as Error)?.message ?? '下载失败' })
+    }
+  }, [download, ui])
+  const openExport = () => {
+    if (exportActive.current) return
+    exportActive.current = true
+    let closeDialog: () => void = () => {}
+    const stop = () => { exportAbort.current?.abort(); exportActive.current = false }
+    ui.layer(close => {
+      closeDialog = () => { exportActive.current = false; close() }
+      return <DismissExport close={close} onStop={stop} />
+    })
+    void startExport(() => closeDialog())
+  }
+  useEffect(() => () => { exportAbort.current?.abort() }, [])
   const title = useMemo(() => boot ? boot.name : '', [boot])
   return <>
     <div className="lq">
@@ -679,14 +760,25 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
       <button className="chip" title="上一个（Shift+Enter）" aria-label="上一个匹配" disabled={!hits.length} onClick={() => step('previous')}><Icon name="chev" className="up" /></button>
       <button className="chip" title="下一个（Enter）" aria-label="下一个匹配" disabled={!hits.length} onClick={() => step('next')}><Icon name="chev" className="down" /></button>
       <button className={`chip${regex ? ' on' : ''}`} title="正则" onClick={() => setRegex(!regex)}>.*</button>
-      <RangePicker range={range} onRange={value => { setBootId(''); setRange(value) }} boots={records} boot={boot} onBoot={pickBoot} bootDate={bootDate} onBootDate={setBootDate} bootsLoading={recordsLoading} />
-      {!boot && range === 'custom' && <><input type="datetime-local" step={1} value={since} onChange={e => setSince(e.target.value)} aria-label="开始" /><span>到</span><input type="datetime-local" step={1} value={until} onChange={e => setUntil(e.target.value)} aria-label="结束" /></>}
+      <RangePicker mode={mode} range={range} onRange={chooseRange} onCustom={chooseCustom}
+        boots={records} bootId={bootId} onBoot={pickBoot} bootDate={bootDate}
+        onBootDate={value => {
+          setBootDate(value)
+          if (mode === 'boot') {
+            const shown = records.filter(item => !value || dateOf(item.at) === value)
+            if (!shown.some(item => item.id === bootId)) setBootId(shown.length ? newestBoot(shown)!.id : '')
+          }
+        }}
+        bootsLoading={recordsLoading} draftSince={draftSince} draftUntil={draftUntil}
+        onDraftSince={setDraftSince} onDraftUntil={setDraftUntil} onApplyCustom={applyCustom} customError={customError} />
     </div>
     <div className="logwrap">
       <div ref={box} className={`logs virt${found ? ' searching' : ''}`} data-testid="log-lines" onScroll={onScroll} title={title || undefined}>
         {rows > 0 && <div className="vspace" style={{ height }}>{lines}</div>}
         {!rows && loaded && <div className="term-empty" style={{ height: '100%' }}>{error ?? (boot ? '这次启动里没有日志' : ranged ? '这段时间里没有日志' : '日志里还没有行')}</div>}
-        {missing > 0 && loaded && !jumping && <div className="ljump" role="status"><span className="spin" />正在读这一段…</div>}
+        {missing > 0 && loaded && !jumping && (needError
+          ? <div className="ljump err" role="status" title={needError}>读不到这一段：{needError}<button className="pill sm" onClick={() => { void pages.retry(shown.from, shown.to).catch(failure => setError((failure as Error).message)) }}>重试</button></div>
+          : <div className="ljump" role="status"><span className="spin" />正在读这一段…</div>)}
         {jumping && <div className="ljump" role="status"><span className="spin" />跳转中…</div>}
       </div>
       {/* The first read says how long the log is and what its end holds; until then an empty panel would read as a log
@@ -700,7 +792,7 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
       <span className="gap" />
       {!follow && <button className="pill" onClick={() => { setFollow(true); setCurrent(-1) }}><Icon name="dl" />到最新</button>}
       <button className="pill" onClick={() => void copyText(ui, logs.wget(download), '复制了 wget 命令')}><Icon name="copy" />复制 wget</button>
-      <button className="pill dark" onClick={() => logs.download(download)}><Icon name="dl" />下载 .log</button>
+      <button className="pill dark" onClick={openExport}><Icon name="dl" />下载 .log</button>
     </div>
   </>
 }
