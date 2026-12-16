@@ -140,7 +140,8 @@ describe('the pages of a log', () => {
     fake.state.total = PAGE * 3 + 10
     pages.show(0, PAGE * 3 + 10)
     await pages.need(0, PAGE * 3 + 10)
-    expect(fake.asked).toEqual(['line:0', `line:${PAGE}`, `line:${PAGE * 2}`, `line:${PAGE * 2}`, `line:${PAGE * 3}`])
+    // The full page that ended before the growth still holds its own last line; only the new tail page is read.
+    expect(fake.asked).toEqual(['line:0', `line:${PAGE}`, `line:${PAGE * 2}`, `line:${PAGE * 3}`])
     expect(pages.line(PAGE * 3 + 9)?.text).toBe(`line ${PAGE * 3 + 9}`)
     fake.state.base = PAGE; fake.state.total = PAGE * 2
     pages.show(PAGE, PAGE * 2)
@@ -198,5 +199,43 @@ describe('the lines in view and the matches', () => {
     const start = performance.now()
     for (let i = 0; i < 10_000; i++) nextHit(hits, i * 97, 'next')
     expect(performance.now() - start).toBeLessThan(50)
+  })
+
+  it('recovers a failed read on a fresh demand and does not leave a visible spinner stuck', async () => {
+    const fake = log(PAGE * 3)
+    let fail = true
+    const read = async (at: string, before: number, after: number): Promise<LogResult> => {
+      if (fail) {
+        fake.asked.push(at)
+        throw new Error('connection reset')
+      }
+      return fake.read(at, before, after)
+    }
+    const pages = new LogPages(read)
+    pages.show(0, PAGE * 3)
+    await pages.need(0, PAGE * 3)
+    expect(pages.needError).toBe('connection reset')
+    expect(pages.have(0, PAGE * 3)).toBe(false)
+    // The failed chunk's promise must not be awaited forever: the next demand starts a fresh read.
+    fail = false
+    await pages.retry(0, PAGE * 3)
+    expect(pages.needError).toBeNull()
+    expect(pages.have(0, PAGE * 3)).toBe(true)
+    expect(pages.line(PAGE * 3 - 1)?.text).toBe(`line ${PAGE * 3 - 1}`)
+  })
+
+  it('takes tail lines into an already-held chunk without dropping it or re-reading it', async () => {
+    const fake = log(PAGE * 3 - 10)
+    const pages = new LogPages(fake.read)
+    pages.show(0, PAGE * 3 - 10)
+    await pages.need(PAGE * 2, PAGE * 3 - 10)
+    // The log grows into the same page by two lines that arrive with the tail event: the partial chunk already held
+    // grows in place, so asking for the new tail reads nothing.
+    fake.state.total = PAGE * 3 - 8
+    pages.append(['line 2990', 'line 2991'], [PAGE * 3 - 10, PAGE * 3 - 9], ['p2990', 'p2991'])
+    pages.show(0, PAGE * 3 - 8)
+    await pages.need(PAGE * 2, PAGE * 3 - 8)
+    expect(fake.asked).toEqual([`line:${PAGE * 2}`])
+    expect(pages.line(PAGE * 3 - 9)?.text).toBe('line 2991')
   })
 })

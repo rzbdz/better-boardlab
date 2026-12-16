@@ -102,6 +102,14 @@ export class LogPages {
   private needSeq = 0
   /** The chunks the last `need` showed: a new viewport demotes the old viewport's queued demands, not a redraw of the same rows. */
   private needSpan = ''
+  /** Chunks the view is waiting on: a read started as read-ahead is treated as urgent once the view needs it. */
+  private readonly urged = new Set<number>()
+  /** Chunks whose last read failed: the next demand starts a fresh read rather than waiting on that promise. */
+  private readonly failedChunks = new Set<number>()
+  /** Why the chunks the last `need` showed could not be read, and the quick retry after a failure. */
+  private readError: string | null = null
+  private retryTimer: ReturnType<typeof setTimeout> | null = null
+  private retryAttempt = 0
 
   constructor(private readonly read: ReadWindow, private readonly onChange: () => void = () => {}, local: ReadLocal | null = null, options: LogPagesOptions = {}) {
     this.local = local
@@ -118,6 +126,8 @@ export class LogPages {
   get latencyMs(): number { return this.latency }
   /** Whether the panel let this store go: no further reads are made. */
   get dead(): boolean { return this.released }
+  /** Why the rows the view needs are not there yet (a failed read), or null while none failed. */
+  get needError(): string | null { return this.readError }
 
   /** Keep read chunks in this persistent store from now on (the page's IndexedDB opens lazily). */
   setStorage(storage: ChunkStorage | null): void { this.storage = storage }
@@ -135,8 +145,9 @@ export class LogPages {
     if (base === this.base && total === this.total && nextOrigin === this.origin) return
     // Other lines than before: what was read at these numbers may not be what is there now.
     if (base !== this.base || nextOrigin !== this.origin || base + total < this.end) this.forget()
-    // The chunk that held the last line may have grown: read it again when it is next needed.
-    else if (total !== this.total) this.drop(this.chunkOf(this.end - 1))
+    // The chunk that held the last line may have grown: read it again when it is next needed, unless the chunk
+    // already holds the new last line (a full chunk that a later chunk follows, or lines appended from the tail).
+    else if (total !== this.total) this.dropIfGrown(this.chunkOf(this.end - 1), base + total - 1)
     this.base = base
     this.total = total
     this.origin = nextOrigin
@@ -154,8 +165,9 @@ export class LogPages {
     if (!changed && total === this.logTotal) return
     const last = this.chunkOf(this.logBase + this.logTotal - 1)
     if (changed) this.forget()
-    // The chunk that held the last line may have grown: read it again when it is next needed.
-    else if (last !== justRead) this.drop(last)
+    // The chunk that held the last line may have grown: read it again when it is next needed, unless it already
+    // holds the new last line of the chunk.
+    else if (last !== justRead) this.dropIfGrown(last, base + total - 1)
     this.logBase = base
     this.logTotal = total
     this.logOrigin = origin
@@ -163,16 +175,70 @@ export class LogPages {
   }
 
   /** Forget every line read in memory: the next `need` reads them again (persistent storage and the local copy stay). */
-  forget(): void { this.chunks.clear(); this.bytes = 0; this.reading.clear(); this.generation++; this.needSpan = '' }
+  forget(): void {
+    this.chunks.clear(); this.bytes = 0; this.reading.clear(); this.urged.clear(); this.failedChunks.clear()
+    this.clearRetry(); this.readError = null
+    this.generation++; this.needSpan = ''
+  }
 
   /** Stop all reads and forget what was kept: the view went away. */
   release(): void { this.released = true; this.forget() }
+
+  /** Drop a chunk the log grew past its old end within: it holds fewer lines than the page now does. */
+  private dropIfGrown(page: number, newLast: number): void {
+    const held = this.chunks.get(page)
+    if (!held) return
+    // The line that ends this page now: the new last line when the log ends inside the page, else the page's own
+    // last line. Lines appended to the tail stream arrive with their text (`append`), so a chunk that already holds
+    // that line is whole; one read before the growth is not and has to be read again.
+    const end = (page + 1) * CHUNK - 1
+    const expected = Math.min(newLast, end)
+    if (!held.lines.has(expected)) this.drop(page)
+  }
+
+  /** Take lines that arrived with the tail stream into chunks already held: a partial last chunk grows without a re-read. */
+  append(lines: string[], numbers?: number[], positions?: Array<string | null>): boolean {
+    if (this.released || !lines.length) return false
+    let changed = false
+    let lastPage = -1
+    lines.forEach((raw, index) => {
+      const number = numbers?.[index]
+      if (number === undefined) return
+      const page = this.chunkOf(number)
+      const held = this.chunks.get(page)
+      if (!held || held.lines.has(number)) return
+      const text = kept(raw)
+      held.lines.set(number, { number, text, position: positions?.[index] ?? null })
+      held.bytes += 2 * text.length
+      this.bytes += 2 * text.length
+      changed = true
+      lastPage = page
+    })
+    if (changed) { this.trim(lastPage); this.urged.delete(lastPage) }
+    return changed
+  }
+
+  private clearRetry(): void {
+    if (this.retryTimer) { clearTimeout(this.retryTimer); this.retryTimer = null }
+    this.retryAttempt = 0
+  }
+  private scheduleRetry(from: number, to: number): void {
+    if (this.released || this.retryTimer) return
+    const wait = Math.min(30_000, 500 * 2 ** Math.min(this.retryAttempt, 6))
+    this.retryAttempt++
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = null
+      if (this.released) return
+      void this.need(from, to).catch(() => {})
+    }, wait)
+    ;(this.retryTimer as unknown as { unref?: () => void }).unref?.()
+  }
 
   /** Whether every chunk covering `from` to `to` is read (nothing to read counts as read). */
   have(from: number, to: number): boolean {
     const lo = Math.max(from, this.base), hi = Math.min(to, this.end)
     if (hi <= lo) return true
-    for (let chunk = this.chunkOf(lo); chunk <= this.chunkOf(hi - 1); chunk++) if (!this.chunks.has(chunk)) return false
+    for (let chunk = this.chunkOf(lo); chunk <= this.chunkOf(hi - 1); chunk++) if (!this.chunks.get(chunk)?.lines.size) return false
     return true
   }
 
@@ -188,34 +254,62 @@ export class LogPages {
   async need(from: number, to: number): Promise<void> {
     if (this.released) return
     const lo = Math.max(from, this.base), hi = Math.min(to, this.end)
-    if (hi <= lo) return
+    if (hi <= lo) { this.clearRetry(); this.readError = null; return }
     // A new viewport is being shown: reads queued for the one it replaced become read-ahead, so these rows start first,
     // and an older `need` that is still waiting does not start a second pass for rows nobody shows.
     const demand = ++this.needSeq
+    if (this.retryTimer) { clearTimeout(this.retryTimer); this.retryTimer = null }
     const spanKey = `${this.chunkOf(lo)}:${this.chunkOf(hi - 1)}`
     if (spanKey !== this.needSpan) {
       this.needSpan = spanKey
       this.read.demote?.()
     }
+    let failure: string | null = null
     // A chunk read may push another out of the budget: the range asked for is read again, once, so the view is never
-    // left with blanks because a neighbour arrived after it.
+    // left with blanks because a neighbour arrived after it. A read cancelled for a newer viewport is retried once as
+    // the view's own demand; a failed read leaves its error for the hint and is retried after a backoff (never fast).
     for (let pass = 0; pass < 2; pass++) {
       if (pass > 0 && demand !== this.needSeq) return
       const reads: Array<Promise<void>> = []
       for (let chunk = this.chunkOf(lo); chunk <= this.chunkOf(hi - 1); chunk++) {
-        if (this.chunks.has(chunk)) { this.touch(chunk); continue }
+        if (this.chunks.get(chunk)?.lines.size) { this.touch(chunk); continue }
+        this.urged.add(chunk)
         const running = this.reading.get(chunk)
         if (running) {
           // A read started as a prefetch is now for rows in view: raise its priority instead of starting another.
           this.read.prefer?.(`line:${chunk * CHUNK}`, 0, CHUNK - 1)
-          reads.push(running)
+          // After a failure the earlier read is stale by the time the backoff lets the view ask again: start a new
+          // one instead of waiting on the failed promise still in `reading`.
+          if (!this.failedChunks.has(chunk)) reads.push(running)
+          else reads.push(this.readChunk(chunk, true))
         } else reads.push(this.readChunk(chunk, true))
       }
-      if (!reads.length) return
-      // A failed chunk stays unread (the view shows its hint and another read or retry asks again). One failed chunk
-      // must not reject the view's whole wait, which the page would show as an error over the rows it does have.
-      await Promise.allSettled(reads)
+      if (!reads.length) { this.readError = null; this.clearRetry(); return }
+      // One failed chunk must not reject the view's whole wait, which the page would show as an error over the rows it
+      // does have; its reason is kept for the hint instead.
+      const settled = await Promise.allSettled(reads)
+      if (demand !== this.needSeq) return
+      const rejected = settled.find((item): item is PromiseRejectedResult => item.status === 'rejected')
+      if (rejected) { failure = (rejected.reason as Error)?.message ?? '读不到这一段日志'; break }
     }
+    if (demand !== this.needSeq) return
+    for (let chunk = this.chunkOf(lo); chunk <= this.chunkOf(hi - 1); chunk++) if (!this.chunks.get(chunk)?.lines.size) {
+      const next = failure ?? this.readError ?? '这一段日志还没读到'
+      if (next !== this.readError) { this.readError = next; this.onChange() }
+      // The rows are in view but not there: retry with a backoff, never in a tight loop. A read that failed is
+      // reported by `needError`; the view's hint stays until a read succeeds or the rows leave the viewport.
+      this.scheduleRetry(from, to)
+      return
+    }
+    if (this.readError !== null) { this.readError = null; this.onChange() }
+    this.clearRetry()
+  }
+
+  /** The current rows in view could not be read: ask for them again now (the hint's retry button). */
+  retry(from: number, to: number): Promise<void> {
+    this.clearRetry()
+    this.readError = null
+    return this.need(from, to)
   }
 
   /**
@@ -228,7 +322,7 @@ export class LogPages {
     const lo = Math.max(from, this.base), hi = Math.min(to, this.end)
     if (hi <= lo) return
     for (let chunk = this.chunkOf(lo); chunk <= this.chunkOf(hi - 1); chunk++) {
-      if (this.chunks.has(chunk) || this.reading.has(chunk)) continue
+      if (this.chunks.get(chunk)?.lines.size || this.reading.has(chunk)) continue
       if (this.reading.size >= this.maxInflight) return
       this.readChunk(chunk, false).catch(() => {})
     }
@@ -292,9 +386,12 @@ export class LogPages {
   }
 
   private putChunk(page: number, lines: Map<number, LogLine>, bytes: number, justRead: number): void {
+    if (!lines.size) return
+    this.failedChunks.delete(page)
     this.drop(page)
     this.chunks.set(page, { start: page * CHUNK, lines, bytes })
     this.bytes += bytes
+    this.urged.delete(page)
     this.trim(justRead)
   }
 
@@ -336,7 +433,7 @@ export class LogPages {
         try {
           const stored = await this.storage.get(this.logKey, this.origin, page)
           if (generation !== this.generation || this.released) return
-          if (stored && stored.origin === this.origin && stored.base === this.logBase && stored.total <= this.logTotal) {
+          if (stored && stored.origin === this.origin && stored.base === this.logBase && stored.total <= this.logTotal && stored.lines.length) {
             this.putChunk(page, new Map(stored.lines.map(line => [line.number, { number: line.number, text: kept(line.text), position: line.position }])),
               stored.lines.reduce((sum, line) => sum + 2 * kept(line.text).length, 0), page)
             this.onChange()
@@ -345,9 +442,10 @@ export class LogPages {
         } catch { /* storage is a cache: a failure only means reading from boardd */ }
       }
       if (generation !== this.generation || this.released) return
-      // 3. boardd: the whole aligned chunk in one request.
+      // 3. boardd: the whole aligned chunk in one request. A read begun ahead of the view becomes urgent once the
+      // view asks for its rows while storage was still answering.
       const began = Date.now()
-      const result = await this.read(`line:${start}`, 0, CHUNK - 1, { urgent })
+      const result = await this.read(`line:${start}`, 0, CHUNK - 1, { urgent: urgent || this.urged.has(page) })
       this.latency = this.latency ? this.latency * 0.7 + (Date.now() - began) * 0.3 : Date.now() - began
       if (generation !== this.generation || this.released) return
       const freshOrigin = result.origin ?? this.origin
@@ -374,10 +472,13 @@ export class LogPages {
         bytes = 0
         for (const line of lines.values()) bytes += 2 * line.text.length
       }
-      this.putChunk(page, lines, bytes, page)
+      // A chunk with no line of this page is not a read chunk: it would make `have` true and `line` null forever.
+      if (!lines.size) throw new Error('这一段日志还没读到')
+      // Size first: a log whose origin or base changed forgets what it held, and the chunk just read stays.
       this.size(result, page)
+      this.putChunk(page, lines, bytes, page)
       this.onChange()
-      if (this.storage && this.logKey && this.origin && result.total !== undefined) {
+      if (this.storage && this.logKey && this.origin && result.total !== undefined && lines.size) {
         // Keep it for the next visit, as a chunk of this generation.
         const origin = this.origin
         const base = result.base ?? this.base, total = result.total
@@ -385,7 +486,14 @@ export class LogPages {
           base, total, origin, lines: [...lines.values()].map(line => ({ number: line.number, text: line.text, position: line.position })),
         }).catch(() => {})
       }
-    })().finally(() => { if (this.reading.get(page) === reading) this.reading.delete(page) })
+    })().then(value => { this.failedChunks.delete(page); return value }, error => {
+      if (generation === this.generation) {
+        // Whether cancelled for a newer demand or failed, the next demand starts a fresh read instead of waiting on
+        // this settled promise.
+        this.failedChunks.add(page)
+      }
+      throw error
+    }).finally(() => { if (this.reading.get(page) === reading) this.reading.delete(page) })
     if (generation !== this.generation) return Promise.resolve()
     this.reading.set(page, reading)
     return reading
