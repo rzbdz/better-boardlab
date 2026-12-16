@@ -207,4 +207,31 @@ describe('the log service', () => {
     expect(meta).toMatchObject({ source: 'buffer', base: 0, total: 1, origin: 'base:0' })
     await expect(svc.logs.query('b1', undefined, { at: 'line:1', grep: 'x' })).rejects.toThrow(/不能一起用/)
   })
+
+  it('propagates an aborted log read to the backend and stops an export before writing more', async () => {
+    const backend = new LogBackend()
+    let seen: AbortSignal | undefined
+    backend.serial.logs = async (_config: any, _target: any, query: any, signal?: AbortSignal) => {
+      seen = signal
+      if (query.meta) return { lines: [], matched: 1, truncated: false, total: 1, base: 0, origin: 'o', source: 'backend' }
+      if (query.at != null) return { lines: ['x'], numbers: [0], positions: ['d:0'], matched: 1, truncated: false, base: 0, total: 1, origin: 'o', source: 'backend' }
+      return new Promise((_resolve, reject) => {
+        const stop = () => reject(new Error('aborted'))
+        if (signal?.aborted) stop()
+        else signal?.addEventListener('abort', stop, { once: true })
+      })
+    }
+    const svc = lab(backend)
+    const stop = new AbortController()
+    const read = svc.logs.query('b1', undefined, { grep: 'never', regex: false }, stop.signal)
+    await new Promise(done => setTimeout(done, 5))
+    expect(seen).toBe(stop.signal)
+    stop.abort()
+    await expect(read).rejects.toThrow(/已取消|cancelled|aborted/)
+    const stop2 = new AbortController()
+    const lines: string[] = []
+    stop2.abort()
+    await expect((async () => { for await (const piece of svc.logs.exportLines('b1', undefined, { since: '2026-01-01 00:00:00' }, stop2.signal)) lines.push(piece) })()).rejects.toThrow()
+    expect(lines).toEqual([])
+  })
 })

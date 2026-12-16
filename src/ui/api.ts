@@ -25,7 +25,7 @@ export class ApiError extends Error { constructor(readonly status: number, messa
 /** Whether `error` is boardd saying the operation was cancelled: not a failure to show as one. */
 export const isCancelled = (error: unknown) => error instanceof ApiError && error.code === 'cancelled'
 /** boardd's error body: its message and its code. */
-function refusal(status: number, text: string): ApiError {
+export function refusal(status: number, text: string): ApiError {
   try { const body = JSON.parse(text); return new ApiError(status, body.error ?? text, typeof body.code === 'string' ? body.code : null) } catch { return new ApiError(status, text) }
 }
 

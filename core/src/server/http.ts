@@ -11,7 +11,7 @@ import { chmodSync, createReadStream, existsSync, readdirSync, readFileSync, rea
 import type { Socket } from 'node:net'
 import { userInfo } from 'node:os'
 import { extname, join, sep } from 'node:path'
-import { Api, EventStream, FileReply, RawReply, TextReply, type Caller, type Emit, type Endpoint } from '../core/api.ts'
+import { Api, EventStream, FileReply, RawReply, StreamTextReply, TextReply, type Caller, type Emit, type Endpoint } from '../core/api.ts'
 import type { DescribedCommand } from '../cli/market-cli.ts'
 import { BoardError } from '../core/errors.ts'
 import type { BoardLab } from '../core/lab.ts'
@@ -172,6 +172,22 @@ async function answer(response: ServerResponse, reply: unknown, abort: AbortCont
   if (reply instanceof TextReply) {
     response.writeHead(200, { 'Content-Type': reply.type, ...(reply.filename ? { 'Content-Disposition': `attachment; filename="${reply.filename.replace(/[^A-Za-z0-9._-]/g, '_')}"` } : {}) })
     return void response.end(reply.text)
+  }
+  if (reply instanceof StreamTextReply) {
+    response.writeHead(200, {
+      'Content-Type': reply.type,
+      ...(reply.filename ? { 'Content-Disposition': `attachment; filename="${reply.filename.replace(/[^A-Za-z0-9._-]/g, '_')}"` } : {}),
+      ...(reply.length !== undefined ? { 'Content-Length': String(reply.length) } : {}),
+      // A reverse proxy must pass pieces on as they come; no compression keeps it from buffering the whole file.
+      'X-Accel-Buffering': 'no', 'Cache-Control': 'no-store, no-cache, no-transform',
+    })
+    try {
+      for await (const piece of reply.chunks) {
+        if (abort.signal.aborted) break
+        if (!response.write(piece)) await new Promise<void>(resolve => { const done = () => { response.off('drain', done); response.off('close', done); resolve() }; response.once('drain', done); response.once('close', done) })
+      }
+    } finally { if (!response.writableEnded) response.end() }
+    return
   }
   if (reply instanceof RawReply) {
     response.writeHead(reply.status, reply.headers)

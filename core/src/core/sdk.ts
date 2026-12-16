@@ -13,7 +13,7 @@ import type { PluginContext } from './module.ts'
 
 export { BoardError, BusyError, CancelledError } from './errors.ts'
 export type { BoardErrorCode } from './errors.ts'
-export { EventStream, FileReply, RawReply, TextReply, required } from './api.ts'
+export { EventStream, FileReply, RawReply, StreamTextReply, TextReply, required } from './api.ts'
 export type { Caller, ApiRequest, Emit, Endpoint } from './api.ts'
 export type { Dispose, PluginContext, PluginState } from './module.ts'
 export type { ImageMarket, MarketFound, MarketImage, MarketKind, MarketSetup } from './markets.ts'

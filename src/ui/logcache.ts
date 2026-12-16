@@ -26,13 +26,19 @@ import { boundsOf, bootsOf, logsMeta, recordsOf } from './logapi.ts'
 const boundsReads = new Map<string, Promise<BoundsBox | null>>()
 import {
   BATCH, BATCH_LINES, BOOTS_TTL, BOUNDS_TTL, FRESH_MS, META_TTL, PREPARE_MS, RECORDS_TTL,
-  alive, cachedPage, copyOf, copies, fill, focusLine, invalidate, keyOf, lineOf, makeCopy, notify, onCopyCreated,
+  alive, appendTailLines as appendTail, cachedPage, copyOf, copies, fill, focusLine, invalidate, keyOf, lineOf, makeCopy, notify, onCopyCreated,
   sessionReader, stopCopy, view, windowContaining, type BoundsBox, type Copy, type LogCopy, type ViewState,
 } from './logsession.ts'
 
 export { BATCH, BATCH_LINES, PREPARE_MS, cachedPage, focusLine, onLogCopy, sessionReader } from './logsession.ts'
 export type { BoundsBox, LogCopy, ViewState } from './logsession.ts'
 export { fillRange } from './logsession.ts'
+
+/** Lines that arrived at the log's tail: keep them in the session's chunks so the view draws them without a read. */
+export function appendTailLines(board: string, die: string | undefined, base: number, total: number, lines: string[], numbers?: number[], positions?: Array<string | null>): void {
+  const copy = copies.get(keyOf(board, die))
+  if (copy && !copy.stop) appendTail(copy, base, total, lines, numbers, positions)
+}
 
 export function sessionOf(board: string, die?: string): LogCopy {
   const key = keyOf(board, die)

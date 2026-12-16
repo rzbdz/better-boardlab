@@ -18,7 +18,7 @@ describe('serial logs', () => {
   it('open on the last day, not on the whole log: all of it is a wait and a half-scrolled page before anything is seen', () => {
     // The log view's own first range; a person who wants older lines picks another or 全部.
     const view = readFileSync(new URL('../frontends/modern/views/logs.tsx', import.meta.url), 'utf8')
-    expect(view).toMatch(/const savedRange = saved\?\.range \?\? String\(24 \* 60\)/)
+    expect(view).toMatch(/const savedQuick = saved\?\.range && saved\.range !== 'custom' \? saved\.range : String\(24 \* 60\)/)
   })
 
   it('open quick ranges at their start and leave them open, so a log being followed keeps growing', () => {

@@ -56,6 +56,8 @@ const uploads = new Map<string, { size: number, received: number, name: string }
 let uploadCount = 0
 /** A test sets this to keep a log's lines from being read until it lets them go: the size arrives, the lines do not. */
 export const logsGate: { open: Promise<void> | null } = { open: null }
+/** A test sets this to answer a log export (`download=1`) itself (a stream, an error, or a held response). */
+export const logDownload: { answer: ((url: URL, init?: RequestInit) => Promise<Response>) | null } = { answer: null }
 export const uploadGate: { name: string | null, open: Promise<void> | null } = { name: null, open: null }
 const sole = (items: Array<{ id: string }>) => items.length === 1 ? items[0]!.id : null
 
@@ -231,6 +233,7 @@ globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestIni
   ])
   // The log's tail stream: one connection; a test emits `hello`, `lines` and `reset` frames on it as boardd does.
   if (path === '/api/logs/tail') return new Response('', { headers: { 'content-type': 'text/event-stream' } }) as unknown as Response
+  if (path === '/api/logs' && url.searchParams.get('download') === '1' && logDownload.answer) return logDownload.answer(url, init)
   if (path === '/api/boots') {
     const since = url.searchParams.get('since') ?? '', until = url.searchParams.get('until') ?? ''
     const boots = [

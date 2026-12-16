@@ -310,6 +310,40 @@ export function sessionReader(board: string, die?: string): ReadWindow {
   return reader
 }
 
+/** Lines that arrived at the log's tail: grow the partial last chunk a view holds, and drop a last chunk that was not
+ *  complete before the log grew (it is read again when the view gets there). */
+export function appendTailLines(copy: Copy, base: number, total: number, lines: string[], numbers?: number[], positions?: Array<string | null>): void {
+  const oldBase = copy.logBase || copy.meta?.base || 0
+  const oldTotal = copy.logTotal || copy.meta?.total || 0
+  const oldEnd = oldBase + oldTotal
+  // Take the lines into chunks the copy already holds (a view reads from them without another window read).
+  if (numbers?.length) {
+    lines.forEach((raw, index) => {
+      const number = numbers[index]
+      if (number === undefined) return
+      const page = Math.floor(number / CHUNK)
+      const held = copy.chunks.get(page)
+      if (!held || held.some(line => line.number === number)) return
+      const text = raw.length > 32 * 1024 ? `${raw.slice(0, 32 * 1024)} …` : raw
+      held.push({ number, text, position: positions?.[index] ?? null })
+      copy.bytes += 2 * text.length
+    })
+  }
+  const newEnd = base + total
+  if (newEnd > oldEnd && oldEnd > 0) {
+    const page = Math.floor((oldEnd - 1) / CHUNK)
+    const held = copy.chunks.get(page)
+    if (held?.length) {
+      const expected = Math.min(newEnd - 1, (page + 1) * CHUNK - 1)
+      const last = held[held.length - 1]?.number ?? -1
+      if (last < expected) {
+        copy.chunks.delete(page)
+        copy.bytes -= held.reduce((sum, line) => sum + 2 * line.text.length, 0)
+      }
+    }
+  }
+}
+
 export function lineOf(copy: Copy, number: number): { number: number, text: string, position: string | null } | null {
   const lines = copy.chunks.get(Math.floor(number / CHUNK))
   if (!lines || !lines.length) return null
@@ -512,6 +546,9 @@ export function requestWindow(copy: Copy, w: number, gen: number, options: { urg
   const failed = copy.failures.get(w)
   if (failed && failed.until > Date.now()) return Promise.resolve(false)
   const priority: 1 | 2 = options.urgent === false ? 1 : 2
+  // Rows in view are asked for because the person is looking at them: a failure wait yields to that demand once;
+  // the next failure still backs off, so a dead backend is never retried in a tight loop.
+  if (priority === 2) copy.failures.delete(w)
   const existing = copy.jobs.get(w)
   if (existing && existing.gen === gen) {
     if (priority > existing.priority) {
@@ -605,9 +642,19 @@ async function readWindow(copy: Copy, w: number, gen: number, signal: AbortSigna
   }
   if (result.total !== undefined || result.base !== undefined) {
     const nextBase = result.base ?? copy.logBase, nextTotal = result.total ?? copy.logTotal
+    const previousBase = copy.logBase || copy.meta?.base || 0, previousTotal = copy.logTotal || copy.meta?.total || 0
     if (copy.logTotal && nextTotal < copy.logTotal) {
       // The log was cut (its oldest lines went): what we hold is another log's numbering.
       invalidate(copy, nextBase, responseOrigin)
+    } else if (previousTotal > 0 && nextBase === previousBase && nextTotal > previousTotal) {
+      // The log grew: a partial last chunk held before the growth is no longer the whole page.
+      const lastPage = Math.floor((previousBase + previousTotal - 1) / CHUNK)
+      const held = copy.chunks.get(lastPage)
+      const expected = Math.min(nextBase + nextTotal - 1, (lastPage + 1) * CHUNK - 1)
+      if (held?.length && (held[held.length - 1]?.number ?? -1) < expected) {
+        copy.chunks.delete(lastPage)
+        copy.bytes -= held.reduce((sum, line) => sum + 2 * line.text.length, 0)
+      }
     }
     copy.logBase = nextBase; copy.logTotal = nextTotal
     if (copy.meta) { copy.meta = { ...copy.meta, base: nextBase, total: nextTotal, ...(result.origin !== undefined ? { origin: responseOrigin } : {}) }; copy.metaAt = Date.now() }
@@ -645,7 +692,14 @@ async function readWindow(copy: Copy, w: number, gen: number, signal: AbortSigna
 }
 
 export function putPage(copy: Copy, page: number, lines: LocalPage['lines'], touch: boolean): void {
-  if (!lines.length || hasPage(copy, page)) return
+  if (!lines.length) return
+  const existing = copy.chunks.get(page)
+  if (existing?.length) {
+    // A grown chunk at the log's tail replaces the partial one; an equally full or fuller one is kept.
+    if (existing.length >= lines.length) return
+    copy.bytes -= existing.reduce((sum, line) => sum + 2 * line.text.length, 0)
+    copy.chunks.delete(page)
+  }
   copy.chunks.set(page, lines)
   copy.bytes += lines.reduce((sum, line) => sum + 2 * line.text.length, 0)
   if (touch) copy.at = Date.now()

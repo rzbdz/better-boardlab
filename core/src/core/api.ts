@@ -35,6 +35,13 @@ export class TextReply {
   /** `filename`: offered as a download under this name (Content-Disposition: attachment). */
   constructor(readonly text: string, readonly type = 'text/plain; charset=utf-8', readonly filename?: string) {}
 }
+/** A reply of text in pieces, streamed as each piece is produced (a log being exported as its backend reads it): the
+ *  length is sent when given, so a browser knows how much arrived; a caller leaving aborts `signal`, and the producer
+ *  stops reading its source. */
+export class StreamTextReply {
+  constructor(readonly chunks: AsyncIterable<string>, readonly type = 'text/plain; charset=utf-8', readonly filename?: string,
+    readonly length?: number) {}
+}
 /** A reply passed on as it came from elsewhere: its status, headers and body, streamed (a proxied page or event stream). */
 export class RawReply {
   constructor(readonly status: number, readonly headers: Record<string, string>, readonly body: AsyncIterable<Buffer | string> | null) {}
@@ -54,7 +61,7 @@ export interface Endpoint {
   about: string
   /** What the body is: JSON (the default for POST) or raw bytes (the default for PUT). */
   body?: 'json' | 'raw'
-  /** Returns the reply: JSON data (undefined is `{ok: true}`), or a TextReply, FileReply, RawReply or EventStream. */
+  /** Returns the reply: JSON data (undefined is `{ok: true}`), or a TextReply, FileReply, RawReply, StreamTextReply or EventStream. */
   handle(request: ApiRequest): unknown
 }
 

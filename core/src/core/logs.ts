@@ -141,12 +141,12 @@ export class LogService {
    * starts, how many lines it holds, and the position of its oldest line (`origin`), which changes only when the oldest
    * lines are purged or the numbering is cut.
    */
-  async meta(board: string, die?: string, options: { fresh?: boolean } = {}): Promise<LogMeta> {
+  async meta(board: string, die?: string, options: { fresh?: boolean, signal?: AbortSignal } = {}): Promise<LogMeta> {
     const state = this.stateOf(board, die)
     if (!options.fresh && state.meta && this.lab.kernel.now() - state.metaAt < this.timing.metaTtlMs) return state.meta
     if (state.metaInflight) return state.metaInflight
     const read = (async () => {
-      const result = await this.raw(state.board, state.die, { meta: true, at: 'start', before: 0, after: 0 })
+      const result = await this.raw(state.board, state.die, { meta: true, at: 'start', before: 0, after: 0 }, options.signal)
       const origin = result.origin ?? result.positions?.[0] ?? null
       const meta: LogMeta = {
         source: result.source, base: result.base ?? 0, total: result.total ?? result.matched ?? 0,
@@ -198,13 +198,13 @@ export class LogService {
     }
   }
 
-  private async raw(board: string, die: string | undefined, query: LogQuery): Promise<LogResult> {
-    try { return await this.lab.consoles.logs(board, die, query) }
+  private async raw(board: string, die: string | undefined, query: LogQuery, signal?: AbortSignal): Promise<LogResult> {
+    try { return await this.lab.consoles.logs(board, die, query, signal) }
     catch (error) { throw error instanceof BoardError ? error : new BoardError('hardware', (error as Error).message) }
   }
 
   /** A chunk of the log (lines `index * LOG_CHUNK` .. + `LOG_CHUNK`), from the cache or read from the backend once. */
-  private async chunk(state: LogState, index: number, options: { readahead?: boolean } = {}): Promise<ServerChunk> {
+  private async chunk(state: LogState, index: number, options: { readahead?: boolean, signal?: AbortSignal } = {}): Promise<ServerChunk> {
     const cached = state.chunks.get(index)
     if (cached) { cached.touched = ++this.tick; return cached }
     const running = state.inflight.get(index)
@@ -221,7 +221,8 @@ export class LogService {
           return empty
         }
         const generation = state.generation
-        const result = await this.raw(state.board, state.die, { at: `line:${start}`, before: 0, after: LOG_CHUNK - 1 })
+        if (options.signal?.aborted) throw new BoardError('cancelled', '已取消')
+        const result = await this.raw(state.board, state.die, { at: `line:${start}`, before: 0, after: LOG_CHUNK - 1 }, options.signal)
         // The chunk's first line is not the log's first line: only a backend's own `origin` says where the log starts.
         const origin = result.origin ?? state.meta?.origin ?? null
         if (result.total !== undefined || result.base !== undefined) {
@@ -276,10 +277,39 @@ export class LogService {
   }
 
   /**
+   * A log export: the requested lines, read from the backend once with the request's abort signal. A backend that can
+   * stream its log answers with the lines themselves; any backend answers through its search. A cancelled export stops
+   * there: nothing more is read and the backend's connection is freed (the signal reaches it).
+   */
+  async download(board: string, die: string | undefined, query: LogQuery, signal?: AbortSignal): Promise<LogResult> {
+    return await this.raw(board, die, query, signal)
+  }
+
+  /**
+   * A log export as it is read: the backend still answers one read (its lines), so the whole export is produced there
+   * and passed on in pieces as the caller drains them; a caller that goes away stops the read through `signal` before
+   * anything is sent. Kept as an iterable so the HTTP gateway can stream and report progress without buffering the
+   * file a second time; a backend with a streaming export can produce pieces as it reads.
+   */
+  async *exportLines(board: string, die: string | undefined, query: LogQuery, signal?: AbortSignal): AsyncIterable<string> {
+    const result = await this.download(board, die, query, signal)
+    let batch: string[] = [], bytes = 0
+    for (const line of result.lines) {
+      if (signal?.aborted) throw new BoardError('cancelled', '已取消')
+      const piece = `${line}\n`
+      batch.push(piece)
+      bytes += piece.length
+      if (bytes >= 256 * 1024) { yield batch.join(''); batch = []; bytes = 0 }
+    }
+    if (batch.length) yield batch.join('')
+    else if (!result.lines.length) yield ''
+  }
+
+  /**
    * A log query as `/api/logs` serves it: a window by line number is assembled from cached chunks when the backend has
    * a log of its own; a search's matches and boot marks are cached; everything else is passed through.
    */
-  async query(board: string, die: string | undefined, query: LogQuery): Promise<LogResult> {
+  async query(board: string, die: string | undefined, query: LogQuery, signal?: AbortSignal): Promise<LogResult> {
     const state = this.stateOf(board, die)
     if (query.regex && query.grep) { try { new RegExp(query.grep) } catch (error) { throw new BoardError('invalid', `不是合法的正则：${(error as Error).message}`) } }
     if (query.at != null && !/^[\x21-\x7e]{1,80}$/.test(query.at)) throw new BoardError('invalid', `at 不对：${query.at}`)
@@ -289,19 +319,20 @@ export class LogService {
     }
     if (query.marks) for (const mark of query.marks) { const bad = badMark(mark); if (bad) throw new BoardError('invalid', bad) }
     if (query.fromLine !== undefined && !(Number.isInteger(query.fromLine) && query.fromLine >= 0)) throw new BoardError('invalid', `fromLine 要写行号：${query.fromLine}`)
-    if (!this.hasBackend(state)) return await this.raw(board, die, query)
-    if (query.bounds === true) return await this.raw(board, die, query)
-    if (query.marks && !query.grep && query.at == null) return await this.marks(board, die, query)
-    if (query.hits && query.at == null) return await this.hits(board, die, query)
+    if (signal?.aborted) throw new BoardError('cancelled', '已取消')
+    if (!this.hasBackend(state)) return await this.raw(board, die, query, signal)
+    if (query.bounds === true) return await this.raw(board, die, query, signal)
+    if (query.marks && !query.grep && query.at == null) return await this.marks(board, die, query, signal)
+    if (query.hits && query.at == null) return await this.hits(board, die, query, signal)
     if (query.at != null) {
-      const windowed = await this.window(board, die, query)
+      const windowed = await this.window(board, die, query, signal)
       if (windowed) return windowed
     }
-    return await this.raw(board, die, query)
+    return await this.raw(board, die, query, signal)
   }
 
   /** A window around `at` assembled from chunks, or null when `at` names a backend position that must be resolved there. */
-  private async window(board: string, die: string | undefined, query: LogQuery): Promise<LogResult | null> {
+  private async window(board: string, die: string | undefined, query: LogQuery, signal?: AbortSignal): Promise<LogResult | null> {
     const at = query.at!
     const numeric = /^line:(\d+)$/.exec(at)
     if (!numeric && at !== 'start' && at !== 'end') return null
@@ -326,7 +357,8 @@ export class LogService {
       if (to > from) {
         const indexes: number[] = []
         for (let index = Math.floor(from / LOG_CHUNK); index <= Math.floor((to - 1) / LOG_CHUNK); index++) indexes.push(index)
-        const loaded = await Promise.all(indexes.map(index => this.chunk(state, index)))
+        if (signal?.aborted) throw new BoardError('cancelled', '已取消')
+        const loaded = await Promise.all(indexes.map(index => this.chunk(state, index, { signal })))
         indexes.forEach((index, position) => chunks.set(index, loaded[position]!))
       }
       if (generation !== state.generation) { if (attempt === 0) continue; throw new BoardError('conflict', '日志在读取时变了，请重试') }
@@ -367,7 +399,7 @@ export class LogService {
   }
 
   /** Boot lines of the log (`LogQuery.marks`), cached per generation and scanned incrementally as the log grows. */
-  async marks(board: string, die: string | undefined, query: LogQuery): Promise<LogResult> {
+  async marks(board: string, die: string | undefined, query: LogQuery, signal?: AbortSignal): Promise<LogResult> {
     const state = this.stateOf(board, die)
     const defs = query.marks?.length ? query.marks : await this.markDefs(state)
     const maxMarks = Math.max(1, Math.min(query.maxMarks ?? 100_000, 100_000))
@@ -377,7 +409,7 @@ export class LogService {
       && state.marks.base === meta.base && state.marks.maxMarks >= maxMarks && state.marks.scannedTo <= meta.base + meta.total
     let cache = valid ? state.marks! : null
     if (!cache) {
-      const result = await this.raw(board, die, { marks: defs, maxMarks })
+      const result = await this.raw(board, die, { marks: defs, maxMarks }, signal)
       const fresh = state.meta!
       cache = {
         signature, origin: fresh.origin ?? null, base: fresh.base,
@@ -388,7 +420,7 @@ export class LogService {
     } else {
       const end = meta.base + meta.total
       if (cache.scannedTo < end && !cache.truncated) {
-        const result = await this.raw(board, die, { marks: defs, maxMarks, fromLine: cache.scannedTo })
+        const result = await this.raw(board, die, { marks: defs, maxMarks, fromLine: cache.scannedTo }, signal)
         const fresh = state.meta!
         if (fresh.origin === (cache.origin ?? null) && fresh.base === cache.base && generationOf(fresh) === generationOf(meta)) {
           const seen = new Set(cache.lines.map(mark => `${mark.line}\0${mark.id}`))
@@ -401,7 +433,7 @@ export class LogService {
           cache.scannedTo = fresh.base + fresh.total
           cache.truncated = cache.truncated || !!result.marksTruncated
           if (cache.lines.length > maxMarks) { cache.lines.length = maxMarks; cache.truncated = true }
-        } else { state.marks = null; return await this.marks(board, die, query) }
+        } else { state.marks = null; return await this.marks(board, die, query, signal) }
       }
     }
     const fromLine = query.fromLine
@@ -415,7 +447,7 @@ export class LogService {
   }
 
   /** A `hits` search, cached for a moment against the same log generation and size. */
-  private async hits(board: string, die: string | undefined, query: LogQuery): Promise<LogResult> {
+  private async hits(board: string, die: string | undefined, query: LogQuery, signal?: AbortSignal): Promise<LogResult> {
     const state = this.stateOf(board, die)
     const now = this.lab.kernel.now()
     const meta = await this.meta(board, die)
@@ -423,7 +455,7 @@ export class LogService {
     state.hits = state.hits.filter(item => now - item.at < this.timing.hitsTtlMs)
     const found = state.hits.find(item => item.key === key)
     if (found) return found.result
-    const result = await this.raw(board, die, query)
+    const result = await this.raw(board, die, query, signal)
     const after = state.meta ?? meta
     const stamped: LogResult = {
       ...result,
