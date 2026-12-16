@@ -684,7 +684,7 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
     </div>
     <div className="logwrap">
       <div ref={box} className={`logs virt${found ? ' searching' : ''}`} data-testid="log-lines" onScroll={onScroll} title={title || undefined}>
-        <div className="vspace" style={{ height }}>{lines}</div>
+        {rows > 0 && <div className="vspace" style={{ height }}>{lines}</div>}
         {!rows && loaded && <div className="term-empty" style={{ height: '100%' }}>{error ?? (boot ? '这次启动里没有日志' : ranged ? '这段时间里没有日志' : '日志里还没有行')}</div>}
         {missing > 0 && loaded && !jumping && <div className="ljump" role="status"><span className="spin" />正在读这一段…</div>}
         {jumping && <div className="ljump" role="status"><span className="spin" />跳转中…</div>}

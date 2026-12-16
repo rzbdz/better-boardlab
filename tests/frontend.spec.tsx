@@ -513,6 +513,20 @@ describe('the frontend', () => {
     go('#/')
   })
 
+  it('shows an empty range message at the top of the panel, without a full-height empty scroller', async () => {
+    go('#/board/boardctrl-k1-cm1')
+    await waitFor(() => expect(document.querySelector('.detail .bname')?.textContent).toBe('BOARDCTRL-K1-CM1'), wait)
+    fireEvent.click(await button('日志'))
+    const picker = () => document.querySelector('select[aria-label="搜索的时间范围"]') as HTMLSelectElement
+    fireEvent.change(picker(), { target: { value: 'custom' } })
+    fireEvent.change(document.querySelector('input[aria-label="开始"]')!, { target: { value: '2026-11-10T07:00:00' } })
+    fireEvent.change(document.querySelector('input[aria-label="结束"]')!, { target: { value: '2026-11-10T07:00:01' } })
+    await waitFor(() => expect(document.querySelector('.logwrap .term-empty')?.textContent).toContain('这段时间里没有日志'), wait)
+    expect(document.querySelector('.logwrap .vspace')).toBeNull()
+    fireEvent.change(picker(), { target: { value: String(24 * 60) } })
+    go('#/')
+  })
+
   it('marks every boot beside the log, goes to one, and remembers which stages the person shows for that console', async () => {
     localStorage.removeItem('boardlab.boots.shown')
     go('#/board/boardctrl-k1-cm1')
