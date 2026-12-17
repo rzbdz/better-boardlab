@@ -982,6 +982,30 @@ describe('remote labs', () => {
     await expect(svc.download.boot('lab1-sub0-0', { holder: 'claude:s1', token }, { files: ['host:/products/Image.itb'] })).rejects.toThrow(/这个实验室不能/)
   })
 
+  it('clears the progress line after a whole-sequence boot, so the board is not left reading busy', async () => {
+    class BootingProgressLab extends FakeLab {
+      constructor() {
+        super()
+        this.download.backendFiles = true
+        this.download.boot = async (_config, _target, _files, _timing, _signal, _noReset, progress) => {
+          progress!('done in 9.7s')
+          return 'job boot-1 succeeded'
+        }
+      }
+    }
+    const lab = new BootingProgressLab()
+    const { svc } = labService(lab)
+    await enable(svc)
+    const { token } = await svc.locks.lock('lab1-sub0-0', 'claude:s1', '内存启动')
+    shipFirmware('fsbl', 'shipped FSBL')
+    const seen: Array<string | null> = []
+    svc.events.on('event', () => seen.push(svc.boards.get('lab1-sub0-0').lab!.progress))
+    await svc.download.boot('lab1-sub0-0', { holder: 'claude:s1', token }, { files: ['fsbl'] })
+    expect(seen).toContain('done in 9.7s')
+    expect(svc.boards.get('lab1-sub0-0').lab?.progress).toBeNull()
+    svc.locks.unlock('lab1-sub0-0', { holder: 'claude:s1', token })
+  })
+
   it('continues into a board a person left in its download mode when asked, and resets into it otherwise', async () => {
     // A board stopped in its SPL's fastboot after one file is not in the SoC's download mode a boot starts with: the
     // command line can say `--no-reset`, and the backend's own run continues into the board instead of resetting it.
