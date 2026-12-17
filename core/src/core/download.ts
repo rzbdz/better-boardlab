@@ -129,7 +129,7 @@ export class Download {
         const message = why ? `${failure.message}（${why}）` : failure.message
         this.lab.kernel.record(lease.holder, board, 'boot', `${chip.die}: ${names}`, false, message, runData(null, report), { title: '内存启动' })
         throw why ? new BoardError(failure.code, message) : failure
-      } finally { this.unknown(board) }
+      } finally { this.ended(board) }
     }
     const outputs: string[] = []
     try {
