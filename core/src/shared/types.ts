@@ -536,6 +536,33 @@ export interface BoardChannels { board: string, supported: boolean, channels: Ch
 
 export interface BoardDetail { board: Board, actions: Action[], leases: Lease[] }
 
+/** A serial port's configuration and whether its backend can change its line speed. */
+export interface SerialConfig {
+  supported: boolean
+  /** Why it cannot change, in the backend's words; null when it can. */
+  reason: string | null
+  /** The line speed the port is using now. */
+  baud: number
+  /** Speeds offered for quick selection. */
+  presets: number[]
+  min?: number | null
+  max?: number | null
+}
+
+/** A board chip's serial configuration as boardd answers it. */
+export interface SerialConfigState extends SerialConfig { board: string, die: string }
+
+/** What a serial line speed change did: verified, or rolled back to the previous speed. */
+export interface SerialConfigResult {
+  board: string
+  die: string
+  baud: number
+  previous: number
+  verified: boolean
+  rolledBack: boolean
+  message: string
+}
+
 /** One way to debug a board, as its backend reports it (see `core/debug.ts` for the contract). */
 export interface DebugPath {
   provider: string
@@ -726,7 +753,7 @@ export const CORE_ACTIONS: Record<string, string> = {
   yield: '让给 AI', 'yield-request': '请求让出', reset: '复位', download: '进入下载模式', fastboot: '进入下载模式',
   send: '串口输入', 'console-input': '串口交互', stage: '加载镜像', boot: '内存启动', flash: '刷机',
   'flash-package': '刷机包', add: '登记板子', remove: '移除板子', edit: '编辑板子', note: '改备注', rename: '改名',
-  confirm: '确认人工操作', cancel: '取消操作', relay: '继电器', refresh: '重新读取', debug: '调试',
+  confirm: '确认人工操作', cancel: '取消操作', relay: '继电器', refresh: '重新读取', debug: '调试', 'serial-config': '串口配置',
   'lab-add': '添加实验室', 'lab-remove': '删实验室', 'lab-config': '配置实验室', 'lab-test': '验证实验室',
   'lab-sync': '实验室板子变动', 'lab-lease': '实验室租约', 'lab-discover': '发现板子', 'lab-discover-cancel': '取消发现',
   'lab-rebuild': '重建主机', 'lab-ports': '接线变化', 'lab-compose': '手工登记板子', 'lab-slot': '槽位换板',

@@ -10,7 +10,7 @@ import { Duplex } from 'node:stream'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import type {
-  BoardChannels, BoardDetail, BoardStep, BuildMethod, ConsoleTail, DebugPath, DebugResult, DiscoveryContext, DiscoveryMethod, LabPorts, LabSettings, BootMark, Lease, FlashPlan, LockResult, LogResult, Market, MarketListing, MarketSearch, MarketTarget, Run, RunLog, SendResult, State,
+  BoardChannels, BoardDetail, BoardStep, BuildMethod, ConsoleTail, DebugPath, DebugResult, DiscoveryContext, DiscoveryMethod, LabPorts, LabSettings, BootMark, Lease, FlashPlan, LockResult, LogResult, Market, MarketListing, MarketSearch, MarketTarget, Run, RunLog, SendResult, SerialConfigResult, SerialConfigState, State,
 } from './types.ts'
 import { CLIENT_RELEASE_HEADER, clientRelease, RELEASE_BEHIND_HEADER } from './release.ts'
 
@@ -570,6 +570,16 @@ export class BoardsClient {
   debugStop(board: string, token?: string | null) { return this.call<{ debug: { message: string } }>('POST', '/api/debug', { board, action: 'stop', token }) }
   /** Run one of the actions the path reports (`halt`, `regs`, …). */
   debugAction(board: string, action: string, token?: string | null) { return this.call<{ debug: DebugResult }>('POST', '/api/debug', { board, action, token }) }
+  /** A chip's serial configuration as its backend reports it (unsupported backends say so without changing the console). */
+  serialConfig(board: string, die?: string) {
+    const query = new URLSearchParams({ board })
+    if (die) query.set('die', die)
+    return this.call<{ serial: SerialConfigState }>('GET', `/api/serial/config?${query}`)
+  }
+  /** Switch a chip's serial line speed once under its lock; failure after an attempted change says whether it rolled back. */
+  setSerialBaud(board: string, baud: number, die?: string, token?: string | null, signal?: AbortSignal) {
+    return this.call<{ serial: SerialConfigResult }>('POST', '/api/serial/config', { board, die, baud, token }, signal)
+  }
   /** Flash a package: a `url` the board's backend downloads, or a file sent first (`sendFile`'s `sha256:<hex>`). */
   flashPackage(board: string, input: PackageRequest & { partitions?: string[], reset?: boolean }, token?: string | null) { return this.startRun('/api/flash/package', { board, ...input, token }) }
   /** What flashing a package would write, without touching the board; `line` gets the backend's progress (a fetch). */

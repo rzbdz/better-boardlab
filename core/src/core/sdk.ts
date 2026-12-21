@@ -20,7 +20,7 @@ export type { ImageMarket, MarketFound, MarketImage, MarketKind, MarketSetup } f
 export { JUMP, CHANNEL_ACTIONS, noticing } from './backend.ts'
 export { isHuman, HOLDER, BOARD_NAME, str, stripAnsi } from './text.ts'
 export type { Row } from './text.ts'
-export type { Ask, Backend, BoardStep, BoardTarget, BuildMethod, LabConfig, LabDevice, LabFinding, LabHolder, LabNews, LabSlots, LogQuery, LogRange, Notice, Progress, RunReport } from './backend.ts'
+export type { Ask, Backend, BoardStep, BoardTarget, BuildMethod, LabConfig, LabDevice, LabFinding, LabHolder, LabNews, LabSlots, LogQuery, LogRange, Notice, Progress, RunReport, SerialConfig, SerialConfigResult } from './backend.ts'
 export type { ConsoleSession, ConsoleHello } from './console.ts'
 export type { LabKind } from './backends.ts'
 export type { Settings, Kernel } from './kernel.ts'
@@ -33,7 +33,7 @@ export type { RemoteCommand, RemoteCommandGroup, RemoteContext } from '../shared
 export type {
   Action, Board, BoardChannels, BoardDetail, LabField, LabFields, LabSettings, Lease, LockResult, Market, MarketEntry, MarketListing,
   MarketSearch, MarketTarget, Proposal, SendResult, State, DiscoveryContext, DiscoveryMethod, DiscoveryValues, Firmware, RunLog, RunLogLine,
-  FlashPlan, FlashMedium,
+  FlashPlan, FlashMedium, SerialConfigState,
 } from '../shared/types.ts'
 
 /**
