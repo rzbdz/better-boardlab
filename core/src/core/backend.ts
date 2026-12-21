@@ -86,6 +86,9 @@ export interface BoardTarget {
   gate: string | null
   /** The line speed persisted for this chip, when the backend needs it (optional for older routes and tests). */
   baud?: number | null
+  /** The board's SoC and product, when known: a backend that knows its boot ROM lines can mark them. */
+  soc?: string | null
+  product?: string | null
 }
 
 /** A checked file on boardd, or (with `source: backend`) a URL/absolute path for the board host to resolve. */
@@ -256,6 +259,9 @@ export interface LogQuery {
    * cannot answer it, and is told so rather than shown a range that is not the one asked for.
    */
   bounds?: boolean
+  /** Only the last N boots of the log (N a positive integer), as its boot marks group them; absent: the whole log.
+   *  The core cuts the log at the first line of the selected boots and asks the backend for the lines after it. */
+  boot?: number
 }
 export type { LogRange }
 

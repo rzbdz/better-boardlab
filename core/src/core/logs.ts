@@ -19,6 +19,7 @@ import type { BootLine, LogMeta, LogResult } from '../shared/types.ts'
 import type { LogQuery } from './backend.ts'
 import type { BootMark } from './boot-marks.ts'
 import { badMark } from './boot-marks.ts'
+import { badBoot } from './boot-log.ts'
 import { BoardError } from './errors.ts'
 import type { BoardLab } from './lab.ts'
 
@@ -319,10 +320,18 @@ export class LogService {
     }
     if (query.marks) for (const mark of query.marks) { const bad = badMark(mark); if (bad) throw new BoardError('invalid', bad) }
     if (query.fromLine !== undefined && !(Number.isInteger(query.fromLine) && query.fromLine >= 0)) throw new BoardError('invalid', `fromLine 要写行号：${query.fromLine}`)
+    if (query.boot !== undefined) {
+      const bad = badBoot(query.boot)
+      if (bad) throw new BoardError('invalid', bad)
+      if (query.at != null) throw new BoardError('invalid', 'boot（最近 N 次启动）和 at（一段窗口）不能一起用：要读某一行前后用 at，要最近 N 次启动用 boot')
+      if (query.bounds === true) throw new BoardError('invalid', 'boot（最近 N 次启动）和 bounds（时间范围占哪几行）不能一起用')
+    }
     if (signal?.aborted) throw new BoardError('cancelled', '已取消')
     if (!this.hasBackend(state)) return await this.raw(board, die, query, signal)
     if (query.bounds === true) return await this.raw(board, die, query, signal)
-    if (query.marks && !query.grep && query.at == null) return await this.marks(board, die, query, signal)
+    // A boot read is a read of a slice of the log, not a mark scan: the slice is cut at the first line of the selected
+    // boots, so a marks-only or hits read carries the cut too.
+    if (query.marks && !query.grep && !query.hits && query.at == null && query.boot === undefined) return await this.marks(board, die, query, signal)
     if (query.hits && query.at == null) return await this.hits(board, die, query, signal)
     if (query.at != null) {
       const windowed = await this.window(board, die, query, signal)
@@ -451,10 +460,12 @@ export class LogService {
     const state = this.stateOf(board, die)
     const now = this.lab.kernel.now()
     const meta = await this.meta(board, die)
-    const key = JSON.stringify({ since: query.since ?? null, until: query.until ?? null, grep: query.grep ?? null, regex: !!query.regex, maxHits: query.maxHits ?? null, fromLine: query.fromLine ?? null, base: meta.base, total: meta.total, origin: meta.origin ?? null })
+    const key = JSON.stringify({ since: query.since ?? null, until: query.until ?? null, grep: query.grep ?? null, regex: !!query.regex, maxHits: query.maxHits ?? null, fromLine: query.fromLine ?? null, boot: query.boot ?? null, marks: query.marks?.length ? query.marks.map(mark => `${mark.id}:${mark.pattern}:${mark.flags ?? ''}`) : null, base: meta.base, total: meta.total, origin: meta.origin ?? null })
     state.hits = state.hits.filter(item => now - item.at < this.timing.hitsTtlMs)
     const found = state.hits.find(item => item.key === key)
     if (found) return found.result
+    // `Consoles.logs` cuts a boot slice for every backend before it reads the log, so a hits+boot answer is already
+    // numbered in the selected boots only.
     const result = await this.raw(board, die, query, signal)
     const after = state.meta ?? meta
     const stamped: LogResult = {

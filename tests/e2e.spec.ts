@@ -229,6 +229,20 @@ describe.skipIf(why)('end to end: the CLI through boardd to two real board hosts
     const again = JSON.parse(cli(['logs', 'host-a-mock-slot', '--at', window.positions[0], '--before', '0', '--after', '0', '--json']).out)
     expect(again).toMatchObject({ numbers: [8], at: window.positions[0] })
     expect(again.lines[0]).toContain('Linux version')
+    // The fixture's log holds two boots (SPL, OpenSBI, U-Boot, Linux in each): the last one starts at its SPL line and
+    // keeps its line numbers, and a search after the cut only matches in that boot.
+    const all = JSON.parse(cli(['logs', 'host-a-mock-slot', '--json']).out)
+    expect(all.total).toBe(10)
+    const bootOne = JSON.parse(cli(['logs', 'host-a-mock-slot', '--boot', '1', '--json']).out)
+    expect(bootOne).toMatchObject({ total: 10, numbers: [5, 6, 7, 8, 9] })
+    expect(bootOne.lines[0]).toContain('U-Boot SPL 2022.10')
+    expect(bootOne.lines.at(-1)).toContain('mmc0: error -110')
+    const bootTwo = JSON.parse(cli(['logs', 'host-a-mock-slot', '--boot', '2', '--json']).out)
+    expect(bootTwo).toMatchObject({ total: 10, numbers: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9] })
+    expect(bootTwo.lines[0]).toContain('U-Boot SPL 2022.10')
+    const searchBoot = JSON.parse(cli(['logs', 'host-a-mock-slot', '--boot', '1', '--grep', 'mmc0', '--json']).out)
+    expect(searchBoot.lines).toHaveLength(1)
+    expect(searchBoot.lines[0]).toContain('mmc0: error -110')
   }, 180_000)
 
   it('takes a board lock and gives it back', () => {
