@@ -15,7 +15,7 @@ export const calls: Array<{ method: string, path: string, body: unknown }> = []
 export let state = mockState()
 // A log session outlives a board's page (tab switches, other pages): between tests it must not, or one test's copy would
 // answer the next one.
-export function resetMock() { state = mockState(); calls.length = 0; debugRunning.clear(); toolsFor.value = null; logsGate.open = null; document.cookie = 'boardlab-frontend=; max-age=0'; forgetLogCopy() }
+export function resetMock() { state = mockState(); calls.length = 0; debugRunning.clear(); toolsFor.value = null; logsGate.open = null; serialFail.value = false; document.cookie = 'boardlab-frontend=; max-age=0'; forgetLogCopy() }
 /** Tools one test has the backend report instead of the default pair, per board ('*' for every board). */
 export const toolsFor: { value: Record<string, Array<{ id: string, title: string, ready?: boolean, why?: string }>> | null } = { value: null }
 
@@ -56,6 +56,8 @@ const uploads = new Map<string, { size: number, received: number, name: string }
 let uploadCount = 0
 /** A test sets this to keep a log's lines from being read until it lets them go: the size arrives, the lines do not. */
 export const logsGate: { open: Promise<void> | null } = { open: null }
+/** A test sets this to make the next serial switch report a failed rollback. */
+export const serialFail: { value: boolean } = { value: false }
 /** A test sets this to answer a log export (`download=1`) itself (a stream, an error, or a held response). */
 export const logDownload: { answer: ((url: URL, init?: RequestInit) => Promise<Response>) | null } = { answer: null }
 export const uploadGate: { name: string | null, open: Promise<void> | null } = { name: null, open: null }
@@ -311,8 +313,29 @@ globalThis.fetch = vi.fn(async (input: string | URL | Request, init?: RequestIni
   if (path === '/api/market') return reply({ markets: [], problems: [], selected: [], canReload: true })
   if (path === '/api/module-markets') return reply(marketPagesAnswer)
   if (path === '/api/console-watch') return reply({ watchers: [], problems: [] })
+  // Serial line speed: the board's chip keeps its baud; a test can make a switch fail (rollback) or refuse it as unsupported.
+  if (path === '/api/serial/config' && method === 'GET') {
+    const board = state.boards.find(b => b.name === url.searchParams.get('board'))!
+    const die = url.searchParams.get('die') ?? board.chips[0]?.die ?? 'die0'
+    const chip = board.chips.find(c => c.die === die) ?? board.chips[0]
+    const unsupported = board.name === 'boardctrl-k1-cm1' || board.backend === 'nyaterm'
+    return reply({ serial: { board: board.name, die: chip.die, supported: !unsupported, reason: unsupported ? '这个串口不支持切换波特率' : null, baud: chip.baud, presets: [115200, 921600, 1500000, 3000000] } })
+  }
+  if (path === '/api/serial/config' && method === 'POST') {
+    const board = state.boards.find(b => b.name === body.board)!
+    const die = body.die ?? board.chips[0]?.die ?? 'die0'
+    const chip = board.chips.find(c => c.die === die) ?? board.chips[0]
+    const previous = chip.baud
+    if (board.name === 'boardctrl-k1-cm1' || board.backend === 'nyaterm') return new Response(JSON.stringify({ error: '这个串口不支持切换波特率', code: 'invalid' }), { status: 400, headers: { 'content-type': 'application/json' } })
+    if (serialFail.value) return reply({ serial: { board: board.name, die: chip.die, baud: previous, previous, verified: false, rolledBack: true, message: `切换失败，已回滚到 ${previous}` } })
+    // A board held by someone else refuses the switch the way boardd's lock does.
+    if (board.lease && board.lease.holder !== state.you) return new Response(JSON.stringify({ error: `请先拿 ${board.name} 的锁`, code: 'locked' }), { status: 423, headers: { 'content-type': 'application/json' } })
+    chip.baud = Number(body.baud)
+    return reply({ serial: { board: board.name, die: chip.die, baud: chip.baud, previous, verified: true, rolledBack: false, message: `已切换到 ${chip.baud}` } })
+  }
   if (path === '/api/lock' && method === 'POST') {
     const board = state.boards.find(b => b.name === body.board)!
+    if (board.lease && board.lease.holder !== state.you) return new Response(JSON.stringify({ error: `${board.name} 正被 ${board.lease.holder} 使用`, code: 'locked' }), { status: 423, headers: { 'content-type': 'application/json' } })
     board.lease = { id: 'new', board: board.name, holder: state.you, purpose: body.purpose, startedAt: state.now, status: 'held', endedAt: null, endReason: null }
     return reply({ lease: board.lease, token: 't', gateToken: null, queued: null })
   }

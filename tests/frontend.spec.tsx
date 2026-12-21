@@ -7,7 +7,7 @@
  */
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { calls, FakeEventSource, logDownload, logsGate, resetMock, state, toolsFor, uploadGate } from './frontend-setup.ts'
+import { calls, FakeEventSource, logDownload, logsGate, resetMock, serialFail, state, toolsFor, uploadGate } from './frontend-setup.ts'
 import { forgetLogCopy } from '../src/ui/logcache.ts'
 import { forgetChunkStorage } from '../src/ui/logstore.ts'
 import { marketHas } from './public-market.ts'
@@ -2188,5 +2188,99 @@ describe('the console on a glass page', () => {
       if (before === undefined) delete root.dataset.consoleTransparent
       else root.dataset.consoleTransparent = before
     }
+  })
+})
+
+
+describe('serial configuration', () => {
+  afterEach(() => {
+    serialFail.value = false
+    for (const name of ['boardctrl-k1-pico', 'boardctrl-k1-musecard']) {
+      const board = state.boards.find(b => b.name === name)
+      if (board) for (const chip of board.chips) chip.baud = 115200
+    }
+    const deb1 = state.boards.find(b => b.name === 'boardctrl-k1-deb1')
+    if (deb1) deb1.lease = { id: 'l-boardctrl-k1-deb1', board: deb1.name, holder: state.you, purpose: '临时调试', startedAt: state.now, status: 'held', endedAt: null, endReason: null }
+  })
+  it('opens the serial configuration from the board toolbar, switches a preset, and keeps the console mounted', async () => {
+    localStorage.removeItem('boardlab.console.time.gutter')
+    go('#/board/boardctrl-k1-pico')
+    await waitFor(() => expect(consoleProps.last).toBeTruthy(), wait)
+    const mounted = consoleProps.last
+    const gear = await button('串口配置')
+    fireEvent.click(gear)
+    const dialog = document.querySelector('[role=dialog]') as HTMLElement
+    expect(dialog).toBeTruthy()
+    await waitFor(() => expect(within(dialog).getByText('115200')).toBeTruthy(), wait)
+    // The preset and custom field are offered from boardd's answer, with no backend names in the page.
+    expect(dialog.textContent).toContain('常用波特率')
+    expect(dialog.textContent).toContain('自定义波特率')
+    fireEvent.click(within(dialog).getByRole('button', { name: '921600' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: /应用/ }))
+    await waitFor(() => expect(state.boards.find(b => b.name === 'boardctrl-k1-pico')!.chips[0]!.baud).toBe(921600), wait)
+    await waitFor(() => expect(dialog.textContent).toContain('已切换到 921600'), wait)
+    // The same console is still on the page: the dialog does not replace it on a speed change.
+    expect(consoleProps.last).toBeTruthy()
+    expect(document.querySelector('.terminal, .con')).toBeTruthy()
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }))
+    await waitFor(() => expect(document.querySelector('[role=dialog]')).toBeNull(), wait)
+  })
+
+  it('takes a custom speed and resets the dialog state on cancel', async () => {
+    go('#/board/boardctrl-k1-musecard')
+    await waitFor(() => expect(consoleProps.last).toBeTruthy(), wait)
+    fireEvent.click(await button('串口配置'))
+    const dialog = document.querySelector('[role=dialog]') as HTMLElement
+    await waitFor(() => expect(within(dialog).getByPlaceholderText(/50/)).toBeTruthy(), wait)
+    const custom = within(dialog).getByPlaceholderText(/50/) as HTMLInputElement
+    fireEvent.change(custom, { target: { value: '460800' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: /应用/ }))
+    await waitFor(() => expect(state.boards.find(b => b.name === 'boardctrl-k1-musecard')!.chips[0]!.baud).toBe(460800), wait)
+    // Cancel closes without changing anything else, and reopening reads the board's current speed.
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }))
+    await waitFor(() => expect(document.querySelector('[role=dialog]')).toBeNull(), wait)
+    fireEvent.click(await button('串口配置'))
+    const again = document.querySelector('[role=dialog]') as HTMLElement
+    await waitFor(() => expect(within(again).getAllByDisplayValue('460800').length).toBeGreaterThan(0), wait)
+    fireEvent.click(within(again).getByRole('button', { name: '取消' }))
+  })
+
+  it('shows a rollback as a failed switch and leaves the board at its previous speed', async () => {
+    serialFail.value = true
+    go('#/board/boardctrl-k1-pico')
+    await waitFor(() => expect(consoleProps.last).toBeTruthy(), wait)
+    fireEvent.click(await button('串口配置'))
+    const dialog = document.querySelector('[role=dialog]') as HTMLElement
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: /应用/ })).toBeTruthy(), wait)
+    fireEvent.click(within(dialog).getByRole('button', { name: '921600' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: /应用/ }))
+    await waitFor(() => expect(dialog.textContent).toContain('已回滚到 115200'), wait)
+    expect(state.boards.find(b => b.name === 'boardctrl-k1-pico')!.chips[0]!.baud).toBe(115200)
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }))
+  })
+
+  it('explains why a backend that cannot change the speed has the control disabled', async () => {
+    go('#/board/boardctrl-k1-cm1')
+    await waitFor(() => expect(consoleProps.last).toBeTruthy(), wait)
+    fireEvent.click(await button('串口配置'))
+    const dialog = document.querySelector('[role=dialog]') as HTMLElement
+    await waitFor(() => expect(dialog.textContent).toContain('不支持切换波特率'), wait)
+    expect((within(dialog).getByRole('button', { name: /应用/ }) as HTMLButtonElement).disabled).toBe(true)
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }))
+  })
+
+  it('does not change a board when the lock is held by someone else', async () => {
+    const held = state.boards.find(b => b.name === 'boardctrl-k1-deb1')!
+    held.lease = { ...held.lease!, holder: 'user:bob' }
+    go('#/board/boardctrl-k1-deb1')
+    await waitFor(() => expect(consoleProps.last).toBeTruthy(), wait)
+    fireEvent.click(await button('串口配置'))
+    const dialog = document.querySelector('[role=dialog]') as HTMLElement
+    await waitFor(() => expect(within(dialog).getByRole('button', { name: /应用/ })).toBeTruthy(), wait)
+    fireEvent.click(within(dialog).getByRole('button', { name: '921600' }))
+    fireEvent.click(within(dialog).getByRole('button', { name: /应用/ }))
+    await waitFor(() => expect(dialog.textContent).toContain('拿锁失败'), wait)
+    expect(held.chips[0]!.baud).toBe(115200)
+    fireEvent.click(within(dialog).getByRole('button', { name: '取消' }))
   })
 })
