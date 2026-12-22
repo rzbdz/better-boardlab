@@ -4,7 +4,7 @@ import { BoardsApiError, type PackageRequest } from '../../shared/client.ts'
 import { actionTitle } from '../../shared/types.ts'
 import type { Board, FlashPlan, State } from '../../shared/types.ts'
 import { following, parseDuration, type CliPresentation, type Command, type CommandGroup } from '../command.ts'
-import { pickConsole, streamConsole, tailLines } from '../console.ts'
+import { pickConsole, stampText, streamConsole, tailLines } from '../console.ts'
 
 const presentation: { current: CliPresentation } = { current: {} }
 export function presentBoards(hooks: CliPresentation) { presentation.current = hooks }
@@ -341,7 +341,7 @@ const commands: Command[] = [
     },
   },
   {
-    name: 'history', usage: ['history <board> [--kind boot|flash] [--limit N] [--verbose]\t这块板子最近做过什么：谁、什么时候、做了什么（启动、刷机、复位、锁…），失败和原因也在；--kind flash 只看刷过什么（镜像链接、SDK、分区），--kind boot 只看启动；--verbose 连同每一步的输出和主机日志一起打印'],
+    name: 'history', usage: ['history <board> [--kind boot|flash] [--limit N] [--verbose] [--timestamps]\t这块板子最近做过什么：谁、什么时候、做了什么（启动、刷机、复位、锁…），失败和原因也在；--kind flash 只看刷过什么（镜像链接、SDK、分区），--kind boot 只看启动；--verbose 连同每一步的输出和主机日志一起打印（带工具名）；--timestamps 在运行日志每行前写 boardd 收到它的时间（含毫秒，隐含 --verbose），用来和 boardlab log <board> --timestamps 的串口时间对齐'],
     async run({ client, flag, flags, out, target }) {
       const { board } = target()
       const limit = Number(flag('limit') ?? 0)
@@ -355,13 +355,22 @@ const commands: Command[] = [
       const detail = await client.board(board)
       const actions = kinds.length ? detail.actions.filter(action => kinds.includes(action.kind)) : detail.actions
       const shown = limit ? actions.slice(0, limit) : actions
+      const verbose = flags.has('verbose') || flags.has('timestamps')
+      const withTimes = flags.has('timestamps')
       const logs = new Map<string, string[]>()
-      if (flags.has('verbose')) {
+      if (verbose) {
         for (const action of shown) {
           const run = action.data?.run
           if (typeof run !== 'string' || logs.has(run)) continue
           // The complete log the backend reported for the run (commands and output); a boardd without it falls back to the record.
-          try { logs.set(run, (await client.runLog(run)).lines.map(line => line.source ? `[${line.source}] ${line.text}` : line.text)) } catch { logs.set(run, []) }
+          // `--timestamps` writes the time boardd received each line, beside the tool that wrote it, so a flash's commands
+          // can be lined up with the console's lines (`log --timestamps`).
+          try {
+            logs.set(run, (await client.runLog(run)).lines.map(line => {
+              const stamp = withTimes ? `${Number.isNaN(Date.parse(line.at)) ? '' : `${stampText(Date.parse(line.at))}  `}` : ''
+              return `${stamp}${line.source ? `[${line.source}] ` : ''}${line.text}`
+            }))
+          } catch { logs.set(run, []) }
         }
       }
       out({ board, actions: shown }, () => {
@@ -371,7 +380,7 @@ const commands: Command[] = [
           console.log(`${action.at}  ${action.actor}  ${actionTitle(action)}${detail}${action.ok ? '' : `  失败：${action.message ?? ''}`}`)
           // The complete log of the run, or the output its record kept (feedback #107): `--verbose` prints it under the action, indented.
           const run = action.data?.run
-          const lines = typeof run === 'string' && logs.get(run)?.length ? logs.get(run)! : flags.has('verbose') && action.ok && action.message ? action.message.split('\n') : []
+          const lines = typeof run === 'string' && logs.get(run)?.length ? logs.get(run)! : verbose && action.ok && action.message ? action.message.split('\n') : []
           if (lines.length) for (const line of lines) console.log(`    ${line}`)
         }
         console.error(`${shown.length} 条${detail.actions.length > shown.length ? `，共 ${detail.actions.length} 条（--limit 看更多）` : ''}`)
@@ -389,10 +398,12 @@ const commands: Command[] = [
   {
     name: 'boot',
     usage: [
-      'boot <board> --sdk <SDK> [--method <方式>] [--variant V] [--break 名字]\t用 SDK 的产物启动或刷机，方式由后端报告（load、download 或它自己的），板子所在主机自己去构建服务器取',
+      'boot <board> --sdk <SDK> [--method <方式>] [--variant V] [--break 名字]\t用 SDK 的产物启动或刷机，方式由后端报告（load、download 或它自己的），板子所在主机自己去构建服务器取；具体步骤（每一步做什么、送哪些产物、写哪些分区）由后端/SDK 配方决定',
       'boot <board> --sdk <SDK> --dry-run\t只列出这次启动会做的每一步和它执行的命令（由后端报告），不复位、不取产物；先看清配方（比如某条只该 SPL 阶段执行的 oem 命令）再动手',
-      'boot <board>[.<die>] <固件名|http(s)链接|host:/板卡主机路径|本机文件>...\t按顺序内存启动，不写板子；加载成功不等于起来了，自己看串口确认；URL 和 host: 路径由板卡主机取，本机文件上传是兜底；只改内核：boot <board> <firmware> … <image>',
-      'boot <board> <文件>… --no-reset\t板子已经停在下载模式（SPL/fastboot 等待）时直接接着加载，不先复位；默认先用 download 复位进下载模式（要保证停在下载模式时也是用它）',
+      'boot <board> --sdk <SDK> --break <名字>\t配方支持时停在某一步，停下来自己看串口或手动继续；可用名字由后端报告（页面启动对话框的「停在哪」会列出）',
+      'boot <board>[.<die>] <固件名|http(s)链接|host:/板卡主机路径|本机文件>...\t按顺序内存启动，不写板子；加载成功不等于起来了，自己看串口确认；URL 和 host: 路径由板卡主机取，本机文件上传是兜底；只改内核：boot <board> <firmware> … <image>；自己带 FSBL/U-Boot/内核 FIT 就是用本机文件这种',
+      'boot <board> <文件>… --no-reset\t板子已经停在下载模式（等待态，如 SPL 的下载）时直接接着加载，不先复位；默认先用 download 复位进下载模式（要保证停在下载模式时也是用它）',
+      'boardlab history <board> --kind boot|flash --verbose --timestamps\t看这次启动/刷机执行了哪些命令（带工具名）、每行什么时间；和 boardlab log <board> --timestamps 的串口时间对齐，查每一步耗时或卡点',
       '（boot、flash：Ctrl-C 只是不再跟着看，操作在 boardd 里继续，用 boardlab cancel <board> 停下它；--cancel-on-interrupt 让 Ctrl-C 直接取消；boardd 中途重启时操作不丢，命令行会重新连上并跟到它结束，按它的结果退出）',
     ],
     run: context => boot(context, 'boot'),
@@ -405,6 +416,8 @@ const commands: Command[] = [
       'flash <board> <包> --plan\t只看这个包会写什么：各介质和分区，哪些能单独刷；不碰板子',
       'flash <board> <包> [--partitions a,b] [--reset]\t只刷这几个分区（名字照 --plan 列的；只写这些，另一个介质上的同名分区也一起）：要写哪几个介质由刷机工具按板子自己决定，人挑的是分区；--reset 刷完复位，从刚写的系统启动',
       'flash <board> --sdk <SDK> [--variant V]\t用 SDK 的产物刷机：走这个后端写存储的那种方式，同 boot --sdk <SDK> --method <方式>',
+      'flash <board> --sdk <SDK> --dry-run\t只列出这次刷机会做的每一步和它执行的命令（由后端报告），不复位、不写分区、不取产物',
+      'flash <board> <包> --flasher <工具> [--partitions a,b]\t指定板卡主机上的刷机工具（不填由后端选）；只刷单分区看 --plan 后 --partitions；刷机执行了哪些命令、用哪个工具、每行什么时间：history <board> --kind flash --verbose --timestamps',
       'boot|flash <board> --sdk <SDK> --boot-args <参数>\t只改这一次启动的内核命令行（例如 maxcpus=1 \'dyndbg=… …\'），不改 SDK 的启动配置；值以 - 开头时写成 --boot-args=<参数>',
     ],
     run: context => boot(context, 'flash'),
@@ -522,7 +535,7 @@ async function booting({ client, args, flag, flags, json, out, remote, target, t
         console.log(`${board}：${sdk} 的 ${way?.title ?? (method === 'download' ? '刷机' : '内存启动')}（${method}${plan.variant ? `/${plan.variant}` : ''}），${plan.steps.length} 步，dry run 什么也没做：`)
         plan.steps.forEach((step, index) => {
           const what = step.command ?? step.what ?? step.do
-          const extra = [step.artifact ? `（${step.artifact}）` : '', step.serial ? ` 等 /${step.serial}/` : '', step.product ? ` 等 fastboot /${step.product}/` : '', step.when ? ` [when ${step.when}]` : '', step.only_if ? ` [only ${step.only_if}]` : '', step.unless ? ` [unless ${step.unless}]` : '', step.timeout ? ` ${step.timeout}s` : ''].join('')
+          const extra = [step.artifact ? `（${step.artifact}）` : '', step.serial ? ` 等 /${step.serial}/` : '', step.product ? ` 等设备 /${step.product}/` : '', step.when ? ` [when ${step.when}]` : '', step.only_if ? ` [only ${step.only_if}]` : '', step.unless ? ` [unless ${step.unless}]` : '', step.timeout ? ` ${step.timeout}s` : ''].join('')
           console.log(`  ${String(index + 1).padStart(2)}. ${step.do.padEnd(10)} ${what}${extra}`)
         })
       })
