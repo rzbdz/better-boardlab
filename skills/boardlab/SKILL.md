@@ -72,7 +72,7 @@ boardlab help --json [<命令>] # 同样内容给程序：{groups:[{id,title,com
 - **睡了多久**用墙钟：板子系统里 `journalctl -b -o short-precise` 的 `PM: suspend entry` 与 `PM: suspend exit`
   两行的时间差；或用串口日志在**主机侧**收到这两行的时间差。`boardlab log <板> --timestamps`（或 `console <板> --timestamps`）
   在每行前面写 boardd 收到它的绝对时间（`--json` 每行带 `ts`，`--since <ISO 时间>` 只看这以后收到的行，见 `boardlab help log`）；
-  `boardlab logs <板>` 的 `--since`/`--until` 按行自己的时间筛，见 `boardlab help logs`。
+  `boardlab logs <板>` 的 `--since`/`--until` 按行自己的时间筛，见 `boardlab help logs`；只看最近一次启动到现在的日志用 `boardlab logs <板> --boot 1`。
 - **有没有真的进 D2/D3** 看寄存器或状态，不看 dmesg 的打印间隔；具体读哪个、怎么读，问它那一层：
   `boardlab guidance --soc <soc>`、`boardlab guidance --sdk <sdk>`（有的 DUT 镜像没有 `devmem`/`busybox`，读 `/dev/mem`
   要按它笔记里的方式来）。
@@ -83,7 +83,7 @@ boardlab help --json [<命令>] # 同样内容给程序：{groups:[{id,title,com
 
 - 30 秒以内：`boardlab send <board> '<命令>' --wait '<正则>' --timeout 30s`，退出码说明等到没有。
 - `send` 默认用 CR 结束一行（终端回车发的字节）：UEFI Shell 这类固件只认 CR，LF 不会被当成回车，命令会粘成一行不执行。要别的行尾用 `--eol cr|lf|crlf|none`；`--raw` 原样发送（`send <board> $'cmd\r' --raw` 是老写法，照样能用）。
-- 会超过 30 秒的（开机、刷机、大文件）：「等 30 秒 → tail 看 → 再等」。一次看 `log <board> --lines 60`（要筛就 `--grep`），跟着看 `console <board>`。出现提示符/登录行就继续，看到 panic、卡死、重复重启就停下来报告。
+- 会超过 30 秒的（开机、刷机、大文件）：「等 30 秒 → tail 看 → 再等」。一次看 `log <board> --lines 60`（要筛就 `--grep`），跟着看 `console <board>`。出现提示符/登录行就继续，看到 panic、卡死、重复重启就停下来报告。只看最近一次或最近 N 次启动：`boardlab logs <board> --boot 1`（日志首行从这次启动的开头算起，含 boot ROM/SPL/U-Boot/Linux 各阶段；`boardlab serial <board> --boot N` 同义，`boardlab console <board> --boot N` 只打印最近 N 次启动的历史后退出）。
 
   ```sh
   deadline=$((SECONDS + 300))

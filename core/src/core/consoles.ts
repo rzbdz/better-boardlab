@@ -10,6 +10,7 @@ import { BoardError } from './errors.ts'
 import type { BoardLab } from './lab.ts'
 import type { Caller } from './locks.ts'
 import { BOOT_MARKS, badMark, bootMarks, findBootLines, type BootMark } from './boot-marks.ts'
+import { badBoot, bootStartLine } from './boot-log.ts'
 import { ByteRing, LineRing } from './ring.ts'
 import { isHuman, stripAnsi } from './text.ts'
 
@@ -250,6 +251,11 @@ export class Consoles {
     const window = { before: span(query.before), after: span(query.after) }
     if (query.marks) for (const mark of query.marks) { const bad = badMark(mark); if (bad) throw new BoardError('invalid', bad) }
     if (query.fromLine !== undefined && !(Number.isInteger(query.fromLine) && query.fromLine >= 0)) throw new BoardError('invalid', `fromLine 要写行号：${query.fromLine}`)
+    if (query.boot !== undefined) {
+      const bad = badBoot(query.boot)
+      if (bad) throw new BoardError('invalid', bad)
+      if (query.at != null) throw new BoardError('invalid', 'boot（最近 N 次启动）和 at（一段窗口）不能一起用：要读某一行前后用 at，要最近 N 次启动用 boot')
+    }
     const maxHits = Math.max(1, Math.min(query.maxHits ?? MAX_HITS, MAX_HITS))
     if (query.at != null && !/^[\x21-\x7e]{1,80}$/.test(query.at)) throw new BoardError('invalid', `at 不对：${query.at}`)
     // A window and a search are two different reads of a log: `at` takes the lines around one place, and never looks at
@@ -263,14 +269,26 @@ export class Consoles {
     // backend answers this from its own files without reading them (its log answers a range with its ends).
     const bounds = query.bounds === true
     const metaOnly = query.meta === true
-    const asked: LogQuery = bounds
+    // `boot` is cut here for every backend: find the last N boots among the log's boot lines, then read from the first
+    // line of the earliest selected boot on. The backend only needs marks, fromLine and its log read.
+    const { boot, ...plain } = query
+    let asked: LogQuery = bounds
       ? { since: query.since, until: query.until, hits: true, maxHits: 1 }
       : {
-          ...query, limit, ...(query.at != null ? window : {}), ...(query.hits ? { maxHits } : {}),
+          ...plain, limit, ...(query.at != null ? window : {}), ...(query.hits ? { maxHits } : {}),
           ...(query.marks ? { marks: query.marks.map(({ id, pattern, flags }) => ({ id, pattern, flags: flags ?? '' }) as BootMark), maxMarks: Math.max(1, Math.min(query.maxMarks ?? 100_000, 100_000)) } : {}),
         }
+    if (boot !== undefined && bounds) throw new BoardError('invalid', 'boot（最近 N 次启动）和 bounds（时间范围占哪几行）不能一起用')
     if (route.backend.serial.logs) {
       try {
+        if (boot !== undefined && !metaOnly) {
+          const defs = query.marks?.length ? query.marks : await this.bootMarks(board, chip.die)
+          const marks = defs.map(({ id, pattern, flags }) => ({ id, pattern, flags: flags ?? '' }) as BootMark)
+          const marked = await route.backend.serial.logs(route.config, route.target, { marks, maxMarks: 100_000 }, signal)
+          if (marked.marksTruncated) throw new BoardError('invalid', '日志里的启动标记超过 100000 个，无法定位最近 N 次启动')
+          const start = bootStartLine(marked.marks ?? [], defs, boot)
+          if (start !== null) asked = { ...asked, fromLine: Math.max(start, asked.fromLine ?? start) }
+        }
         const found = await route.backend.serial.logs(route.config, route.target, asked, signal)
         // A backend that ignored `hits` cannot say where the range is: an answer built from it would name other lines.
         if (bounds && !found.hits) throw new BoardError('invalid', '这个后端说不出时间范围占哪几行（它不支持 hits）')
@@ -297,7 +315,15 @@ export class Consoles {
     }
     // The range is read where the backend stamps the time, by that backend's own pattern (the console's `stamp`). The
     // same format goes back in the answer, so a page strips and draws it without knowing whose console it is.
-    const read = readLog(lines, held.base, watch.epoch, asked, session.hello.stamp, signal)
+    let within = asked
+    if (boot !== undefined) {
+      const defs = query.marks?.length ? query.marks : await this.bootMarks(board, chip.die)
+      const found = findBootLines(lines, held.base, defs)
+      if (found.marksTruncated) throw new BoardError('invalid', '日志里的启动标记超过 100000 个，无法定位最近 N 次启动')
+      const start = bootStartLine(found.marks, defs, boot)
+      if (start !== null) within = { ...within, fromLine: Math.max(start, within.fromLine ?? start) }
+    }
+    const read = readLog(lines, held.base, watch.epoch, within, session.hello.stamp, signal)
     session.close()
     const stamp = session.hello.stamp ?? null
     return { ...(bounds ? inRange(read) : read), source: 'buffer', stamp }

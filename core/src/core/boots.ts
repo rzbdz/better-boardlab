@@ -11,6 +11,7 @@
  */
 import type { BootCause, BootLine, BootLock, BootRecord } from '../shared/types.ts'
 import type { BootMark } from './boot-marks.ts'
+import { groupBootLines } from './boot-log.ts'
 import type { LogQuery } from './backend.ts'
 import type { BoardLab } from './lab.ts'
 
@@ -289,22 +290,8 @@ export class Boots {
   }
 }
 
-/**
- * Group boot lines (in line order) into boots: a stage no later than the one before it starts a new boot (a reset).
- * The same rule the console's rail groups them by (`src/ui/boots.ts`), kept here for records.
- */
-export function groupBootLines(lines: readonly BootLine[], marks: readonly BootMark[]): BootRecord['marks'][] {
-  const stage = new Map(marks.map(mark => [mark.id, mark.stage]))
-  const boots: BootLine[][] = []
-  let last = Infinity
-  for (const found of lines) {
-    const at = stage.get(found.id) ?? 0
-    if (!boots.length || at <= last) boots.push([])
-    boots.at(-1)!.push(found)
-    last = at
-  }
-  return boots
-}
+/** The grouping rule lives in `boot-log.ts` with the boot slicing; records and the page share it. */
+export { groupBootLines }
 
 /** The log query boot records read: the service's marks cache when the lab has one. */
 export async function bootLogMarks(lab: BoardLab, board: string, die: string | undefined, query: LogQuery) {

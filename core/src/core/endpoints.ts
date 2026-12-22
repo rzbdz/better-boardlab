@@ -10,6 +10,7 @@ import type { RunContext } from './kernel.ts'
 import type { BoardLab } from './lab.ts'
 import { stripAnsi } from './text.ts'
 import { parseTime } from './consoles.ts'
+import { bootOf } from './boot-log.ts'
 
 /** A console's resume point as a viewer sends it back: `since=<epoch>:<offset>`. Anything else is no place at all. */
 export function consolePlace(value: string | null): { epoch: string, at: number } | null {
@@ -162,9 +163,27 @@ export function coreEndpoints(lab: BoardLab): Endpoint[] {
 
     // ---------- consoles ----------
     {
-      method: 'GET', path: '/api/console', about: '看串口：先给最近的输出（since=<epoch>:<offset> 上次看到的连接从这里接着给，只补断开期间的那一段），再实时推送（raw=1 保留转义序列；times=1 每行带主机收到它的时间）；打不开时，事件流的请求收到 closed 和原因', handle: async ({ query, headers }) => {
+      method: 'GET', path: '/api/console', about: '看串口：先给最近的输出（since=<epoch>:<offset> 上次看到的连接从这里接着给，只补断开期间的那一段；boot=N 只给最近 N 次启动的历史后结束），再实时推送（raw=1 保留转义序列；times=1 每行带主机收到它的时间）；打不开时，事件流的请求收到 closed 和原因', handle: async ({ query, headers, signal }) => {
         const name = named(query.get('board'))
         const place = consolePlace(query.get('since'))
+        const bootArg = query.get('boot')
+        if (bootArg !== null) {
+          const boot = bootOf(bootArg)
+          if (boot === null) throw new BoardError('invalid', `boot 要写正整数：${bootArg}`)
+          // The console stream's history is normally the watch's ring. With boot=N it starts at the first line of the
+          // last N boots, read through the core's log service (the same slicing logs?boot=N uses), and then ends: it is
+          // a read of the selected boots, not a live watch. raw=1 keeps escapes; times=1 keeps the shape, with no host
+          // time for a line read from a log file.
+          const slice = await lab.logs.query(name, query.get('die') ?? undefined, { boot, limit: 200000 }, signal)
+          const clean = query.get('raw') === '1' ? (text: string) => text : stripAnsi
+          const times = query.get('times') === '1'
+          return new EventStream((emit, end) => {
+            emit('hello', { boot: lab.kernel.boot, stamp: slice.stamp ?? null, times })
+            emit('history', slice.lines.map(line => times ? { line: clean(line), at: null } : clean(line)))
+            emit('place', { epoch: 'boot', at: 0, lost: null })
+            end()
+          })
+        }
         let session: Awaited<ReturnType<typeof lab.consoles.open>>
         try { session = await lab.consoles.open(name, query.get('die') ?? undefined) }
         catch (error) {
@@ -199,10 +218,14 @@ export function coreEndpoints(lab: BoardLab): Endpoint[] {
     },
     { method: 'GET', path: '/api/consoles', about: '开着的串口会话', handle: () => lab.consoles.reap() },
     {
-      method: 'GET', path: '/api/logs', about: '串口日志：一段时间里的行（since、until：YYYY-MM-DD HH:MM:SS），可搜索（grep，regex=1；hits=1 只给每个匹配的行号），download=1 作为文件下载；at（位置、line:<行号>、start、end）加 before、after 读那里的一段。每行带行号（numbers）和位置（positions），total 是日志一共多少行，origin 是最旧保留行的稳定位置（日志只增长时不变，清掉旧行才变）；meta=1 只给日志的大小和 origin，不读行；bounds=1 只问一段时间占哪几行（base 是它的第一行、total 是它的行数），不读行；marks=1 同时找每次启动的标记行（见 /api/boot-marks），fromLine 只搜这一行以后',
+      method: 'GET', path: '/api/logs', about: '串口日志：一段时间里的行（since、until：YYYY-MM-DD HH:MM:SS），可搜索（grep，regex=1；hits=1 只给每个匹配的行号），download=1 作为文件下载；at（位置、line:<行号>、start、end）加 before、after 读那里的一段。每行带行号（numbers）和位置（positions），total 是日志一共多少行，origin 是最旧保留行的稳定位置（日志只增长时不变，清掉旧行才变）；meta=1 只给日志的大小和 origin，不读行；bounds=1 只问一段时间占哪几行（base 是它的第一行、total 是它的行数），不读行；marks=1 同时找每次启动的标记行（见 /api/boot-marks），boot=N 只看最近 N 次启动（按启动标记切分；不传看整个日志），fromLine 只搜这一行以后',
       handle: async ({ query, signal }) => {
         const board = named(query.get('board'))
         const die = query.get('die') ?? undefined
+        if (query.get('boot') !== null) {
+          const bootArg = query.get('boot')!
+          if (bootOf(bootArg) === null) throw new BoardError('invalid', `boot 要写正整数：${bootArg}`)
+        }
         if (query.get('meta') === '1' && query.get('download') !== '1') {
           const meta = await lab.logs.meta(board, die, { signal })
           return { ...meta, lines: [], matched: meta.total, truncated: false, positions: [], numbers: [] } satisfies LogResult & { total: number }
@@ -219,6 +242,17 @@ export function coreEndpoints(lab: BoardLab): Endpoint[] {
           marks, fromLine: query.get('fromLine') ? Number(query.get('fromLine')) : undefined,
           // A download is the lines themselves: a bounds question answers with none, and an empty file is not an export.
           bounds: query.get('bounds') === '1' && query.get('download') !== '1',
+        }
+        if (query.get('boot') !== null) {
+          const bootArg = query.get('boot')!
+          const boot = bootOf(bootArg)
+          if (boot === null) throw new BoardError('invalid', `boot 要写正整数：${bootArg}`)
+          asked.boot = boot
+        }
+        if (query.get('maxMarks') !== null) {
+          const maxMarks = Number(query.get('maxMarks'))
+          if (!(Number.isInteger(maxMarks) && maxMarks >= 1)) throw new BoardError('invalid', `maxMarks 要写正整数：${query.get('maxMarks')}`)
+          asked.maxMarks = Math.min(maxMarks, 100_000)
         }
         if (query.get('download') === '1') {
           // An export is the lines themselves and must not be cut to a search's page: the backend answers in one read.

@@ -11,9 +11,18 @@ const commands: Command[] = [
     usage: [
       'serial <board>[.<die>]\t串口波特率：当前值、常用值和这个后端能不能切换（只读）',
       'serial <board>[.<die>] <波特率>\t切换串口波特率（一次切换；要拿锁；配置并验证新速率，失败会回滚到旧值，串口日志不截断）',
+      'serial <board>[.<die>] --boot N\t看串口最近 N 次启动的日志（同 logs --boot N）',
     ],
-    async run({ client, args, out, target, token }) {
+    async run({ client, args, flag, flags, out, target, token }) {
       const { board, die } = target()
+      if (flags.has('boot') && flag('boot') === undefined) throw new Error('--boot 要写正整数：缺少 N')
+      const boot = flag('boot')
+      if (boot !== undefined) {
+        if (args[1] !== undefined) throw new Error('--boot 只看日志，和波特率参数不能一起用')
+        if (!/^[1-9]\d*$/.test(boot)) throw new Error(`--boot 要写正整数：${boot}`)
+        const result = await client.logs(board, { die, boot: Number(boot) })
+        return out(result, () => { for (const line of result.lines) console.log(line) })
+      }
       if (args[1] === undefined) {
         const { serial } = await client.serialConfig(board, die)
         return out(serial, () => {

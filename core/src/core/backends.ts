@@ -180,7 +180,7 @@ export class Backends {
   /** The backend a lock target is on, and how it addresses the target (one of its chips, for a board). */
   route(target: string, die?: string): Route {
     const db = this.lab.kernel.db
-    const row = db.prepare('SELECT lab, lab_device, lab_token FROM boards WHERE name=?').get(target)
+    const row = db.prepare('SELECT lab, lab_device, lab_token, soc, product FROM boards WHERE name=?').get(target)
     if (row) {
       const id = str(row.lab) ?? this.defaultId
       const instance = this.instances.get(id)
@@ -191,7 +191,7 @@ export class Backends {
       return {
         id, backend: instance.backend, config: this.config(id), isBoard: true,
         // The lease is read when asked: a long run's cancel goes under the token the lab holds then (a lease follower may take a new one).
-        target: { board: target, device: str(row.lab_device) ?? target, get lease() { return str(db.prepare('SELECT lab_token FROM boards WHERE name=?').get(target)?.lab_token) }, die: str(chip?.die) ?? die ?? 'die0', usbPath: str(chip?.download_usb_path), port: str(chip?.alias), gate: this.lab.locks.held(target)?.gateToken ?? null, baud: chip?.baud != null ? Number(chip.baud) : null },
+        target: { board: target, device: str(row.lab_device) ?? target, get lease() { return str(db.prepare('SELECT lab_token FROM boards WHERE name=?').get(target)?.lab_token) }, die: str(chip?.die) ?? die ?? 'die0', usbPath: str(chip?.download_usb_path), port: str(chip?.alias), gate: this.lab.locks.held(target)?.gateToken ?? null, baud: chip?.baud != null ? Number(chip.baud) : null, soc: str(row.soc), product: str(row.product) },
       }
     }
     const instance = [...this.instances.values()].find(item => item.backend.lockTarget?.(target))

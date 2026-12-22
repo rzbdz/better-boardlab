@@ -221,12 +221,16 @@ const commands: Command[] = [
   {
     name: 'console',
     usage: [
-      'console <board>[.<die>] [--human] [--timestamps]\t串口终端：拿着锁时可以直接输入（Ctrl-C 也发给板子），Ctrl-A Ctrl-X 退出（同 picocom）；--human：人在键盘前，不查锁直接输入（agent 不要用）；--timestamps：每行前写主机收到它的时间',
+      'console <board>[.<die>] [--human] [--timestamps] [--boot N]\t串口终端：拿着锁时可以直接输入（Ctrl-C 也发给板子），Ctrl-A Ctrl-X 退出（同 picocom）；--human：人在键盘前，不查锁直接输入（agent 不要用）；--timestamps：每行前写主机收到它的时间；--boot N：只显示最近 N 次启动的历史后退出',
       'console -i\t用方向键选串口，再确认是不是人',
     ],
-    async run({ client, holder, args, flags, target, token }) {
+    async run({ client, holder, args, flag, flags, target, token }) {
       let picked = args[0] ? target() : null
       let human = flags.has('human')
+      if (flags.has('boot') && flag('boot') === undefined) throw new Error('--boot 要写正整数：缺少 N')
+      const bootText = flag('boot')
+      if (bootText !== undefined && !/^[1-9]\d*$/.test(bootText)) throw new Error(`--boot 要写正整数：${bootText}`)
+      const boot = bootText !== undefined ? Number(bootText) : undefined
       if (flags.has('interactive') || !picked) {
         const choice = await pickConsole(client, holder)
         if (!choice) return
@@ -236,7 +240,7 @@ const commands: Command[] = [
       if (human && !holder.startsWith('user:')) throw new Error(`--human 只给人用；现在的身份是 ${holder}（agent 要先 boardlab lock）`)
       // People who locked the board on the page hold it by name, without a token here.
       const lease = (await client.board(picked.board)).board.lease
-      return streamConsole(client, picked.board, picked.die, token(picked.board), lease?.holder === holder, human, flags.has('timestamps'))
+      return streamConsole(client, picked.board, picked.die, token(picked.board), lease?.holder === holder, human, flags.has('timestamps'), boot)
     },
   },
   {
@@ -284,11 +288,16 @@ const commands: Command[] = [
       'logs <board>[.<die>] [--grep 文字] [--regex] [--since 时间] [--until 时间] [--limit N] [--first] [--numbers]\t搜串口日志：--grep 找包含这段文字的行（--regex 当正则），--since/--until 只看这段时间收到的行；每行前面是它的行号（--numbers）；不写 --limit 就是范围内全部，--limit 只收窄',
       'logs <board>[.<die>] --grep 文字 --hits\t只看匹配在第几行，和一共多少行（不打印这些行；再 logs --line N 看它前后）',
       'logs <board>[.<die>] --line N [--before 20] [--after 20]\t看第 N 行前后；--at 位置（start、end 或上次给的）也行。这是按位置读，不是搜索：--grep/--since 不跟它一起用',
+      'logs <board>[.<die>] --boot N\t只看最近 N 次启动（按启动标记切分；N 是正整数；不写就是整个日志）；可和 --grep/--limit 一起用',
     ],
     async run({ client, flag, flags, out, target }) {
       const { board, die } = target()
       const line = flag('line'), at = flag('at') ?? (line !== undefined ? `line:${line}` : undefined)
       if (line !== undefined && !/^\d+$/.test(line)) throw new Error(`--line 要写行号：${line}`)
+      if (flags.has('boot') && flag('boot') === undefined) throw new Error('--boot 要写正整数：缺少 N')
+      const boot = flag('boot')
+      if (boot !== undefined && !/^[1-9]\d*$/.test(boot)) throw new Error(`--boot 要写正整数：${boot}`)
+      if (boot !== undefined && at !== undefined) throw new Error('--boot 是最近 N 次启动，--line/--at 是看某一行前后，不能一起用')
       // A window and a search are two reads of the log: say so here, rather than let the server answer a window the
       // caller thinks was searched.
       if (at !== undefined) {
@@ -297,7 +306,7 @@ const commands: Command[] = [
       }
       const result = await client.logs(board, {
         die, grep: flag('grep'), regex: flags.has('regex'), since: flag('since'), until: flag('until'), first: flags.has('first'),
-        limit: flag('limit') ? Number(flag('limit')) : undefined, hits: flags.has('hits'), maxHits: flag('max-hits') ? Number(flag('max-hits')) : undefined,
+        limit: flag('limit') ? Number(flag('limit')) : undefined, hits: flags.has('hits'), maxHits: flag('max-hits') ? Number(flag('max-hits')) : undefined, boot: boot !== undefined ? Number(boot) : undefined,
         at, before: at ? Number(flag('before') ?? 20) : undefined, after: at ? Number(flag('after') ?? 20) : undefined,
       })
       out(result, () => {

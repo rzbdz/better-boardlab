@@ -166,10 +166,10 @@ export function consoleEndText(event: 'closed' | 'restart', value: unknown, open
  * portion of the board's output that is not a line (a `\r` redrawing its row) carries its time too; the newest lines
  * boardd already had carry the time it read them, and a line it took in before it watched has none.
  */
-export function streamConsole(client: BoardsClient, board: string, die: string | undefined, token: string | null, mine: boolean, human = false, timestamps = false): Promise<void> {
+export function streamConsole(client: BoardsClient, board: string, die: string | undefined, token: string | null, mine: boolean, human = false, timestamps = false, boot?: number): Promise<void> {
   const canType = mine || human
   const tty = process.stdin.isTTY && process.stdout.isTTY
-  const path = `/api/console?raw=1&board=${encodeURIComponent(board)}${die ? `&die=${encodeURIComponent(die)}` : ''}${timestamps ? '&times=1' : ''}`
+  const path = `/api/console?raw=1&board=${encodeURIComponent(board)}${die ? `&die=${encodeURIComponent(die)}` : ''}${timestamps ? '&times=1' : ''}${boot !== undefined ? `&boot=${boot}` : ''}`
   return new Promise((resolve, reject) => {
     const req = client.open('GET', path)
     let done = false
@@ -193,7 +193,9 @@ export function streamConsole(client: BoardsClient, board: string, die: string |
       const printer = consoleStreamPrinter(text => process.stdout.write(text), { eol, timestamps })
       const read = createSseReader((event, data) => {
         printer.frame(event, JSON.parse(data))
-        if (event === 'history' && tty) process.stdout.write(`\r\n*** ${board}${die ? `.${die}` : ''}：${mine ? '直接输入' : human ? '直接输入（人，不查锁）' : '只读（拿锁后才能输入，人可以加 --human）'}，Ctrl-A Ctrl-X 退出 ***\r\n`)
+        if (event === 'history' && tty) process.stdout.write(boot !== undefined
+          ? `\r\n*** ${board}${die ? `.${die}` : ''}：最近 ${boot} 次启动 ***\r\n`
+          : `\r\n*** ${board}${die ? `.${die}` : ''}：${mine ? '直接输入' : human ? '直接输入（人，不查锁）' : '只读（拿锁后才能输入，人可以加 --human）'}，Ctrl-A Ctrl-X 退出 ***\r\n`)
       })
       response.setEncoding('utf8')
       response.on('data', read)
@@ -201,7 +203,9 @@ export function streamConsole(client: BoardsClient, board: string, die: string |
     })
     req.on('error', error => finish(error))
     req.end()
-    if (!tty) { process.once('SIGINT', () => finish()); return }
+    // A boot slice is a read of the log that ends after its history: nothing is typed into the board and no raw mode is
+    // taken while it is printed.
+    if (boot !== undefined || !tty) { process.once('SIGINT', () => finish()); return }
     // Raw mode: Ctrl-C is a key for the board, not a signal for us.
     process.stdin.setRawMode(true)
     process.stdin.resume()
