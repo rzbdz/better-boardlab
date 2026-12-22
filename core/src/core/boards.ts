@@ -21,7 +21,7 @@ export interface NewBoard {
   slot?: number | null
   product?: string | null
   soc?: string | null
-  chips?: Array<{ die?: string, serialPath?: string | null, alias?: string | null, downloadUsbPath?: string | null, usbId?: string | null }>
+  chips?: Array<{ die?: string, serialPath?: string | null, baud?: number, alias?: string | null, downloadUsbPath?: string | null, usbId?: string | null }>
 }
 
 const toChip = (row: Row): Chip => ({
@@ -143,8 +143,8 @@ export class Boards {
       const soc = input.soc !== undefined ? input.soc : product ? this.socFromProduct(product) : null
       db.prepare(`INSERT INTO boards(name, slot, product, soc, source, product_manual) VALUES(?,?,?,?,'manual',?)`).run(input.name, input.slot ?? null, product, soc, product ? 1 : 0)
       ;(input.chips ?? []).forEach((chip, index) => {
-        db.prepare('INSERT INTO chips(board, die, serial_path, alias, download_usb_path, usb_id) VALUES(?,?,?,?,?,?)')
-          .run(input.name, chip.die ?? `die${index}`, chip.serialPath ?? null, chip.alias ?? null, chip.downloadUsbPath ?? null, chip.usbId ?? null)
+        db.prepare('INSERT INTO chips(board, die, serial_path, baud, alias, download_usb_path, usb_id) VALUES(?,?,?,?,?,?,?)')
+          .run(input.name, chip.die ?? `die${index}`, chip.serialPath ?? null, chip.baud ?? 115200, chip.alias ?? null, chip.downloadUsbPath ?? null, chip.usbId ?? null)
       })
       this.rememberModel(product)
       this.lab.kernel.record(actor, input.name, 'add', input.slot != null ? `槽位 ${input.slot}` : null, true, null, null, { title: '登记板子' })

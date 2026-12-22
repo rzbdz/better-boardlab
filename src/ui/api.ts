@@ -2,7 +2,7 @@
  * Browser access to boardd's API, for every frontend and for modules' UI parts. The page acts as the local user, so it
  * never handles lease tokens. Paths are relative, so a page also works behind a reverse proxy under `/boardlab/`.
  */
-import type { Action, BoardChannels, BoardDetail, BuildMethod, DiscoveryContext, DiscoveryMethod, FlashPlan, LabPorts, LabSettings, Lease, LockResult, Market, MarketListing, MarketSearch, MarketTarget, Run, RunLog, SendResult, State } from 'boardlab-core/shared/types.ts'
+import type { Action, BoardChannels, BoardDetail, BuildMethod, DiscoveryContext, DiscoveryMethod, FlashPlan, LabPorts, LabSettings, Lease, LockResult, Market, MarketListing, MarketSearch, MarketTarget, Run, RunLog, SendResult, SerialConfigResult, SerialConfigState, State } from 'boardlab-core/shared/types.ts'
 
 /**
  * The page state: the core's own (`State`), and the parts modules add beside it, filed by module id (`lab.addState`
@@ -266,6 +266,14 @@ export const api = {
   reset: (board: string) => call('POST', 'api/reset', { board }, undefined, { follow: true }),
   channels: (board: string) => call<BoardChannels>('GET', `api/relay?board=${encodeURIComponent(board)}`),
   setChannel: (board: string, channel: string, action: string, ms: number | null) => call<{ message: string }>('POST', 'api/relay', { board, channel, action, ms: ms ?? undefined }),
+  /** A chip's serial configuration: its current speed, presets, and whether its backend can change it (read-only). */
+  serialConfig: (board: string, die?: string) => {
+    const query = new URLSearchParams({ board })
+    if (die) query.set('die', die)
+    return call<{ serial: SerialConfigState }>('GET', `api/serial/config?${query}`)
+  },
+  /** Switch a chip's serial line speed once under the board's lock; the backend verifies and rolls back on failure. */
+  setSerialBaud: (board: string, baud: number, die?: string) => call<{ serial: SerialConfigResult }>('POST', 'api/serial/config', { board, die, baud }),
   confirm: (board: string, request?: string | null) => call<{ message: string }>('POST', 'api/confirm', { board, request: request ?? undefined }),
   /** Answer an agent waiting for a board a person holds: let it have the board, or keep it. */
   answerYield: (board: string, action: 'yield' | 'deny') => call<{ message: string }>('POST', 'api/yields', { board, action }),

@@ -13,6 +13,7 @@ import { splitTarget, TokenStore, write, type Command, type CommandContext, type
 import { agentIdentity, identityHint } from '../shared/agents.ts'
 import { boardCommands, presentBoards } from './commands/boards.ts'
 import { debugCommands } from './commands/debug.ts'
+import { serialCommands } from './commands/serial.ts'
 import { imageCommands } from './commands/images.ts'
 import { labCommands } from './commands/labs.ts'
 import { moduleCommands } from './commands/modules.ts'
@@ -203,7 +204,7 @@ export interface Cli {
 export function createCli(distribution: Distribution): Cli {
   presentBoards(distribution.presentation ?? {})
   if (distribution.identity) presentRelease(distribution.identity)
-  const groups = [boardCommands, debugCommands, imageCommands, labCommands, moduleCommands, ...distribution.groups, setupCommands]
+  const groups = [boardCommands, debugCommands, serialCommands, imageCommands, labCommands, moduleCommands, ...distribution.groups, setupCommands]
   const commands = new Map<string, Command>(groups.flatMap(group => group.commands.map(command => [command.name, command] as const)))
   // The groups as the CLI knows them now, and as a market's commands extend them once a boardd has said what it has.
   let present = groups

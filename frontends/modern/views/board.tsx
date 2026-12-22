@@ -9,7 +9,7 @@ import { clearConsole, reconnectConsole, savedConsoleTime, searchConsole, Serial
 import { consoleStatusText } from '../../../src/ui/console-session.ts'
 import { actionTitle, lastRun, PURPOSES } from '../../../src/ui/format.ts'
 import { prefs } from '../../../src/ui/notify.ts'
-import type { Board, BoardChannels, BoardDetail, BuildMethod } from 'boardlab-core/shared/types.ts'
+import type { Board, BoardChannels, BoardDetail, BuildMethod, SerialConfigResult, SerialConfigState } from 'boardlab-core/shared/types.ts'
 import { canRediscover, useBoardActions, withSingleLock } from '../actions.tsx'
 import { FlashDialog } from '../flash.tsx'
 import { age, ArtIcon, clock, copyText, hhmm, holder, Icon, model, refreshNow, slotOf, Ticking, upper, useUI, where, Who, type Model } from '../kit.tsx'
@@ -94,6 +94,7 @@ export function BoardPage({ state, name, full, setFull, watched }: { state: Page
   const m = model(board, state.you)
   const dies = board.chips.filter(c => c.online || board.lab).map(c => c.die), chosen = die && dies.includes(die) ? die : dies[0]
   const lab = board.lab ? state.labs.find(item => item.id === board.lab!.id) : null
+  const serialDialog = (dieName?: string) => ui.layer(close => <SerialConfigDialog board={board} die={dieName} close={close} />)
   return (
     <div className={`detail${full ? ' full' : ''}`}>
       <aside className="side">{full ? <Rail board={board} m={m} /> : <Side key={board.name} state={state} board={board} m={m} watched={watched} openLogs={() => setTab('log')} />}</aside>
@@ -111,6 +112,7 @@ export function BoardPage({ state, name, full, setFull, watched }: { state: Page
           {tab === 'tty' && <button className={`ib${clockOn ? ' on' : ''}`} aria-pressed={clockOn} title={clockOn ? '每行旁边是读到它的时间（画在边上，不改进板子发来的数据）' : '关掉了时间；打开会在每行旁边显示读到它的时间'} aria-label="时间戳" onClick={() => { const next = !clockOn; setClockOn(next); setConsoleTime(board.name, chosen, next) }}><Icon name="clock" /></button>}
           {tab === 'tty' && <button className="ib" title="清屏（保留连接）" aria-label="清屏" onClick={() => clearConsole(board.name, chosen)}>清屏</button>}
           {tab === 'tty' && status !== 'live' && <button className="ib" title="现在重连串口" aria-label="重连" onClick={() => reconnectConsole(board.name, chosen)}>重连</button>}
+          {tab === 'tty' && <button className="ib" title="串口配置（波特率）" aria-label="串口配置" onClick={() => serialDialog(chosen)}><Icon name="gear" /></button>}
           {dies.length > 1 && <span className="seg2">{dies.map(d => <button key={d} className={d === chosen ? 'on' : ''} onClick={() => setDie(d)}>{d}</button>)}</span>}
           <button className="ib" title={full ? '还原' : '占满'} aria-label={full ? '还原' : '占满'} onClick={() => setFull(!full)}><Icon name={full ? 'shrink' : 'expand'} /></button>
         </div>
@@ -389,6 +391,84 @@ function NoteLine({ board, onEdit }: { board: Board, onEdit: () => void }) {
   return <button className="noteline" onClick={onEdit} title="改备注">
     <Icon name="doc" /><span>{board.notes}</span>
   </button>
+}
+
+/**
+ * A chip's serial configuration: the speed its backend reports, quick presets, and a custom speed. Applying takes the
+ * board's lock for one operation; the backend verifies the new speed and rolls back on failure. The dialog stays open
+ * so the result (switched, or failed and rolled back) is shown where the person is; the console stays mounted.
+ */
+function SerialConfigDialog({ board, die, close }: { board: Board, die?: string, close: () => void }) {
+  const ui = useUI()
+  const [config, setConfig] = useState<SerialConfigState | null>(null)
+  const [chosen, setChosen] = useState<number | null>(null)
+  const [custom, setCustom] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [result, setResult] = useState<SerialConfigResult | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => {
+    let live = true
+    void api.serialConfig(board.name, die).then(({ serial }) => {
+      if (!live) return
+      setConfig(serial); setChosen(serial.baud); setCustom(String(serial.baud))
+    }).catch(err => { if (live) setError(err instanceof Error ? err.message : String(err)) })
+    return () => { live = false }
+  }, [board.name, die])
+  const customNumber = Number(custom)
+  const customValid = /^\d+$/.test(custom.trim()) && Number.isInteger(customNumber) && customNumber >= 50 && customNumber <= 10_000_000
+  const wanted = custom.trim() !== '' && Number(custom) !== chosen ? (customValid ? customNumber : null) : chosen
+  const apply = async () => {
+    if (busy || wanted == null || !config?.supported || wanted === config.baud) return
+    setBusy(true); setError(null); setResult(null)
+    const locked = await withSingleLock(board, () => api.setSerialBaud(board.name, wanted, die))
+    if (!locked.ok) {
+      setBusy(false)
+      setError(locked.refused ? '拿锁失败，请排队或等待' : (locked.error instanceof Error ? locked.error.message : String(locked.error)))
+      return
+    }
+    const out = locked.value?.serial
+    setBusy(false)
+    setResult(out)
+    if (out?.verified) {
+      setConfig(prev => prev ? { ...prev, baud: out.baud } : prev)
+      setChosen(out.baud); setCustom(String(out.baud))
+      ui.toast('串口波特率已切换', out.message)
+      await refreshNow().catch(() => {})
+    } else {
+      setConfig(prev => prev ? { ...prev, baud: out?.baud ?? prev.baud } : prev)
+      ui.fail('串口波特率没有切换', out?.message ?? '切换失败')
+      await refreshNow().catch(() => {})
+    }
+  }
+  const presets = config?.presets ?? []
+  return <form onSubmit={event => { event.preventDefault(); void apply() }}>
+    <h2>串口配置</h2>
+    <p className="lead"><b>{upper(board.name)}</b>{die ? ` · ${die}` : ''} · 修改这个串口的波特率；切换时会短暂停一下，串口日志和连接都保留。</p>
+    {!config && !error ? <p className="sub">读取中…</p> : null}
+    {error && <div className="mv-note warn">{error}</div>}
+    {config && <>
+      <label className="field">当前波特率<input className="input" readOnly value={config.baud} /></label>
+      {!config.supported && <div className="mv-note warn">{config.reason ?? '这个串口不支持切换波特率'}</div>}
+      {config.supported && <>
+        <div className="field">常用波特率
+          <div className="chips">
+            {presets.map(value => <button type="button" key={value} className={`chip${(wanted === value) ? ' on' : ''}`} onClick={() => { setChosen(value); setCustom(String(value)) }}>{value}</button>)}
+          </div>
+        </div>
+        <label className="field">自定义波特率
+          <input className="input" inputMode="numeric" placeholder={`${config.min ?? 50} – ${config.max ?? 10_000_000}`} value={custom}
+            onChange={event => { setCustom(event.target.value); setChosen(null) }} />
+        </label>
+        {!customValid && custom.trim() !== '' && <span className="sub small">请输入 50 到 10000000 之间的整数。</span>}
+      </>}
+      {result && <div className={`mv-note${result.verified ? '' : ' warn'}`}>{result.message}</div>}
+      {result && !result.verified && result.rolledBack && <div className="sub small">已回滚到 {result.previous} baud，可以重试或检查后重新选择。</div>}
+    </>}
+    <div className="foot">
+      <button type="button" className="pill" onClick={close}>取消</button>
+      <button type="submit" className="pill dark" disabled={busy || !config?.supported || wanted == null || wanted === config.baud}>{busy ? <span className="spin" /> : <Icon name="check" />}{busy ? '切换中…' : '应用'}</button>
+    </div>
+  </form>
 }
 
 function NoteDialog({ board, close }: { board: Board, close: () => void }) {

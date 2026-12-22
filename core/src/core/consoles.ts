@@ -89,6 +89,24 @@ export class Consoles {
   }
 
   /**
+   * A chip's line speed was changed and verified. The watch stays open (its session carries the same port; the daemon
+   * reconfigured it in place), so its log rings and viewers keep running; only the hello's speed changes for viewers
+   * attached later, and a failed-open backoff is cleared so a console can be opened again at the new speed.
+   */
+  setBaud(board: string, die: string, baud: number) {
+    const key = `${board}\0${die}`
+    this.failures.delete(key)
+    const watch = this.watches.get(key)
+    if (!watch) return
+    void watch.session.then(session => {
+      if (session.hello) session.hello.baud = baud
+      // A backend's daemon may broadcast its own update to an open session; core's answer is authoritative for the
+      // persisted, verified speed, so the page sees it even if the backend's event has not arrived.
+      this.lab.kernel.changed(board)
+    }, () => {})
+  }
+
+  /**
    * Watch a chip's console. Close the returned session to leave; input never goes through it. A backend that lists its
    * boards may report a port down a minute late, so opening asks the backend itself. What the watch holds is numbered
    * in bytes (`place`), so a viewer that drops can say where it read to and be handed exactly what came after —

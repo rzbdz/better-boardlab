@@ -4,8 +4,8 @@
  * offers is the same three things, a relay to reset boards, a USB download path and a serial port; the rest is optional
  * and the core offers it only for backends that have it.
  */
-import type { BoardStep, BootMark, BuildMethod, Channel as WireChannel, DiscoveryContext, DiscoveryMethod, DiscoveryValues, FlashPlan, LabFields, LogRange } from '../shared/types.ts'
-export type { BoardStep, BuildMethod } from '../shared/types.ts'
+import type { BoardStep, BootMark, BuildMethod, Channel as WireChannel, DiscoveryContext, DiscoveryMethod, DiscoveryValues, FlashPlan, LabFields, LogRange, SerialConfig, SerialConfigResult } from '../shared/types.ts'
+export type { BoardStep, BuildMethod, SerialConfig, SerialConfigResult } from '../shared/types.ts'
 import type { ConsoleSession } from './console.ts'
 import type { DebugCapability } from './debug.ts'
 
@@ -84,6 +84,8 @@ export interface BoardTarget {
   port: string | null
   /** The token of the input gate the board's lock holds, for backends whose consoles have gates (see `gated`). */
   gate: string | null
+  /** The line speed persisted for this chip, when the backend needs it (optional for older routes and tests). */
+  baud?: number | null
 }
 
 /** A checked file on boardd, or (with `source: backend`) a URL/absolute path for the board host to resolve. */
@@ -201,6 +203,18 @@ export interface SerialCapability {
    * for with them. One with a core mark's id takes its place.
    */
   bootMarks?(config: LabConfig, target: BoardTarget): BootMark[] | Promise<BootMark[]>
+  /**
+   * The port's current serial configuration and whether it can change its line speed. Reading changes nothing; a
+   * backend that cannot change the speed omits `config`/`setBaud` (or reports `supported: false` with a reason).
+   */
+  config?(config: LabConfig, target: BoardTarget): SerialConfig | Promise<SerialConfig>
+  /**
+   * Switch the port's line speed once, under the board's lock. The backend must configure the port, verify the new
+   * speed where it can, and roll back to the previous speed when the change fails; brief output loss while switching
+   * is allowed, and existing logs/sessions stay intact. `signal` aborts when the lock ended or the caller cancelled.
+   * Returns the verified result, or throws a BoardError whose message says whether the previous speed was restored.
+   */
+  setBaud?(config: LabConfig, target: BoardTarget, baud: number, options?: { signal?: AbortSignal }): Promise<SerialConfigResult>
 }
 
 /**

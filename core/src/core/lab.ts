@@ -29,6 +29,8 @@ import { Loader, type Dispose, type PluginState } from './plugin.ts'
 import { registryOf } from './plugin-registry.ts'
 import { Proposals } from './proposals.ts'
 import { Relay } from './relay.ts'
+import { Serial } from './serial.ts'
+import { serialEndpoints } from './serial-endpoints.ts'
 import { isHuman } from './text.ts'
 
 export interface BoardLabOptions extends KernelOptions {
@@ -76,6 +78,7 @@ export class BoardLab {
   readonly proposals: Proposals
   readonly boards: Boards
   readonly relay: Relay
+  readonly serial: Serial
   readonly download: Download
   readonly files: Files
   readonly backends: Backends
@@ -130,6 +133,7 @@ export class BoardLab {
     this.proposals = new Proposals(this.kernel)
     this.boards = new Boards(this, options.socFromProduct)
     this.relay = new Relay(this)
+    this.serial = new Serial(this)
     this.download = new Download(this, options.firmwareDir, options.bootTiming)
     this.files = new Files(this.kernel, options.filesDir)
     this.backends = new Backends(this)
@@ -139,7 +143,7 @@ export class BoardLab {
     this.markets = new Markets(this.kernel)
     this.moduleMarkets = options.moduleMarkets ?? []
     this.loadProblems = options.loadProblems ?? []
-    this.api.add('core', [...coreEndpoints(this), ...debugEndpoints(this), ...marketEndpoints(this), ...moduleMarketEndpoints(this), ...databaseEndpoints(this)])
+    this.api.add('core', [...coreEndpoints(this), ...debugEndpoints(this), ...serialEndpoints(this), ...marketEndpoints(this), ...moduleMarketEndpoints(this), ...databaseEndpoints(this)])
     this.kernel.recordUndo = undo => this.loader.record(undo)
     this.api.track(undo => this.loader.record(undo))
     for (const module of inLoadOrder(options.modules ?? [])) this.use(module, options.settings?.[module.id] ?? {}, { tolerate: this.fromMarket(module.id) })

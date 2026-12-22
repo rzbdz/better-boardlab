@@ -186,12 +186,12 @@ export class Backends {
       const instance = this.instances.get(id)
       if (!instance) throw new BoardError('invalid', `${target} 所在的后端 ${id} 没有装上`)
       const chip = die
-        ? db.prepare('SELECT die, alias, download_usb_path FROM chips WHERE board=? AND die=?').get(target, die)
-        : db.prepare('SELECT die, alias, download_usb_path FROM chips WHERE board=? ORDER BY die LIMIT 1').get(target)
+        ? db.prepare('SELECT die, alias, download_usb_path, baud FROM chips WHERE board=? AND die=?').get(target, die)
+        : db.prepare('SELECT die, alias, download_usb_path, baud FROM chips WHERE board=? ORDER BY die LIMIT 1').get(target)
       return {
         id, backend: instance.backend, config: this.config(id), isBoard: true,
         // The lease is read when asked: a long run's cancel goes under the token the lab holds then (a lease follower may take a new one).
-        target: { board: target, device: str(row.lab_device) ?? target, get lease() { return str(db.prepare('SELECT lab_token FROM boards WHERE name=?').get(target)?.lab_token) }, die: str(chip?.die) ?? die ?? 'die0', usbPath: str(chip?.download_usb_path), port: str(chip?.alias), gate: this.lab.locks.held(target)?.gateToken ?? null },
+        target: { board: target, device: str(row.lab_device) ?? target, get lease() { return str(db.prepare('SELECT lab_token FROM boards WHERE name=?').get(target)?.lab_token) }, die: str(chip?.die) ?? die ?? 'die0', usbPath: str(chip?.download_usb_path), port: str(chip?.alias), gate: this.lab.locks.held(target)?.gateToken ?? null, baud: chip?.baud != null ? Number(chip.baud) : null },
       }
     }
     const instance = [...this.instances.values()].find(item => item.backend.lockTarget?.(target))
