@@ -193,6 +193,20 @@ boardlab flash <board> --image <市场>:<镜像> [--partitions a,b] [--reset]
 - http(s) 链接由板子所在主机自己下载，主机可能留一段时间，同一链接再刷不再下载；内容换过了加 `--refresh`。本机文件先由 CLI 传到 boardd 再到板卡主机。都要拿锁，会改写存储，先说明原因；`lab.canFlashPackage` 为 false 的板子不支持。
 - `--flasher` 不填时主机按板子、SoC、主机的顺序选第一个能用的刷机工具，下载前就检查好；指定一个但主机上没有或用不了会报错并列出可用的。
 
+**调试一次启动/刷机（命令顺序、耗时）**：`boot`/`flash` 的完整步骤由后端（SDK 配方或站点让刷机工具执行的步骤）跑，boardlab 把后端报上来的每条命令和输出按运行编号存起来，每行带时间和工具名，和串口时间用同一套时钟：
+
+```sh
+boardlab history <board> --kind flash --verbose --timestamps   # 抓刷机调用了哪些命令、哪个工具、每行什么时间（毫秒）
+boardlab history <board> --kind boot --verbose --timestamps    # 同样看一次启动/内存启动的每一步
+boardlab log <board> --timestamps                              # 串口每行被主机读到的时刻，和上面按时间对齐
+boardlab boot <board> --sdk <sdk> --dry-run                    # 动手前先看配方要执行的命令
+boardlab flash <board> --sdk <sdk> --dry-run                   # 刷机也一样
+```
+
+- 指定自己编的 FSBL/U-Boot/内核内存启动：`boardlab boot <board> <本机文件>...`（见 [boot.md](boot.md)）。板卡主机上选哪个刷机客户端/设备节点、刷机工具怎么被执行，由后端的 SDK 配方和站点决定，不在 boardlab 里；它们执行了哪些命令看 `history … --verbose --timestamps`，具体机制问 `boardlab guidance --soc <soc>`、`boardlab guidance --sdk <sdk>` 或 `boardlab guidance --dut <board>`。
+- 想停在一个阶段后自己手动操作串口/主机：`boot <board> --sdk <sdk> --break <名字>`；不 reset 直接接着用板子已有的等待态：`boot <board> --no-reset …`。板卡主机上还有哪些命令用 `boardlab help` / `boardlab help <分组>` 看。
+- 单分区、单工具、看会写哪些分区：`flash <board> <包> --plan`、`--partitions a,b`、`--flasher <工具>`；网页上运行日志的「详情」同样带每行时间和工具名。
+
 ## 救砖：板载系统起不来时，从内存起一个 SDK 系统去改它
 
 改了板载 `/boot` 里的内核（比如换掉 `vmlinuz`）后板子启动就 panic、挂不上 rootfs，而板载存储本身没坏——这时不要
