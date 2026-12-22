@@ -12,6 +12,7 @@ import { Boards } from './boards.ts'
 import { Consoles, type ConsoleTiming } from './consoles.ts'
 import { LogService, type LogTiming } from './logs.ts'
 import { Boots, type BootInfoProvider } from './boots.ts'
+import { Docs } from './docs.ts'
 import { Download, type BootTiming } from './download.ts'
 import { acknowledgeRestore, restoreRecord } from './db.ts'
 import { debugEndpoints } from './debug-endpoints.ts'
@@ -87,6 +88,8 @@ export class BoardLab {
   readonly logs: LogService
   /** Per-boot records: what started each boot, named and filtered (`boots.ts`). */
   readonly boots: Boots
+  /** Help pages modules report at runtime (`docs.ts`): served as `<module>/<page>` beside the release's own. */
+  readonly docs: Docs
   readonly markets: Markets
   /** The module markets boardd was started with: what they offer, and which modules came from one. */
   readonly moduleMarkets: ModuleMarket[]
@@ -140,6 +143,7 @@ export class BoardLab {
     this.consoles = new Consoles(this, options.consoleTiming)
     this.logs = new LogService(this, options.logTiming)
     this.boots = new Boots(this)
+    this.docs = new Docs(this)
     this.markets = new Markets(this.kernel)
     this.moduleMarkets = options.moduleMarkets ?? []
     this.loadProblems = options.loadProblems ?? []

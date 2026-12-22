@@ -28,5 +28,6 @@ export function registryOf(lab: BoardLab): Registry {
       return () => { lab.kernel.events.off(event, listener as never) }
     },
     bootInfo: provider => lab.boots.addProvider(provider as never),
+    doc: (module, doc) => lab.docs.add(module, doc),
   }
 }

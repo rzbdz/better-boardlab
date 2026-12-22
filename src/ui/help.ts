@@ -5,8 +5,9 @@
  */
 import { call } from './api.ts'
 import type { View } from './contract.ts'
+import type { DocPage } from 'boardlab-core/shared/types.ts'
 
-export interface HelpPage { name: string, title: string, text: string }
+export type HelpPage = DocPage
 
 export const help = {
   list: () => call<{ docs: Array<{ name: string, title: string }> }>('GET', 'api/docs').then(out => out.docs),

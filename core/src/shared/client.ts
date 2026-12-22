@@ -10,7 +10,7 @@ import { Duplex } from 'node:stream'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import type {
-  BoardChannels, BoardDetail, BoardStep, BuildMethod, ConsoleTail, DebugPath, DebugResult, DiscoveryContext, DiscoveryMethod, LabPorts, LabSettings, BootMark, Lease, FlashPlan, LockResult, LogResult, Market, MarketListing, MarketSearch, MarketTarget, Run, RunLog, SendResult, SerialConfigResult, SerialConfigState, State,
+  BoardChannels, BoardDetail, BoardStep, BuildMethod, ConsoleTail, DebugPath, DebugResult, DiscoveryContext, DiscoveryMethod, DocInfo, DocPage, LabPorts, LabSettings, BootMark, Lease, FlashPlan, LockResult, LogResult, Market, MarketListing, MarketSearch, MarketTarget, Run, RunLog, SendResult, SerialConfigResult, SerialConfigState, State,
 } from './types.ts'
 import { CLIENT_RELEASE_HEADER, clientRelease, RELEASE_BEHIND_HEADER } from './release.ts'
 
@@ -460,6 +460,10 @@ export class BoardsClient {
   }
 
   state() { return this.call<State>('GET', '/api/state') }
+  /** Help pages boardd serves: the release's own, those market modules bring, and those modules reported (`/api/docs`). */
+  docs(module?: string) { return this.call<{ docs: DocInfo[] }>('GET', `/api/docs${module ? `?module=${encodeURIComponent(module)}` : ''}`).then(out => out.docs) }
+  /** One help page by name (`site`, or `<module>/<page>`). */
+  doc(name: string) { return this.call<DocPage>('GET', `/api/docs/${encodeURIComponent(name)}`) }
   markets() { return this.call<Array<Market & { error: string | null }>>('GET', '/api/markets') }
   /** A market searched whole: the images whose name has `q`, and the folders leading to them. */
   marketSearch(market: string, q: string, options: { soc?: string | null, board?: string | null, refresh?: boolean } = {}) {
