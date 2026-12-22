@@ -25,6 +25,9 @@ boardlab help <命令>          # 例如 help flash；一条命令的全部用�
 boardlab help <分组>          # 例如 help boards、help sdk：一组命令的用法
 boardlab help --all           # 全部命令，开头是一行「索引」（命令名和参数），扫一眼找到词再看那一组
 boardlab help --json [<命令>] # 同样内容给程序：{groups:[{id,title,commands:[{name,lines:[{synopsis,about}]}]}]}
+boardlab docs                 # 帮助页和模块上报的机制/开洞说明（按模块分组）
+boardlab docs --module <模块> # 只看一个模块的机制说明
+boardlab docs <模块>/<页>     # 读一页：刷机/启动怎么做、在哪插手、日志在哪、调试示例
 ```
 
 - 报错信息里通常已经写了下一步；先照它做。
@@ -206,6 +209,7 @@ boardlab flash <board> --sdk <sdk> --dry-run                   # 刷机也一样
 - 指定自己编的 FSBL/U-Boot/内核内存启动：`boardlab boot <board> <本机文件>...`（见 [boot.md](boot.md)）。板卡主机上选哪个刷机客户端/设备节点、刷机工具怎么被执行，由后端的 SDK 配方和站点决定，不在 boardlab 里；它们执行了哪些命令看 `history … --verbose --timestamps`，具体机制问 `boardlab guidance --soc <soc>`、`boardlab guidance --sdk <sdk>` 或 `boardlab guidance --dut <board>`。
 - 想停在一个阶段后自己手动操作串口/主机：`boot <board> --sdk <sdk> --break <名字>`；不 reset 直接接着用板子已有的等待态：`boot <board> --no-reset …`。板卡主机上还有哪些命令用 `boardlab help` / `boardlab help <分组>` 看。
 - 单分区、单工具、看会写哪些分区：`flash <board> <包> --plan`、`--partitions a,b`、`--flasher <工具>`；网页上运行日志的「详情」同样带每行时间和工具名。
+- 刷机工具、板卡主机、SDK 配方各自的机制和调试钩子（flasher 选择、阶段、设备节点、日志位置、示例）由它们的模块上报，用 `boardlab docs` 按模块看、`boardlab docs <模块>/<页>` 读。
 
 ## 救砖：板载系统起不来时，从内存起一个 SDK 系统去改它
 

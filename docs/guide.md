@@ -112,6 +112,8 @@ boardd 能做什么由它加载的模块决定：
 
 没装的模块，它的接口、命令和网页上的部分都不存在。`GET /api` 列出所有接口和带来它的模块，别的程序和别的网页都用这套接口；`serve --ui <目录>` 换一个网页，`--no-ui` 只提供 `/api`。
 
+模块可以在 `setup(lab, ctx)` 里用 `ctx.doc({ name, about?, title?, text })` 上报自己的机制/开洞说明（Markdown），boardd 以 `<模块>/<页>` 提供（`GET /api/docs`、`GET /api/docs/<名字>`），用 `boardlab docs` 按模块列出和阅读；模块卸下时它的页一起消失。详见 [help/docs.md](help/docs.md)。
+
 ### 从模块市场装模块
 
 随 boardlab 发的模块之外，还可以从**模块市场**装：一个市场是一个 git 仓库，根上的 `market.json` 列出它提供哪些模块，每个模块是一个目录，入口是它唯一的 `<模块>/index.ts`（默认导出模块对象）。模块市场里的模块是普通的模块：同样在 boardd 配置里写它的名字，同样声明 `inject`/`provide`，同样随 boardd 启动装上。

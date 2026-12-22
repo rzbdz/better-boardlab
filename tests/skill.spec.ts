@@ -159,11 +159,39 @@ describe('the skill on debugging a boot or flash', () => {
     expect(text).toMatch(/--flasher <工具>/)
   })
 
-  it("leaves a backend's own mechanisms to guidance and names no vendor, tool or host path", () => {
+  it("leaves a backend's own mechanisms to guidance, module docs and names no vendor, tool or host path", () => {
     const text = flashDebug()
     expect(text).toMatch(/boardlab guidance --soc <soc>/)
     expect(text).toMatch(/boardlab guidance --sdk <sdk>/)
+    expect(text).toMatch(/boardlab docs/)
+    expect(text).toMatch(/boardlab docs <模块>\/<页>/)
     expect(text).not.toMatch(/goflash|spacemit|\bK3\b/i)
     expect(text).not.toMatch(/ssh \d+\.\d+\.\d+\.\d+/)
+  })
+})
+
+/**
+ * The skill's help section names `boardlab docs`: the help pages modules report (how a flash or boot runs, where its
+ * debug hooks and logs are), by module. The command is generic: no module, tool or host is named here.
+ */
+describe('the skill on module help pages (boardlab docs)', () => {
+  const helpSection = () => {
+    const start = skill.indexOf('## 不知道某个参数怎么用')
+    expect(start, 'the skill has a help section').toBeGreaterThanOrEqual(0)
+    const rest = skill.slice(start + 1)
+    const end = rest.search(/\n## /)
+    return end < 0 ? rest : rest.slice(0, end)
+  }
+
+  it('lists and reads module mechanics docs by module or by page', () => {
+    const text = helpSection()
+    expect(text).toMatch(/boardlab docs --module <模块>/)
+    expect(text).toMatch(/boardlab docs <模块>\/<页>/)
+  })
+
+  it('names no flasher, vendor tool or SoC', () => {
+    const lines = helpSection().split('\n').filter(line => /boardlab docs/.test(line)).join('\n')
+    expect(lines).toMatch(/boardlab docs/)
+    expect(lines).not.toMatch(/goflash|spacemit|boardctrl|\bK3\b/i)
   })
 })
