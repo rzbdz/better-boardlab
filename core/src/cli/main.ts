@@ -13,6 +13,7 @@ import { splitTarget, TokenStore, write, type Command, type CommandContext, type
 import { agentIdentity, identityHint } from '../shared/agents.ts'
 import { boardCommands, presentBoards } from './commands/boards.ts'
 import { debugCommands } from './commands/debug.ts'
+import { docCommands } from './commands/docs.ts'
 import { serialCommands } from './commands/serial.ts'
 import { imageCommands } from './commands/images.ts'
 import { labCommands } from './commands/labs.ts'
@@ -42,7 +43,7 @@ function linesOf(group: CommandGroup): string[] {
 const groupId = (group: CommandGroup) => group.id ?? group.commands[0]?.name ?? group.title
 const FOOT = '持有人默认是运行它的 agent 自己（claude:<会话 id>、codex:<id>、copilot:<id>），否则是本机用户 user:$USER；人可以用 --as 或 BOARDS_HOLDER 覆盖，agent 只能用自己的会话。'
 /** Commands that only read: a holder another name uses gets a warning, not the refusal an action gets. */
-const READ_ONLY = new Set(['status', 'list', 'show', 'log', 'logs', 'images', 'firmware', 'help', 'version', 'guidance', 'feedback'])
+const READ_ONLY = new Set(['status', 'list', 'show', 'log', 'logs', 'images', 'firmware', 'help', 'docs', 'version', 'guidance', 'feedback'])
 
 /**
  * The holder commands act as when neither `--as` nor BOARDS_HOLDER says: the agent this process runs in, else the
@@ -204,7 +205,7 @@ export interface Cli {
 export function createCli(distribution: Distribution): Cli {
   presentBoards(distribution.presentation ?? {})
   if (distribution.identity) presentRelease(distribution.identity)
-  const groups = [boardCommands, debugCommands, serialCommands, imageCommands, labCommands, moduleCommands, ...distribution.groups, setupCommands]
+  const groups = [boardCommands, debugCommands, serialCommands, imageCommands, labCommands, moduleCommands, docCommands, ...distribution.groups, setupCommands]
   const commands = new Map<string, Command>(groups.flatMap(group => group.commands.map(command => [command.name, command] as const)))
   // The groups as the CLI knows them now, and as a market's commands extend them once a boardd has said what it has.
   let present = groups
