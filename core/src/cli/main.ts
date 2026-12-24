@@ -43,7 +43,7 @@ function linesOf(group: CommandGroup): string[] {
 const groupId = (group: CommandGroup) => group.id ?? group.commands[0]?.name ?? group.title
 const FOOT = '持有人默认是运行它的 agent 自己（claude:<会话 id>、codex:<id>、copilot:<id>），否则是本机用户 user:$USER；人可以用 --as 或 BOARDS_HOLDER 覆盖，agent 只能用自己的会话。'
 /** Commands that only read: a holder another name uses gets a warning, not the refusal an action gets. */
-const READ_ONLY = new Set(['status', 'list', 'show', 'log', 'logs', 'images', 'firmware', 'help', 'docs', 'version', 'guidance', 'feedback'])
+const READ_ONLY = new Set(['status', 'list', 'show', 'log', 'logs', 'images', 'firmware', 'help', 'docs', 'version', 'guidance', 'feedback', 'files'])
 
 /**
  * The holder commands act as when neither `--as` nor BOARDS_HOLDER says: the agent this process runs in, else the
