@@ -13,8 +13,8 @@ import { Terminal } from '@xterm/xterm'
 import { useEffect, useRef, useState } from 'react'
 import { BootRail } from './bootrail.tsx'
 import { BootMarksAddon, bootMarks, forgetBootMarks, type BootLine, type BootMark } from './boots.ts'
-import { clockOf, createGutter, GAP, nowClock } from './console-time.ts'
-import { CONSOLE_WORDS, consoleErrorText, createConsoleSession, type ConsoleSession } from './console-session.ts'
+import { clockOf, clockOfTime, createGutter, GAP, nowClock } from './console-time.ts'
+import { CONSOLE_WORDS, consoleErrorText, createConsoleSession, type ConsoleOutput, type ConsoleSession, type LineClock } from './console-session.ts'
 
 import type { ConsoleStatus } from './console-session.ts'
 export type { ConsoleStatus } from './console-session.ts'
@@ -322,17 +322,24 @@ function open(board: string, die: string | undefined): Live {
     while (at > 0 && buffer.getLine(at)?.isWrapped) at--
     return at
   }
-  /** One piece the console writes: its bytes, and the clock of the line it ended (null for a blank one or no line). */
-  interface Piece { text: string, clock: string | null, endsLF: boolean, endsCR: boolean }
+  /** The drawn clock of a line's read time, in the console's `HH:MM:SS` form; null when there is no time. */
+  const clockText = (clock: LineClock): string =>
+    clock.at === 'stamp' ? clockOf(clock.stamp) ?? nowClock() : clock.at === 'time' ? clockOfTime(clock.ms) : nowClock()
+  /** One piece the console writes: its bytes, the clock of the line it ended (null for a blank one or no line), and the
+   *  clock of the line it leaves unfinished. */
+  interface Piece { text: string, clock: string | null, live: string | null, endsLF: boolean, endsCR: boolean }
   /** Write a burst as one xterm write (a parse per burst, not per line), then stamp every line the burst ended. */
   const writePieces = (pieces: Piece[]) => {
     if (!pieces.length) return
     const text = pieces.map(piece => piece.text).join('')
+    const last = pieces[pieces.length - 1]!
+    // The line the burst leaves unfinished (if any) keeps the clock of the moment its first bytes were read — the
+    // backend/host read time of the write that began it, not the second the page painted or redrew it.
+    const liveClock = !last.endsLF && !last.endsCR && last.live !== null ? last.live ?? undefined : undefined
     term.write(text, () => {
       const buffer = term.buffer.active
       let nextStart: number | null = null
       const cursorRow = buffer.baseY + buffer.cursorY
-      const last = pieces[pieces.length - 1]!
       if (!last.endsLF && !last.endsCR) nextStart = firstRowOf(cursorRow)
       // The clocks are placed in the order the lines were read (oldest first) into one list, then stamped in one pass:
       // each line on the row of the logical line it ended (a wrapped line keeps its time on its first row).
@@ -352,9 +359,9 @@ function open(board: string, die: string | undefined): Live {
         }
       }
       if (stamps.length) gutter.stampMany(stamps.reverse())
-      // The newest, unfinished line keeps a time that ticks while it is still being written, so it is never the one
-      // line without a time.
-      gutter.live(unfinished())
+      // The unfinished line shows the time it was first read at; a line already open keeps it when later writes add
+      // to it or redraw it.
+      gutter.live(unfinished(), liveClock)
     })
   }
   // Output pieces arriving in one stream event are written together: a burst of a thousand lines is one xterm parse
@@ -372,25 +379,31 @@ function open(board: string, die: string | undefined): Live {
    * bar redrawing its row) is written on its own and its time placed by the cursor where its write left it.
    */
   const batchable = (text: string) => !/[\x1b\x08]/.test(text) && !/\r(?!\n)/.test(text) && !text.startsWith('\n')
-  const receive = ({ text, lines }: { text: string, lines: Array<{ clock: { at: 'now' } | { at: 'stamp', stamp: string } }> }) => {
+  const receive = (output: ConsoleOutput) => {
+    const { text, lines } = output
     const line = lines[0]
-    // Every line gets a margin time, whatever backend carries it. A line the backend replayed from its log already
-    // begins with the time it was read at (`[2026-12-09 10:00:10] …`): the margin reads that same clock off the
-    // line's own stamp, so the two never disagree; a line watched live gets the clock at which the page read it.
-    const clock = line ? (line.clock.at === 'stamp' ? clockOf(line.clock.stamp) ?? nowClock() : nowClock()) : null
+    // Every line gets a margin time, whatever backend carries it: the backend's own stamp when its hello named one and
+    // the line carries it, else the time the backend/host read the bytes (the console stream's `times=1`), else the
+    // page's clock. A replayed line and a live line are timed the same way.
+    const clock = line ? clockText(line.clock) : null
+    const live = output.current ? clockText(output.current) : null
     if (!batchable(text)) {
       flushPending()
+      // A bare carriage return redraws the row the cursor is on: that row is still the open line, with the clock of
+      // the write that just redrew it. A line feed moves to a fresh row, which starts without a clock of its own.
+      const redraw = /\r(?!\n)$/.test(text)
+      const open = output.current ? live ?? undefined : redraw ? clock ?? undefined : undefined
       term.write(text, () => {
         if (clock) {
           const buffer = term.buffer.active
           const row = buffer.baseY + buffer.cursorY
-          gutter.stamp(clock, /\r(?!\n)$/.test(text) ? row : row - 1)
+          gutter.stamp(clock, redraw ? row : row - 1)
         }
-        gutter.live(unfinished())
+        gutter.live(unfinished(), open)
       })
       return
     }
-    const piece: Piece = { text, clock, endsLF: /\n$/.test(text), endsCR: /\r$/.test(text) }
+    const piece: Piece = { text, clock, live, endsLF: /\n$/.test(text), endsCR: /\r$/.test(text) }
     if (pending) pending.push(piece)
     else {
       pending = [piece]

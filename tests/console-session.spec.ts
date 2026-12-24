@@ -43,7 +43,7 @@ let resets = 0
 function open() {
   return createConsoleSession({
     board: 'a board', die: 'die/0',
-    onOutput: piece => { output.push(piece.text); for (const line of piece.lines) timedLines.push([line.show, line.clock.at === 'stamp' ? line.clock.stamp : 'now']) },
+    onOutput: piece => { output.push(piece.text); for (const line of piece.lines) timedLines.push([line.show, line.clock.at === 'stamp' ? line.clock.stamp : line.clock.at === 'time' ? String(line.clock.ms) : 'now']) },
     onStatus: (status, reason) => { statuses.push(status); reasons.push(reason) },
     onReset: () => { resets++ },
     onError: error => errors.push(error),
@@ -77,7 +77,7 @@ describe('console session streams', () => {
   it('uses the board and die URL, keeps one stream, and retries with a bounded backoff', async () => {
     const session = open()
     expect(streams).toHaveLength(1)
-    expect(streams[0]!.url).toBe('api/console?raw=1&board=a%20board&die=die%2F0')
+    expect(streams[0]!.url).toBe('api/console?raw=1&times=1&board=a%20board&die=die%2F0')
     expect(statuses).toEqual(['connecting'])
 
     const delays = [1000, 2000, 4000, 8000, 10_000, 10_000]
@@ -324,14 +324,32 @@ describe('a firmware that paints its own screen', () => {
     session.dispose()
   })
 
-  it('draws the backlog once as boardd gave it, with no per-line time of ours', () => {
+  it('times every backlog line like a live one, dropping the backend stamp prefix the margin now draws', () => {
     const session = open()
     streams[0]!.emit('hello', { boot: 'one', stamp: '^\\[\\d{4}-\\d\\d-\\d\\d (\\d\\d:\\d\\d:\\d\\d)\\] ?' })
     streams[0]!.emit('history', ['[2026-11-05 14:39:11] old', 'unstamped', '', 'kept'])
-    // History is one piece, drawn once: a busy log's replay is thousands of lines, and a piece per line (a write and a
-    // time decoration each) made a page load look like it streamed for ever. The board's own stamps stay in its text.
-    expect(timedLines).toEqual([])
-    expect(output).toEqual(['[2026-11-05 14:39:11] old\r\nunstamped\r\n\r\nkept\r\n'])
+    // Each replayed line gets the clock a live line would: its own stamp where the backend wrote one into it, else the
+    // clock now (no `times=1` time arrived here). The stamp prefix is drawn in the margin, not left in the text.
+    expect(timedLines).toEqual([['old', '14:39:11'], ['unstamped', 'now'], ['kept', 'now']])
+    expect(output).toEqual(['old\r\n', 'unstamped\r\n', '\r\n', 'kept\r\n'])
+    session.dispose()
+  })
+
+  it('takes the time each line was read from the stream (times=1): read time for live and backlog lines alike', () => {
+    vi.setSystemTime(new Date(2026, 11, 9, 10, 0, 30))
+    const session = open()
+    streams[0]!.emit('hello', { boot: 'one', stamp: '^\\[\\d{4}-\\d\\d-\\d\\d (\\d\\d:\\d\\d:\\d\\d)\\] ?', times: true })
+    // A line the host read at 10:00:01 and one from a backend log stamped 09:59:59: each keeps its own time, not the
+    // second the page drew it (10:00:30).
+    streams[0]!.emit('history', [{ line: 'host line', at: new Date(2026, 11, 9, 10, 0, 1).getTime() }, { line: '[2026-12-09 09:59:59] logged', at: null }])
+    expect(timedLines).toEqual([['host line', String(new Date(2026, 11, 9, 10, 0, 1).getTime())], ['logged', '09:59:59']])
+    timedLines.length = 0
+    // Live output arrives as `{ text, at }`: each line ended by a piece carries the read time of the piece that ended
+    // it (what the daemon stamps its log with, at the line end), not the second the page drew it. A line written in
+    // two writes is timed by the write that ended it; its unfinished part carried the earlier write's time.
+    streams[0]!.emit('output', { text: 'first\r\nsecond ', at: new Date(2026, 11, 9, 10, 0, 2).getTime() })
+    streams[0]!.emit('output', { text: 'line\r\n', at: new Date(2026, 11, 9, 10, 0, 3).getTime() })
+    expect(timedLines).toEqual([['first', String(new Date(2026, 11, 9, 10, 0, 2).getTime())], ['second line', String(new Date(2026, 11, 9, 10, 0, 3).getTime())]])
     session.dispose()
   })
 })
@@ -364,14 +382,14 @@ describe('console session backlog recovery', () => {
     streams[0]!.emit('place', { epoch: 'a1', at: 25, lost: null })
     streams[0]!.error()
     await vi.advanceTimersByTimeAsync(1000)
-    expect(streams[1]!.url).toBe('api/console?raw=1&board=a%20board&die=die%2F0&since=a1:25')
+    expect(streams[1]!.url).toBe('api/console?raw=1&times=1&board=a%20board&die=die%2F0&since=a1:25')
     output.length = 0
     streams[1]!.emit('output', 'after disconnect\r\n')
     streams[1]!.emit('place', { epoch: 'a1', at: 41, lost: null })
     streams[1]!.emit('history', [])
     streams[1]!.error()
     await vi.advanceTimersByTimeAsync(1000)
-    expect(streams[2]!.url).toBe('api/console?raw=1&board=a%20board&die=die%2F0&since=a1:41')
+    expect(streams[2]!.url).toBe('api/console?raw=1&times=1&board=a%20board&die=die%2F0&since=a1:41')
     // Nothing came after it: a marker, and no line drawn twice.
     output.length = 0
     streams[2]!.emit('place', { epoch: 'a1', at: 41, lost: null })
@@ -402,10 +420,11 @@ describe('console session backlog recovery', () => {
 
   it('draws the stream as the board sent it, however it is cut into writes — the page writes no stamp and rewrites no byte', () => {
     const session = open()
-    // A backlog line drawn as boardd gave it: its own backend stamp stays in the text, not drawn as a time of ours.
+    // A backlog line's backend stamp moves to the margin (drawn by `console-time.ts`), as a live line's time is; the
+    // board's own words stay in the text.
     streams[0]!.emit('hello', { boot: 'one', stamp: '^\\[\\d{4}-\\d\\d-\\d\\d (\\d\\d:\\d\\d:\\d\\d)\\] ?' })
     streams[0]!.emit('history', ['[2026-11-05 14:39:11] old', 'unstamped'])
-    expect(output.join('')).toBe('[2026-11-05 14:39:11] old\r\nunstamped\r\n')
+    expect(output.join('')).toBe('old\r\nunstamped\r\n')
     output.length = 0
     // A line written in pieces keeps every byte, in order; a carriage return redrawing a row (a progress bar) keeps its
     // own carriage return; a CRLF written in two writes keeps both halves; and a blank line, or a lone screen erase, is

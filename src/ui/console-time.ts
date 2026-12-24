@@ -13,14 +13,15 @@
  * and stamping a row twice (a progress bar redrawing its own row, a reconnect drawing over it) replaces the time rather
  * than piling a second one on top.
  *
- * A line's clock is the time it was read: the page's own clock for the bytes it watched arrive, or — for a line the
- * backend replayed from its log, whose text already begins with the time it was read at (`[2026-12-09 10:00:10] …`) —
- * that same time. The two never disagree, because a replayed line's margin time is read from its own stamp; the inline
- * text is left as it is (hiding it would alter the board's text), and the margin time is drawn beside every line alike.
+ * A line's clock is the moment it was read: the time the host or the backend attached to the bytes that ended it (the
+ * stream's `times=1`), the backend's own stamp when its hello named one and the line carries it (`[2026-12-09 10:00:10]`
+ * in a replayed line, whose prefix is drawn in the margin rather than left in the text), or the page's clock when an
+ * older host gives neither. A replayed line and a live line are timed and drawn the same way.
  *
- * The line still being written — the newest row, often a prompt with no line feed yet — gets a time of its own that
- * ticks each second, so the newest line is never the one without a time. When the line ends, its final time takes the
- * ticking one's place.
+ * The line still being written — the newest row, often a prompt with no line feed yet — shows the moment its first
+ * bytes were read and keeps that until its line end replaces it with the line's final time. A redraw of the same line
+ * (more bytes, a repaint, a scroll) never moves its clock; turning the times off and on again puts back the clock each
+ * line was first given.
  *
  * Drawing is an overlay of the terminal's viewport, not one xterm decoration per line: a console printing a burst of
  * thousands of lines keeps one time per line in a map and paints only the rows on screen, so a line costs a map write
@@ -33,6 +34,14 @@ import type { IDisposable, IMarker, Terminal } from '@xterm/xterm'
 /** A time of day, `HH:MM:SS`. */
 export type Clock = string
 const pad = (n: number) => String(n).padStart(2, '0')
+/**
+ * The clock of a moment, in milliseconds since the epoch (the time the host or the backend read a line), in this
+ * machine's zone. A clock alone carries no date: its line's day is the day it was read.
+ */
+export function clockOfTime(at: number): Clock {
+  const date = new Date(at)
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+}
 /** The clock a backend stamp names: `2026-11-05 14:39:11` and `14:39:11` are both `14:39:11`; nothing else is a clock. */
 export function clockOf(stamp: string): Clock | null {
   const match = /(\d\d):(\d\d):(\d\d)/.exec(stamp)
@@ -40,8 +49,7 @@ export function clockOf(stamp: string): Clock | null {
 }
 /** The clock now, as the page reads a line that arrives without a stamp of the backend's own. */
 export function nowClock(): Clock {
-  const at = new Date()
-  return `${pad(at.getHours())}:${pad(at.getMinutes())}:${pad(at.getSeconds())}`
+  return clockOfTime(Date.now())
 }
 
 /** How many of the most recent lines keep a time: beyond it, scrolling further back shows the output without one. */
@@ -54,8 +62,6 @@ const SIZE = 0.82
 export const GAP = 12
 /** The widest a time gets: what it is measured for, and what the console's margin is made of. */
 const SAMPLE = '00:00:00'
-/** How often the newest line's time moves on, while that line is still being written. */
-const TICK_MS = 1000
 
 /** Times drawn beside the console's rows. */
 export interface Gutter {
@@ -70,11 +76,16 @@ export interface Gutter {
    */
   stampMany(items: ReadonlyArray<{ clock: Clock, row: number }>): void
   /**
-   * The unfinished line at the cursor: its time ticks each second until a line end replaces it with a final one. `at`
-   * is the row the cursor itself is on, in the buffer's own terms (`baseY + cursorY`, as `stamp` takes its row); null
-   * takes the ticking time off (a screen not drawn as lines, a console turned off). Called after every write.
+   * The unfinished line at the cursor: it keeps the clock of the moment its first bytes were read and shows that until
+   * a line end replaces it with a final one. `at` is the row the cursor itself is on, in the buffer's own terms
+   * (`baseY + cursorY`, as `stamp` takes its row); null takes it off (a screen not drawn as lines, a console turned
+   * off). Called after every write.
+   *
+   * `clock` is the clock of the line being written (when the caller knows when its bytes were read): a line already
+   * open keeps the clock it first got — a redraw or another write to the same line does not move it — and a new line
+   * takes the one given. Without `clock` the page's clock now is used, and the same line keeps it until it ends.
    */
-  live(at: number | null): void
+  live(at: number | null, clock?: Clock): void
   /** How wide a time is in this terminal's own font, in px: what the console keeps clear of its first column. A page
    *  that cannot measure text (a test's jsdom) gets a worst-case estimate instead of nothing. */
   width(): number
@@ -93,12 +104,20 @@ export function createGutter(term: Terminal, options: { className?: string } = {
   /** The one marker the line ids hang on: where its line is now. When its line is trimmed or erased, the times go. */
   let anchor: { marker: IMarker, id: number } | null = null
   let anchorOff: IDisposable | undefined
-  /** The ticking time of the unfinished line, when there is one, and the logical row it is drawn on. */
+  /** The time of the unfinished line, when there is one, and the logical row it is drawn on. */
   let ticking: Clock | null = null
   let liveLine: number | null = null
-  /** Where the unfinished line is (the cursor's line), kept so turning the times on can put its ticking time back. */
+  /** Where the unfinished line is (the cursor's line), kept so turning the times on can put its time back. */
   let liveRow: number | null = null
-  let ticker: ReturnType<typeof setInterval> | undefined
+  /**
+   * The unfinished line's line id and the clock it was first read at, as its caller gave it (`live(row, clock)`): a
+   * line still open keeps the time it was read while the view is redrawn or the times are turned back on. Keyed by
+   * line id (`anchor.id + (row - anchor.marker.line)`) so scrollback trims move it with its line.
+   */
+  let liveId: number | null = null
+  let liveClock: Clock | null = null
+  /** Whether `liveClock` is the read time its caller gave, or one the page made up for a line that showed nothing yet. */
+  let clocked = false
   let on = true
   const className = options.className ?? CLASS
 
@@ -183,7 +202,7 @@ export function createGutter(term: Terminal, options: { className?: string } = {
     while (cells.length > rows) cells.pop()!.remove()
     return cells
   }
-  /** The clock shown on buffer row `row` now: the ticking one on the unfinished line, else the line's own. */
+  /** The clock shown on buffer row `row` now: the unfinished line's first read time, else the line's own. */
   const clockAt = (row: number): Clock | null => {
     if (!on) return null
     if (liveLine === row && ticking !== null) return ticking
@@ -221,7 +240,7 @@ export function createGutter(term: Terminal, options: { className?: string } = {
     const height = cellHeight()
     for (let index = 0; index < rows; index++) paint(index, ydisp + index, alt, height)
   }
-  /** Redraw one buffer row if it is on screen (a line stamped, the ticking line moving). */
+  /** Redraw one buffer row if it is on screen (a line stamped, the unfinished line moving). */
   const refreshRow = (row: number) => {
     if (!on) return
     const all = ensure()
@@ -247,23 +266,14 @@ export function createGutter(term: Terminal, options: { className?: string } = {
     while (at > 0 && buffer.getLine(at)?.isWrapped) at--
     return at
   }
-  const stopTicker = () => { if (ticker !== undefined) { clearInterval(ticker); ticker = undefined } }
-  const startTicker = () => {
-    if (ticker !== undefined || typeof setInterval !== 'function') return
-    ticker = setInterval(() => {
-      if (!on || ticking === null || liveLine === null) return
-      ticking = nowClock()
-      refreshRow(liveLine)
-    }, TICK_MS)
-  }
-  /** Put the ticking time on the unfinished line. */
+  const idAt = (row: number): number => anchor ? anchor.id + (row - anchor.marker.line) : row
+  /** Put the clock on the unfinished line: the one it was first given, kept by the line's id. */
   const showLive = () => {
     if (!on || liveRow === null) { hideLive(); return }
     const at = firstRow(liveRow)
     const old = liveLine
     liveLine = at
-    ticking = nowClock()
-    startTicker()
+    if (ticking === null) ticking = liveClock ?? nowClock()
     if (old !== null && old !== at) refreshRow(old)
     refreshRow(at)
   }
@@ -271,7 +281,6 @@ export function createGutter(term: Terminal, options: { className?: string } = {
     const old = liveLine
     ticking = null
     liveLine = null
-    stopTicker()
     if (old !== null) refreshRow(old)
   }
   // The overlay follows the terminal: a parsed write, a scroll, a renderer frame, a resize.
@@ -304,7 +313,7 @@ export function createGutter(term: Terminal, options: { className?: string } = {
             anchorOff = undefined
             anchor = null
             entries.clear()
-            ticking = null; liveLine = null; stopTicker()
+            ticking = null; liveLine = null; liveId = null; liveClock = null; clocked = false
             refreshAll()
           })
         }
@@ -312,6 +321,8 @@ export function createGutter(term: Terminal, options: { className?: string } = {
     }
     if (ticking !== null && liveLine === at) hideLive()
     entries.set(keyOf(at), clock)
+    // A line that is also the open one (a carriage return redrawing its row) keeps its clock in step with the stamp.
+    if (liveId === keyOf(at)) { liveClock = clock; clocked = true }
     // The oldest lines are let go: a console left open does not keep a time for every line it ever read.
     if (entries.size > MAX_TIMES) {
       const first = entries.keys().next()
@@ -326,7 +337,7 @@ export function createGutter(term: Terminal, options: { className?: string } = {
       if (on === next) return
       on = next
       if (!next) {
-        ticking = null; liveLine = null; stopTicker()
+        ticking = null; liveLine = null
         refreshAll()
         return
       }
@@ -342,23 +353,41 @@ export function createGutter(term: Terminal, options: { className?: string } = {
       for (const item of items) put(item.clock, item.row)
       refreshAll()
     },
-    live(at: number | null) {
+    live(at: number | null, clock?: Clock) {
+      if (at === null) { liveRow = null; hideLive(); liveClock = null; liveId = null; clocked = false; return }
+      const row = firstRow(at), id = idAt(row)
+      // A line already open keeps the clock it was first given; a line the write just opened takes the caller's clock,
+      // or the page's clock now when it gave none. A redraw of the same line never moves its clock.
+      if (id !== liveId) {
+        liveId = id
+        // A new line takes the read time the caller gave it; without one (a caller that does not track it) the clock
+        // now, kept as the line's own so turning the times off and on again shows this time, not the second it came on.
+        clocked = clock !== undefined
+        liveClock = clock ?? nowClock()
+        ticking = liveClock
+      } else if (clock !== undefined && !clocked) {
+        // The row was blank when the cursor arrived here (the previous line's line end left it empty); the first
+        // visible bytes on it bring the read time that is the line's own, not the second the previous line ended.
+        clocked = true
+        liveClock = clock
+        ticking = clock
+      }
+      // Otherwise the line is the same logical line as before: a redraw, a repaint, another write before its line
+      // end. Its time stays the one it was first read at, whatever clock a later write brings — that keeps a time
+      // right while the view is busy and after the times are turned off and on again.
       liveRow = at
-      if (at === null) { hideLive(); return }
-      if (!on) { ticking = null; liveLine = null; stopTicker(); return }
+      if (!on) { ticking = null; liveLine = null; return }
       showLive()
     },
     clear() {
       dropAnchor()
       entries.clear()
-      ticking = null; liveLine = null; liveRow = null
-      stopTicker()
+      ticking = null; liveLine = null; liveRow = null; liveId = null; liveClock = null
       refreshAll()
     },
     dispose() {
       for (const off of offs.splice(0)) off?.dispose?.()
-      stopTicker()
-      ticking = null; liveLine = null; liveRow = null
+      ticking = null; liveLine = null; liveRow = null; liveId = null; liveClock = null
       dropAnchor()
       entries.clear()
       container?.remove()

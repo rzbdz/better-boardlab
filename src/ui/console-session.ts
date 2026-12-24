@@ -2,20 +2,27 @@
 import { api } from './api.ts'
 export type ConsoleStatus = 'connecting' | 'live' | 'closed' | 'retry'
 
+/**
+ * When a line was read, as the page knows it: the backend's own stamp when its hello named one and the line carries it
+ * (`stamp`), the moment the host or backend read the bytes (`time`, milliseconds since the epoch), or the page's clock
+ * when neither was given (`now`, an older boardd).
+ */
+export type LineClock = { at: 'now' } | { at: 'stamp', stamp: string } | { at: 'time', ms: number }
+
 /** One piece of what the screen gets: the board's bytes, and the lines they ended (with the clock each was read at). */
 export interface ConsoleOutput {
   /** The bytes, exactly as the board sent them. */
   text: string
   /**
-   * A line the bytes ended, and the clock it was read at — the backend's own stamp when its hello said how to read one,
-   * else the clock the page read the bytes. The page draws it beside the line's row once the bytes are parsed
-   * (`console-time.ts`), never into them. A blank line, or a redraw of nothing, is not here.
-   *
-   * A line the backend replayed from its log carries its own stamp in its text (`[2026-12-09 10:00:10] …`, the bytes
-   * the backend sent; the page does not move them), and the clock here is the same time. The margin reads it, so the
-   * page's time and the line's own text agree; the inline text stays, because the board's text is the board's.
+   * A line the bytes ended, and the clock it was read at. The page draws it beside the line's row once the bytes are
+   * parsed (`console-time.ts`), never into them. A blank line, or a redraw of nothing, is not here.
    */
-  lines: Array<{ clock: { at: 'now' } | { at: 'stamp', stamp: string }, show: string }>
+  lines: Array<{ clock: LineClock, show: string }>
+  /**
+   * A piece that does not end a line (the line still being written): the clock of that line, null when the bytes so
+   * far show nothing (a blank row, escape sequences only). Absent for a piece that ends its line.
+   */
+  current?: LineClock | null
 }
 export interface ConsoleSessionOptions {
   board: string
@@ -65,15 +72,15 @@ const INPUT_BATCH_MS = 8
 const text = (error: unknown) => error instanceof Error ? error.message : String(error)
 /** Whether a line shows anything: a blank line, or one of only a firmware's escape sequences, shows nothing to time. */
 const hasText = (line: string) => line.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').replace(/[\r\n]/g, '').trim() !== ''
-/** A carriage return that redraws the row it is on (a progress bar, a countdown) ends a line too: the line was read now. */
-const REDRAW = /\r(?!\n)/
 
 export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSession {
   const { board, die, onOutput, onStatus, onError, onReset } = options
   // Where boardd left this viewer: what its last stream said it had been given. A reconnect asks for what came after
   // it (`since=`), so output printed twice, or scrolled out of the backlog, cannot be repeated or missed.
   let place: { epoch: string, at: number } | null = null
-  const address = () => `api/console?raw=1&board=${encodeURIComponent(board)}${die ? `&die=${encodeURIComponent(die)}` : ''}${place ? `&since=${place.epoch}:${place.at}` : ''}`
+  // `times=1`: boardd hands each line the moment it (or the backend, where the backend knows it) read the bytes, so
+  // the times the page draws are when the line was read — not the second a busy browser got around to painting it.
+  const address = () => `api/console?raw=1&times=1&board=${encodeURIComponent(board)}${die ? `&die=${encodeURIComponent(die)}` : ''}${place ? `&since=${place.epoch}:${place.at}` : ''}`
   let source: EventSource | null = null
   let status: ConsoleStatus = 'connecting'
   let shown = false, disposed = false, attempts = 0
@@ -97,9 +104,11 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
   let pending = '', inputTimer: ReturnType<typeof setTimeout> | undefined
   let chain = Promise.resolve()
   // Whether the line being drawn has already shown something (one time per line, however many writes it arrives in),
-  // and the text of that unfinished line (for the backend's own stamp, which frames the whole line).
+  // the text of that unfinished line (for the backend's own stamp, which frames the whole line), and when its first
+  // visible bytes were read.
   let inLine = false
   let inLineText = ''
+  let inLineAt: number | undefined
 
   const report = (error: unknown) => {
     if (disposed) return
@@ -156,7 +165,7 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
    * line written in several writes is timed by the write that ends it, and a blank line or a redraw of nothing is drawn
    * without one. `inLine` is a line already begun (it showed something in an earlier write).
    */
-  const draw = (data: string): ConsoleOutput[] => {
+  const draw = (data: string, readAt?: number): ConsoleOutput[] => {
     if (!data) return []
     const pieces: ConsoleOutput[] = []
     let out = ''
@@ -164,13 +173,16 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
     let at = 0
     let shows = inLine
     let text = inLineText
+    let lineAt = inLine ? inLineAt : undefined
     const flush = (piece: string, ends: boolean) => {
       out += piece
       // Whether this piece shows anything: an escape sequence, a carriage return or a line feed does not.
       text += piece.replace(/[\r\n]/g, '')
       if (hasText(piece.replace(/[\r\n]/g, ''))) shows = true
       if (!ends) return
-      if (shows) lines.push({ clock: stampOf(text), show: text })
+      // The line was read at the moment its line end arrived (what the backend's daemon uses for its log), or by the
+      // backend's own stamp when the backend wrote one into the line.
+      if (shows) lines.push({ clock: stampOf(text, readAt), show: text })
       // Each line end closes a piece: what the screen gets next is written after this one's time is placed.
       pieces.push({ text: out, lines })
       out = ''
@@ -178,6 +190,7 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
       shows = false
       inLine = false
       text = ''
+      lineAt = undefined
     }
     // The stream is drawn as it came: no erase folded into a line, no cursor rewrite. Each line end is timed once.
     for (const match of data.matchAll(/\r\n|\r(?!\n)|\n/g)) {
@@ -186,55 +199,72 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
       at = end
     }
     flush(data.slice(at), false)
-    if (out) pieces.push({ text: out, lines })
+    // The line the write leaves unfinished: its first visible bytes were read when the line began (this write when it
+    // began here, the earlier write's time when the line started before it).
+    if (out) pieces.push({ text: out, lines, current: shows ? stampOf(text, lineAt ?? readAt) : null })
     // A line the write leaves unfinished is still being written only if it already shows something; a blank partial
     // line (no more than escape sequences so far) is still a blank row, not a line begun.
-    if (!/[\r\n]$/.test(data)) inLine = shows
+    if (!/[\r\n]$/.test(data)) {
+      inLine = shows
+      if (shows && lineAt === undefined) lineAt = readAt
+    }
     inLineText = text
+    inLineAt = lineAt
     return pieces
   }
-  /** The clock a line was read at: the backend's own stamp where the hello said how it stamps, else the clock now. */
-  function stampOf(line: string): ConsoleOutput['lines'][number]['clock'] {
+  /**
+   * The clock a line was read at: the backend's own stamp where the hello said how it stamps and the line carries one,
+   * else the moment the backend or host read the bytes (`readAt`, from `times=1`), else the page's clock now.
+   */
+  function stampOf(line: string, readAt?: number): LineClock {
     const match = LOG_STAMP?.exec(line)
-    return match?.[1] ? { at: 'stamp', stamp: match[1] } : { at: 'now' }
+    if (match?.[1]) return { at: 'stamp', stamp: match[1] }
+    return typeof readAt === 'number' ? { at: 'time', ms: readAt } : { at: 'now' }
   }
   /**
-   * The backlog, drawn as it is: boardd's lines are what the board printed (a live journal is line by line, a boot log
-   * is line by line), and each is timed as it is drawn — the backend's own stamp where it stamped the line, else the
-   * time of the stamped line before it, so a boot shows the clock of its reads rather than the second the page
-   * happened to reconnect. A line that shows nothing is drawn and not timed.
+   * The backlog, one piece per line: each line carries the same clock a live line would — the backend's own stamp
+   * where it wrote one into the line, else the time the host or backend read it (`times=1`), else the clock now. The
+   * backend's stamp prefix is dropped from the text and drawn in the margin instead, so a replayed line and a live
+   * line look alike (the logs tab reads its lines the same way).
    *
-   * Each line's time travels with its own line end: the text is cut exactly as live output is (`draw`), so every line
-   * is a piece of its own and gets its own time. Handing the whole backlog as one piece timed only its first line, and
-   * every other line of what a person opens a busy console on had no time beside it.
+   * Each line is its own piece, but they arrive together and are written in one xterm write (`console.tsx` batches a
+   * burst of pieces), so a busy log's replay is still one parse and one overlay pass.
    */
-  const backfill = (lines: readonly string[]): ConsoleOutput => {
-    // The whole backlog is one piece, written once: a busy log's replay is thousands of lines, and cutting it into a
-    // piece per line (one xterm write and one decoration each) made a page load look like the console was streaming
-    // forever. History is drawn as it is; the times are for what is read live (`draw`), where a piece is a line.
-    const out: ConsoleOutput['lines'] = []
-    return { text: lines.join('\r\n') + (lines.length ? '\r\n' : ''), lines: out }
+  const backfill = (lines: ReadonlyArray<{ line: string, at?: number }>): ConsoleOutput[] => {
+    const pieces: ConsoleOutput[] = []
+    for (const item of lines) {
+      const match = LOG_STAMP?.exec(item.line)
+      const clock: LineClock = match?.[1] ? { at: 'stamp', stamp: match[1] } : item.at !== undefined ? { at: 'time', ms: item.at } : { at: 'now' }
+      const shown = match ? item.line.slice(match[0].length) : item.line
+      pieces.push({ text: `${shown}\r\n`, lines: hasText(shown) ? [{ clock, show: shown }] : [] })
+    }
+    return pieces
   }
   /** Text on the screen: the page's notice as it is; a line of the board's, cut at its line ends so each is timed. */
-  const write = (data: string, ofBoard = true) => {
+  const write = (data: string, ofBoard = true, readAt?: number) => {
     if (!data) return
     if (!ofBoard) { onOutput({ text: data, lines: [] }); return }
-    for (const piece of draw(data)) onOutput(piece)
+    for (const piece of draw(data, readAt)) onOutput(piece)
   }
   /** A notice of the page's own: why the stream ended, a console brought up to date. */
   const note = (said: string) => write(said, false)
 
   function history(event: Event) {
     const value = read(event)
-    if (!Array.isArray(value) || !value.every((line: unknown) => typeof line === 'string')) {
+    // With `times=1` boardd sends each line with when it read it (`{ line, at }`); an older boardd sends the lines as
+    // they are, and the page falls back to the backend's own stamp in their text, or to its clock now.
+    const valid = Array.isArray(value) && value.every((item: unknown) => typeof item === 'string' || (item !== null && typeof item === 'object' && typeof (item as { line?: unknown }).line === 'string'))
+    if (!valid) {
       report(new Error('Invalid console history'))
       return
     }
-    const lines = value as string[]
+    const lines = (value as Array<string | { line: string, at?: unknown }>).map(item => typeof item === 'string'
+      ? { line: item }
+      : { line: item.line, ...(typeof item.at === 'number' ? { at: item.at } : {}) })
     // What boardd sent is exactly what came after this viewer's place — nothing when nothing did — and `place` (the
     // `place` event, which comes with it) is where it leaves the viewer: none of it is guessed from the text.
-    const missed = lines.length > 0 && lines[lines.length - 1] === '' ? lines.slice(0, -1) : lines
-    // The backlog is one piece, drawn once (see `backfill`): history keeps no per-line time, so it costs one write.
+    const missed = lines.length > 0 && lines[lines.length - 1]!.line === '' ? lines.slice(0, -1) : lines
+    // One piece per backlog line, each with its own time (see `backfill`); they are batched into one write by the page.
     const body = backfill(missed)
     // The watch this stream came from. A boardd restart, or a watch dropped and made again, gives the viewer a new place:
     // that watch replayed its whole log, not "what came after where you were". Drawing the replay after the screen
@@ -244,15 +274,15 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
     const epoch = pendingPlace?.epoch ?? null
     const fresh = shown && epoch !== null && handed !== null && epoch !== handed
     if (!shown) {
-      if (body.text) onOutput(body)
+      for (const piece of body) onOutput(piece)
       shown = true
     } else if (fresh) {
       onReset()
       note(`\x1b[2m[${restarted ? `${RESTART_REASON}，` : ''}串口重新连接，从头重画了最近的 ${missed.length} 行]\x1b[0m\r\n`)
-      if (body.text) onOutput(body)
+      for (const piece of body) onOutput(piece)
     } else {
       note(`\r\n\x1b[2m[${restarted ? `${RESTART_REASON}，` : ''}串口重新连接${missed.length ? `，补上断开期间的 ${missed.length} 行` : ''}]\x1b[0m\r\n`)
-      if (body.text) onOutput(body)
+      for (const piece of body) onOutput(piece)
     }
     if (epoch !== null) handed = epoch
     pendingPlace = null
@@ -270,6 +300,7 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
     // A new stream is a new screen: a line the last one left half-said is not this one's.
     inLine = false
     inLineText = ''
+    inLineAt = undefined
     setStatus(shown ? 'retry' : 'connecting')
     const stream = new EventSource(address())
     source = stream
@@ -307,9 +338,12 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
       if (!active()) return
       heard(stream)
       const value = read(event)
-      if (typeof value !== 'string') { if (value !== undefined) report(new Error('Invalid console output')); return }
-      write(value)
-      if (place) place = { ...place, at: place.at + new TextEncoder().encode(value).length }
+      // With `times=1` a piece is `{ text, at }`, the moment the backend or host read those bytes; an older boardd
+      // sends the text alone.
+      const piece = typeof value === 'string' ? { text: value } : value !== null && typeof value === 'object' && typeof (value as { text?: unknown }).text === 'string' ? value as { text: string, at?: unknown } : null
+      if (!piece) { if (value !== undefined) report(new Error('Invalid console output')); return }
+      write(piece.text, true, typeof piece.at === 'number' ? piece.at : undefined)
+      if (place) place = { ...place, at: place.at + new TextEncoder().encode(piece.text).length }
     })
     stream.addEventListener('closed', event => {
       if (!active()) return
