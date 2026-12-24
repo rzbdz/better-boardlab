@@ -729,6 +729,9 @@ export type BoardEvent = CoreEvent | ({ type: string } & Record<string, unknown>
 /** A lab host's ports that no board uses yet. */
 export interface LabSlots { host: string, consoles: Array<{ id: string, label: string }>, usb: Array<{ id: string, label: string }> }
 
+/** boardd's file store as `GET /api/files/usage` says: bytes kept and arriving, the bound past which the least used go, the disk's free space. */
+export interface FilesUsage { used: number, files: number, pending: number, max: number, free: number | null, keepDays: number }
+
 /** One input a backend's discovery method needs; a choice's options are the backend's own. */
 export interface DiscoveryField {
   id: string

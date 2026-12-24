@@ -1,5 +1,5 @@
-import { createServer } from 'node:http'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { createServer, request as httpRequest } from 'node:http'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -219,5 +219,65 @@ describe('a run whose connection drops', () => {
       const client = new BoardsClient(socket)
       await expect(client.flashPackage('b1', { url: 'https://images.test/pkg.zip' })).rejects.toThrow(/socket hang up|ECONNRESET/)
     } finally { server.close(); rmSync(dir, { recursive: true, force: true }) }
+  })
+})
+
+describe('sending a file when boardd has no room', () => {
+  /** The same client against a boardd that answers usage and tickets, with a copy that fails the way a full disk does. */
+  async function lab(answer: { usage: unknown, copyFails?: string }) {
+    const dir = mkdtempSync(join(tmpdir(), 'boardlab-client-'))
+    const socket = join(dir, 'boardd.sock')
+    const seen: Array<{ path: string, body: Record<string, unknown> }> = []
+    const server = createServer((request, response) => {
+      let text = ''
+      request.on('data', chunk => { text += chunk })
+      request.on('end', () => {
+        const body = text ? JSON.parse(text) as Record<string, unknown> : {}
+        seen.push({ path: request.url!, body })
+        response.writeHead(200, { 'Content-Type': 'application/json' })
+        if (request.url === '/api/files/usage') return void response.end(JSON.stringify(answer.usage))
+        if (request.url === '/api/files/ticket') return void response.end(JSON.stringify({ id: 'a'.repeat(32), path: '/files/.incoming/x/Image.itb' }))
+        if (request.url === '/api/files/adopt') return void response.end(JSON.stringify({ sha256: body.sha256 }))
+        if (request.url?.startsWith('/api/files/')) return void response.end(JSON.stringify({ present: false }))
+        response.end('{}')
+      })
+    })
+    await new Promise<void>(resolve => server.listen(socket, resolve))
+    const client = new BoardsClient({
+      label: 'ssh://lab.example', kind: 'ssh',
+      request: (method, path, headers) => httpRequest({ socketPath: socket, method, path, headers }),
+      copyFile: async () => { if (answer.copyFails) throw new Error(answer.copyFails) },
+    }, 'user:alice')
+    const file = join(dir, 'Image.itb')
+    writeFileSync(file, Buffer.alloc(4096, 1))
+    return { client, file, seen, close: () => { server.close(); rmSync(dir, { recursive: true, force: true }) } }
+  }
+
+  it('sends the file size with the ticket, so boardd can refuse a file the store could not hold before any copy', async () => {
+    const { client, file, seen, close } = await lab({ usage: { used: 0, files: 0, pending: 0, max: 20 * 2 ** 30, free: 100 * 2 ** 30, keepDays: 3 } })
+    try {
+      await client.sendFile(file)
+      expect(seen.find(item => item.path === '/api/files/ticket')!.body).toMatchObject({ name: 'Image.itb', size: 4096 })
+    } finally { close() }
+  })
+
+  it('tells a copy that failed on a full disk from one that failed for another reason', async () => {
+    // The reporter saw only sftp's "Failure": when the disk beside the store has no room for the file, say so. (feedback #131)
+    const full = await lab({ usage: { used: 1000, files: 1, pending: 0, max: 20 * 2 ** 30, free: 1024, keepDays: 3 }, copyFails: "Couldn't write to remote file \"/files/.incoming/x/Image.itb\": Failure" })
+    try {
+      await expect(full.client.sendFile(full.file)).rejects.toThrow(/磁盘满了或快满了：要传 4 KiB，磁盘只剩 1 KiB.*boardlab files/)
+    } finally { full.close() }
+    // Plenty of room, yet the copy failed: the copy's own words stand, with no made-up disk story.
+    const roomy = await lab({ usage: { used: 0, files: 0, pending: 0, max: 20 * 2 ** 30, free: 100 * 2 ** 30, keepDays: 3 }, copyFails: 'Permission denied' })
+    try {
+      await expect(roomy.client.sendFile(roomy.file)).rejects.toThrow(/^把 .* 传到 boardd 所在机器失败：Permission denied$/)
+    } finally { roomy.close() }
+  })
+
+  it('names the store bound instead of the disk when the file is larger than files.maxBytes', async () => {
+    const bounded = await lab({ usage: { used: 0, files: 0, pending: 0, max: 1024, free: 100 * 2 ** 30, keepDays: 3 }, copyFails: 'Failure' })
+    try {
+      await expect(bounded.client.sendFile(bounded.file)).rejects.toThrow(/超过了 boardd 文件库的上限.*files\.maxBytes/)
+    } finally { bounded.close() }
   })
 })

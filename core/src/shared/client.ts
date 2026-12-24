@@ -10,7 +10,7 @@ import { Duplex } from 'node:stream'
 import { homedir } from 'node:os'
 import { basename, join } from 'node:path'
 import type {
-  BoardChannels, BoardDetail, BoardStep, BuildMethod, ConsoleTail, DebugPath, DebugResult, DiscoveryContext, DiscoveryMethod, DocInfo, DocPage, LabPorts, LabSettings, BootMark, Lease, FlashPlan, LockResult, LogResult, Market, MarketListing, MarketSearch, MarketTarget, Run, RunLog, SendResult, SerialConfigResult, SerialConfigState, State,
+  BoardChannels, BoardDetail, BoardStep, BuildMethod, ConsoleTail, DebugPath, DebugResult, DiscoveryContext, DiscoveryMethod, DocInfo, DocPage, FilesUsage, LabPorts, LabSettings, BootMark, Lease, FlashPlan, LockResult, LogResult, Market, MarketListing, MarketSearch, MarketTarget, Run, RunLog, SendResult, SerialConfigResult, SerialConfigState, State,
 } from './types.ts'
 import { CLIENT_RELEASE_HEADER, clientRelease, RELEASE_BEHIND_HEADER } from './release.ts'
 
@@ -302,9 +302,10 @@ export class BoardsClient {
   /** Copy a whole file with scp (or a link on the same machine), then have boardd check and adopt it. */
   private async sendCopy(path: string, sha256: string): Promise<void> {
     const copy = this.transport.copyFile!
+    const size = statSync(path).size
     let ticket: { id: string, path: string }
     try {
-      ticket = await this.call<{ id: string, path: string }>('POST', '/api/files/ticket', { sha256, name: basename(path) })
+      ticket = await this.call<{ id: string, path: string }>('POST', '/api/files/ticket', { sha256, name: basename(path), size })
     } catch (error) {
       if (error instanceof BoardsApiError && error.status === 404) throw new BoardsApiError(400, 'boardd 太旧，没有 scp 上传接口：升级 boardd，或给一个 http(s) 链接', null)
       throw error
@@ -312,7 +313,9 @@ export class BoardsClient {
     try {
       await copy(path, ticket.path)
     } catch (error) {
-      throw new BoardsApiError(503, `把 ${path} 传到 boardd 所在机器失败：${(error as Error).message}`, 'unavailable')
+      // The copy's own message (sftp's "Failure") says little: when the disk beside the store is full, say that instead.
+      const why = await this.copyFailure(path, size, error)
+      throw new BoardsApiError(503, `把 ${path} 传到 boardd 所在机器失败：${why}`, 'unavailable')
     }
     try {
       await this.call<{ sha256: string }>('POST', '/api/files/adopt', { id: ticket.id, sha256, name: basename(path) })
@@ -321,6 +324,24 @@ export class BoardsClient {
       throw new BoardsApiError(400, `boardd 没有接收 ${path}：${(error as Error).message}`, null)
     }
   }
+
+  /** Why a copy to boardd's machine failed: the copy's own words, with the store's and disk's state when there is no room. */
+  private async copyFailure(path: string, size: number, error: unknown): Promise<string> {
+    const said = (error as Error).message || String(error)
+    let usage: FilesUsage | null = null
+    try { usage = await this.call<FilesUsage>('GET', '/api/files/usage') } catch {}
+    if (!usage) return said
+    const mb = (bytes: number) => bytes >= 1 << 30 ? `${(bytes / (1 << 30)).toFixed(1)} GiB` : bytes >= 1 << 20 ? `${(bytes / (1 << 20)).toFixed(1)} MiB` : bytes >= 1024 ? `${Math.round(bytes / 1024)} KiB` : `${bytes} B`
+    // The store's bound is the store's to hold, whatever the disk has; otherwise only when the disk is genuinely tight:
+    // one more copy of this file would not fit, or under 64 MiB is left at all.
+    if (size > usage.max) return `${said}；文件 ${mb(size)} 超过了 boardd 文件库的上限 ${mb(usage.max)}（设置 files.maxBytes）`
+    if (usage.free === null) return said
+    if (usage.free >= size && usage.free >= 64 * 1024 * 1024) return said
+    return `${said}；boardd 所在机器的磁盘满了或快满了：要传 ${mb(size)}，磁盘只剩 ${mb(usage.free)}（用 boardlab files 看文件仓库，释放磁盘空间后再试）`
+  }
+
+  /** boardd's file store: what it holds against its bound and what the disk under it has left. */
+  filesUsage(): Promise<FilesUsage> { return this.call<FilesUsage>('GET', '/api/files/usage') }
 
   /** A command run by boardd's own CLI for this holder (for commands this client does not know). */
   async proxy(args: string[], json: boolean, onOutput: (stream: 'stdout' | 'stderr', text: string) => void) {

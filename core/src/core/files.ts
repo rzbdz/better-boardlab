@@ -11,6 +11,7 @@ import { pipeline } from 'node:stream/promises'
 import { basename, join } from 'node:path'
 import { BoardError } from './errors.ts'
 import type { Kernel } from './kernel.ts'
+import type { FilesUsage } from '../shared/types.ts'
 
 const KEEP_MS = 3 * 86_400_000
 /** How much the store keeps when `files.maxBytes` does not say: the files used longest ago go first past it. */
@@ -146,10 +147,18 @@ export class Files {
    * itself; only the small ticket and adopt requests go through boardd, so a 200 MB image never enters Node's request
    * body. The directory lives under the file store, so adopting is an atomic rename after the hash check.
    */
-  ticket(sha256: string, name: string): { id: string, path: string } {
+  ticket(sha256: string, name: string, size?: number | null): { id: string, path: string } {
     if (!this.dir) throw new BoardError('invalid', '这个 boardd 不接收文件')
     if (!SHA256.test(sha256)) throw new BoardError('invalid', `sha256 不对：${sha256}`)
     this.expire()
+    // The bytes are copied beside the store, not through boardd: when the client says how large they are, a file the
+    // store or the disk could never hold is refused before the copy, with the reason, not left to fail as "Failure".
+    if (size !== undefined && size !== null) {
+      if (!Number.isInteger(size) || size <= 0) throw new BoardError('invalid', `文件大小不对：${size}`)
+      const { max, free } = this.usage()
+      if (size > max) throw new BoardError('invalid', `文件太大：${size} 字节，boardd 的文件库最多放 ${max} 字节（设置 files.maxBytes）`)
+      if (free !== null && size > free) throw new BoardError('invalid', `boardd 所在机器的磁盘不够：文件 ${size} 字节，只剩 ${free} 字节`)
+    }
     const id = randomUUID().replaceAll('-', '')
     const incoming = join(this.dir, '.incoming')
     // The ssh uploader is a different local user from boardd: its group may write (the deployment gives
@@ -314,7 +323,7 @@ export class Files {
    * How much the store holds: kept files, and unfinished uploads and copies. `max` is the bound `bound` keeps it under
    * (the `files.maxBytes` setting), and `free` what the disk under it has left.
    */
-  usage(): { used: number, files: number, pending: number, max: number, free: number | null, keepDays: number } {
+  usage(): FilesUsage {
     const max = this.maxBytes()
     if (!this.dir || !existsSync(this.dir)) return { used: 0, files: 0, pending: 0, max, free: null, keepDays: KEEP_MS / 86_400_000 }
     let used = 0, files = 0, pending = 0

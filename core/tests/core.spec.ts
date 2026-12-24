@@ -2093,6 +2093,10 @@ describe('files copied over scp', () => {
     // A file the client never copied is refused too.
     const missing = await call(svc, '/api/files/ticket', 'user:alice', { sha256: sha('missing'), name: 'y.img' }) as { id: string, path: string }
     await expect(call(svc, '/api/files/adopt', 'user:alice', { id: missing.id, sha256: sha('missing'), name: 'y.img' })).rejects.toThrow(/没有到/)
+    // A file the store could never keep is refused at the ticket, before a byte is copied over sftp (feedback #131).
+    svc.kernel.setSetting('files.maxBytes', '1000')
+    await expect(call(svc, '/api/files/ticket', 'user:alice', { sha256: sha('big'), name: 'big.bin', size: 1001 })).rejects.toThrow(/文件太大/)
+    await expect(call(svc, '/api/files/ticket', 'user:alice', { sha256: sha('bad'), name: 'bad.bin', size: 0 })).rejects.toThrow(/大小不对/)
   })
 
   it('an ssh client copies with scp, so no large body passes through boardd', async () => {

@@ -450,7 +450,7 @@ export function coreEndpoints(lab: BoardLab): Endpoint[] {
     },
     {
       method: 'POST', path: '/api/files/ticket', about: '给 scp 一个上传路径：客户端把文件直接复制到那个路径，再调 /api/files/adopt；大文件不经 boardd 的请求体',
-      handle: ({ body }) => lab.files.ticket(required(body.sha256, 'sha256'), typeof body.name === 'string' ? body.name : 'file'),
+      handle: ({ body }) => lab.files.ticket(required(body.sha256, 'sha256'), typeof body.name === 'string' ? body.name : 'file', typeof body.size === 'number' ? body.size : null),
     },
     {
       method: 'POST', path: '/api/files/adopt', about: '校验客户端 scp 到上传路径的文件（id、sha256、name），通过后按 sha256 存下',
