@@ -24,19 +24,23 @@ class Flaky implements Backend {
   closers: Array<(reason: string) => void> = []
   relay: Backend['relay'] = { reset: async () => {}, enterDownload: async () => {} }
   download: Backend['download'] = { stage: async () => '', present: async () => false }
-  /** The test writes output into the console, through the session the watch opened. */
-  say(data: string) { this.writers.forEach(fn => fn(Buffer.from(data, 'utf8'))) }
-  private readonly writers: Array<(data: Buffer) => void> = []
+  /** The test writes output into the console, through the session the watch opened; `at` is when the backend read it. */
+  say(data: string, at?: number) { this.writers.forEach(fn => fn(Buffer.from(data, 'utf8'), at)) }
+  /** Its backlog lines, and the read time of each where the backend knows one. */
+  history = ['boot']
+  historyAt: Array<number | null> | undefined
+  private readonly writers: Array<(data: Buffer, at?: number) => void> = []
   serial: Backend['serial'] = {
     open: async () => {
       this.opens++
       if (!this.working) throw new Error('serial adapter unplugged')
       const closes: Array<(reason: string) => void> = []
       this.closers.push(reason => closes.forEach(fn => fn(reason)))
-      const outputs = new Set<(data: Buffer) => void>()
-      this.writers.push(data => outputs.forEach(fn => fn(data)))
+      const outputs = new Set<(data: Buffer, at?: number) => void>()
+      this.writers.push((data, at) => outputs.forEach(fn => fn(data, at)))
       const session: ConsoleSession = {
-        hello: { alias: 'b', device: null, baud: 115200, transport: 'test', ...(this.stamp ? { stamp: this.stamp } : {}) }, history: ['boot'],
+        hello: { alias: 'b', device: null, baud: 115200, transport: 'test', ...(this.stamp ? { stamp: this.stamp } : {}) }, history: this.history,
+        ...(this.historyAt ? { historyAt: this.historyAt } : {}),
         send: () => {}, onOutput: fn => { outputs.add(fn); return () => outputs.delete(fn) }, onClose: fn => { closes.push(fn) }, close: () => {},
       }
       return session
@@ -372,6 +376,32 @@ describe('a console line\'s receive time', () => {
       backend.say('later\n')
       while (!text.includes('event: output')) text += new TextDecoder().decode((await reader.read()).value)
       expect(text).toContain(`event: output\ndata: ${JSON.stringify({ text: 'later\n', at: clock })}`)
+      // A backend that knows when it read the bytes (its own daemon's clock) has that time in the event and the watch,
+      // not the moment boardd received them.
+      clock += 5_000
+      const readAt = clock - 4_000
+      backend.say('read by backend\n', readAt)
+      while (!text.includes('read by backend')) text += new TextDecoder().decode((await reader.read()).value)
+      expect(text).toContain(`event: output\ndata: ${JSON.stringify({ text: 'read by backend\n', at: readAt })}`)
+      await reader.cancel()
+    } finally { await running.close() }
+  })
+
+  it('reads the time of a backend log\'s lines from the backend\'s own stamp when it gave no host time', async () => {
+    let clock = Date.UTC(2026, 11, 9, 12, 0, 0)
+    const { svc, backend } = lab(() => clock)
+    backend.working = true
+    backend.stamp = '^\\[(\\d{4}-\\d\\d-\\d\\d \\d\\d:\\d\\d:\\d\\d)\\] ?'
+    backend.history = ['[2026-12-09 11:00:02] offline line']
+    const port = 44000 + Math.floor(Math.random() * 1000)
+    const running = await serve(svc, { port, socketPath: join(dir, 'stamp.sock'), uiDir: null })
+    try {
+      const live = await fetch(`http://127.0.0.1:${port}/api/console?board=b&raw=1&times=1`, { headers: { Accept: 'text/event-stream' } })
+      const reader = live.body!.getReader()
+      let text = ''
+      while (!text.includes('event: place')) text += new TextDecoder().decode((await reader.read()).value)
+      // The line was read at 11:00:02 by the backend's own stamp, not at the second the watch opened (12:00:00).
+      expect(text).toContain(`event: history\ndata: ${JSON.stringify([{ line: '[2026-12-09 11:00:02] offline line', at: new Date(2026, 11, 9, 11, 0, 2).getTime() }])}`)
       await reader.cancel()
     } finally { await running.close() }
   })

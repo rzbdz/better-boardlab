@@ -21,7 +21,12 @@ export interface ConsoleSession {
    */
   historyAt?: Array<number | null>
   send(data: string | Uint8Array): void
-  onOutput(listener: (data: Buffer) => void): () => void
+  /**
+   * The bytes the board printed. `at` says when the backend read them (milliseconds since the epoch), where the
+   * backend knows — a backend whose daemon stamps each chunk with its own read time passes it here. Absent: the lines
+   * these bytes end are timed when boardd receives them.
+   */
+  onOutput(listener: (data: Buffer, at?: number) => void): () => void
   onClose(listener: (reason: string) => void): void
   close(): void
 }

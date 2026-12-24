@@ -50,7 +50,8 @@ interface Watch {
   partial: string
   /** When the line being written now was read: a console's lines arrive between the board's, not on its clock. */
   lastLineAt: number | undefined
-  outputs: Set<(data: Buffer) => void>
+  /** Viewers of this watch: the bytes, and when the backend read them (epoch ms), when it said. */
+  outputs: Set<(data: Buffer, at?: number) => void>
   closes: Set<(reason: string) => void>
   viewers: number
   idle: ReturnType<typeof setTimeout> | null
@@ -134,19 +135,25 @@ export class Consoles {
         // The backlog's lines are timed where the backend knows when it read them (a log it keeps read back); the rest
         // are taken in now, with the lines that follow: the host's clock is the console's own, not the board's.
         const known = session.historyAt
-        session.history.forEach((line, at) => created.lines.push(line, known?.[at] ?? opened))
+        // A line the backend stamped into its text (`[2026-12-09 10:00:10] …`, its `ConsoleHello.stamp`) already says
+        // when it was read, even where the backend gave no `historyAt`; that time is read with its own pattern rather
+        // than taking the moment the watch opened.
+        const stamp = session.hello.stamp
+        session.history.forEach((line, at) => created.lines.push(line, known?.[at] ?? stampTimeOf(line, stamp, opened) ?? opened))
         // The history is the watch's output too, from its first byte: a page resuming from before the watch existed
         // gets it back, and live output starts on a line of its own after it.
         if (session.history.length) created.bytes.push(`${session.history.join('\n')}\n`)
-        session.onOutput(data => {
+        session.onOutput((data, at) => {
           created.bytes.push(data)
           const text = created.partial + data.toString('utf8')
           const parts = text.split('\n')
           created.partial = parts.pop() ?? ''
-          const at = this.lab.kernel.now()
-          for (const line of parts) created.lines.push(line.replace(/\r$/, ''), at)
-          if (created.partial) created.lastLineAt = at
-          created.outputs.forEach(fn => fn(data))
+          // The backend's own read time when it gave one (a daemon that stamps each chunk as its read loop got it);
+          // otherwise the moment boardd received the chunk, which is as close as this watch can know it.
+          const readAt = at ?? this.lab.kernel.now()
+          for (const line of parts) created.lines.push(line.replace(/\r$/, ''), readAt)
+          if (created.partial) created.lastLineAt = readAt
+          created.outputs.forEach(fn => fn(data, readAt))
         })
         session.onClose(reason => {
           // Gone as soon as it came (a pipe that dies after its handshake): a failure like one that never opened.
@@ -166,8 +173,8 @@ export class Consoles {
     shared.viewers++
     shared.lastSeen = this.lab.kernel.now()
     if (shared.idle) { clearTimeout(shared.idle); shared.idle = null }
-    const outputs = new Set<(data: Buffer) => void>(), closes = new Set<(reason: string) => void>()
-    const relay = (data: Buffer) => outputs.forEach(fn => fn(data))
+    const outputs = new Set<(data: Buffer, at?: number) => void>(), closes = new Set<(reason: string) => void>()
+    const relay = (data: Buffer, at?: number) => outputs.forEach(fn => fn(data, at))
     const ended = (reason: string) => closes.forEach(fn => fn(reason))
     shared.outputs.add(relay)
     shared.closes.add(ended)
@@ -499,13 +506,47 @@ export function parseTime(value: string, what: string, edge: 'low' | 'high' = 'l
   const wholeDay = match[4] === undefined
   return at.getTime() + (wholeDay && edge === 'high' ? 86_399_999 : 0)
 }
+const stampPatterns = new Map<string, RegExp | null>()
 /** A backend's own stamp pattern, when it is one core can use: a first group of the time, no lookbehind or capture tricks. */
 function stampPattern(source: string): RegExp | null {
   if (!source || source.length > 400 || /\(\?<|\(\?P/.test(source)) return null
-  try { return new RegExp(source) } catch { return null }
+  const known = stampPatterns.get(source)
+  if (known !== undefined) return known
+  let made: RegExp | null = null
+  try { made = new RegExp(source) } catch {}
+  if (stampPatterns.size < 64) stampPatterns.set(source, made)
+  return made
 }
 /** A stamp with the whole date and time (`2026-12-08 03:09:57`), or only the clock (`03:09:57`). */
 const DATED = /^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/
+/**
+ * The moment a backend's line stamp names (its `ConsoleHello.stamp` first group, `2026-12-09 10:00:10` or the clock
+ * alone `10:00:10`), in this machine's zone, in milliseconds since the epoch; null when it names none. A clock alone
+ * has no date: it is taken as the day `at` falls on (today's, unless a caller says otherwise).
+ */
+export function stampedTime(stamp: string, at: number = Date.now()): number | null {
+  if (DATED.test(stamp)) {
+    const [y, m, d, hh, mm, ss] = stamp.split(/[- :]/).map(Number) as [number, number, number, number, number, number]
+    const when = new Date(y, m - 1, d, hh, mm, ss)
+    // A date that rolled over (`2026-02-31`) is not a moment: refuse it rather than guess the following month.
+    if (when.getFullYear() !== y || when.getMonth() !== m - 1 || when.getDate() !== d || when.getHours() !== hh || when.getMinutes() !== mm || when.getSeconds() !== ss) return null
+    return when.getTime()
+  }
+  const clock = /^(\d\d):(\d\d):(\d\d)$/.exec(stamp)
+  if (!clock) return null
+  const [hh, mm, ss] = [Number(clock[1]), Number(clock[2]), Number(clock[3])]
+  if (hh > 23 || mm > 59 || ss > 59) return null
+  const when = new Date(at)
+  when.setHours(hh, mm, ss, 0)
+  return when.getTime()
+}
+/** The read time of a line the backend stamped into its text, by its `ConsoleHello.stamp` pattern; null otherwise. */
+export function stampTimeOf(line: string, stamp: string | null | undefined, at?: number): number | null {
+  if (!stamp) return null
+  const rx = stampPattern(stamp)
+  const said = rx?.exec(line)?.[1]
+  return said ? stampedTime(said, at) : null
+}
 const CLOCK = /^\d\d:\d\d:\d\d$/
 /**
  * The time of day a range's bound names, whichever form it was written in: `2026-12-08 03:00:00` and `03:00:00` alike.
