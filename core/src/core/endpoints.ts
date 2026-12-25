@@ -9,7 +9,7 @@ import type { PackageInput } from './download.ts'
 import type { RunContext } from './kernel.ts'
 import type { BoardLab } from './lab.ts'
 import { stripAnsi } from './text.ts'
-import { parseTime } from './consoles.ts'
+import { parseTime, stampTimeOf } from './consoles.ts'
 import { bootOf } from './boot-log.ts'
 
 /** A console's resume point as a viewer sends it back: `since=<epoch>:<offset>`. Anything else is no place at all. */
@@ -172,14 +172,14 @@ export function coreEndpoints(lab: BoardLab): Endpoint[] {
           if (boot === null) throw new BoardError('invalid', `boot 要写正整数：${bootArg}`)
           // The console stream's history is normally the watch's ring. With boot=N it starts at the first line of the
           // last N boots, read through the core's log service (the same slicing logs?boot=N uses), and then ends: it is
-          // a read of the selected boots, not a live watch. raw=1 keeps escapes; times=1 keeps the shape, with no host
-          // time for a line read from a log file.
+          // a read of the selected boots, not a live watch. raw=1 keeps escapes; times=1 gives each line the time its
+          // backend stamp says it was read (`stamp`), or null when it carries none.
           const slice = await lab.logs.query(name, query.get('die') ?? undefined, { boot, limit: 200000 }, signal)
           const clean = query.get('raw') === '1' ? (text: string) => text : stripAnsi
           const times = query.get('times') === '1'
           return new EventStream((emit, end) => {
             emit('hello', { boot: lab.kernel.boot, stamp: slice.stamp ?? null, times })
-            emit('history', slice.lines.map(line => times ? { line: clean(line), at: null } : clean(line)))
+            emit('history', slice.lines.map(line => times ? { line: clean(line), at: stampTimeOf(line, slice.stamp) } : clean(line)))
             emit('place', { epoch: 'boot', at: 0, lost: null })
             end()
           })
@@ -204,10 +204,15 @@ export function coreEndpoints(lab: BoardLab): Endpoint[] {
           // is told where that leaves it. One resuming from a place gets exactly what came after it — nothing when
           // nothing did — and is told how much could not be filled in when the console printed more than it keeps.
           const { lines, place: there, lost, times: received } = session.from(place)
-          emit('history', lines.map((line, index) => times ? { line: clean(line), at: received[index] ?? null } : clean(line)))
+          // A line from a backend log that has no host read time of its own (`at: null`) still carries the time its
+          // backend stamped into its text (`[2026-12-09 10:00:10] …`); `stampTimeOf` reads it with the backend's own
+          // pattern, in this machine's zone, so the page is handed one time per line whichever log it came from.
+          emit('history', lines.map((line, index) => times ? { line: clean(line), at: received[index] ?? stampTimeOf(line, session.hello.stamp) } : clean(line)))
           emit('place', { epoch: there.epoch, at: there.at, lost })
           const decoder = new TextDecoder()
-          session.onOutput(data => emit('output', times ? { text: clean(decoder.decode(data, { stream: true })), at: lab.kernel.now() } : clean(decoder.decode(data, { stream: true }))))
+          // `at` is when the backend read the bytes, when it knows (a serial-mux daemon stamps each output chunk with
+          // the read loop's clock); otherwise the moment boardd received them here.
+          session.onOutput((data, at) => emit('output', times ? { text: clean(decoder.decode(data, { stream: true })), at: at ?? lab.kernel.now() } : clean(decoder.decode(data, { stream: true }))))
           session.onClose(reason => { emit('closed', reason); end() })
           // boardd itself stopping is not the port closing: it says so in an event of its own.
           const stopping = (reason: string) => { emit('restart', { reason }); end() }

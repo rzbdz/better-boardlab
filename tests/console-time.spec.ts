@@ -145,28 +145,29 @@ describe('the console\'s times', () => {
     term.dispose()
   })
 
-  it('ticks the unfinished line\'s time each second, and replaces it with the final time when the line ends', async () => {
+  it('keeps the unfinished line\'s first read time while it is still being written, and replaces it with the line\'s final one', async () => {
     vi.useFakeTimers()
     try {
       const term = new Term({ cols: 40, rows: 6, scrollback: 100, allowProposedApi: true })
       term.open(document.createElement('div'))
       const gutter = createGutter(term)
       vi.setSystemTime(new Date(2026, 11, 9, 14, 30, 5))
-      // A line still being written (no line feed yet): its time is the clock when the write was parsed, and ticks.
+      // A line still being written (no line feed yet): its time is the clock of the moment it was read (14:30:05).
       const written = write(term, 'root@board:~# ')
       await vi.advanceTimersByTimeAsync(20)
       await written
-      gutter.live(term.buffer.active.baseY + term.buffer.active.cursorY)
+      const row = term.buffer.active.baseY + term.buffer.active.cursorY
+      gutter.live(row, '14:30:05')
       expect(drawn(term)).toEqual([{ line: 0, text: 'root@board:~# ' }])
-      // The ticking time is a decoration like the others: it draws a frame after it is registered, with the clock now.
-      // (The renderer's frames here are made up of several timers, so the count is not what pins it; the text is.)
       await vi.advanceTimersByTimeAsync(50)
       expect(decorationText(term)).toBe('14:30:05')
-      // A second later it has moved on.
+      // Another write to the same line (a redraw, more output before its line end) keeps the time it was first read:
+      // the clock does not move to the second the page happened to redraw it.
       vi.setSystemTime(new Date(2026, 11, 9, 14, 30, 7))
       await vi.advanceTimersByTimeAsync(1000)
-      expect(decorationText(term)).toBe('14:30:07')
-      // The line ends: the ticking time is replaced by the line's own, and one time is left on the row.
+      gutter.live(row, '14:30:05')
+      expect(decorationText(term)).toBe('14:30:05')
+      // The line ends: its final time replaces the unfinished one, and one time is left on the row.
       const ended = write(term, '\r\n')
       await vi.advanceTimersByTimeAsync(20)
       await ended
@@ -175,13 +176,51 @@ describe('the console\'s times', () => {
       await vi.advanceTimersByTimeAsync(80)
       expect(decorationText(term).split('|')).toContain('14:30:08')
       expect(drawn(term).filter(item => item.line === 0)).toEqual([{ line: 0, text: 'root@board:~# ' }])
-      // Turning the times off takes the ticking time too, and the ticking does not outlive it: the clock no longer
-      // moves, whatever timers the renderer itself keeps.
+      // Turning the times off takes the unfinished line's time off too; turning them back on gives it back with the
+      // clock it was read at, not the clock now.
       gutter.setOn(false)
       expect(drawn(term)).toEqual([])
       vi.setSystemTime(new Date(2026, 11, 9, 14, 30, 9))
       await vi.advanceTimersByTimeAsync(2000)
       expect(decorationText(term)).toBe('')
+      gutter.setOn(true)
+      await vi.advanceTimersByTimeAsync(50)
+      expect(decorationText(term)).toContain('14:30:08')
+      gutter.dispose()
+      term.dispose()
+    } finally { vi.useRealTimers() }
+  })
+
+  it('keeps the unfinished line\'s first read time across later writes and a time toggle', async () => {
+    vi.useFakeTimers()
+    try {
+      const term = new Term({ cols: 40, rows: 6, scrollback: 100, allowProposedApi: true })
+      term.open(document.createElement('div'))
+      const gutter = createGutter(term)
+      vi.setSystemTime(new Date(2026, 11, 9, 14, 30, 5))
+      const written = write(term, 'prompt> ')
+      await vi.advanceTimersByTimeAsync(20)
+      await written
+      const row = term.buffer.active.baseY + term.buffer.active.cursorY
+      gutter.live(row, '14:30:05')
+      await vi.advanceTimersByTimeAsync(50)
+      expect(decorationText(term)).toBe('14:30:05')
+      // More output on the same line (no line end) brings a later clock: the line already appeared at 14:30:05, so it
+      // keeps that time; a redraw does not move it to the second the view painted it.
+      vi.setSystemTime(new Date(2026, 11, 9, 14, 30, 40))
+      gutter.live(row, '14:30:40')
+      await vi.advanceTimersByTimeAsync(50)
+      expect(decorationText(term)).toBe('14:30:05')
+      // The times are turned off while the line is still open; when they come back on the line shows the time it was
+      // first read, not the second they were turned back on.
+      gutter.setOn(false)
+      await vi.advanceTimersByTimeAsync(12_000)
+      expect(drawn(term)).toEqual([])
+      vi.setSystemTime(new Date(2026, 11, 9, 14, 30, 57))
+      gutter.live(row, '14:30:57')
+      gutter.setOn(true)
+      await vi.advanceTimersByTimeAsync(50)
+      expect(decorationText(term)).toBe('14:30:05')
       gutter.dispose()
       term.dispose()
     } finally { vi.useRealTimers() }
