@@ -430,9 +430,10 @@ body.console-full .detail{flex:1}
 .ro>span{display:inline-flex;align-items:center;gap:8px;min-width:0}
 .ro .pill{height:26px;font-size:12px;padding:0 11px;background:var(--console-fg,var(--term-fg));color:var(--console-bg,var(--term));box-shadow:none}
 .terminal .term-empty,.logs .term-empty{flex:1;display:grid;place-items:center;color:color-mix(in srgb,var(--console-fg,var(--term-fg)) 55%,transparent);font-size:13px}
-/* The console's own empty state (a port that came up with no history and no output yet) sits over its box like the
-   loading mask does, so switching between loading and empty never moves the console's layout. */
-.terminal .cterm-empty{position:absolute;inset:0;z-index:4;background:var(--console-bg,var(--bg));pointer-events:none}
+/* A console that is live with no output yet (or just cleared) is usable: the terminal stays on screen, focusable and
+   typeable. The hint is a quiet line near the bottom that takes no pointer events and never covers the cursor; the first
+   line the board prints, or the first key the person types, removes it. */
+.terminal .cterm-hint{position:absolute;left:0;right:0;bottom:14px;z-index:2;display:flex;justify-content:center;padding:0 16px;color:color-mix(in srgb,var(--console-fg,var(--term-fg)) 42%,transparent);font-size:12.5px;pointer-events:none;user-select:none}
 .lq{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:9px 10px 9px 20px;border-bottom:1px solid color-mix(in srgb,var(--console-fg,var(--term-fg)) 14%,transparent)}
 .lq .in{flex:1;min-width:180px;display:flex;align-items:center;gap:7px;height:30px;padding:0 10px;border-radius:9px;background:color-mix(in srgb,var(--console-fg,var(--term-fg)) 9%,transparent);color:color-mix(in srgb,var(--console-fg,var(--term-fg)) 60%,transparent)}
 .lq .in input{flex:1;border:0;outline:0;background:none;color:var(--console-fg,var(--term-fg));min-width:0}

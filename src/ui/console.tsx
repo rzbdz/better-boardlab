@@ -23,7 +23,13 @@ export { consoleStatusText } from './console-session.ts'
 /** The least time between two redraws of a console's boot rail: four a second is as often as a strip of it is seen to move. */
 const RAIL_GAP = 250
 
-/** What the console is showing: loading its first screen, empty (the stream came up with nothing), or ready. */
+/**
+ * What the console is showing: `loading` while the first screen of a stream is on its way (its history, or a replay
+ * after a reconnect), `empty` once that screen is on and the console is usable with nothing on it yet (the stream is
+ * live with no history and no output, or the person cleared it), and `ready` once there is output on the screen or the
+ * person has started typing. A console in `empty` is not covered: it takes focus and input, and a quiet hint says
+ * there is no output yet; the first line the board prints (or the first key typed) replaces the hint.
+ */
 export type ConsolePhase = 'loading' | 'empty' | 'ready'
 
 /** A console of one chip, kept per board while the page is open (see `open`). */
@@ -35,9 +41,10 @@ interface Live {
   onStatus: (status: ConsoleStatus, reason: string | null) => void
   /**
    * What the console is showing, for the loading mask: `loading` until the first screen of a stream (its history, or
-   * its first output when there is none) is drawn, `empty` when the stream came up with no history and nothing since,
-   * `ready` once there is something on the screen. A reconnect clears the screen only when it lands on a new watch (the
-   * session's `onReset`), and the mask covers that replay; reopening a kept console shows what it already holds.
+   * its first output when there is none) is drawn, `empty` when the stream came up with no history and nothing since
+   * (or the console was cleared) — a usable console with nothing on it — and `ready` once there is something on the
+   * screen. A reconnect clears the screen only when it lands on a new watch (the session's `onReset`), and the mask
+   * covers that replay; reopening a kept console shows what it already holds.
    */
   phase: ConsolePhase
   onPhase: (phase: ConsolePhase) => void
@@ -247,24 +254,29 @@ function open(board: string, die: string | undefined): Live {
   /**
    * The console's phase, which the page's loading mask reads: `loading` while the first screen of a stream is on its
    * way (before its history, or its first output if it has none) or while a replay after a reconnect is being drawn;
-   * `empty` when the stream came up with nothing to draw and nothing has arrived since; `ready` once the screen has
-   * output on it.
+   * `empty` when the stream came up with nothing to draw and nothing has arrived since (or the person cleared it) — the
+   * console is usable then, and a quiet hint says there is no output yet; `ready` once the screen has output on it, or
+   * the person has typed at the empty console.
    */
   const setPhase = (next: ConsolePhase) => {
     if (live.phase === next) return
     live.phase = next
     live.onPhase(next)
   }
-  /** A stream's screen is drawn: the mask lifts after the frame that painted it (two frames, as the log view waits),
-   *  so it never leaves a blank grid behind. `ready` false: the stream came up with nothing, an empty console. */
+  /**
+   * A stream's screen is drawn: the mask lifts after the frame that painted it (two frames, as the log view waits),
+   * so it never leaves a blank grid behind. `ready` false: the stream came up with nothing, so the console is usable
+   * with no output on it (an empty console, not a mask). A console already out of `loading` stays where it is: output
+   * on screen stays `ready`, and a cleared console stays `empty` until a line arrives (which makes it `ready`).
+   */
   let lift = 0
   const settleMask = (ready: boolean) => {
-    if (live.phase === 'ready' || (live.phase === 'empty' && !ready)) return
+    if (live.phase !== 'loading') return
     cancelAnimationFrame(lift)
     lift = requestAnimationFrame(() => {
       lift = requestAnimationFrame(() => {
         lift = 0
-        if (live.phase === 'ready' || (live.phase === 'empty' && !ready)) return
+        if (live.phase !== 'loading') return
         setPhase(ready ? 'ready' : 'empty')
       })
     })
@@ -300,7 +312,9 @@ function open(board: string, die: string | undefined): Live {
       // not up, is an empty console unless the screen already holds output.
       if (expecting === 'replay') { expecting = 'none'; settleMask(true) }
       else if (expecting === 'empty') { expecting = 'none'; settleMask(outputWritten || term.buffer.active.length > term.rows) }
-      else if (outputWritten && live.phase !== 'ready') settleMask(true)
+      // Output arriving on a console that is already usable (the stream came up empty, or the person cleared it) ends
+      // the empty state at once; while the mask is up, it lifts it once the frame is painted.
+      if (outputWritten) { if (live.phase === 'empty') setPhase('ready'); else if (live.phase === 'loading') settleMask(true) }
     })
   }
   /** Whether the viewport can say where in the buffer it is: a pinned scrollbar (a bar not yet measured, or a
@@ -527,7 +541,9 @@ function open(board: string, die: string | undefined): Live {
     onReset: () => { flushPending(); term.clear(); gutter.clear(); boots.reset(); settle(true); outputWritten = false; expecting = 'none'; setPhase('loading') },
     onError: error => live.onError(consoleErrorText(error)),
   })
-  term.onData(session.input)
+  // Typing at an empty console is the person's own way to ask the board for output: the first key takes the hint away
+  // (the board's answer itself would anyway), and the terminal is already what received it.
+  term.onData(data => { session.input(data); if (live.phase === 'empty') setPhase('ready') })
   void bootMarks(board, die).then(marks => { live.marks = marks; boots.setMarks(marks) }, () => {})
   lives.set(key, live)
   while (lives.size > MAX) [...lives.values()][0]!.dispose()
@@ -736,7 +752,10 @@ export function SerialConsole({ board, die, onStatus, className = 'bl-terminal',
   }, [board, die])
   return <div ref={host} className={className} style={{ position: 'relative', overflow: 'hidden' }}>
     {current && phase === 'loading' && <div className="loading cterm-mask" role="status" aria-live="polite"><span className="in"><span className="spin" />{showReason(current.status, current.reason)}</span></div>}
-    {current && phase === 'empty' && <div className="term-empty cterm-empty" role="status">{current.status === 'live' ? '串口暂无输出' : showReason(current.status, current.reason)}</div>}
+    {/* No output yet: the console itself is live and usable (focus, typing, scrollback), so the hint is a quiet line
+        near the bottom that takes no pointer events, never covers the terminal or its cursor, and goes as soon as the
+        board prints (or a clear is followed by output). It never replaces the terminal. */}
+    {current && phase === 'empty' && <div className="cterm-hint" role="status">{current.status === 'live' ? '串口暂无输出，可直接输入' : showReason(current.status, current.reason)}</div>}
     {current && <JumpToBottom live={current} box={host.current} className={jumpClassName} />}
     {current && <SearchBar live={current} className={searchClassName} onHistory={onSearchHistory} />}
     {current && <ConsoleBoots live={current} board={board} die={die} className={bootsClassName} />}
@@ -747,7 +766,8 @@ export function SerialConsole({ board, die, onStatus, className = 'bl-terminal',
 export const STATUS_TEXT: Record<ConsoleStatus, string> = CONSOLE_WORDS
 
 /** What the loading mask says: loading history while the stream connects, and why it is not there when boardd said
- *  the port could not be opened or the stream kept dropping (the mask stays over the console until there is output). */
+ *  the port could not be opened or the stream kept dropping (the mask stays over the console until there is output
+ *  or the first history of the stream has been dealt with). */
 function showReason(status: ConsoleStatus, reason: string | null): string {
   if (status === 'live' || status === 'connecting') return '正在加载串口历史…'
   if (reason) return `${reason}，重连中…`
