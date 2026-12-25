@@ -132,3 +132,27 @@ describe('boardlab status', () => {
     expect(older.lines.join('\n')).toContain('不是同一个版本')
   })
 })
+
+describe('boardlab files', () => {
+  it('shows the file store and the disk under it, and flags a disk that is nearly full', async () => {
+    // A remote client behind an ssh-only tunnel cannot run df on boardd's machine; this is how it learns why an upload failed.
+    async function run(usage: unknown) {
+      const values: unknown[] = []
+      const lines: string[] = []
+      const client = { filesUsage: async () => usage }
+      const log = console.log
+      console.log = (line: string) => lines.push(line)
+      try {
+        await setupCommands.commands.find(item => item.name === 'files')!.run({ client, holder: 'user:a', remote: true, out: (value: unknown, text: () => void) => { values.push(value); text() } } as unknown as CommandContext)
+      } finally { console.log = log }
+      return { value: values[0], text: lines.join('\n') }
+    }
+    const roomy = await run({ used: 3 * 2 ** 30, files: 4, pending: 0, max: 20 * 2 ** 30, free: 100 * 2 ** 30, keepDays: 3 })
+    expect(roomy.value).toMatchObject({ files: 4, keepDays: 3 })
+    expect(roomy.text).toMatch(/文件仓库\s+3\.0 GiB \/ 上限 20\.0 GiB（4 个文件；不用的留 3 天）/)
+    expect(roomy.text).toMatch(/磁盘\s+还剩 100\.0 GiB/)
+    const tight = await run({ used: 0, files: 0, pending: 100, max: 20 * 2 ** 30, free: 1024, keepDays: 3 })
+    expect(tight.text).toMatch(/100 B 还在传/)
+    expect(tight.text).toMatch(/磁盘\s+很紧，只剩 1 KiB/)
+  })
+})

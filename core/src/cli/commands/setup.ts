@@ -152,7 +152,7 @@ const remote: Command = {
   run: ({ args, flags, json }) => remoteCommand(args, flags, json),
 }
 
-export const setupCommands: CommandGroup = { id: 'setup', title: '安装和运行', summary: '状态、版本、安装、连哪台 boardd、运行 boardd、数据库', commands: [install, remote, serve] }
+export const setupCommands: CommandGroup = { id: 'setup', title: '安装和运行', summary: '状态、版本、安装、连哪台 boardd、运行 boardd、数据库、文件仓库', commands: [install, remote, serve] }
 
 /** This distribution's release identity, supplied at CLI composition. */
 function cliVersion(): ReleaseIdentity {
@@ -261,5 +261,22 @@ const database: Command = {
   },
 }
 
+export function sizeText(bytes: number): string {
+  return bytes >= 1 << 30 ? `${(bytes / (1 << 30)).toFixed(1)} GiB` : bytes >= 1 << 20 ? `${(bytes / (1 << 20)).toFixed(1)} MiB` : bytes >= 1024 ? `${Math.round(bytes / 1024)} KiB` : `${bytes} B`
+}
+
+const files: Command = {
+  name: 'files', noBoard: true,
+  usage: ['files\tboardd 的文件仓库：存下的文件、没传完的、上限（files.maxBytes）、磁盘还剩多少、不用的留几天（上传失败时看是磁盘满了还是库满了）'],
+  async run({ client, out }) {
+    const usage = await client.filesUsage()
+    out(usage, () => {
+      console.log(`文件仓库  ${sizeText(usage.used)} / 上限 ${sizeText(usage.max)}（${usage.files} 个文件${usage.pending ? `，${sizeText(usage.pending)} 还在传` : ''}；不用的留 ${usage.keepDays} 天）`)
+      if (usage.free === null) console.log('磁盘      boardd 没报还剩多少')
+      else console.log(`磁盘      ${usage.free < 256 * 1024 * 1024 ? '很紧，只剩 ' : '还剩 '}${sizeText(usage.free)}`)
+    })
+  },
+}
+
 setupCommands.commands.unshift(status, version)
-setupCommands.commands.push(database)
+setupCommands.commands.push(database, files)

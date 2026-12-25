@@ -960,7 +960,11 @@ describe('the frontend', () => {
     fireEvent.click(within(row).getByRole('button', { name: '详情' }))
     const dialog = await waitFor(() => document.querySelector('[role=dialog]') as HTMLElement, wait)
     await waitFor(() => expect((within(dialog).getByLabelText('运行日志') as HTMLTextAreaElement).value).toContain('goflash -path pkg'), wait)
-    expect((within(dialog).getByLabelText('运行日志') as HTMLTextAreaElement).value).toContain('flash rootfs <- rootfs.ext4')
+    const shown = (within(dialog).getByLabelText('运行日志') as HTMLTextAreaElement).value
+    expect(shown).toContain('flash rootfs <- rootfs.ext4')
+    // Each line carries the time boardd recorded for it (to the millisecond), so a flash's commands can be lined up with
+    // the console's own stamps.
+    expect(shown).toMatch(/^\d\d:\d\d:\d\d\.\d{3}  \[goflash\] \$ goflash -path pkg/m)
     expect(dialog.textContent).toContain('goflash')
     expect(calls.some(c => c.path.startsWith('api/run/log?id=run-flash-k1'))).toBe(true)
     fireEvent.click(within(dialog).getByRole('button', { name: /关闭/ }))

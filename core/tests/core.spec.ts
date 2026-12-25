@@ -1714,12 +1714,58 @@ describe('remote labs', () => {
     const socketPath = join(dir, 'boardd.sock')
     const running = await serve(svc, { port: 0, socketPath, uiDir: null })
     const printed: string[] = []
-    const log = console.log
-    console.log = (text: string) => printed.push(text)
+    const log = console.log, error = console.error
+    console.log = (text: string) => printed.push(text); console.error = () => {}
     try {
       await main(['history', board, '--verbose', '--state-dir', dir, '--as', 'user:alice'])
-    } finally { console.log = log; await running.close() }
+    } finally { console.log = log; console.error = error; await running.close() }
     expect(printed.join('\n')).toContain('    step 2/11 stage: fastboot -s usb:2-1.2 stage /tmp/FSBL.bin')
+  })
+
+  it('prints each run log line with its time and tool under --timestamps, so a flash can be lined up with the console', async () => {
+    const at = '2026-12-22T07:21:04.123Z'
+    const fake: Backend = {
+      kind: '测试', relay: { reset: async () => {}, enterDownload: async () => {} }, serial: { open: async () => { throw new Error('none') } },
+      download: { stage: async () => 'OKAY', present: async () => true },
+      builds: {
+        boot: async () => '',
+        flash: (_c, _t, _p, _progress, _signal, report) => {
+          report?.source?.('tool-a')
+          report?.line?.('$ tool-a flash rootfs')
+          report?.line?.('flashing rootfs')
+          return Promise.resolve('written')
+        },
+      },
+    }
+    const svc = new BoardLab({
+      db: openDatabase(join(dir, 'lab.sqlite')), now: () => Date.parse(at), sleep: async () => {}, firmwareDir: join(dir, 'firmware'), filesDir: join(dir, 'files'),
+      modules: [{ id: 'test-here', title: '测试', setup: core => core.backends.register('local', fake, { configurable: false, isDefault: true }) }],
+    })
+    svc.boards.add('user:alice', { name: 'b1', slot: 1, chips: [{ serialPath: '/dev/ttyUSB1', alias: 'b1', downloadUsbPath: '3-2.3' }] })
+    const { token } = await svc.locks.lock('b1', 'claude:s1', '刷机')
+    const flashed = await call(svc, '/api/flash/package', 'claude:s1', { board: 'b1', token, url: 'https://images.test/pkg.zip' })
+    expect(flashed).toEqual({ output: 'written' })
+    const socketPath = join(dir, 'boardd.sock')
+    const running = await serve(svc, { port: 0, socketPath, uiDir: null })
+    const printed: string[] = []
+    const log = console.log, error = console.error
+    console.log = (text: string) => printed.push(text); console.error = () => {}
+    try {
+      const before = process.env.TZ
+      process.env.TZ = 'UTC'
+      try {
+        await main(['history', 'b1', '--verbose', '--timestamps', '--state-dir', dir, '--as', 'user:alice'])
+        const withTimes = printed.join('\n')
+        expect(withTimes).toMatch(/    \d{4}-\d{2}-\d{2} \d\d:\d\d:\d\d\.\d{3}  \[tool-a\] \$ tool-a flash rootfs/)
+        expect(withTimes).toContain('[tool-a] flashing rootfs')
+        // Without --timestamps the lines keep their tool name and have no timestamp in front.
+        printed.length = 0
+        await main(['history', 'b1', '--verbose', '--state-dir', dir, '--as', 'user:alice'])
+        const plain = printed.join('\n')
+        expect(plain).toContain('    [tool-a] $ tool-a flash rootfs')
+        expect(plain).not.toMatch(/^    \d{4}-/m)
+      } finally { if (before === undefined) delete process.env.TZ; else process.env.TZ = before }
+    } finally { console.log = log; console.error = error; await running.close() }
   })
 
   it('rebuilds a re-cabled host, never while one of its boards is held, and greys boards whose slot is gone', async () => {
@@ -2047,6 +2093,10 @@ describe('files copied over scp', () => {
     // A file the client never copied is refused too.
     const missing = await call(svc, '/api/files/ticket', 'user:alice', { sha256: sha('missing'), name: 'y.img' }) as { id: string, path: string }
     await expect(call(svc, '/api/files/adopt', 'user:alice', { id: missing.id, sha256: sha('missing'), name: 'y.img' })).rejects.toThrow(/没有到/)
+    // A file the store could never keep is refused at the ticket, before a byte is copied over sftp (feedback #131).
+    svc.kernel.setSetting('files.maxBytes', '1000')
+    await expect(call(svc, '/api/files/ticket', 'user:alice', { sha256: sha('big'), name: 'big.bin', size: 1001 })).rejects.toThrow(/文件太大/)
+    await expect(call(svc, '/api/files/ticket', 'user:alice', { sha256: sha('bad'), name: 'bad.bin', size: 0 })).rejects.toThrow(/大小不对/)
   })
 
   it('an ssh client copies with scp, so no large body passes through boardd', async () => {
@@ -2667,6 +2717,16 @@ describe('the bare distribution', () => {
     expect(cli.usage('download')).toMatch(/停在 boot ROM 的下载模式/)
     expect(cli.usage('boot')).toMatch(/加载成功不等于起来了/)
     expect(cli.usage('flash')).toMatch(/flash <board> <链接\|文件> \[--flasher <工具>\][\s\S]*flash <board> --sdk <SDK>/)
+    // A flasher/boot debug run: help says how to see the commands a run executed, with times that line up with the
+    // console, and how to look at what a flash or boot would do before touching the board (feedback #130).
+    expect(cli.usage('history')).toMatch(/--verbose[\s\S]*--timestamps[\s\S]*对齐/)
+    expect(cli.usage('flash')).toMatch(/--dry-run/)
+    expect(cli.usage('flash')).toMatch(/--flasher[\s\S]*--plan[\s\S]*--partitions/)
+    expect(cli.usage('boot')).toMatch(/--dry-run/)
+    expect(cli.usage('boot')).toMatch(/history <board>[^\n]*--verbose --timestamps/)
+    // The helpers are generic: help names no vendor's tool, host script or SoC.
+    expect(cli.usage('flash')).not.toMatch(/goflash|boardctrl|spacemit|fastboot/i)
+    expect(cli.usage('boot')).not.toMatch(/goflash|boardctrl|spacemit/i)
     // A command whose synopsis carries flags also says what each does, not only the shape (feedback #110: `help send`
     // used to print the synopsis alone, so an agent had to guess what `--wait`/`--eol`/`--raw` mean).
     expect(cli.usage('send')).toMatch(/send <board>\[\.<die>\] <text>[\s\S]*--wait[\s\S]*--eol[\s\S]*--raw/)

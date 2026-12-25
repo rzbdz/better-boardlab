@@ -2,7 +2,7 @@
  * Browser access to boardd's API, for every frontend and for modules' UI parts. The page acts as the local user, so it
  * never handles lease tokens. Paths are relative, so a page also works behind a reverse proxy under `/boardlab/`.
  */
-import type { Action, BoardChannels, BoardDetail, BuildMethod, DiscoveryContext, DiscoveryMethod, FlashPlan, LabPorts, LabSettings, Lease, LockResult, Market, MarketListing, MarketSearch, MarketTarget, Run, RunLog, SendResult, SerialConfigResult, SerialConfigState, State } from 'boardlab-core/shared/types.ts'
+import type { Action, BoardChannels, BoardDetail, BuildMethod, DiscoveryContext, DiscoveryMethod, FilesUsage, FlashPlan, LabPorts, LabSettings, Lease, LockResult, Market, MarketListing, MarketSearch, MarketTarget, Run, RunLog, SendResult, SerialConfigResult, SerialConfigState, State } from 'boardlab-core/shared/types.ts'
 
 /**
  * The page state: the core's own (`State`), and the parts modules add beside it, filed by module id (`lab.addState`
@@ -219,8 +219,7 @@ function readModels(): Promise<string[]> {
   return modelsRead
 }
 
-/** boardd's file store as `GET /api/files/usage` says: bytes kept and arriving, the bound past which the least used go, the disk's free space. */
-export interface FilesUsage { used: number, files: number, pending: number, max: number, free: number | null, keepDays: number }
+export type { FilesUsage } from 'boardlab-core/shared/types.ts'
 
 export const api = {
   /**

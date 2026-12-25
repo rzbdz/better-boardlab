@@ -1,7 +1,8 @@
 /**
  * One run's complete log (a boot's commands, a flash tool's command sequences and output), as its backend reported
- * them: the lines from `api/run/log` after `since`, refreshed while the run is going and once it ends; when the run's
- * log is gone (trimmed by the quota or an older boardd), the action's own recorded message is shown instead.
+ * them: the lines from `api/run/log` after `since`, refreshed while the run is going and once it ends, each with its
+ * time and tool so it can be lined up with the console; when the run's log is gone (trimmed by the quota or an older
+ * boardd), the action's own recorded message is shown instead.
  */
 import { useEffect, useRef, useState } from 'react'
 import { api } from '../../src/ui/api.ts'
@@ -18,6 +19,20 @@ export function runOf(action: Action): string | null {
 }
 
 const STATUS: Record<string, string> = { running: '运行中，实时刷新…', succeeded: '已完成', failed: '失败了', cancelled: '已取消', interrupted: '没跟到结束' }
+
+/** A log line's time: this machine's clock to the millisecond, so a step can be lined up with the console's stamps. */
+function lineTime(at: string): string {
+  const date = new Date(at)
+  if (Number.isNaN(date.getTime())) return ''
+  const pad = (value: number, width = 2) => String(value).padStart(width, '0')
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}.${pad(date.getMilliseconds(), 3)}`
+}
+
+/** One line of a run's log as shown: its time, its tool (when the backend named one), and what it said. */
+export function runLogText(line: RunLogLine): string {
+  const when = lineTime(line.at)
+  return `${when ? `${when}  ` : ''}${line.source ? `[${line.source}] ` : ''}${line.text}`
+}
 
 export function RunLogDialog({ action, run: given, board, close }: { action?: Action, run?: string, board?: string, close: () => void }) {
   const run = given ?? (action ? runOf(action) : null)
@@ -64,7 +79,7 @@ export function RunLogDialog({ action, run: given, board, close }: { action?: Ac
   const source = [...lines].reverse().find(line => line.source)?.source ?? null
   const status = log?.status
   const fallback = gone || !run
-  const shown = lines.length ? lines.map(line => `${line.source ? `[${line.source}] ` : ''}${line.text}`).join('\n')
+  const shown = lines.length ? lines.map(runLogText).join('\n')
     : fallback ? (action?.message ?? '') : ''
   const state = fallback ? '这次运行没有保存完整日志，下面是操作记录里的输出。' : status ? STATUS[status] ?? status : ''
   const placeholder = !ready ? '读取日志中…' : !shown && status !== 'running' ? '没有输出。' : ''

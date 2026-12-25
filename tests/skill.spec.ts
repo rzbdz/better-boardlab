@@ -123,3 +123,75 @@ describe('the skill on what a reset guarantees', () => {
     expect(text).not.toMatch(/brom|rom-handoff|media-handoff/)
   })
 })
+
+/**
+ * The skill on debugging a boot or a flash (feedback #130): a flash or an SDK boot is a sequence of commands run by the
+ * backend, and an agent trying to find out why it is slow or which command failed had to guess. The skill points at the
+ * generic hooks (a run's complete log with times and tool names, the console's own times, --dry-run, booting files one
+ * supplies, --break, --plan/--partitions/--flasher) and leaves the backend's own mechanisms to guidance and the backend's
+ * docs.
+ */
+const flashDebug = () => {
+  const start = skill.indexOf('**调试一次启动/刷机')
+  expect(start, 'the skill has a paragraph on debugging a boot or flash').toBeGreaterThanOrEqual(0)
+  const rest = skill.slice(start)
+  const end = rest.search(/\n## /)
+  return end < 0 ? rest : rest.slice(0, end)
+}
+
+describe('the skill on debugging a boot or flash', () => {
+  it('says where a run\'s commands and times come from, and how to line them up with the console', () => {
+    const text = flashDebug()
+    expect(text).toMatch(/history <board> --kind flash --verbose --timestamps/)
+    expect(text).toMatch(/history <board> --kind boot --verbose --timestamps/)
+    expect(text).toMatch(/boardlab log <board> --timestamps/)
+    expect(text).toMatch(/--dry-run/)
+    expect(text).toMatch(/boardlab flash <board> --sdk <sdk> --dry-run/)
+  })
+
+  it('names the generic hooks for a custom boot, a stop point and a single partition or tool', () => {
+    const text = flashDebug()
+    expect(text).toMatch(/boardlab boot <board> <本机文件>/)
+    expect(text).toMatch(/--break <名字>/)
+    expect(text).toMatch(/--no-reset/)
+    expect(text).toMatch(/--plan/)
+    expect(text).toMatch(/--partitions a,b/)
+    expect(text).toMatch(/--flasher <工具>/)
+  })
+
+  it("leaves a backend's own mechanisms to guidance, module docs and names no vendor, tool or host path", () => {
+    const text = flashDebug()
+    expect(text).toMatch(/boardlab guidance --soc <soc>/)
+    expect(text).toMatch(/boardlab guidance --sdk <sdk>/)
+    expect(text).toMatch(/boardlab docs/)
+    expect(text).toMatch(/boardlab docs <模块>\/<页>/)
+    expect(text).not.toMatch(/goflash|spacemit|\bK3\b/i)
+    expect(text).not.toMatch(/ssh \d+\.\d+\.\d+\.\d+/)
+  })
+})
+
+/**
+ * The skill's help section names `boardlab docs`: the help pages modules report (how a flash or boot runs, where its
+ * debug hooks and logs are), by module. The command is generic: no module, tool or host is named here.
+ */
+describe('the skill on module help pages (boardlab docs)', () => {
+  const helpSection = () => {
+    const start = skill.indexOf('## 不知道某个参数怎么用')
+    expect(start, 'the skill has a help section').toBeGreaterThanOrEqual(0)
+    const rest = skill.slice(start + 1)
+    const end = rest.search(/\n## /)
+    return end < 0 ? rest : rest.slice(0, end)
+  }
+
+  it('lists and reads module mechanics docs by module or by page', () => {
+    const text = helpSection()
+    expect(text).toMatch(/boardlab docs --module <模块>/)
+    expect(text).toMatch(/boardlab docs <模块>\/<页>/)
+  })
+
+  it('names no flasher, vendor tool or SoC', () => {
+    const lines = helpSection().split('\n').filter(line => /boardlab docs/.test(line)).join('\n')
+    expect(lines).toMatch(/boardlab docs/)
+    expect(lines).not.toMatch(/goflash|spacemit|boardctrl|\bK3\b/i)
+  })
+})

@@ -322,6 +322,28 @@ export interface Proposal {
 export interface ModuleInfo { id: string, title: string }
 
 /**
+ * A help page a module reports at runtime: how a mechanism works and where its debug hooks are. A module registers one
+ * through `ctx.doc`; it is served as `<module>/<name>` beside the release's own pages (`GET /api/docs`), and listed and
+ * read by `boardlab docs`.
+ */
+export interface ModuleDoc {
+  /** Page name within the module: lower-case letters, digits and hyphens (at most 40), e.g. `flash` or `goflash`. */
+  name: string
+  /** One line on what the page answers, for a list. */
+  about?: string
+  /** The page's title; by default its first `# ` heading, else its name. */
+  title?: string
+  /** The page, Markdown. */
+  text: string
+}
+
+/** A help page as the gateway lists it (`GET /api/docs`): its name and title, and what it answers when a module reported it. */
+export interface DocInfo { name: string, title: string, about?: string }
+
+/** One help page as the gateway answers it (`GET /api/docs/<name>`). */
+export interface DocPage extends DocInfo { text: string }
+
+/**
  * A module as boardd loaded it: what it is, what it needs and offers, and whether it runs. A module whose services
  * nobody provides is `pending`, with `why` naming what it waits for; one that failed to set up is `failed`, with what
  * went wrong. Listed for people and agents: `boardlab module list`.
@@ -706,6 +728,9 @@ export type BoardEvent = CoreEvent | ({ type: string } & Record<string, unknown>
 
 /** A lab host's ports that no board uses yet. */
 export interface LabSlots { host: string, consoles: Array<{ id: string, label: string }>, usb: Array<{ id: string, label: string }> }
+
+/** boardd's file store as `GET /api/files/usage` says: bytes kept and arriving, the bound past which the least used go, the disk's free space. */
+export interface FilesUsage { used: number, files: number, pending: number, max: number, free: number | null, keepDays: number }
 
 /** One input a backend's discovery method needs; a choice's options are the backend's own. */
 export interface DiscoveryField {

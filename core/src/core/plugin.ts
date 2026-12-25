@@ -20,6 +20,8 @@
  * start.
  */
 
+import type { ModuleDoc } from '../shared/types.ts'
+
 /** Undo one registration. Running one twice does nothing the second time. */
 export type Dispose = () => void | Promise<void>
 
@@ -74,6 +76,12 @@ export interface PluginContext {
    * Removed when the module is taken down.
    */
   bootInfo(provider: (boot: { board: string, die?: string, at: string, line: number, position?: string | null, marks: unknown[], lock: unknown, cause: unknown }) => Record<string, unknown> | null | undefined | Promise<Record<string, unknown> | null | undefined>): Dispose
+  /**
+   * Report a help page for this module: how a mechanism works and where its debug hooks are (Markdown). It is served
+   * as `<module>/<doc.name>` beside the release's own help pages (`GET /api/docs`), listed and read by `boardlab docs`,
+   * and removed when the module is taken down.
+   */
+  doc(doc: ModuleDoc): Dispose
 }
 
 /** A module as boardd loads it: what a catalog entry makes, with its settings already applied. */
@@ -134,6 +142,7 @@ export interface Registry {
   labKind(kind: unknown): Dispose
   event(event: string, listener: (payload: unknown) => void): Dispose
   bootInfo(provider: unknown): Dispose
+  doc(module: string, doc: ModuleDoc): Dispose
 }
 
 class Context implements PluginContext {
@@ -222,6 +231,9 @@ class Context implements PluginContext {
   on(event: string, listener: (payload: unknown) => void): Dispose { return this.effect(() => this.loader.registry.event(event, listener)) }
   bootInfo(provider: (boot: any) => Record<string, unknown> | null | undefined | Promise<Record<string, unknown> | null | undefined>): Dispose {
     return this.effect(() => this.loader.registry.bootInfo(provider))
+  }
+  doc(doc: ModuleDoc): Dispose {
+    return this.effect(() => this.loader.registry.doc(this.id, doc))
   }
 
   provide<T>(name: string, service: T): T {

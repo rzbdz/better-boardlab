@@ -102,7 +102,7 @@ type GatewayOptions = {
 export function createApi(lab: BoardLab, options: GatewayOptions = {}): (request: IncomingMessage, response: ServerResponse, caller: Caller) => Promise<void> {
   // The gateway's own endpoints, served beside the lab's; its index lists both.
   const own = new Api()
-  own.add('gateway', [cliEndpoint(options), marketCommandsEndpoint(options.marketCommands), ...docsEndpoints(options.docsDir ?? null, options.marketDocs), {
+  own.add('gateway', [cliEndpoint(options), marketCommandsEndpoint(options.marketCommands), ...docsEndpoints(lab, options.docsDir ?? null, options.marketDocs), {
     method: 'GET', path: '/api/version', about: 'boardd 的版本和它提供的 API 版本', handle: () => ({ version: options.version ?? 'dev', revision: options.revision ?? 'dev', api: API_VERSION }),
   }, {
     method: 'GET', path: '/api', about: '列出所有接口和模块（openapi：机器可读的 OpenAPI 描述）', handle: () => {
@@ -265,27 +265,50 @@ const DOC = /^[a-z0-9][a-z0-9-]{0,39}$/
 /** A help page's title: its first `# ` heading, or its name. */
 const docTitle = (text: string, name: string) => /^#\s+(.+)$/m.exec(text)?.[1]?.trim() ?? name
 
-/** `GET /api/docs`, `GET /api/docs/<name>`: the help pages shipped with the distribution, and those a market module brings. */
-function docsEndpoints(dir: string | null, fromMarkets?: () => Array<{ name: string, title: string, file: string }>): Endpoint[] {
+/**
+ * `GET /api/docs`, `GET /api/docs/<name>`: the help pages shipped with the distribution, those a market module brings,
+ * and those modules reported at runtime (`ctx.doc`), named `<module>/<page>`. A page a module reported wins over a
+ * market page of the same name.
+ */
+function docsEndpoints(lab: BoardLab, dir: string | null, fromMarkets?: () => Array<{ name: string, title: string, file: string }>): Endpoint[] {
   const read = (name: string) => {
+    const reported = lab.docs.get(name)
+    if (reported) return reported.text
     const offered = fromMarkets?.().find(page => page.name === name)
     if (offered) return readFileSync(offered.file, 'utf8')
     const file = dir && DOC.test(name) ? join(dir, `${name}.md`) : null
     if (!file || !existsSync(file)) throw new BoardError('not-found', `没有帮助页 ${name}`)
     return readFileSync(file, 'utf8')
   }
+  const page = (name: string) => {
+    const reported = lab.docs.get(name)
+    if (reported) return reported
+    const text = read(name)
+    return { name, title: docTitle(text, name), text }
+  }
   return [{
-    method: 'GET', path: '/api/docs', about: '帮助页的列表（name、title）',
-    handle: () => ({
-      docs: [
+    method: 'GET', path: '/api/docs', about: '帮助页的列表（name、title，模块上报的带 about）；?module= 只看一个模块的',
+    handle: ({ query }) => {
+      const reported = lab.docs.list()
+      const named = new Set(reported.map(doc => doc.name))
+      const docs = [
         ...(dir && existsSync(dir) ? readdirSync(dir) : []).filter(file => file.endsWith('.md') && DOC.test(file.slice(0, -3))).sort()
-          .map(file => { const name = file.slice(0, -3); return { name, title: docTitle(read(name), name) } }),
-        ...(fromMarkets?.() ?? []).map(page => ({ name: page.name, title: page.title })),
-      ],
-    }),
+          .map(file => file.slice(0, -3)).filter(name => !named.has(name))
+          .map(name => ({ name, title: docTitle(read(name), name) })),
+        ...(fromMarkets?.() ?? []).filter(page => !named.has(page.name)).map(page => ({ name: page.name, title: page.title })),
+        ...reported,
+      ]
+      const module = query.get('module')
+      return { docs: module ? docs.filter(doc => doc.name.startsWith(`${module}/`)) : docs }
+    },
   }, {
     method: 'GET', path: '/api/docs/:name', about: '一页帮助（Markdown）：name、title、text',
-    handle: ({ params }) => { const name = String(params.name ?? ''), text = read(name); return { name, title: docTitle(text, name), text } },
+    handle: ({ params }) => page(String(params.name ?? '')),
+  }, {
+    // A module's page reached with an unencoded slash in its name (`/api/docs/<module>/<page>`), as the page's own
+    // help links write it; the same page as `/api/docs/<module>%2F<page>`.
+    method: 'GET', path: '/api/docs/:module/:page', about: '一页模块帮助（Markdown）：name、title、text',
+    handle: ({ params }) => page(`${String(params.module ?? '')}/${String(params.page ?? '')}`),
   }]
 }
 
