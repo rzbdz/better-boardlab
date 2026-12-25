@@ -210,8 +210,8 @@ export function coreEndpoints(lab: BoardLab): Endpoint[] {
           emit('history', lines.map((line, index) => times ? { line: clean(line), at: received[index] ?? stampTimeOf(line, session.hello.stamp) } : clean(line)))
           emit('place', { epoch: there.epoch, at: there.at, lost })
           const decoder = new TextDecoder()
-          // `at` is when the backend read the bytes, when it knows (a serial-mux daemon stamps each output chunk with
-          // the read loop's clock); otherwise the moment boardd received them here.
+          // `at` is when the backend read the bytes, when it knows (a backend that stamps each output chunk with its
+          // read loop's clock); otherwise the moment boardd received them here.
           session.onOutput((data, at) => emit('output', times ? { text: clean(decoder.decode(data, { stream: true })), at: at ?? lab.kernel.now() } : clean(decoder.decode(data, { stream: true }))))
           session.onClose(reason => { emit('closed', reason); end() })
           // boardd itself stopping is not the port closing: it says so in an event of its own.

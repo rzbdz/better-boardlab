@@ -327,7 +327,7 @@ export interface ModuleInfo { id: string, title: string }
  * read by `boardlab docs`.
  */
 export interface ModuleDoc {
-  /** Page name within the module: lower-case letters, digits and hyphens (at most 40), e.g. `flash` or `goflash`. */
+  /** Page name within the module: lower-case letters, digits and hyphens (at most 40), e.g. `flash` or `sdk`. */
   name: string
   /** One line on what the page answers, for a list. */
   about?: string

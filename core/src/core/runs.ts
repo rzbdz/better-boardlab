@@ -29,7 +29,7 @@ const LINE_MS = 2000
 export const MAX_LOG_BYTES = 4 * 1024 * 1024
 /** How much all run logs together keep when `logs.maxBytes` does not say: the oldest runs' logs go first. */
 export const MAX_LOG_TOTAL = 64 * 1024 * 1024
-/** A run's log is kept this long after it ended (the same week a console log keeps, like serial-mux's default). */
+/** A run's log is kept this long after it ended (the same week a console log keeps). */
 export const LOG_KEEP_MS = 7 * 86_400_000
 /** The longest single log line kept (a long line is cut, it is a progress/output line, not a file). */
 export const LOG_LINE_MAX = 16 * 1024
