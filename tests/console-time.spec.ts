@@ -225,4 +225,45 @@ describe('the console\'s times', () => {
       term.dispose()
     } finally { vi.useRealTimers() }
   })
+
+  it('redraws for a parsed write only what changed: a write that leaves the same rows and clocks makes no DOM change', async () => {
+    const term = new Term({ cols: 40, rows: 6, scrollback: 100, allowProposedApi: true })
+    term.open(document.createElement('div'))
+    const gutter = createGutter(term)
+    await write(term, 'alpha\r\nbeta\r\n')
+    gutter.stampMany([{ clock: '10:00:01', row: 0 }, { clock: '10:00:02', row: 1 }])
+    const layer = (term as unknown as { element?: HTMLElement }).element!.querySelector('.xtime-layer')!
+    // Settle the frame xterm's own parse scheduled, then watch the overlay: an empty write fires every onWriteParsed and
+    // render listener the overlay has, and it must not touch a single cell when nothing it draws has changed.
+    await new Promise(resolve => setTimeout(resolve, 30))
+    const mutations = vi.fn()
+    const observer = new MutationObserver(list => mutations(list.length))
+    observer.observe(layer, { subtree: true, childList: true, attributes: true, characterData: true })
+    term.write('')
+    await new Promise(resolve => setTimeout(resolve, 30))
+    observer.disconnect()
+    expect(mutations).not.toHaveBeenCalled()
+    // A changed clock does reach the cell.
+    gutter.stamp('10:00:03', 1)
+    expect(drawn(term)).toContainEqual({ line: 1, text: 'beta' })
+    expect(decorationText(term)).toContain('10:00:03')
+    gutter.dispose()
+    term.dispose()
+  })
+
+  it('defers its redraws while xterm is parsing a burst in slices, and draws once when the parser settles', async () => {
+    const term = new Term({ cols: 40, rows: 6, scrollback: 100, allowProposedApi: true })
+    term.open(document.createElement('div'))
+    const gutter = createGutter(term)
+    await write(term, 'one\r\n')
+    gutter.stamp('10:00:01', 0)
+    // The parser is busy: a scroll or write parsed now leaves the overlay stale until `setBusy(false)`.
+    gutter.setBusy(true)
+    gutter.stamp('10:00:02', 1)
+    gutter.setBusy(false)
+    // The time put while the parser was busy is on the screen once it settled.
+    expect(decorationText(term)).toContain('10:00:02')
+    gutter.dispose()
+    term.dispose()
+  })
 })

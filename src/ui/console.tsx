@@ -23,6 +23,9 @@ export { consoleStatusText } from './console-session.ts'
 /** The least time between two redraws of a console's boot rail: four a second is as often as a strip of it is seen to move. */
 const RAIL_GAP = 250
 
+/** What the console is showing: loading its first screen, empty (the stream came up with nothing), or ready. */
+export type ConsolePhase = 'loading' | 'empty' | 'ready'
+
 /** A console of one chip, kept per board while the page is open (see `open`). */
 interface Live {
   el: HTMLDivElement
@@ -30,6 +33,14 @@ interface Live {
   /** Why it is not live, when boardd said (see ConsoleSession.reason). */
   reason: string | null
   onStatus: (status: ConsoleStatus, reason: string | null) => void
+  /**
+   * What the console is showing, for the loading mask: `loading` until the first screen of a stream (its history, or
+   * its first output when there is none) is drawn, `empty` when the stream came up with no history and nothing since,
+   * `ready` once there is something on the screen. A reconnect clears the screen only when it lands on a new watch (the
+   * session's `onReset`), and the mask covers that replay; reopening a kept console shows what it already holds.
+   */
+  phase: ConsolePhase
+  onPhase: (phase: ConsolePhase) => void
   onError: (text: string) => void
   fit(): void
   focus(): void
@@ -163,7 +174,7 @@ function open(board: string, die: string | undefined): Live {
   let opened = false, frame = 0
   let session!: ConsoleSession
   const live: Live = {
-    el, status: 'connecting', reason: null, onStatus: () => {}, onError: text => console.error(`Console input: ${text}`),
+    el, status: 'connecting', reason: null, onStatus: () => {}, phase: 'loading', onPhase: () => {}, onError: text => console.error(`Console input: ${text}`),
     // xterm takes a whole new theme when asked for one, and redraws what it holds with it.
     theme(name: string) { term.options.theme = xtermTheme(name) },
     // Turning the time off takes it off everything already drawn and shows what follows as the board sent it; turning
@@ -199,7 +210,7 @@ function open(board: string, die: string | undefined): Live {
     reconnect() { session.reconnect() },
     // The screen is emptied, and its boots are counted again from what is left: the console is its own range, so a
     // cleared console's rail starts over (`BootMarksAddon.reset` forgets its lines and scans the empty buffer).
-    clear() { flushPending(); term.clear(); boots.reset(); gutter.clear(); settle(true); term.focus() },
+    clear() { flushPending(); term.clear(); boots.reset(); gutter.clear(); settle(true); term.focus(); outputWritten = false; expecting = 'none'; setPhase('empty') },
     bottom() { following = true; settle(true); term.focus() },
     // A console is opened on the newest output, and opened again on it after the page put it back (another board,
     // the log tab): a person entering a board wants its console where it is now, not where they last left the scroll.
@@ -233,12 +244,82 @@ function open(board: string, die: string | undefined): Live {
   // scrolling up. Ours is kept from what the person does to a viewport that can answer (`usable()`), and the view
   // is put back where it should be whenever that answer cannot be trusted.
   let following = true
+  /**
+   * The console's phase, which the page's loading mask reads: `loading` while the first screen of a stream is on its
+   * way (before its history, or its first output if it has none) or while a replay after a reconnect is being drawn;
+   * `empty` when the stream came up with nothing to draw and nothing has arrived since; `ready` once the screen has
+   * output on it.
+   */
+  const setPhase = (next: ConsolePhase) => {
+    if (live.phase === next) return
+    live.phase = next
+    live.onPhase(next)
+  }
+  /** A stream's screen is drawn: the mask lifts after the frame that painted it (two frames, as the log view waits),
+   *  so it never leaves a blank grid behind. `ready` false: the stream came up with nothing, an empty console. */
+  let lift = 0
+  const settleMask = (ready: boolean) => {
+    if (live.phase === 'ready' || (live.phase === 'empty' && !ready)) return
+    cancelAnimationFrame(lift)
+    lift = requestAnimationFrame(() => {
+      lift = requestAnimationFrame(() => {
+        lift = 0
+        if (live.phase === 'ready' || (live.phase === 'empty' && !ready)) return
+        setPhase(ready ? 'ready' : 'empty')
+      })
+    })
+  }
+  /** What the stream whose first screen is on its way has told us: no history yet, a replay of `count` lines coming,
+   *  or a history of nothing. The mask is decided when everything written has been parsed. */
+  let expecting: 'none' | 'replay' | 'empty' = 'none'
+  /** Writes handed to xterm whose parse has not finished yet, and whether any of them is the board's output (a note of
+   *  the page's own is not: a stream that only said why it was not up has nothing on its screen). */
+  let writesInFlight = 0
+  let outputWritten = false
+  /** Whether xterm's write queue still has bytes to parse after the item whose callback just ran: a burst queued in
+   *  several writes is parsed over several slices, and the time column waits for the last slice before redrawing. */
+  const parserBusy = () => {
+    const wb = (term as unknown as { _core?: { _writeBuffer?: { _writeBuffer?: unknown[], _bufferOffset?: number } } })._core?._writeBuffer
+    return !!wb && Array.isArray(wb._writeBuffer) && (wb._writeBuffer.length - (wb._bufferOffset ?? 0) > 1)
+  }
+  const writeToTerm = (text: string, board: boolean, then?: () => void) => {
+    if (board) outputWritten = true
+    writesInFlight++
+    // The bytes are about to be parsed: the overlay waits until the last queued write has been parsed before it
+    // redraws, so a burst written in several pieces does not redraw the viewport for every piece's line feeds. The
+    // callback runs after the parse of this write is done (and after its `onWriteParsed` events for that slice): a
+    // busy parser leaves the overlay stale for the next slice, a settled one draws.
+    gutter.setBusy(true)
+    term.write(text, () => {
+      writesInFlight--
+      then?.()
+      if (!parserBusy()) gutter.setBusy(false)
+      if (writesInFlight > 0) return
+      // Everything written is parsed: the first screen is on the screen (its last byte is), the mask can lift after the
+      // frame that paints it. A stream that came up with nothing, or that only wrote the page's notice of why it is
+      // not up, is an empty console unless the screen already holds output.
+      if (expecting === 'replay') { expecting = 'none'; settleMask(true) }
+      else if (expecting === 'empty') { expecting = 'none'; settleMask(outputWritten || term.buffer.active.length > term.rows) }
+      else if (outputWritten && live.phase !== 'ready') settleMask(true)
+    })
+  }
   /** Whether the viewport can say where in the buffer it is: a pinned scrollbar (a bar not yet measured, or a
    *  console whose rows all fit) has no position to report, so it can be neither read nor believed. The viewport
    *  element is found once and asked through it: `querySelector` per write was a walk of the console's DOM on every
    *  line the board printed. */
   let viewport: HTMLElement | null = null
   const usable = () => (viewport ??= el.querySelector('.xterm-viewport')) && viewport.scrollHeight > viewport.clientHeight + 1
+  // `usable()` is a layout read (scrollHeight/clientHeight), and `look()` runs on every scroll event xterm fires during
+  // a parse; within one task several of them read the layout after it was just dirtied. The answer is kept for the rest
+  // of the task: nothing can change the layout between two synchronous calls, and the next task measures again.
+  let usableInTask = false, usableValue = false
+  const canScroll = () => {
+    if (usableInTask) return usableValue
+    usableValue = !!usable()
+    usableInTask = true
+    queueMicrotask(() => { usableInTask = false })
+    return usableValue
+  }
   /** Put the view where it belongs after the box or the console's place on the page changed: a scroll area that
    *  cannot show the buffer's height is one xterm never measured on this page (a console put back after another
    *  board or the log tab), so it is measured again — one row down and back is the public way to do that, and it is
@@ -254,6 +335,7 @@ function open(board: string, die: string | undefined): Live {
       term.resize(term.cols, rows + 1)
       term.resize(term.cols, rows)
       viewport = null
+      usableInTask = false
     }
     if (toBottom || following) term.scrollToBottom()
   }
@@ -277,7 +359,7 @@ function open(board: string, die: string | undefined): Live {
   const look = () => {
     live.onView.forEach(fn => fn())
     const buffer = term.buffer.active
-    if (usable()) following = buffer.viewportY >= buffer.baseY
+    if (canScroll()) following = buffer.viewportY >= buffer.baseY
     // A scroll the bar could not describe: nobody can have scrolled a pinned bar, so this is xterm reading line 0 out
     // of it. A following view is put back on the newest output; a person reading scrollback is left where they are.
     else if (following && !fixing) {
@@ -327,7 +409,7 @@ function open(board: string, die: string | undefined): Live {
     clock.at === 'stamp' ? clockOf(clock.stamp) ?? nowClock() : clock.at === 'time' ? clockOfTime(clock.ms) : nowClock()
   /** One piece the console writes: its bytes, the clock of the line it ended (null for a blank one or no line), and the
    *  clock of the line it leaves unfinished. */
-  interface Piece { text: string, clock: string | null, live: string | null, endsLF: boolean, endsCR: boolean }
+  interface Piece { text: string, clock: string | null, live: string | null, endsLF: boolean, endsCR: boolean, notice?: boolean }
   /** Write a burst as one xterm write (a parse per burst, not per line), then stamp every line the burst ended. */
   const writePieces = (pieces: Piece[]) => {
     if (!pieces.length) return
@@ -336,7 +418,7 @@ function open(board: string, die: string | undefined): Live {
     // The line the burst leaves unfinished (if any) keeps the clock of the moment its first bytes were read — the
     // backend/host read time of the write that began it, not the second the page painted or redrew it.
     const liveClock = !last.endsLF && !last.endsCR && last.live !== null ? last.live ?? undefined : undefined
-    term.write(text, () => {
+    writeToTerm(text, pieces.some(piece => !piece.notice), () => {
       const buffer = term.buffer.active
       let nextStart: number | null = null
       const cursorRow = buffer.baseY + buffer.cursorY
@@ -377,23 +459,30 @@ function open(board: string, die: string | undefined): Live {
    * A piece with no cursor-moving byte (no escape sequence, no carriage return other than in a CRLF): a plain line end
    * whose row the batch can work out from the end state. Anything else (a firmware repainting its screen, a progress
    * bar redrawing its row) is written on its own and its time placed by the cursor where its write left it.
+   *
+   * A line may still carry the sequences a shell colours its words with (SGR, `CSI … m`), erase to the end of its own
+   * row (`CSI K`), or erase from the cursor down (`CSI J`, no parameter or 0), and a backspace: none of them moves the
+   * cursor to another row, so a history full of `ls --color` output is still one write and one parse rather than one
+   * write per coloured line (which made a coloured log's replay a burst of parses and redraws). A sequence that moves
+   * the cursor or clears more than the row it is on (home, cursor up, an entire screen erase) is not one of these.
    */
-  const batchable = (text: string) => !/[\x1b\x08]/.test(text) && !/\r(?!\n)/.test(text) && !text.startsWith('\n')
+  const NEUTRAL_ESCAPES = /\x1b\[[0-9;]*m|\x1b\[[0-9;]*K|\x1b\[0?J|\x08/g
+  const batchable = (text: string) => !text.startsWith('\n') && !/\r(?!\n)/.test(text) && !/[\x1b\x08]/.test(text.replace(NEUTRAL_ESCAPES, ''))
   const receive = (output: ConsoleOutput) => {
-    const { text, lines } = output
+    const { text, lines, notice } = output
     const line = lines[0]
     // Every line gets a margin time, whatever backend carries it: the backend's own stamp when its hello named one and
     // the line carries it, else the time the backend/host read the bytes (the console stream's `times=1`), else the
     // page's clock. A replayed line and a live line are timed the same way.
     const clock = line ? clockText(line.clock) : null
-    const live = output.current ? clockText(output.current) : null
+    const liveClockText = output.current ? clockText(output.current) : null
     if (!batchable(text)) {
       flushPending()
       // A bare carriage return redraws the row the cursor is on: that row is still the open line, with the clock of
       // the write that just redrew it. A line feed moves to a fresh row, which starts without a clock of its own.
       const redraw = /\r(?!\n)$/.test(text)
-      const open = output.current ? live ?? undefined : redraw ? clock ?? undefined : undefined
-      term.write(text, () => {
+      const open = output.current ? liveClockText ?? undefined : redraw ? clock ?? undefined : undefined
+      writeToTerm(text, !notice, () => {
         if (clock) {
           const buffer = term.buffer.active
           const row = buffer.baseY + buffer.cursorY
@@ -403,7 +492,7 @@ function open(board: string, die: string | undefined): Live {
       })
       return
     }
-    const piece: Piece = { text, clock, live, endsLF: /\n$/.test(text), endsCR: /\r$/.test(text) }
+    const piece: Piece = { text, clock, live: liveClockText, endsLF: /\n$/.test(text), endsCR: /\r$/.test(text), notice }
     if (pending) pending.push(piece)
     else {
       pending = [piece]
@@ -417,12 +506,25 @@ function open(board: string, die: string | undefined): Live {
     // itself is what broke a firmware's own screen — see `console-time.ts`.
     board, die,
     onOutput: receive,
+    // The replay's lines are about to be handed over; the mask lifts when the last of the bytes written is parsed and
+    // a frame has painted them. Nothing to replay: the stream is up, empty unless the screen already holds output.
+    onHistory: count => {
+      if (count > 0) { expecting = 'replay'; return }
+      expecting = 'empty'
+      // The replay's notice (if any) is written in the microtask after this event: decide once that is written.
+      queueMicrotask(() => {
+        if (expecting === 'empty' && writesInFlight === 0) {
+          expecting = 'none'
+          settleMask(outputWritten || term.buffer.active.length > term.rows)
+        }
+      })
+    },
     onStatus: (status, reason) => { live.status = status; live.reason = reason; live.onStatus(status, reason) },
     // A reconnect landed on a new watch, whose history is the whole log: the screen is this watch's now, not the old
     // one's, so it is emptied first — drawing the replay over the old screen repeated the whole log on it. The times and
     // the boots go with it (the replay the session draws next is scanned again as it lands), and the view is taken to
     // the newest line — a person returning to a board wants its console where it is now.
-    onReset: () => { flushPending(); term.clear(); gutter.clear(); boots.reset(); settle(true) },
+    onReset: () => { flushPending(); term.clear(); gutter.clear(); boots.reset(); settle(true); outputWritten = false; expecting = 'none'; setPhase('loading') },
     onError: error => live.onError(consoleErrorText(error)),
   })
   term.onData(session.input)
@@ -615,10 +717,13 @@ export function SerialConsole({ board, die, onStatus, className = 'bl-terminal',
   const host = useRef<HTMLDivElement>(null)
   const [, setStatus] = useState<ConsoleStatus>('connecting')
   const [current, setCurrent] = useState<Live | null>(null)
+  const [phase, setPhase] = useState<ConsolePhase>('loading')
   useEffect(() => {
     const live = open(board, die)
     setCurrent(live)
+    setPhase(live.phase)
     live.onStatus = (status, reason) => { setStatus(status); onStatus?.(status, reason) }
+    live.onPhase = setPhase
     // Inside the box's padding, so a frontend still pads its console; the times' margin is added after it.
     const pad = getComputedStyle(host.current!)
     host.current!.appendChild(live.el)
@@ -627,9 +732,11 @@ export function SerialConsole({ board, die, onStatus, className = 'bl-terminal',
     observer.observe(host.current!)
     live.fit(); live.show(); requestAnimationFrame(() => live.focus())
     onStatus?.(live.status, live.reason)
-    return () => { observer.disconnect(); live.el.remove(); live.onStatus = () => {}; setCurrent(null) }
+    return () => { observer.disconnect(); live.el.remove(); live.onStatus = () => {}; live.onPhase = () => {}; setCurrent(null) }
   }, [board, die])
   return <div ref={host} className={className} style={{ position: 'relative', overflow: 'hidden' }}>
+    {current && phase === 'loading' && <div className="loading cterm-mask" role="status" aria-live="polite"><span className="in"><span className="spin" />{showReason(current.status, current.reason)}</span></div>}
+    {current && phase === 'empty' && <div className="term-empty cterm-empty" role="status">{current.status === 'live' ? '串口暂无输出' : showReason(current.status, current.reason)}</div>}
     {current && <JumpToBottom live={current} box={host.current} className={jumpClassName} />}
     {current && <SearchBar live={current} className={searchClassName} onHistory={onSearchHistory} />}
     {current && <ConsoleBoots live={current} board={board} die={die} className={bootsClassName} />}
@@ -638,3 +745,11 @@ export function SerialConsole({ board, die, onStatus, className = 'bl-terminal',
 
 /** The word for each status; `consoleStatusText(status, reason, STATUS_TEXT)` adds why, when boardd said. */
 export const STATUS_TEXT: Record<ConsoleStatus, string> = CONSOLE_WORDS
+
+/** What the loading mask says: loading history while the stream connects, and why it is not there when boardd said
+ *  the port could not be opened or the stream kept dropping (the mask stays over the console until there is output). */
+function showReason(status: ConsoleStatus, reason: string | null): string {
+  if (status === 'live' || status === 'connecting') return '正在加载串口历史…'
+  if (reason) return `${reason}，重连中…`
+  return `${STATUS_TEXT[status]}…`
+}

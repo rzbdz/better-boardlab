@@ -497,9 +497,8 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
     document.addEventListener('visibilitychange', run)
     return () => document.removeEventListener('visibilitychange', run)
   }, [pages, rows, view.height, shown.from, shown.to, revision])
-  // The rows the view shows are read and on screen: the veil lifts only after a frame has actually painted them (so
-  // it never leaves a blank grid behind or flashes an empty frame between the veil and the text). A cached view sets
-  // `loaded` on its first render and never shows the veil at all.
+  // The rows the view shows are read and on screen: the veil lifts only after a frame has painted them (so it never
+  // leaves a blank grid behind). A cached view never shows it; a change of view puts it back until that view's rows are drawn.
   useEffect(() => {
     if (loaded || !sized) return
     // No rows at all (an empty log, an empty range): nothing to read, and the panel says so itself.
@@ -512,6 +511,8 @@ export function LogPanel({ board, die, query }: { board: string, die?: string, q
     })
     return () => cancelAnimationFrame(frame)
   }, [loaded, sized, pages, revision, shown.from, shown.to, view.top, view.height])
+  const viewKey = `${scope}\0${grep.trim()}\0${regex ? 1 : 0}\0${board}\0${die ?? ''}`, shownView = useRef(viewKey) // another view (range, boot, search): its lines are the previous view's until its own land
+  useLayoutEffect(() => { if (shownView.current !== viewKey) { shownView.current = viewKey; setLoaded(false) } }, [viewKey])
 
   // Following: the newest line stays in view as the log grows. The bottom is where the rows say it is, not where the
   // browser measured it last.

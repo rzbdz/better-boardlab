@@ -95,6 +95,11 @@ export interface Gutter {
   readonly on: boolean
   /** The screen was cleared: forget every line's time (the rows it was drawn on are gone with it). */
   clear(): void
+  /** xterm's parser still has bytes after the slice just parsed, or has settled: the overlay waits to redraw until it
+   *  has (`afterParse`). Keeps a burst written in several slices to one redraw. */
+  setBusy(busy: boolean): void
+  /** The parser settled: redraw what was left out while it was busy. */
+  afterParse(): void
   dispose(): void
 }
 
@@ -203,43 +208,70 @@ export function createGutter(term: Terminal, options: { className?: string } = {
     return cells
   }
   /** The clock shown on buffer row `row` now: the unfinished line's first read time, else the line's own. */
-  const clockAt = (row: number): Clock | null => {
+  const clockAt = (row: number, anchorLine: number | null): Clock | null => {
     if (!on) return null
     if (liveLine === row && ticking !== null) return ticking
-    if (anchor) return entries.get(anchor.id + (row - anchor.marker.line)) ?? null
-    return entries.get(row) ?? null
+    return entries.get(anchorLine !== null && anchor ? anchor.id + (row - anchorLine) : row) ?? null
   }
-  /** Paint one visible row of the overlay. */
-  const paint = (index: number, row: number, alt: boolean, height: number) => {
+  /** What the overlay last drew across the viewport: where the buffer was and what the times said, as a revision that
+   *  only moves when a clock is put, replaced, cleared or toggled. A parsed burst fires its listeners once a slice, and
+   *  a write or a render that leaves the same rows with the same clocks has nothing to draw: redrawing it would set the
+   *  same text and styles again and make the page lay the terminal out again for nothing. */
+  let revision = 0
+  let drawn: { ydisp: number, rows: number, alt: boolean, anchorLine: number | null, revision: number, height: number } | null = null
+  /** Paint one visible row of the overlay, leaving a cell that already shows exactly this alone (no DOM write, so no
+   *  layout or paint of the terminal for a row that did not change). */
+  const paint = (index: number, row: number, alt: boolean, height: number, anchorLine: number | null): void => {
     const cell = cells[index]
     if (!cell) return
-    const clock = alt ? null : clockAt(row)
+    const clock = alt ? null : clockAt(row, anchorLine)
     if (clock === null) {
       if (cell.style.display !== 'none') cell.style.display = 'none'
       if (cell.textContent) cell.textContent = ''
       return
     }
     if (cell.textContent !== clock) cell.textContent = clock
-    cell.dataset.line = String(row)
+    const line = String(row)
+    if (cell.dataset.line !== line) cell.dataset.line = line
     if (cell.style.display === 'none') cell.style.display = 'block'
     const top = `${Math.round(index * height)}px`
     if (cell.style.top !== top) cell.style.top = top
   }
-  /** Redraw every row of the viewport (a scroll, a resize, a burst parsed, the times toggled). */
+  /** Whether xterm is still parsing the bytes last written (its write queue is drained in time slices): the overlay
+   *  waits to redraw until the parser has settled (`setBusy(false)`, from `console.tsx`), so a burst parsed in slices
+   *  does not redraw the viewport for every slice with the rows that slice happened to leave. */
+  let busy = false
+  let stale = false
   const refreshAll = () => {
+    if (busy) { stale = true; return }
     if (!on) {
       for (const cell of cells) {
         if (cell.style.display !== 'none') cell.style.display = 'none'
         if (cell.textContent) cell.textContent = ''
       }
+      drawn = null
       return
     }
     const all = ensure()
     if (!all) return
     const { ydisp, rows, alt } = view()
+    const anchorLine = anchor ? anchor.marker.line : null
     const height = cellHeight()
-    for (let index = 0; index < rows; index++) paint(index, ydisp + index, alt, height)
+    const was = drawn
+    // The same rows, in the same place, against the same lines and clocks: nothing to draw. Every call here is a
+    // listener of xterm's (a parsed slice, a scroll, a renderer frame, a resize), and several fire for one frame.
+    if (was && was.ydisp === ydisp && was.rows === rows && was.alt === alt && was.anchorLine === anchorLine && was.revision === revision && was.height === height) return
+    for (let index = 0; index < rows; index++) paint(index, ydisp + index, alt, height, anchorLine)
+    drawn = { ydisp, rows, alt, anchorLine, revision, height }
   }
+  /** Tell the overlay that xterm's parser still has bytes after this slice (`busy`): its redraws wait for `afterParse`,
+   *  which is called when the parser has settled. */
+  const setBusy = (next: boolean) => {
+    busy = next
+    if (!next && stale) { stale = false; refreshAll() }
+  }
+  /** The parser settled: draw what was left out of the redraws since (if anything), at most once. */
+  const afterParse = () => { if (!busy) { stale = false; refreshAll() } }
   /** Redraw one buffer row if it is on screen (a line stamped, the unfinished line moving). */
   const refreshRow = (row: number) => {
     if (!on) return
@@ -248,7 +280,10 @@ export function createGutter(term: Terminal, options: { className?: string } = {
     const { ydisp, rows, alt } = view()
     const index = row - ydisp
     if (index < 0 || index >= rows) return
-    paint(index, row, alt, cellHeight())
+    const height = cellHeight()
+    paint(index, row, alt, height, anchor ? anchor.marker.line : null)
+    // A single row was redrawn: the last full pass no longer describes the viewport.
+    drawn = null
   }
   /** Track what is drawn: the anchor is gone (its line trimmed or erased), so are the times it numbered. */
   const dropAnchor = () => {
@@ -257,6 +292,7 @@ export function createGutter(term: Terminal, options: { className?: string } = {
     if (anchor && !anchor.marker.isDisposed) anchor.marker.dispose()
     anchor = null
     entries.clear()
+    revision++
   }
   /** The first row of the logical line whose last row is `row`: a long line wrapped over several rows keeps its time on
    *  the row it began on, not on the row the scrollback happened to end it on. */
@@ -274,11 +310,13 @@ export function createGutter(term: Terminal, options: { className?: string } = {
     const old = liveLine
     liveLine = at
     if (ticking === null) ticking = liveClock ?? nowClock()
+    revision++
     if (old !== null && old !== at) refreshRow(old)
     refreshRow(at)
   }
   const hideLive = () => {
     const old = liveLine
+    if (ticking !== null) revision++
     ticking = null
     liveLine = null
     if (old !== null) refreshRow(old)
@@ -314,6 +352,7 @@ export function createGutter(term: Terminal, options: { className?: string } = {
             anchor = null
             entries.clear()
             ticking = null; liveLine = null; liveId = null; liveClock = null; clocked = false
+            revision++
             refreshAll()
           })
         }
@@ -328,6 +367,7 @@ export function createGutter(term: Terminal, options: { className?: string } = {
       const first = entries.keys().next()
       if (!first.done) entries.delete(first.value)
     }
+    revision++
     return at
   }
   return {
@@ -336,6 +376,7 @@ export function createGutter(term: Terminal, options: { className?: string } = {
     setOn(next: boolean) {
       if (on === next) return
       on = next
+      revision++
       if (!next) {
         ticking = null; liveLine = null
         refreshAll()
@@ -379,6 +420,8 @@ export function createGutter(term: Terminal, options: { className?: string } = {
       if (!on) { ticking = null; liveLine = null; return }
       showLive()
     },
+    setBusy,
+    afterParse,
     clear() {
       dropAnchor()
       entries.clear()

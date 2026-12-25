@@ -7,7 +7,7 @@
  * not fail the suite, while the old per-line decoration and linear scan (milliseconds a line) fails it by orders of
  * magnitude.
  */
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Terminal } from '@xterm/xterm'
 import { createGutter } from '../src/ui/console-time.ts'
 import { createConsoleSession } from '../src/ui/console-session.ts'
@@ -89,6 +89,29 @@ describe('console speed', () => {
     const lastRow = term.buffer.active.baseY + term.buffer.active.cursorY - 1
     const last = cells.find(cell => Number(cell.dataset.line) === lastRow)
     expect(last?.textContent).toMatch(/^\d\d:\d\d:\d\d$/)
+    gutter.dispose()
+    term.dispose()
+  })
+
+  it('paints no cell for a viewport whose rows and clocks did not change', async () => {
+    const term = new Terminal({ cols: 120, rows: 30, scrollback: 200_000, allowProposedApi: true })
+    term.open(document.createElement('div'))
+    const gutter = createGutter(term)
+    const items = Array.from({ length: 5000 }, (_, i) => ({ clock: '10:00:01', row: i }))
+    gutter.stampMany(items)
+    const layer = (term.element as HTMLElement).querySelector('.xtime-layer')!
+    const cells = [...layer.querySelectorAll<HTMLElement>('.xtime')]
+    // A redraw with the same rows, the same clock and the same buffer place: every cell is written to only when its
+    // text or place changes, so the same state costs no DOM write (a parse in slices, a render frame, a scroll that
+    // lands where the view already was).
+    const written = vi.spyOn(cells[0]!.style, 'display', 'set')
+    const start = performance.now()
+    for (let round = 0; round < 200; round++) gutter.afterParse()
+    const elapsed = performance.now() - start
+    expect(written).not.toHaveBeenCalled()
+    // 200 redraws of a viewport that did not change: a microsecond each, not a DOM write per row.
+    expect(elapsed / 200).toBeLessThan(0.1)
+    written.mockRestore()
     gutter.dispose()
     term.dispose()
   })

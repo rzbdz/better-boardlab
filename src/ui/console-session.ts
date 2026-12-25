@@ -23,6 +23,8 @@ export interface ConsoleOutput {
    * far show nothing (a blank row, escape sequences only). Absent for a piece that ends its line.
    */
   current?: LineClock | null
+  /** A notice of the page's own (why the stream dropped, a reconnect landed on a new watch), not the board's output. */
+  notice?: boolean
 }
 export interface ConsoleSessionOptions {
   board: string
@@ -37,6 +39,12 @@ export interface ConsoleSessionOptions {
   /** The screen is no longer this watch's (a reconnect landed on a new watch, whose history is the whole log): clear it
    *  before the replay that follows is drawn, so the log is not shown twice and the view goes to the newest line. */
   onReset: () => void
+  /**
+   * A history is about to be handed to `onOutput`: `lines` replay lines (0 when the stream came up with nothing to
+   * replay). Called before the pieces (and before any notice drawn with them), so a page's loading mask can stay up
+   * from the first byte of the replay to the last.
+   */
+  onHistory?: (lines: number) => void
   onError: (error: unknown) => void
 }
 
@@ -74,7 +82,7 @@ const text = (error: unknown) => error instanceof Error ? error.message : String
 const hasText = (line: string) => line.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').replace(/[\r\n]/g, '').trim() !== ''
 
 export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSession {
-  const { board, die, onOutput, onStatus, onError, onReset } = options
+  const { board, die, onOutput, onStatus, onError, onReset, onHistory } = options
   // Where boardd left this viewer: what its last stream said it had been given. A reconnect asks for what came after
   // it (`since=`), so output printed twice, or scrolled out of the backlog, cannot be repeated or missed.
   let place: { epoch: string, at: number } | null = null
@@ -243,7 +251,7 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
   /** Text on the screen: the page's notice as it is; a line of the board's, cut at its line ends so each is timed. */
   const write = (data: string, ofBoard = true, readAt?: number) => {
     if (!data) return
-    if (!ofBoard) { onOutput({ text: data, lines: [] }); return }
+    if (!ofBoard) { onOutput({ text: data, lines: [], notice: true }); return }
     for (const piece of draw(data, readAt)) onOutput(piece)
   }
   /** A notice of the page's own: why the stream ended, a console brought up to date. */
@@ -266,6 +274,12 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
     const missed = lines.length > 0 && lines[lines.length - 1]!.line === '' ? lines.slice(0, -1) : lines
     // One piece per backlog line, each with its own time (see `backfill`); they are batched into one write by the page.
     const body = backfill(missed)
+    // The replay's lines, handed over after the screen is (re)set and with the notice drawn beside them: the page keeps
+    // its loading mask from the first byte of the replay to the last (or, with no lines, knows the stream came up empty).
+    const emit = () => {
+      onHistory?.(body.length)
+      for (const piece of body) onOutput(piece)
+    }
     // The watch this stream came from. A boardd restart, or a watch dropped and made again, gives the viewer a new place:
     // that watch replayed its whole log, not "what came after where you were". Drawing the replay after the screen
     // already on hand repeated the log — the same day of lines a second time, and the view left hours behind the newest
@@ -274,15 +288,15 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
     const epoch = pendingPlace?.epoch ?? null
     const fresh = shown && epoch !== null && handed !== null && epoch !== handed
     if (!shown) {
-      for (const piece of body) onOutput(piece)
+      emit()
       shown = true
     } else if (fresh) {
       onReset()
       note(`\x1b[2m[${restarted ? `${RESTART_REASON}，` : ''}串口重新连接，从头重画了最近的 ${missed.length} 行]\x1b[0m\r\n`)
-      for (const piece of body) onOutput(piece)
+      emit()
     } else {
       note(`\r\n\x1b[2m[${restarted ? `${RESTART_REASON}，` : ''}串口重新连接${missed.length ? `，补上断开期间的 ${missed.length} 行` : ''}]\x1b[0m\r\n`)
-      for (const piece of body) onOutput(piece)
+      emit()
     }
     if (epoch !== null) handed = epoch
     pendingPlace = null

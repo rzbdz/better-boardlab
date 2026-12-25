@@ -99,4 +99,43 @@ describe('a burst written as one xterm write', () => {
     spy.mockRestore()
     view.unmount()
   })
+
+  it('writes a history whose lines carry colour escapes and backspaces as one write, not one per coloured line', async () => {
+    const writes: string[] = []
+    const original = Term.prototype.write
+    const spy = vi.spyOn(Term.prototype, 'write').mockImplementation(function (this: Term, data: string | Uint8Array, cb?: () => void) {
+      writes.push(typeof data === 'string' ? data : '')
+      return original.call(this, data, cb)
+    })
+    const view = render(<SerialConsole board="batch-c" />)
+    await act(async () => {})
+    const source = FakeEventSource.last!
+    source.emit('hello', { boot: 'one', stamp: '^\\[(\\d{4}-\\d\\d-\\d\\d (\\d\\d:\\d\\d:\\d\\d))\\] ?' })
+    source.emit('place', { epoch: 'e1', at: 0, lost: 0 })
+    writes.length = 0
+    // `ls --color` output: SGR colour runs on every row, a backspace and an erase-to-end-of-line erasing a typed word.
+    const history = [
+      '[2026-12-09 10:00:01] \x1b[1;34mbin\x1b[m  \x1b[1;32mrun.sh\x1b[m',
+      '[2026-12-09 10:00:02] ~ # echo m\x08\x1b[Jhost',
+      '[2026-12-09 10:00:03] plain line',
+    ]
+    await act(async () => { source.emit('history', history) })
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)) })
+    expect(writes).toHaveLength(1)
+    expect(writes[0]).toContain('run.sh')
+    // Every line still got its own clock, on its own row.
+    const host = view.container.querySelector('.xtime-layer')!
+    const cells = [...host.querySelectorAll<HTMLElement>('.xtime')]
+      .filter(cell => cell.style.display !== 'none')
+      .map(cell => ({ line: Number(cell.dataset.line), clock: cell.textContent }))
+    // The blank row the history's last line feed leaves the cursor on is the unfinished line (clock now).
+    expect(cells).toEqual([
+      { line: 0, clock: '10:00:01' },
+      { line: 1, clock: '10:00:02' },
+      { line: 2, clock: '10:00:03' },
+      { line: 3, clock: expect.stringMatching(/^\d\d:\d\d:\d\d$/) },
+    ])
+    spy.mockRestore()
+    view.unmount()
+  })
 })
