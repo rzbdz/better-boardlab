@@ -13,7 +13,7 @@ import { forgetChunkStorage } from '../src/ui/logstore.ts'
 import { marketHas } from './public-market.ts'
 
 const consoleProps = vi.hoisted(() => ({ last: null as null | { onSearchHistory?: (text: string, regex: boolean) => void } }))
-vi.mock('../src/ui/console.tsx', () => ({ SerialConsole: (props: { onSearchHistory?: (text: string, regex: boolean) => void }) => { consoleProps.last = props; return null }, reconnectConsole: () => {}, clearConsole: vi.fn(), searchConsole: vi.fn(), savedConsoleTime: () => true, setConsoleTime: vi.fn(), STATUS_TEXT: { connecting: '连接中', live: '实时', closed: '已断开，重连中', retry: '重连中' } }))
+vi.mock('../src/ui/console.tsx', () => ({ SerialConsole: (props: { onSearchHistory?: (text: string, regex: boolean) => void }) => { consoleProps.last = props; return null }, reconnectConsole: () => {}, clearConsole: vi.fn(), searchConsole: vi.fn(), savedConsoleTime: () => true, setConsoleTime: vi.fn(), savedConsoleHighlight: () => true, setConsoleHighlight: vi.fn(), STATUS_TEXT: { connecting: '连接中', live: '实时', closed: '已断开，重连中', retry: '重连中' } }))
 
 const wait = { timeout: 4000 }
 const card = async (board: string) => { await waitFor(() => expect(document.querySelector(`[data-board="${board}"]`)).toBeTruthy(), wait); return document.querySelector(`[data-board="${board}"]`) as HTMLElement }
@@ -166,6 +166,22 @@ describe('the frontend', () => {
     // The console (mocked in this test) is told to stop drawing the time; the choice itself is kept by console.tsx.
     const consoleUi = await import('../src/ui/console.tsx')
     expect(consoleUi.setConsoleTime).toHaveBeenCalledWith('boardctrl-k1-pico', 'die0', false)
+    go('#/')
+  })
+
+  it('colours the console result words by default, and the toolbar turns it off for this browser', async () => {
+    localStorage.removeItem('boardlab.console.highlight')
+    go('#/board/boardctrl-k1-pico')
+    await waitFor(() => expect(document.querySelector('button[aria-label="关键字高亮"]')).toBeTruthy(), wait)
+    const mark = () => document.querySelector('button[aria-label="关键字高亮"]') as HTMLButtonElement
+    // On by default and beside the timestamp switch: colour is drawn over the board's words, never into its stream.
+    expect(mark().getAttribute('aria-pressed')).toBe('true')
+    expect(mark().previousElementSibling?.getAttribute('aria-label')).toBe('时间戳')
+    fireEvent.click(mark())
+    expect(mark().getAttribute('aria-pressed')).toBe('false')
+    // The console (mocked in this test) is told to stop colouring; the choice itself is kept by console.tsx.
+    const consoleUi = await import('../src/ui/console.tsx')
+    expect(consoleUi.setConsoleHighlight).toHaveBeenCalledWith('boardctrl-k1-pico', 'die0', false)
     go('#/')
   })
 

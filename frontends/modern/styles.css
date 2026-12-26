@@ -452,6 +452,9 @@ body.console-full .detail{flex:1}
 .ll .e-error{color:color-mix(in srgb,var(--bad) 82%,var(--console-fg,var(--term-fg)));font-weight:600}
 .ll .e-warn{color:color-mix(in srgb,var(--warn) 84%,var(--console-fg,var(--term-fg)))}
 .ll .e-ok{color:color-mix(in srgb,var(--ok) 78%,var(--console-fg,var(--term-fg)))}
+/* The console's result words (`console-highlight.ts`) read the same three mixes on the terminal's decorations: the
+   properties are defined here so the terminal gets the log page's tones in either appearance and every scheme. */
+:root{--console-hl-error:color-mix(in srgb,var(--bad) 82%,var(--console-fg,var(--term-fg)));--console-hl-warn:color-mix(in srgb,var(--warn) 84%,var(--console-fg,var(--term-fg)));--console-hl-ok:color-mix(in srgb,var(--ok) 78%,var(--console-fg,var(--term-fg)))}
 .gap-l{color:color-mix(in srgb,var(--console-fg,var(--term-fg)) 34%,transparent);padding:1px 4px}
 /* the whole log as one tall list: rows are placed by line number, only those in view exist */
 .logs.virt{position:relative;padding:0;overflow:auto;overflow-anchor:none}

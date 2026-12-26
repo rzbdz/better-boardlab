@@ -13,6 +13,7 @@ import { Terminal } from '@xterm/xterm'
 import { useEffect, useRef, useState } from 'react'
 import { BootRail } from './bootrail.tsx'
 import { BootMarksAddon, bootMarks, forgetBootMarks, type BootLine, type BootMark } from './boots.ts'
+import { createHighlighter } from './console-highlight.ts'
 import { clockOf, clockOfTime, createGutter, GAP, nowClock } from './console-time.ts'
 import { CONSOLE_WORDS, consoleErrorText, createConsoleSession, type ConsoleOutput, type ConsoleSession, type LineClock } from './console-session.ts'
 
@@ -92,6 +93,8 @@ interface Live {
   time: boolean
   /** Draw each new line's time beside it, or stop; the choice is kept for this browser. The stream is never touched. */
   setTime(on: boolean): void
+  /** Colour result words (`console-highlight.ts`), or stop; kept per browser, never in the stream. */
+  setHighlight(on: boolean): void
   /** The page placed the console's box: remember its inset and put the margin the times need back on top of it. */
   place(inset: string): void
   dispose(): void
@@ -145,6 +148,9 @@ function open(board: string, die: string | undefined): Live {
   // The time each line was read, drawn beside its row: a marker and a decoration, never a byte in the board's stream
   // (console-time.ts). The theme's own colours flow into it through the page's CSS.
   const gutter = createGutter(term)
+  // Result words (`error`, `warning`, `[  OK  ]`, …) coloured as the log page does (`console-highlight.ts`): a decoration
+  // over the word's cells, never a byte in the board's stream.
+  const marks = createHighlighter(term, { host: () => el, on: savedConsoleHighlight() })
   let hostInset = ''
   /**
    * Room for the time in the console's left margin: the terminal's box is moved right by the width of a time plus a gap,
@@ -182,8 +188,8 @@ function open(board: string, die: string | undefined): Live {
   let session!: ConsoleSession
   const live: Live = {
     el, status: 'connecting', reason: null, onStatus: () => {}, phase: 'loading', onPhase: () => {}, onError: text => console.error(`Console input: ${text}`),
-    // xterm takes a whole new theme when asked for one, and redraws what it holds with it.
-    theme(name: string) { term.options.theme = xtermTheme(name) },
+    // xterm redraws what it holds in the new theme; the result words' tones (--console-hl-*) are read again too.
+    theme(name: string) { term.options.theme = xtermTheme(name); marks.retheme() },
     // Turning the time off takes it off everything already drawn and shows what follows as the board sent it; turning
     // it back on puts a time beside every line still held (the gutter keeps each line's clock), so the two are one
     // consistent view of the same output rather than a console whose older lines have no time.
@@ -194,6 +200,8 @@ function open(board: string, die: string | undefined): Live {
       rememberConsoleTime(on)
       inset(on)
     },
+    // On colours every row on screen, off takes the colour away; the board's bytes are never touched either way.
+    setHighlight(on: boolean) { marks.setOn(on); rememberConsoleHighlight(on) },
     place(next: string) { hostInset = next; paint(); if (opened) live.fit() },
     // At most once a frame, and only when the cell grid changes: resizing to the same rows and columns is what made
     // a maximised window shake (fit → reflow → resize event → fit …).
@@ -217,7 +225,7 @@ function open(board: string, die: string | undefined): Live {
     reconnect() { session.reconnect() },
     // The screen is emptied, and its boots are counted again from what is left: the console is its own range, so a
     // cleared console's rail starts over (`BootMarksAddon.reset` forgets its lines and scans the empty buffer).
-    clear() { flushPending(); term.clear(); boots.reset(); gutter.clear(); settle(true); term.focus(); outputWritten = false; expecting = 'none'; setPhase('empty') },
+    clear() { flushPending(); term.clear(); boots.reset(); gutter.clear(); marks.clear(); settle(true); term.focus(); outputWritten = false; expecting = 'none'; setPhase('empty') },
     bottom() { following = true; settle(true); term.focus() },
     // A console is opened on the newest output, and opened again on it after the page put it back (another board,
     // the log tab): a person entering a board wants its console where it is now, not where they last left the scroll.
@@ -244,7 +252,7 @@ function open(board: string, die: string | undefined): Live {
       scrollViewport(viewport ?? el.querySelector('.xterm-viewport'), pixels)
     },
     onView: new Set(),
-    dispose() { session.dispose(); gutter.dispose(); term.dispose(); el.remove(); lives.delete(key) },
+    dispose() { session.dispose(); gutter.dispose(); marks.dispose(); term.dispose(); el.remove(); lives.delete(key) },
   }
   // Whether the view follows the newest output. xterm has a flag of its own, but it only knows what the scrollbar
   // told it: a viewport whose scroll area is not measured yet reports every scroll as line 0 and calls it a person
@@ -302,10 +310,11 @@ function open(board: string, die: string | undefined): Live {
     // callback runs after the parse of this write is done (and after its `onWriteParsed` events for that slice): a
     // busy parser leaves the overlay stale for the next slice, a settled one draws.
     gutter.setBusy(true)
+    marks.setBusy(true)
     term.write(text, () => {
       writesInFlight--
       then?.()
-      if (!parserBusy()) gutter.setBusy(false)
+      if (!parserBusy()) { gutter.setBusy(false); marks.setBusy(false) }
       if (writesInFlight > 0) return
       // Everything written is parsed: the first screen is on the screen (its last byte is), the mask can lift after the
       // frame that paints it. A stream that came up with nothing, or that only wrote the page's notice of why it is
@@ -538,7 +547,7 @@ function open(board: string, die: string | undefined): Live {
     // one's, so it is emptied first — drawing the replay over the old screen repeated the whole log on it. The times and
     // the boots go with it (the replay the session draws next is scanned again as it lands), and the view is taken to
     // the newest line — a person returning to a board wants its console where it is now.
-    onReset: () => { flushPending(); term.clear(); gutter.clear(); boots.reset(); settle(true); outputWritten = false; expecting = 'none'; setPhase('loading') },
+    onReset: () => { flushPending(); term.clear(); gutter.clear(); marks.clear(); boots.reset(); settle(true); outputWritten = false; expecting = 'none'; setPhase('loading') },
     onError: error => live.onError(consoleErrorText(error)),
   })
   // Typing at an empty console is the person's own way to ask the board for output: the first key takes the hint away
@@ -579,6 +588,18 @@ export function savedConsoleTime(): boolean {
 function rememberConsoleTime(on: boolean) { try { localStorage.setItem(TIME_KEY, on ? 'on' : 'off') } catch {} }
 /** Show each new line with the time it was read, or the stream as it came (a frontend's 时间 button). */
 export function setConsoleTime(board: string, die: string | undefined, on: boolean) { lives.get(`${board}\0${die ?? ''}`)?.setTime(on) }
+
+// The result words' switch (`console-highlight.ts`), beside the time column's. Every browser starts with the words
+// coloured, as the log page does, and its own clicks are kept under this key.
+const MARK_KEY = 'boardlab.console.highlight'
+/** Whether this browser's consoles colour each line's result words (error red, warning amber, ok green). On unless
+ *  this browser turned it off (the toolbar). Kept per browser (not per console). */
+export function savedConsoleHighlight(): boolean {
+  try { return localStorage.getItem(MARK_KEY) !== 'off' } catch { return true }
+}
+function rememberConsoleHighlight(on: boolean) { try { localStorage.setItem(MARK_KEY, on ? 'on' : 'off') } catch {} }
+/** Colour each line's result words, or stop (a frontend's 高亮 button). */
+export function setConsoleHighlight(board: string, die: string | undefined, on: boolean) { lives.get(`${board}\0${die ?? ''}`)?.setHighlight(on) }
 
 /** Open the search bar of a board's console (a frontend's 搜索 button). */
 export function searchConsole(board: string, die?: string) { lives.get(`${board}\0${die ?? ''}`)?.openSearch() }

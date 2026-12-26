@@ -22,7 +22,7 @@ interface Word { tone: Tone, pattern: RegExp }
 const WORDS: Word[] = [
   { tone: 'error', pattern: /\b(?:errors?|failed|failure|fatal|panic(?:ked)?|segfault|oops|denied|refused|timed out|Traceback|[A-Za-z]*Exception|assert(?:ion)?|ERROR|FAIL(?:ED|URE)?)\b/i },
   { tone: 'warn', pattern: /\b(?:warnings?|deprecated|degraded|retrying|skipped|broken|WARN(?:ING)?)\b/i },
-  { tone: 'ok', pattern: /\b(?:success(?:ful(?:ly)?)?|passed|PASS(?:ED)?|OK|ok|done|ready|booted)\b/ },
+  { tone: 'ok', pattern: /\b(?:success(?:ful(?:ly)?)?|passed|PASS(?:ED)?|OK|ok|done|ready|booted)\b/i },
 ]
 /** The brackets a build tool puts around a result (`[  OK  ]`, `[FAILED]`): the result is the whole of it. */
 const MARKED = /\[ *OK *\]|\[ *FAIL(?:ED)? *\]|\[ *WARN(?:ING)? *\]/
@@ -60,11 +60,35 @@ function words(text: string): Array<{ text: string, tone: Tone, at: number }> {
 const SGR: Record<Tone, string> = { error: '31', warn: '33', ok: '32' }
 
 /**
+ * One test for every word and bracket, a case-insensitive superset of what `WORDS` and `MARKED` match: a line that does
+ * not match cannot hold a result word, so `highlight` returns it without building a match list. A 5,000-line history
+ * with a handful of complaints is mostly lines this rejects, and those lines are written exactly as they came.
+ */
+const ANY = new RegExp(`(?:${[...WORDS.map(word => word.pattern.source), MARKED.source].join('|')})`, 'i')
+
+/**
+ * Every result word of a line as a character range `[from, to)` with its tone, in the order the words read: the same
+ * words `highlight` colours and `segments` splits. A terminal that colours cells rather than text (`console-highlight.ts`)
+ * places colour around the cells these ranges cover, without writing a byte into the board's stream.
+ */
+export function spans(text: string): Array<{ from: number, to: number, tone: Tone }> {
+  if (!text || coloured(text) || !ANY.test(text)) return []
+  const out: Array<{ from: number, to: number, tone: Tone }> = []
+  let last = 0
+  for (const word of words(text)) {
+    if (word.at < last) continue
+    out.push({ from: word.at, to: word.at + word.text.length, tone: word.tone })
+    last = word.at + word.text.length
+  }
+  return out
+}
+
+/**
  * The line with each result word in the colour of its tone, as a terminal draws it. Nothing else is touched: the console's
  * own dim time stamp at the start of a line stays dim, and a line that is already coloured comes back as it is.
  */
 export function highlight(text: string): string {
-  if (!text || coloured(text)) return text
+  if (!text || coloured(text) || !ANY.test(text)) return text
   let out = '', last = 0
   for (const word of words(text)) {
     if (word.at < last) continue
@@ -77,7 +101,7 @@ export function highlight(text: string): string {
 
 /** A line as segments of text and tone, for a page that draws its own elements: the words are the toned segments. */
 export function segments(text: string): Array<{ text: string, tone: Tone | null }> {
-  if (!text || coloured(text)) return [{ text, tone: null }]
+  if (!text || coloured(text) || !ANY.test(text)) return [{ text, tone: null }]
   const out: Array<{ text: string, tone: Tone | null }> = []
   let last = 0
   for (const word of words(text)) {

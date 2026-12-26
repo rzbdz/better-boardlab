@@ -5,7 +5,7 @@
  */
 import { Fragment, useEffect, useState, type ReactNode } from 'react'
 import { api, type PageState } from '../../../src/ui/api.ts'
-import { clearConsole, reconnectConsole, savedConsoleTime, searchConsole, SerialConsole, setConsoleTime, STATUS_TEXT, type ConsoleStatus } from '../../../src/ui/console.tsx'
+import { clearConsole, reconnectConsole, savedConsoleHighlight, savedConsoleTime, searchConsole, SerialConsole, setConsoleHighlight, setConsoleTime, STATUS_TEXT, type ConsoleStatus } from '../../../src/ui/console.tsx'
 import { consoleStatusText } from '../../../src/ui/console-session.ts'
 import { actionTitle, lastRun, PURPOSES } from '../../../src/ui/format.ts'
 import { prefs } from '../../../src/ui/notify.ts'
@@ -79,6 +79,9 @@ export function BoardPage({ state, name, full, setFull, watched }: { state: Page
   // Whether each new line is drawn with the time it was read: a reader's choice, kept for this browser, off unless asked
   // for. Off is the board's own output, which is what a firmware's own screen (EDK2's shell, a boot menu) needs.
   const [clockOn, setClockOn] = useState(savedConsoleTime)
+  // Whether each line's result words (error, warning, [  OK  ]) are coloured: the log page's tones on the console,
+  // kept for this browser. On unless turned off.
+  const [markOn, setMarkOn] = useState(savedConsoleHighlight)
   const ui = useUI()
   // The board's page opening reads the last day of its log into the browser (`logcache.ts`): the 日志 tab and a jump to
   // a boot then come from that copy instead of reading page after page, and the copy is let go when the page shows
@@ -110,6 +113,7 @@ export function BoardPage({ state, name, full, setFull, watched }: { state: Page
           <span className="st"><span className={`dot ${m.flags.gone || m.flags.offline ? 'bad' : status === 'live' ? 'live' : status === 'retry' || status === 'closed' ? 'warn' : ''}`} />{m.flags.gone ? '串口离线' : consoleStatusText(status, reason, STATUS_TEXT)}</span>
           {tab === 'tty' && <button className="ib" title="在串口里搜索（Ctrl+F）" aria-label="搜索" onClick={() => searchConsole(board.name, chosen)}><Icon name="search" /></button>}
           {tab === 'tty' && <button className={`ib${clockOn ? ' on' : ''}`} aria-pressed={clockOn} title={clockOn ? '每行旁边是读到它的时间（画在边上，不改进板子发来的数据）' : '关掉了时间；打开会在每行旁边显示读到它的时间'} aria-label="时间戳" onClick={() => { const next = !clockOn; setClockOn(next); setConsoleTime(board.name, chosen, next) }}><Icon name="clock" /></button>}
+          {tab === 'tty' && <button className={`ib${markOn ? ' on' : ''}`} aria-pressed={markOn} title={markOn ? '关键字高亮：error 标红、warning 标黄、OK / done 标绿（只画颜色，不改进板子发来的数据）' : '关掉了关键字高亮；打开会把 error、warning、OK 等结果词标色'} aria-label="关键字高亮" onClick={() => { const next = !markOn; setMarkOn(next); setConsoleHighlight(board.name, chosen, next) }}><Icon name="mark" /></button>}
           {tab === 'tty' && <button className="ib" title="清屏（保留连接）" aria-label="清屏" onClick={() => clearConsole(board.name, chosen)}>清屏</button>}
           {tab === 'tty' && status !== 'live' && <button className="ib" title="现在重连串口" aria-label="重连" onClick={() => reconnectConsole(board.name, chosen)}>重连</button>}
           {tab === 'tty' && <button className="ib" title="串口配置（波特率）" aria-label="串口配置" onClick={() => serialDialog(chosen)}><Icon name="gear" /></button>}
