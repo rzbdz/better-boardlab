@@ -11,6 +11,7 @@ import { checkDiscoveryContext, checkedValues, chosenMethod, HOST } from './disc
 import { customValues, labConfig, missingLabels, readableValues, savedFields } from './labfields.ts'
 import { Leases } from './leases.ts'
 import { renameBoard } from './rename.ts'
+import { heldPorts, PortNews } from './port-news.ts'
 import { BoardError, BusyError, CancelledError } from './errors.ts'
 import type { BoardLab } from './lab.ts'
 import type { Caller } from './locks.ts'
@@ -38,11 +39,12 @@ export class Backends {
   private readonly watches = new Map<string, () => void>()
   private readonly portCache = new Map<string, { hosts: LabSlots[], at: string | null, error: string | null }>()
   private readonly portRuns = new Map<string, Promise<void>>()
+  private readonly portNews: PortNews
   private readonly discoveries = new Map<string, { running: boolean, line: string, at: string }>()
   private readonly findingStops = new Map<string, AbortController>()
 
   constructor(private readonly lab: BoardLab) {
-    this.leases = new Leases({ kernel: lab.kernel, locks: lab.locks, route: target => this.route(target) })
+    this.leases = new Leases({ kernel: lab.kernel, locks: lab.locks, route: target => this.route(target) }); this.portNews = new PortNews(lab.kernel.now)
     lab.locks.addOccupant(target => this.devices.get(target)?.heldBy ?? null)
     lab.locks.addTarget(target => [...this.instances.values()].some(instance => instance.backend.lockTarget?.(target) ?? false))
     lab.locks.addFollower({ binding: true, follow: target => this.leases.follow(target) })
@@ -69,6 +71,7 @@ export class Backends {
     if (!this.instances.delete(id)) return
     for (const [name] of this.onLab(id)) this.devices.delete(name)
     for (const cache of [this.leases.errors, this.portCache, this.discoveries]) cache.delete(id)
+    this.portNews.forget(id)
     this.watches.get(id)?.(); this.watches.delete(id)
     if (this.defaultId === id) this.defaultId = [...this.instances.keys()][0] ?? null
     this.lab.kernel.changed(null)
@@ -125,7 +128,7 @@ export class Backends {
     const held = this.heldIn(id)
     if (held) throw new BoardError('locked', `${String(held.board)} 正被 ${String(held.holder)} 使用，放锁以后才能删实验室`)
     this.watches.get(id)?.()
-    this.watches.delete(id)
+    this.watches.delete(id); this.portNews.forget(id)
     // Each board's lab lease goes back before its row does: a token left on a deleted row would be a lease nobody gives back.
     for (const name of this.onLab(id).map(([name]) => name)) await this.leases.giveBack(name)
     transaction(this.lab.kernel.db, () => {
@@ -679,16 +682,14 @@ export class Backends {
   /** Stop following every instance (boardd is stopping). */
   stopFollowing() { for (const stop of this.watches.values()) stop(); this.watches.clear() }
 
-  /** News: a host's cables changed, so its free ports and boards are asked for again and the page is told. */
+  /** News: a host's cables changed, so its free ports and boards are asked for again; a change no board holds is told. */
   private news(id: string, news: LabNews) {
     // A host announced a change (a board registered or removed, a slot came online): list the boards again.
     if (news.kind === 'hosts') return void this.sync(id).catch(() => {})
     if (this.get(id).backend.ports) void this.refreshPorts(id)
     void this.sync(id).catch(() => {})
-    if (news.added.length || news.removed.length) {
-      this.lab.kernel.record('boardd', null, 'lab-ports', `${id} ${news.host}`, true, [news.added.length ? `新接上 ${news.added.join(', ')}` : '', news.removed.length ? `拔掉 ${news.removed.join(', ')}` : ''].filter(Boolean).join('；'), null, { title: '接线变化' })
-    }
-    this.lab.kernel.emit({ type: 'lab-ports', lab: id, host: news.host, added: news.added, removed: news.removed })
+    const noted = this.portNews.note(id, news.host, news.added, news.removed, heldPorts(this.lab.kernel.db, id)); if (!noted) return
+    this.lab.kernel.emit({ type: 'lab-ports', lab: id, host: noted.host, added: noted.added, removed: noted.removed })
   }
 
   /** List an instance's boards: each in its device range becomes `<instance>-<device>` here (or keeps the name it was

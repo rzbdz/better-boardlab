@@ -1437,6 +1437,17 @@ describe('the frontend', () => {
     expect(steps.map(step => [step.id, step.done])).toEqual([['warned', true], ['half', false], ['ok', false], ['loud', false], ['discover', false]])
   })
 
+  it('does not toast when a lab reports a cable change', async () => {
+    // A port coming and going (a board's download port re-enumerating, an adapter plugged in) refreshes the lab's
+    // state through the other events and is shown where it belongs, never as a toast that pops over the page.
+    const source = await stateStream()
+    source.opened()
+    source.emit('lab-ports', { lab: 'lab1', host: 'CoM260-GPIO', added: ['usb:2-1.1.3'], removed: [] })
+    source.emit('lab-ports', { lab: 'lab1', host: 'lab-9', added: ['/dev/ttyUSB3'], removed: ['usb:1-2.1'] })
+    await new Promise(resolve => setTimeout(resolve, 50))
+    expect([...document.querySelectorAll('.toast')].some(el => (el.textContent ?? '').includes('接上了新线'))).toBe(false)
+  })
+
   it('says what a lease going back stopped (a console, a debug server)', async () => {
     const source = await stateStream()
     source.opened()

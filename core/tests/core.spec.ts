@@ -2029,7 +2029,7 @@ describe('remote labs', () => {
     await expect(svc.backends.refresh('lab1-h1-s3', { holder: 'user:alice' })).rejects.toThrow(/空槽位/)
   })
 
-  it('follows a lab\'s news: a cable plugged into a host refreshes its free ports and tells the page', async () => {
+  it('follows a lab\'s news: a new cable refreshes its free ports and tells the page once, never as history', async () => {
     class NewsLab extends FakeLab {
       tell: ((news: { kind: 'ports', host: string, added: string[], removed: string[] }) => void) | null = null
       end: ((reason: string) => void) | null = null
@@ -2050,7 +2050,19 @@ describe('remote labs', () => {
     await svc.backends.refreshPorts('lab1')
     expect(told).toEqual([{ type: 'lab-ports', lab: 'lab1', host: 'lab-9', added: ['/dev/ttyUSB3'], removed: [] }])
     expect((await svc.backends.ports('lab1')).hosts[0]!.consoles[0]!.id).toBe('/dev/ttyUSB3')
-    expect(svc.history().actions.find(action => action.kind === 'lab-ports')?.message).toBe('新接上 /dev/ttyUSB3')
+    // Port news is a refresh signal for the page, not history: a cable change is no action a board went through.
+    expect(svc.history().actions.filter(action => action.kind === 'lab-ports')).toEqual([])
+    // A board's own download or console port re-enumerating is the same board, not a new cable: the lab is refreshed
+    // either way, but nothing is told. The same change heard again soon is also told once.
+    lab.tell!({ kind: 'ports', host: 'lab-9', added: ['1-2.1', 'usb:1-2.2'], removed: ['1-2.1'] })
+    await svc.backends.refreshPorts('lab1')
+    expect(told).toHaveLength(1)
+    lab.tell!({ kind: 'ports', host: 'lab-9', added: ['1-2.1'], removed: [] })
+    await svc.backends.refreshPorts('lab1')
+    expect(told).toHaveLength(1)
+    lab.tell!({ kind: 'ports', host: 'lab-9', added: ['/dev/ttyUSB3'], removed: [] })
+    await svc.backends.refreshPorts('lab1')
+    expect(told).toHaveLength(1)
     // A stream that ended is followed again at the next lab sync; a disabled lab is not followed.
     await svc.backends.syncAll()
     expect(lab.watches).toBe(1)
