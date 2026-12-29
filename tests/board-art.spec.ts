@@ -38,6 +38,25 @@ describe("a board's drawing", () => {
     expect(boardArt('com260')).toBeNull()
   })
 
+  it('gives a K3 EVB its drawing, whichever way the model spells it, and never another board or SoC', () => {
+    for (const model of ['k3-evb', 'k3_evb_v2', 'K3 EVB V2.0', 'spacemit-k3-evb']) {
+      expect(boardArt(model, 'k3')?.large).toBe('assets/evb.png')
+      expect(boardArt(model, 'k3')?.icon).toBe('assets/evb-icon.png')
+    }
+    // A leading `k3` names the SoC on its own; the spacemit-prefixed model needs the board's reported SoC.
+    expect(boardArt('k3-evb')?.large).toBe('assets/evb.png')
+    expect(boardArt('spacemit-k3-evb')).toBeNull()
+    // A board that reports itself as K3 or whose model says nothing more than its carrier still gets it.
+    expect(boardArt('evb', 'k3')?.large).toBe('assets/evb.png')
+    // Without a SoC to go on, a bare `evb` is not assumed to be the K3 one; a K1 EVB is never it.
+    expect(boardArt('evb')).toBeNull()
+    expect(boardArt('k1-evb', 'k1')).toBeNull()
+    expect(boardArt('k1-evb', 'k3')).toBeNull()
+    // More specific K3 carriers keep their own drawings; an EVB carrier wears the EVB.
+    expect(boardArt('k3-pico-evb', 'k3')?.large).toBe('assets/pico-deb1.png')
+    expect(boardArt('k3-com260-evb', 'k3')?.large).toBe('assets/com260.png')
+  })
+
   it('gives a model it has nothing for no drawing at all', () => {
     expect(boardArt('k1-custom-carrier', 'k1')).toBeNull()
     expect(boardArt(null, 'k1')).toBeNull()
