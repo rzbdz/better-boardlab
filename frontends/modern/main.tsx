@@ -286,8 +286,8 @@ function Shell() {
           return
         }
         if (name === 'lab-ports') {
-          const news = data as { host?: string, added?: string[] }
-          if (news.host && news.added?.length) ui.toast(`${news.host} 接上了新线`, news.added.join('、'))
+          // A cable plugged or unplugged is not something to interrupt a person with: the lab's boards and free ports
+          // are read again on the changes that follow, and the page shows them where they belong.
           return
         }
         if (name === 'hello') return
