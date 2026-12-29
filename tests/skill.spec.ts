@@ -1,4 +1,41 @@
 /**
+ * The skill's model of a board (feedback #135): a board is shared, temporary and one-off — the system on it is a debug
+ * system an agent booted, with nothing long-running to keep. With no data or artifacts to collect, reset is the
+ * cleanup: leftover processes, temporary scripts and test loops are gone after it, so an agent need not inspect the
+ * process tree or clean up piece by piece. Only when logs or artifacts must be kept, or something must keep running,
+ * is there anything to collect or arrange first.
+ */
+const intro = () => {
+  const end = skill.search(/\n## /)
+  return end < 0 ? skill : skill.slice(0, end)
+}
+
+describe('the skill on what a board is', () => {
+  it('says a board is one-off, and its system is a temporary debug system with nothing to keep', () => {
+    const text = intro()
+    expect(text).toMatch(/一次性的/)
+    expect(text).toMatch(/共享、临时/)
+    expect(text).toMatch(/临时起的调试系统/)
+    expect(text).toMatch(/没有长期运行的需求/)
+  })
+
+  it('says reset is the cleanup: processes, temporary scripts and test loops go with it', () => {
+    const text = intro()
+    expect(text).toMatch(/复位就是 `reset`/)
+    expect(text).toMatch(/进程/)
+    expect(text).toMatch(/临时脚本/)
+    expect(text).toMatch(/测试循环/)
+    expect(text).toMatch(/不用去查进程树/)
+  })
+
+  it('says to collect first or make an arrangement only when logs, artifacts or long-running work matter', () => {
+    const text = intro()
+    expect(text).toMatch(/保留日志\/产物/)
+    expect(text).toMatch(/长期/)
+  })
+})
+
+/**
  * The skill's warning about measuring a suspend (feedback #52): the kernel stamps a serial line with monotonic time,
  * and that clock does not advance while the board is suspended — a suspend that lasted twelve seconds can look like
  * two milliseconds in dmesg, because the wake-up lines are printed right after the sleep's last line. An agent that
