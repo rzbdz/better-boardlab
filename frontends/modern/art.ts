@@ -27,6 +27,8 @@ const ART: Array<{ name: string, soc?: string[], match: string[], not?: string[]
   // must not borrow its picture.
   { name: 'pico-deb1', soc: ['k3'], match: ['*pico*', '*deb1*'], not: ['*k1*'] },
   { name: 'com260', soc: ['k3'], match: ['*com260*'] },
+  // The SpacemiT K3 EVB V2.0 carrier; a K1 board that calls itself an `evb` is not it.
+  { name: 'evb', soc: ['k3'], match: ['*evb*'], not: ['*k1*'] },
   { name: 'bpi-f3', soc: ['k1'], match: ['*bpi*f3*', '*bapif3*'] },
   { name: 'muse-card', soc: ['k1'], match: ['*muse*card*'] },
 ]
