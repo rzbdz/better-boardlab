@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Component, type ErrorInfo, type ReactNode } from 'react'
-import { api, onFetched, type PageState } from '../../src/ui/api.ts'
+import { api, onFetched, serves, type PageState } from '../../src/ui/api.ts'
 import type { Attention } from 'boardlab-core/shared/types.ts'
 import { CORE_EVENTS, events } from '../../src/ui/events.ts'
 import type { ModuleUi } from '../../src/ui/contract.ts'
@@ -143,6 +143,8 @@ function Shell() {
   const seen = useRef(new Set<string>())
   useEffect(() => onPrefs(p => setWatched(p.watched)), [])
   const readBus = useCallback(async () => {
+    // A boardd without the notification bus says 404: the bell then shows this page's own notices alone.
+    if (!await serves('GET', '/api/alerts')) { setBus([]); return }
     try {
       const answer = await readAlerts(50)
       setBus(answer.alerts)

@@ -1,6 +1,6 @@
 /** Discover, history and settings. */
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { api, frontends, identity, type FilesUsage, type FrontendList, type History, type PageState } from '../../../src/ui/api.ts'
+import { api, frontends, identity, serves, type FilesUsage, type FrontendList, type History, type PageState } from '../../../src/ui/api.ts'
 import { avatarFromFile, avatarOf, onAvatars, setAvatar } from '../avatars.ts'
 import { actionTitle } from '../../../src/ui/format.ts'
 import { ask, insecureHelp, onPrefs, permission, prefs, support, NOTE_TOPICS, type Topic } from '../../../src/ui/notify.ts'
@@ -309,6 +309,10 @@ export function SettingsPage({ state, theme, onTheme, onIdentity, focus = '' }: 
   // this page the place everything accumulates in.
   const views = viewsFor(state, 'settings').map((view, index) => ({ view, index }))
     .sort((a, b) => (a.view.order ?? 100) - (b.view.order ?? 100) || a.index - b.index).map(item => item.view)
+  // The file store is boardd's own: a boardd that keeps none says 404 for its usage, and the section is left out
+  // rather than drawn empty.
+  const [filesOffered, setFilesOffered] = useState(false)
+  useEffect(() => { void serves('GET', '/api/files/usage').then(setFilesOffered) }, [])
   const sections: Array<{ id: string, title: string, group: string, body: JSX.Element }> = [
     { id: 'me', title: '我是谁', group: '你', body: <Identity you={state.you} onSaved={onIdentity} /> },
     { id: 'look', title: '外观', group: '你', body: <Appearance theme={theme} onTheme={onTheme} /> },
@@ -321,7 +325,7 @@ export function SettingsPage({ state, theme, onTheme, onIdentity, focus = '' }: 
     ...[...new Set(state.labs.map(lab => lab.module).filter((module): module is string => !!module))]
       .filter(module => !views.some(view => view.extra?.[LABS_EXTRA] === module))
       .map(module => { const view = fallbackLabsView(state, module); return { id: `m-${view.id}`, title: view.title ?? module, group: '实验室和模块', body: <ViewPanel view={view} /> } }),
-    { id: 'files', title: '文件仓库', group: '系统', body: <FileStore /> },
+    ...(filesOffered ? [{ id: 'files', title: '文件仓库', group: '系统', body: <FileStore /> }] : []),
     { id: 'firmware', title: '自带固件', group: '系统', body: <section className="panel"><h2><Icon name="dl" />固件</h2><p className="lead">boardd 能加载的固件（发行版自带的，或模块带来的），用的时候核对 sha256。</p>
       {state.firmware.length ? state.firmware.map(f => <div key={`${f.soc}/${f.purpose}`} className="fw"><b>{f.soc.toUpperCase()} · {f.purpose}</b><span className="sub">{f.note ?? '—'}</span><code title={f.sha256}>{f.sha256.slice(0, 12)}…</code></div>) : <p className="sub small">这个 boardlab 没有自带固件。</p>}</section> },
   ]

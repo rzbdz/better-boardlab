@@ -8,7 +8,7 @@
  */
 import type { IDisposable, IMarker, ITerminalAddon, Terminal } from '@xterm/xterm'
 import type { BootLine, BootMark } from 'boardlab-core/shared/types.ts'
-import { call } from './api.ts'
+import { call, serves } from './api.ts'
 
 export type { BootLine, BootMark }
 
@@ -25,8 +25,10 @@ export function bootMarks(board: string, die?: string): Promise<BootMark[]> {
   const had = marksOf.get(key)
   if (had && now - had.at < MARKS_TTL_MS) return had.value
   // An older boardd has no boot marks: none, rather than an answer that is not a list.
-  const value = call<unknown>('GET', `api/boot-marks?board=${encodeURIComponent(board)}${die ? `&die=${encodeURIComponent(die)}` : ''}`)
-    .then(got => Array.isArray(got) ? got as BootMark[] : [])
+  const value = serves('GET', '/api/boot-marks').then(offered => offered
+    ? call<unknown>('GET', `api/boot-marks?board=${encodeURIComponent(board)}${die ? `&die=${encodeURIComponent(die)}` : ''}`)
+      .then(got => Array.isArray(got) ? got as BootMark[] : [])
+    : [])
   value.catch(() => marksOf.delete(key))
   marksOf.set(key, { at: now, value })
   return value

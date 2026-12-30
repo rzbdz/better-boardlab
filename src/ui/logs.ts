@@ -4,7 +4,7 @@
  * command works wherever the page does, behind a reverse proxy under `/boardlab/` too.
  */
 import type { BootRecord, LogMeta, LogResult } from 'boardlab-core/shared/types.ts'
-import { call, refusal } from './api.ts'
+import { call, refusal, serves } from './api.ts'
 
 export interface LogSearch {
   board: string
@@ -67,7 +67,10 @@ export const logs = {
     if (at.since) p.set('since', at.since)
     if (at.until) p.set('until', at.until)
     if (at.limit) p.set('limit', String(at.limit))
-    return call<{ board: string, die?: string, boots: BootRecord[] }>('GET', `api/boots?${p}`)
+    // A boardd without boot records answers 404: none, rather than a read that fails where a person sees it.
+    return serves('GET', '/api/boots').then(offered => offered
+      ? call<{ board: string, die?: string, boots: BootRecord[] }>('GET', `api/boots?${p}`)
+      : { board: at.board, ...(at.die ? { die: at.die } : {}), boots: [] })
   },
   /** The log's tail stream path (relative, like the other calls): new lines as they are written. */
   tailUrl: (at: { board: string, die?: string, fromLine?: number }) => {

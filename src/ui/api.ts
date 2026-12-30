@@ -58,6 +58,30 @@ const AWAY = new Set([502, 503, 504])
  * by that id until it ends, so the person sees its outcome, not a lost connection. A request boardd never took (a read,
  * or one whose connection dropped before it was handled) has no such run: the error stands, as before.
  */
+/**
+ * The endpoints this boardd serves, from `GET /api`: `null` where that answer cannot be read (an older boardd), which
+ * a caller takes as "everything", so a feature is never lost to a list that did not arrive.
+ */
+let served: Promise<Set<string> | null> | null = null
+function servedEndpoints(): Promise<Set<string> | null> {
+  return served ??= call<{ endpoints?: unknown }>('GET', 'api').then(
+    // A boardd that does not list its endpoints (an older one, or a page served without them) is not one that serves
+    // none: the answer says nothing, and every feature stays on.
+    answer => Array.isArray(answer?.endpoints) ? new Set(answer.endpoints.map(String)) : null,
+    () => null,
+  )
+}
+
+/**
+ * Whether boardd serves `method` `path`, asked before a call that not every boardd has: the boot records and boot
+ * marks of a console log, the file store, the notification bus, the release source. A boardd that lists its endpoints
+ * without this one answers 404 to the call, so the question is asked first rather than failing where a person sees it.
+ */
+export async function serves(method: 'GET' | 'POST', path: string): Promise<boolean> {
+  const list = await servedEndpoints()
+  return !list || list.has(`${method} ${path}`)
+}
+
 export async function call<T>(method: 'GET' | 'POST', path: string, body?: unknown, signal?: AbortSignal, options: { follow?: boolean, quiet?: boolean } = {}): Promise<T> {
   const user = identity.get()
   const run = options.follow ? newRunId() : null
