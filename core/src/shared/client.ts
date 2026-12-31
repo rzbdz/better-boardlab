@@ -379,14 +379,50 @@ export class BoardsClient {
    * Start a run on boardd (a flash, a boot) under an id this client chose (`x-boards-run`). The request is never sent
    * again; when its connection drops before the answer (boardd's worker restarted), the run goes on in boardd and is
    * followed by that id until it ends, with its own outcome.
+   *
+   * The request stays open until the run ends, so its own answer says nothing while it goes. `onLine` gets the run's
+   * latest progress line as boardd reports it changes (`GET /api/run`), while the request is open and, if the
+   * connection drops, while following it by its id.
    */
-  async startRun(path: string, body: unknown): Promise<{ output: string }> {
+  async startRun(path: string, body: unknown, onLine?: (line: string) => void): Promise<{ output: string }> {
     const id = this.runId()
+    let said: string | null = null
+    const report = (line: string | null | undefined) => {
+      if (!onLine || !line || line === said) return
+      said = line; onLine(line)
+    }
+    const stop = onLine ? this.watchRun(id, report) : null
     try { return await this.call<{ output: string }>('POST', path, body, undefined, { 'x-boards-run': id }) }
     catch (error) {
+      stop?.()
       if (!droppedError(error)) throw error
-      return { output: await this.followRun(id, error) }
+      return { output: await this.followRun(id, error, report) }
+    } finally { stop?.() }
+  }
+
+  /**
+   * Read the run `id` every `followMs` while the request that started it waits, handing each new progress line to
+   * `report`. A run boardd has not written yet is skipped; reading errors are ignored (the caller's request reports
+   * them). Returns the stop.
+   */
+  private watchRun(id: string, report: (line: string | null | undefined) => void): () => void {
+    let stopped = false, reading = false
+    const period = this.followMs
+    const tick = async () => {
+      if (stopped || reading) return
+      reading = true
+      try {
+        const run = await this.run(id)
+        if (!stopped && typeof run?.line === 'string') report(run.line)
+      } catch { /* not written yet, or boardd away: the request in flight says what happens */ }
+      finally { reading = false }
     }
+    // The first line (the package named, say) often comes at once; later ones as they change.
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const loop = () => { timer = setTimeout(() => { void tick().finally(() => { if (!stopped) loop() }) }, period) }
+    timer = setTimeout(() => { void tick().finally(() => { if (!stopped) loop() }) }, Math.min(250, period))
+    timer.unref?.()
+    return () => { stopped = true; if (timer) clearTimeout(timer) }
   }
 
   /** A run's state by its id (`GET /api/run`). */
@@ -398,7 +434,7 @@ export class BoardsClient {
    * Follow run `id` to its end, after the connection that started it dropped (`lost`): its output when it succeeded;
    * otherwise an error with its outcome (cancelled, failed, or interrupted when boardd could not follow it itself).
    */
-  async followRun(id: string, lost: unknown): Promise<string> {
+  async followRun(id: string, lost: unknown, onLine?: (line: string) => void): Promise<string> {
     this.onReconnect?.(id)
     let said: string | null | undefined, heard = Date.now()
     for (let away = 0; ;) {
@@ -415,8 +451,10 @@ export class BoardsClient {
       if (run.status === 'cancelled') throw new BoardsApiError(409, run.message ?? '已取消', 'cancelled')
       if (run.status === 'failed') throw new BoardsApiError(502, run.message ?? '失败了', 'hardware')
       if (run.status === 'interrupted') throw new BoardsApiError(503, run.message ?? '被打断了', 'interrupted')
-      if (run.line !== said) { said = run.line; heard = Date.now() }
-      else if (Date.now() - heard > this.followQuietMs) {
+      if (run.line !== said) {
+        said = run.line; heard = Date.now()
+        if (run.line) onLine?.(run.line)
+      } else if (Date.now() - heard > this.followQuietMs) {
         throw new BoardsApiError(504, `运行 ${id} 已经 ${Math.round(this.followQuietMs / 60_000)} 分钟没有新进展了，不再等它；它在 boardd 里接着跑（boardlab show 看板子现在的样子）`, 'timeout')
       }
       await new Promise(resolve => setTimeout(resolve, this.followMs))
@@ -556,8 +594,8 @@ export class BoardsClient {
   }
   stage(board: string, firmware: string, die?: string, token?: string | null) { return this.call<{ output: string }>('POST', '/api/stage', { board, firmware, die, token }) }
   /** Load files from RAM: `noReset` continues into a board a person left in its download mode instead of resetting it. */
-  boot(board: string, files: string[], die?: string, token?: string | null, noReset?: boolean) { return this.startRun('/api/boot', { board, files, die, token, ...(noReset ? { noReset: true } : {}) }) }
-  bootSdk(board: string, input: { sdk: string, method?: string, variant?: string, brk?: string, bootArgs?: string }, token?: string | null) { return this.startRun('/api/boot/sdk', { board, ...input, token }) }
+  boot(board: string, files: string[], die?: string, token?: string | null, noReset?: boolean, onLine?: (line: string) => void) { return this.startRun('/api/boot', { board, files, die, token, ...(noReset ? { noReset: true } : {}) }, onLine) }
+  bootSdk(board: string, input: { sdk: string, method?: string, variant?: string, brk?: string, bootArgs?: string }, token?: string | null, onLine?: (line: string) => void) { return this.startRun('/api/boot/sdk', { board, ...input, token }, onLine) }
   /** Where an SDK's recipe can stop early (empty when the backend has no break points). */
   /** The ways a board can boot an SDK, as its backend reports them (`BuildMethod`). */
   bootMethods(board: string, sdk: string) { return this.call<{ methods: BuildMethod[] }>('GET', `/api/boot/methods?board=${encodeURIComponent(board)}&sdk=${encodeURIComponent(sdk)}`) }
@@ -607,7 +645,7 @@ export class BoardsClient {
     return this.call<{ serial: SerialConfigResult }>('POST', '/api/serial/config', { board, die, baud, token }, signal)
   }
   /** Flash a package: a `url` the board's backend downloads, or a file sent first (`sendFile`'s `sha256:<hex>`). */
-  flashPackage(board: string, input: PackageRequest & { partitions?: string[], reset?: boolean }, token?: string | null) { return this.startRun('/api/flash/package', { board, ...input, token }) }
+  flashPackage(board: string, input: PackageRequest & { partitions?: string[], reset?: boolean }, token?: string | null, onLine?: (line: string) => void) { return this.startRun('/api/flash/package', { board, ...input, token }, onLine) }
   /** What flashing a package would write, without touching the board; `line` gets the backend's progress (a fetch). */
   async flashPlan(board: string, input: PackageRequest, line: (text: string) => void = () => {}, token?: string | null): Promise<FlashPlan> {
     const out = await this.streamCommand('/api/flash/plan', { board, ...input, token }, (_stream, text) => line(text)) as unknown as { ok: boolean, plan?: FlashPlan, message?: string, code?: string | null }

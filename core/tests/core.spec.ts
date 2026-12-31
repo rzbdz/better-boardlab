@@ -1528,6 +1528,51 @@ describe('remote labs', () => {
     await expect(svc.download.flashPackage('com260', { holder: 'user:alice' }, { url })).rejects.toThrow(/不能用刷机包刷机/)
   })
 
+  it('prints a running flash\'s progress lines on stderr as they change, and leaves them off with --quiet', async () => {
+    // A flash request answers only when the run ends; the CLI reads the run by its id while it waits, so a long
+    // flash (unpacking a large package, writing a partition) shows where it is, not only the package name.
+    const { boardCommands } = await import('../src/cli/commands/boards.ts')
+    const flash = boardCommands.commands.find(item => item.name === 'flash')!
+    const errors: string[] = [], printed: string[] = []
+    const quiet = { log: console.log, error: console.error }
+    console.log = (line: string) => { printed.push(String(line)) }; console.error = (line: string) => { errors.push(String(line)) }
+    const runFlash = async (args: string[], isQuiet = false) => {
+      let onLine: ((line: string) => void) | undefined
+      const client = {
+        flashPackage: async (_board: string, _input: unknown, _token: unknown, line?: (text: string) => void) => {
+          onLine = line
+          onLine?.('unpack pkg.tar.gz: reading')
+          onLine?.('unpack pkg.tar.gz: reading')
+          onLine?.('unpack pkg.tar.gz: 50%')
+          onLine?.('[ 3.0s] flash rootfs 90%')
+          return { output: 'flash done' }
+        },
+      }
+      await flash.run({
+        args, argv: [], flags: new Map(), flag: () => undefined, json: false, quiet: isQuiet,
+        out: (_value: unknown, text: () => void) => { text() }, stateDir: dir, catalog: [],
+        client: client as never, holder: 'user:alice', remote: false,
+        target: () => ({ board: 'lab1-sub0-0', die: undefined }), token: () => null, keepToken: () => {},
+      } as never)
+    }
+    try {
+      await runFlash(['lab1-sub0-0', 'https://images.example/k3/pkg.tar.gz'])
+      // Each distinct line once, in order (a repeat is not printed twice), the package note first and the result on stdout.
+      expect(errors.map(line => line.trim())).toEqual([
+        'lab1-sub0-0：刷机包 https://images.example/k3/pkg.tar.gz，要几分钟…',
+        'unpack pkg.tar.gz: reading',
+        'unpack pkg.tar.gz: 50%',
+        '[ 3.0s] flash rootfs 90%',
+      ])
+      expect(printed).toEqual(['flash done'])
+      errors.length = 0; printed.length = 0
+      // `--quiet` silences the progress notes; the result on stdout is still printed.
+      await runFlash(['lab1-sub0-0', 'https://images.example/k3/pkg.tar.gz'], true)
+      expect(errors).toEqual([])
+      expect(printed).toEqual(['flash done'])
+    } finally { Object.assign(console, quiet) }
+  })
+
   it('flashes an image of a market by its place there, onto the boards whose backend takes it and whose SoC it is', async () => {
     class MarketLab extends FakeLab {
       flashed: unknown[] = []

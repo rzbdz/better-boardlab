@@ -220,6 +220,74 @@ describe('a run whose connection drops', () => {
       await expect(client.flashPackage('b1', { url: 'https://images.test/pkg.zip' })).rejects.toThrow(/socket hang up|ECONNRESET/)
     } finally { server.close(); rmSync(dir, { recursive: true, force: true }) }
   })
+
+  it('hands a run\'s progress lines as boardd reports them while the request that started it waits', async () => {
+    // A flash request stays open until the run ends, so its answer says nothing while it goes: the client reads the run
+    // by the id it chose (`GET /api/run`) and gives each new `line` to `onLine`, until the request answers at last.
+    const dir = mkdtempSync(join(tmpdir(), 'boardlab-client-'))
+    const socket = join(dir, 'boardd.sock')
+    let id = '', polls = 0
+    let finish!: () => void
+    const server = createServer((request, response) => {
+      if (request.method === 'POST') {
+        id = String(request.headers['x-boards-run']); request.resume()
+        finish = () => { response.writeHead(200, { 'Content-Type': 'application/json' }); response.end('{"output":"written"}') }
+        return
+      }
+      polls++
+      response.writeHead(200, { 'Content-Type': 'application/json' })
+      const line = polls < 3 ? 'flash pkg.tar.gz: reading' : polls < 5 ? 'unpack pkg.tar.gz 40%' : 'flash rootfs 80%'
+      response.end(JSON.stringify({ id, status: 'running', line, message: null }))
+    })
+    await new Promise<void>(resolve => server.listen(socket, resolve))
+    try {
+      const client = new BoardsClient(socket)
+      client.followMs = 10
+      const lines: string[] = []
+      const flashing = client.flashPackage('b1', { url: 'https://images.test/pkg.tar.gz' }, null, line => lines.push(line))
+      // Let the polls read the changing run line, then finish the request.
+      for (const deadline = Date.now() + 1000; lines.length < 3 && Date.now() < deadline;) await new Promise(resolve => setTimeout(resolve, 5))
+      expect(lines).toEqual(['flash pkg.tar.gz: reading', 'unpack pkg.tar.gz 40%', 'flash rootfs 80%'])
+      finish()
+      await expect(flashing).resolves.toEqual({ output: 'written' })
+      // Once the request answered, no more polling: a run that ended is not asked about again.
+      const seen = polls
+      await new Promise(resolve => setTimeout(resolve, 60))
+      expect(polls).toBe(seen)
+    } finally { server.close(); rmSync(dir, { recursive: true, force: true }) }
+  })
+
+  it('hands the lines too while following a run whose connection dropped', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'boardlab-client-'))
+    const socket = join(dir, 'boardd.sock')
+    let id = '', posts = 0, reads = 0
+    const server = createServer((request, response) => {
+      if (request.method === 'POST') {
+        posts++; id = String(request.headers['x-boards-run']); request.resume()
+        // The worker died mid-flash: the connection drops once a progress line was there to read.
+        if (posts === 1) setTimeout(() => request.socket.destroy(), 60)
+        return
+      }
+      reads++
+      response.writeHead(200, { 'Content-Type': 'application/json' })
+      // After the drop, the followed run goes on: a line, then its end. The first run line is only read before the drop
+      // if a poll happened to land in those 60 ms; the followed read always gives its own lines.
+      const dropped = posts === 1 && reads < 3
+      response.end(JSON.stringify(dropped
+        ? { id, status: 'running', line: 'flash pkg.tar.gz: reading', message: null }
+        : { id, status: 'succeeded', line: 'flash rootfs 50%', message: 'written' }))
+    })
+    await new Promise<void>(resolve => server.listen(socket, resolve))
+    try {
+      const client = new BoardsClient(socket)
+      client.followMs = 10
+      const lines: string[] = []
+      await expect(client.flashPackage('b1', { url: 'https://images.test/pkg.tar.gz' }, null, line => lines.push(line))).resolves.toEqual({ output: 'written' })
+      expect(lines).toContain('flash rootfs 50%')
+      // No line is given twice, whichever read saw it first.
+      expect(new Set(lines).size).toBe(lines.length)
+    } finally { server.close(); rmSync(dir, { recursive: true, force: true }) }
+  })
 })
 
 describe('sending a file when boardd has no room', () => {

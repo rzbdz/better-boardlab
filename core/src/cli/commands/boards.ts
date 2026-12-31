@@ -411,7 +411,7 @@ const commands: Command[] = [
   {
     name: 'flash',
     usage: [
-      'flash <board> <链接|文件> [--flasher <工具>] [--refresh]\t用刷机包刷机（要拿锁）：链接由板子所在主机下载（后端可以按链接缓存一段时间，--refresh 重新下载；收哪些链接看 show 里的 packages），本机的文件先传给 boardd；不给 --flasher 时板卡主机按板子、SoC、主机的顺序选第一个能用的刷机工具，下载和复位前就先检查；--flasher 指定一个，主机上没有或用不了就报错并列出可用的',
+      'flash <board> <链接|文件> [--flasher <工具>] [--refresh]\t用刷机包刷机（要拿锁）：链接由板子所在主机下载（后端可以按链接缓存一段时间，--refresh 重新下载；收哪些链接看 show 里的 packages），本机的文件先传给 boardd；不给 --flasher 时板卡主机按板子、SoC、主机的顺序选第一个能用的刷机工具，下载和复位前就先检查；--flasher 指定一个，主机上没有或用不了就报错并列出可用的；运行中后端报的每条进展（哪一步、百分比）在它变化时写到 stderr，--quiet 不打',
       'flash <board> --image <市场>:<路径>\t用镜像市场里的镜像刷机（boardlab images 看有哪些）',
       'flash <board> <包> --plan\t只看这个包会写什么：各介质和分区，哪些能单独刷；不碰板子',
       'flash <board> <包> [--partitions a,b] [--reset]\t只刷这几个分区（名字照 --plan 列的；只写这些，另一个介质上的同名分区也一起）：要写哪几个介质由刷机工具按板子自己决定，人挑的是分区；--reset 刷完复位，从刚写的系统启动',
@@ -514,7 +514,8 @@ async function booting({ client, args, flag, flags, json, quiet, out, remote, ta
     }
     const partitions = flag('partitions')?.split(',').map(name => name.trim()).filter(Boolean)
     note(() => console.error(`${board}：刷机包 ${what}${partitions?.length ? `，只刷 ${partitions.join('、')}` : ''}，要几分钟…`))
-    const result = await client.flashPackage(board, { ...pkg, ...(partitions?.length ? { partitions } : {}), ...(flags.has('reset') ? { reset: true } : {}) }, token())
+    const progress = progressLine(text => note(() => console.error(`  ${text}`)))
+    const result = await client.flashPackage(board, { ...pkg, ...(partitions?.length ? { partitions } : {}), ...(flags.has('reset') ? { reset: true } : {}) }, token(), progress)
     return out(result, () => console.log(result.output))
   }
   if (flag('sdk') || command === 'flash') {
@@ -542,7 +543,8 @@ async function booting({ client, args, flag, flags, json, quiet, out, remote, ta
       })
     }
     note(() => console.error(`${board}：${way?.title ?? (method === 'download' ? '刷机' : '内存启动')} ${sdk}，板子所在主机自己从构建服务器取产物…`))
-    const result = await client.bootSdk(board, { sdk, method, variant: flag('variant'), ...(flag('break') ? { brk: flag('break')! } : {}), ...(flag('boot-args') ? { bootArgs: flag('boot-args')! } : {}) }, token())
+    const progress = progressLine(text => note(() => console.error(`  ${text}`)))
+    const result = await client.bootSdk(board, { sdk, method, variant: flag('variant'), ...(flag('break') ? { brk: flag('break')! } : {}), ...(flag('boot-args') ? { bootArgs: flag('boot-args')! } : {}) }, token(), progress)
     return out(result, () => console.log(result.output))
   }
   const files = args.slice(1)
@@ -554,8 +556,23 @@ async function booting({ client, args, flag, flags, json, quiet, out, remote, ta
     if (!remote) return resolve(file)
     return client.sendFile(resolve(file), size => note(() => console.error(`已传 ${file}（${size} 字节）`)))
   }))
-  const result = await client.boot(board, paths, die, token(), flags.has('no-reset'))
+  const progress = progressLine(text => note(() => console.error(`  ${text}`)))
+  const result = await client.boot(board, paths, die, token(), flags.has('no-reset'), progress)
   out(result, () => console.log(result.output))
+}
+
+/**
+ * A run's latest progress line as it changes: one line on stderr per new line (the caller adds the prefix), skipping
+ * repeats. A run that says nothing prints nothing.
+ */
+function progressLine(print: (text: string) => void): (text: string) => void {
+  let said: string | null = null
+  return text => {
+    const line = text.trim()
+    if (!line || line === said) return
+    said = line
+    print(line)
+  }
 }
 
 /**
