@@ -371,9 +371,25 @@ export function exitCode(error: unknown): number {
   return error.status === 423 ? 3 : 1
 }
 
+/**
+ * A reader that went away (`boardlab … | head -2`) closes the pipe: the next write is an EPIPE error on the stream.
+ * With no listener Node treats it as uncaught and crashes with a stack trace. A command then has nothing left to
+ * write and ends quietly with success, as a Unix filter does; `boardlab serve` is a daemon and keeps running.
+ */
+function watchBrokenPipe(stream: NodeJS.WriteStream, exit: boolean) {
+  stream.on('error', error => {
+    if ((error as NodeJS.ErrnoException).code !== 'EPIPE') throw error
+    if (exit) process.exit(0)
+  })
+}
+
 /** Run the CLI as the program, when `entry` (the distribution's entry module, `import.meta.url`) is what was run. */
 export function runIfMain(cli: Cli, entry: string) {
   if (!process.argv[1] || realpathSync(process.argv[1]) !== realpathSync(fileURLToPath(entry))) return
+  // `boardlab serve` (with or without a leading flag) is the daemon: a closed output pipe must not end it.
+  const daemon = process.argv.slice(2).find(arg => !arg.startsWith('-')) === 'serve'
+  watchBrokenPipe(process.stdout, !daemon)
+  watchBrokenPipe(process.stderr, !daemon)
   cli.main(process.argv.slice(2)).catch(error => {
     console.error(error instanceof BoardsApiError || error instanceof Error ? error.message : String(error))
     process.exit(exitCode(error))
