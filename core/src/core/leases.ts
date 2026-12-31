@@ -92,6 +92,9 @@ export class Leases {
         kernel.db.prepare('UPDATE boards SET lab_token=NULL, lab_lapsed_at=NULL WHERE name=?').run(board)
       } catch (failure) { error = (failure as Error).message }
     }
+    // A board renamed while this ran: the answer belonged to the old name, which is nobody's now. Do not file an error
+    // on a name that is gone (the new name's own follow takes the lease and reports what is really wrong).
+    if (!kernel.db.prepare('SELECT 1 FROM boards WHERE name=?').get(board)) { this.errors.delete(board); if (error) this.own.delete(board); return null }
     if (error) this.errors.set(board, error); else this.errors.delete(board)
     if (error !== before) {
       if (error) kernel.record('boardd', board, 'lab-lease', route.id, false, error, null, { title: '实验室租约' })

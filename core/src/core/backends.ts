@@ -39,6 +39,11 @@ export class Backends {
   private readonly watches = new Map<string, () => void>()
   private readonly portCache = new Map<string, { hosts: LabSlots[], at: string | null, error: string | null }>()
   private readonly portRuns = new Map<string, Promise<void>>()
+  /** One sync at a time per instance, and the order of renames: a listing read before a rename never writes the old
+   *  device name back over the new one (it did, and the lease follower then asked the lab for a device that was gone). */
+  private readonly syncing = new Map<string, Promise<void>>()
+  private renameEpoch = 0
+  private readonly renamedAt = new Map<string, number>()
   private readonly portNews: PortNews
   private readonly discoveries = new Map<string, { running: boolean, line: string, at: string }>()
   private readonly findingStops = new Map<string, AbortController>()
@@ -362,7 +367,8 @@ export class Backends {
    */
   rename(actor: string, board: string, to: string, caller: Caller): Promise<{ board: string, message: string }> {
     return renameBoard({
-      lab: this.lab, devices: this.devices, leaseErrors: this.leases.errors, renaming: board => this.leases.renaming(board),
+      lab: this.lab, devices: this.devices, leaseErrors: this.leases.errors,
+      renaming: board => { this.renamedAt.set(board, ++this.renameEpoch); this.leases.renaming(board) },
       route: (target, die) => this.route(target, die), sync: id => this.sync(id), giveBack: board => this.leases.giveBack(board),
     }, actor, board, to, caller)
   }
@@ -695,6 +701,16 @@ export class Backends {
   /** List an instance's boards: each in its device range becomes `<instance>-<device>` here (or keeps the name it was
    *  given), with the backend's ports as its chip. Boards that left the range or the backend go, unless held. */
   async sync(id: string, actor = 'boardd'): Promise<void> {
+    // Two syncs of one instance never interleave: the second waits for the first, and reads its own listing.
+    const previous = this.syncing.get(id) ?? Promise.resolve()
+    const next = previous.catch(() => {}).then(() => this.syncNow(id, actor))
+    this.syncing.set(id, next)
+    try { await next } finally { if (this.syncing.get(id) === next) this.syncing.delete(id) }
+  }
+
+  private async syncNow(id: string, actor: string): Promise<void> {
+    const epoch = this.renameEpoch
+    const renamedSince = (board: string) => (this.renamedAt.get(board) ?? 0) > epoch
     const { backend } = this.configurable(id)
     if (!backend.inventory) return
     const config = this.config(id)
@@ -739,7 +755,7 @@ export class Backends {
         // the backend renamed the device): only the device name is updated. One found by device name is kept as it
         // is, since a person may have renamed the board here.
         const kept = recorded && BOARD_NAME.test(recorded.name) ? recorded.name : null
-        if (!kept && emptySlot && priorSlot && BOARD_NAME.test(name) && !this.lab.boards.exists(name)) {
+        if (!kept && emptySlot && priorSlot && BOARD_NAME.test(name) && !this.lab.boards.exists(name) && !renamedSince(priorSlot.name)) {
           this.lab.boards.rename(priorSlot.name, name)
           db.prepare('UPDATE boards SET lab_device=? WHERE name=?').run(address, name)
           this.devices.delete(priorSlot.name); moved.push(`${priorSlot.name} → ${name}`)
@@ -747,7 +763,9 @@ export class Backends {
         const board = kept ?? name, existing = db.prepare('SELECT lab, lab_device FROM boards WHERE name=?').get(board)
         if (!BOARD_NAME.test(board) || (existing && (existing.lab !== id || (existing.lab_device !== address && !kept)))) { clashes.push(device.name); continue }
         listed.add(board); boards.set(device, board)
-        if (kept) db.prepare('UPDATE boards SET lab_device=? WHERE name=?').run(address, board)
+        // A board renamed while this listing was being read keeps the device name the rename gave it: the listing was
+        // made before the lab saw the new name.
+        if (kept && !renamedSince(board)) db.prepare('UPDATE boards SET lab_device=? WHERE name=?').run(address, board)
         const soc = device.soc?.toLowerCase() ?? null
         db.prepare(`INSERT INTO boards(name, product, soc, source, lab, lab_device, lab_slot, lab_empty, last_seen_at) VALUES(?,?,?,'lab',?,?,?,?,?)
           ON CONFLICT(name) DO UPDATE SET

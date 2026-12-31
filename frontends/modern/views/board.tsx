@@ -514,6 +514,7 @@ function RenameDialog({ board, close }: { board: Board, close: () => void }) {
   const submit = async () => {
     if (!wanted || busy) return
     setBusy(true)
+    // The lab renames its own device and console first; that can take a while (it is not a frozen page).
     const result = await withSingleLock(board, () => api.renameBoard(board.name, wanted), out => out?.board || wanted)
     if (!result.ok) { ui.fail(result.refused ? '拿锁失败，请排队或等待' : '改名失败', result.error); setBusy(false); return }
     const out = result.value
@@ -528,8 +529,9 @@ function RenameDialog({ board, close }: { board: Board, close: () => void }) {
     <p className="lead"><b>{upper(board.name)}</b> · 板子的名字、串口名、锁、队列和历史会一起改，别人的页面也会跟着变。</p>
     <label className="field">新名字<input className="input" autoFocus value={to} onChange={event => setTo(event.target.value)} /></label>
     {prefix && <span className="sub small hint-line">改成什么就叫什么，不会自动加 {prefix} 前缀；实验室那边仍记它自己的名字。</span>}
-    <div className="foot"><button type="button" className="pill" onClick={close}>取消</button>
-      <button className="pill dark" disabled={busy || !wanted || wanted === board.name}>{busy ? <span className="spin" /> : <Icon name="check" />}改名</button></div>
+    {busy && <span className="sub small hint-line">正在改名：实验室那边改好设备名和串口后，这里才跟着改，可能要等一会儿…</span>}
+    <div className="foot"><button type="button" className="pill" disabled={busy} onClick={close}>取消</button>
+      <button className="pill dark" disabled={busy || !wanted || wanted === board.name}>{busy ? <span className="spin" /> : <Icon name="check" />}{busy ? '改名中…' : '改名'}</button></div>
   </form>
 }
 
