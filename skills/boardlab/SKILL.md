@@ -85,7 +85,7 @@ boardlab docs <模块>/<页>     # 读一页：刷机/启动怎么做、在哪�
 能阻塞等就别盲等：`send --wait`、`console`、`boot`/`flash` 的任务都是阻塞的。但**一次 wait 不超过约 30 秒**：等不到就先 tail 一下串口看清卡在哪，再决定继续等、换方法还是停。
 
 - 30 秒以内：`boardlab send <board> '<命令>' --wait '<正则>' --timeout 30s`，退出码说明等到没有。
-- `send` 默认用 CR 结束一行（终端回车发的字节）：UEFI Shell 这类固件只认 CR，LF 不会被当成回车，命令会粘成一行不执行。要别的行尾用 `--eol cr|lf|crlf|none`；`--raw` 原样发送（`send <board> $'cmd\r' --raw` 是老写法，照样能用）。
+- `send` 默认用 CR 结束一行（终端回车发的字节）：UEFI Shell 这类固件只认 CR，LF 不会被当成回车，命令会粘成一行不执行。要别的行尾用 `--eol cr|lf|crlf|none`；`--raw` 原样发送（`send <board> $'cmd\r' --raw` 是老写法，照样能用）。只发一个回车（敲一下 Enter）：`boardlab send <board> ''`。串口回显的输入行不算输出：`send` 的输出里没有回显的那一行，`--wait` 也从回显之后开始匹配（`send <board> 'echo READY' --wait READY` 等的是命令的结果，不是命令本身）。
 - 会超过 30 秒的（开机、刷机、大文件）：「等 30 秒 → tail 看 → 再等」。一次看 `log <board> --lines 60`（要筛就 `--grep`），跟着看 `console <board>`。出现提示符/登录行就继续，看到 panic、卡死、重复重启就停下来报告。只看最近一次或最近 N 次启动：`boardlab logs <board> --boot 1`（日志首行从这次启动的开头算起，含 boot ROM/SPL/U-Boot/Linux 各阶段；`boardlab serial <board> --boot N` 同义，`boardlab console <board> --boot N` 只打印最近 N 次启动的历史后退出）。
 
   ```sh

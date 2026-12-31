@@ -448,6 +448,11 @@ export class Consoles {
    * never runs). A backend whose console is a running system's own line discipline declares its ending
    * (`SerialCapability.ending`); the caller can name one (`eol`), or send none (`newline: false`): the answer says which
    * bytes went out, so a person can see it.
+   *
+   * A console that echoes what is typed — a shell's line editor does — repeats the sent text as output before the
+   * command's own answer. The echo is the console's copy of the input, not its answer: `--wait` is tested on the text
+   * after it (a pattern that only occurs in the command itself, `send b 'echo READY' --wait READY`, waits for the
+   * output), and the returned `output` is what the console said after the echo.
    */
   async send(board: string, caller: Caller, input: { die?: string, text: string, newline?: boolean, eol?: string, wait?: string, timeoutMs?: number }): Promise<SendResult> {
     const lease = this.lab.locks.authorize(board, caller)
@@ -472,7 +477,7 @@ export class Consoles {
         const timer = setTimeout(() => resolve(false), timeoutMs)
         session.onOutput(data => {
           output += data.toString('utf8')
-          if (pattern?.test(stripAnsi(output))) { clearTimeout(timer); resolve(true) }
+          if (pattern?.test(afterEcho(stripAnsi(output), stripAnsi(input.text)))) { clearTimeout(timer); resolve(true) }
         })
         session.onClose(() => { clearTimeout(timer); resolve(false) })
         session.send(input.text + eol)
@@ -480,9 +485,23 @@ export class Consoles {
       this.lab.kernel.record(lease.holder, board, 'send', `${chip.die}: ${input.text.slice(0, 120)}`, true, pattern ? (matched ? '匹配' : '超时') : null, null, { title: '串口输入' })
       // `eol` names what was appended after the text (`none` for `--raw` and `--eol none`), so a line that did nothing
       // on a shell can be told from one that was never ended.
-      return { output: stripAnsi(output), matched, eol: ending }
+      return { output: afterEcho(stripAnsi(output), stripAnsi(input.text)), matched, eol: ending }
     } finally { session.close() }
   }
+}
+
+/**
+ * What a console printed after echoing the line just sent. A console that echoes repeats the typed text (and the line
+ * ending) before the command's answer; the echo starts at the first occurrence of `sent` and runs through the first
+ * newline after it. A console that does not echo has no such line, and its output is all there is. A line sent with no
+ * text (a bare Enter) has an empty echo — the newline the console echoes for it — and the answer starts on the next line.
+ */
+function afterEcho(output: string, sent: string): string {
+  const at = sent ? output.indexOf(sent) : 0
+  if (at < 0) return output
+  const rest = output.slice(at + sent.length)
+  const newline = rest.indexOf('\n')
+  return newline < 0 ? rest : rest.slice(newline + 1)
 }
 
 const STAMP = /^\[(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d)\]/

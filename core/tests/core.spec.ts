@@ -487,6 +487,35 @@ describe('remote labs', () => {
     expect(quietErrors).toBe(0)
     expect(written.join('')).toContain('Shell> ')
     expect(said.join('\n')).toContain('"eol":"cr"')
+    // The console echoes what is typed (`uname -a` then `root@board-a:~# `); the echo is not the answer: the returned
+    // output is what came after it, and `--wait` is tested after it — a pattern only the echo would match is no match.
+    const echoed = await svc.consoles.send('lab1-sub0-0', claude, { text: 'uname -a', timeoutMs: 50 })
+    expect(echoed).toMatchObject({ matched: false, output: 'root@board-a:~# ' })
+    expect(await svc.consoles.send('lab1-sub0-0', claude, { text: 'uname -a', wait: 'uname -a', timeoutMs: 50 })).toMatchObject({ matched: false })
+    // `--wait` on the answer itself still matches (after the echo).
+    expect(await svc.consoles.send('lab1-sub0-0', claude, { text: 'uname -a', wait: 'root@board-a', timeoutMs: 200 })).toMatchObject({ matched: true })
+    lab.sent.length = 0
+    // A bare Enter (empty text) sends just the line ending; the echoed newline before the prompt is not output either.
+    expect(await svc.consoles.send('lab1-sub0-0', claude, { text: '', timeoutMs: 50 })).toMatchObject({ output: 'root@board-a:~# ', eol: 'cr' })
+    expect(lab.sent).toEqual(['sub0-0: \r'])
+    // A console that does not echo what was sent has no echo line to skip: all its output is the answer.
+    const silentHere = new Here()
+    silentHere.serial.open = async () => {
+      const listeners = new Set<(data: Buffer) => void>()
+      return {
+        hello: { alias: 'silent', device: null, baud: 115200, transport: 'test' }, history: [],
+        send: () => setTimeout(() => listeners.forEach(fn => fn(Buffer.from('root@board:~# '))), 5),
+        onOutput: fn => { listeners.add(fn); return () => listeners.delete(fn) }, onClose: () => {}, close: () => listeners.clear(),
+      }
+    }
+    const silent = new BoardLab({
+      db: openDatabase(join(dir, 'silent.sqlite')),
+      modules: [{ id: 'test-here', title: '本机（测试）', setup: core => core.backends.register('local', silentHere, { configurable: false, isDefault: true }) }],
+    })
+    silent.boards.add('user:alice', { name: 'com260', slot: 1, chips: [{ serialPath: '/dev/ttyUSB2', alias: 'com260' }] })
+    await silent.locks.lock('com260', 'user:alice', '调试')
+    expect(await silent.consoles.send('com260', { holder: 'user:alice' }, { text: 'uname -a', timeoutMs: 50 })).toMatchObject({ output: 'root@board:~# ', matched: false })
+    silent.kernel.db.close()
     expect(await svc.consoles.log('lab1-sub0-0')).toEqual(['[sub0-0] test-soc login:'])
     // A listing that says the port is down can be a minute old; opening the console asks the lab.
     expect(svc.boards.get('lab1-sub0-1').chips[0]!.online).toBe(false)
