@@ -1,6 +1,6 @@
 /** Browser-independent lifecycle of a serial console stream and its ordered keyboard input. */
 import { api } from './api.ts'
-export type ConsoleStatus = 'connecting' | 'live' | 'closed' | 'retry'
+export type ConsoleStatus = 'connecting' | 'live' | 'closed' | 'retry' | 'stopped'
 
 /**
  * When a line was read, as the page knows it: the backend's own stamp when its hello named one and the line carries it
@@ -64,6 +64,12 @@ export interface ConsoleSession {
 }
 
 const MAX_RETRY_MS = 10_000
+/**
+ * A console that could not come back for this long stops retrying on its own (`stopped`): a port that has been gone
+ * five minutes is unplugged or powered off, and a page that keeps asking every ten seconds wakes nothing but itself.
+ * A person's 重连 (or opening the console again) tries once more and starts a fresh window.
+ */
+export const GIVE_UP_MS = 5 * 60_000
 /** boardd sends a `ping` every 15 s: this long without any event means the stream hangs half-open, so it is dropped. */
 export const SILENCE_MS = 40_000
 /** What boardd says when it stops, and what the page says when it reconnects to a boardd that restarted meanwhile. */
@@ -73,7 +79,7 @@ export const RESTART_REASON = '服务重启'
  * is 串口断开, one that never came up is 串口打不开, boardd stopping is 服务重启. The page reconnects, so its markers end
  * in 重连中…; the CLI stops, so its markers are the reason alone.
  */
-export const CONSOLE_WORDS: Record<ConsoleStatus, string> = { connecting: '连接中', live: '实时', closed: '串口断开，重连中', retry: '重连中' }
+export const CONSOLE_WORDS: Record<ConsoleStatus, string> = { connecting: '连接中', live: '实时', closed: '串口断开，重连中', retry: '重连中', stopped: '已断开，不再自动重连' }
 /** Why a stream ended, as a person reads it: whether the port had come up on that stream decides which. */
 export const closedReason = (said: string, opened: boolean) => `${opened ? '串口断开' : '串口打不开'}：${said}`
 const INPUT_BATCH_MS = 8
@@ -93,6 +99,9 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
   let status: ConsoleStatus = 'connecting'
   let shown = false, disposed = false, attempts = 0
   let reason: string | null = null
+  // When the console started failing to come back (a drop that has not reached `history` since), and whether it has
+  // stopped retrying on its own: a fresh live stream clears the first, a person's reconnect clears both.
+  let failingSince: number | null = null
   // What boardd said in the last marker on the screen: a console that keeps failing for the same reason says so once,
   // even when the words around it change (串口断开 for the stream it was live on, 串口打不开 for the retries after).
   let marked: string | null = null
@@ -143,6 +152,12 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
   // of its backoff (between half and all of it), and starts again from one second once a stream is live.
   const schedule = () => {
     clearTimeout(retry)
+    if (failingSince === null) failingSince = Date.now()
+    if (Date.now() - failingSince >= GIVE_UP_MS) {
+      // Gone too long: stop asking by itself and say so; the page's 重连 (`reconnect`) insists once more.
+      if (!disposed) setStatus('stopped', reason)
+      return
+    }
     const full = Math.min(1000 * 2 ** attempts++, MAX_RETRY_MS)
     retry = setTimeout(connect, Math.round(full / 2 + Math.random() * full / 2))
   }
@@ -301,6 +316,7 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
     if (epoch !== null) handed = epoch
     pendingPlace = null
     attempts = 0
+    failingSince = null
     restarted = false
     marked = null
     setStatus('live')
@@ -389,7 +405,7 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
     get status() { return status },
     get reason() { return reason },
     get stamp() { return source_stamp },
-    reconnect() { if (!disposed && status !== 'live') connect() },
+    reconnect() { if (!disposed && status !== 'live') { failingSince = null; connect() } },
     input(data) {
       if (disposed) return
       pending += data
@@ -412,6 +428,7 @@ export function createConsoleSession(options: ConsoleSessionOptions): ConsoleSes
 
 /** The status a frontend shows: its own word for it, with the reason boardd gave when there is one. */
 export function consoleStatusText(status: ConsoleStatus, reason: string | null, words: Record<ConsoleStatus, string>): string {
+  if (status === 'stopped') return reason ? `${reason}，${words.stopped}` : words.stopped
   return status === 'live' || !reason ? words[status] : `${reason}，重连中`
 }
 

@@ -288,12 +288,28 @@ describe('remote labs', () => {
     lab.listed[0]!.soc = undefined
     await svc.backends.sync('lab1')
     expect(svc.boards.get('lab1-sub0-0')).toMatchObject({ product: 'board-a', soc: 'test-soc' })
+    // When the console went offline: kept from the first listing that found it without one, cleared once a listing
+    // has it up again (a page tells a console that just dropped from one gone for minutes).
+    const offlineSince = svc.boards.get('lab1-sub0-1').serialOfflineSince
+    expect(offlineSince).toEqual(expect.any(String))
+    expect(svc.boards.get('lab1-sub0-0').serialOfflineSince).toBeNull()
+    await svc.backends.sync('lab1')
+    expect(svc.boards.get('lab1-sub0-1').serialOfflineSince).toBe(offlineSince)
+    lab.listed[1]!.serialConnected = true
+    await svc.backends.sync('lab1')
+    expect(svc.boards.get('lab1-sub0-1').serialOfflineSince).toBeNull()
+    lab.listed[1]!.serialConnected = false
+    await svc.backends.sync('lab1')
+    expect(svc.boards.get('lab1-sub0-1').serialOfflineSince).toEqual(expect.any(String))
     // A listing that fails keeps the board's last state, but says it is stale rather than passing it off as now
     // (feedback #110): `stale` carries the lab's own words, and clearing on the next good listing.
     expect(svc.boards.get('lab1-sub0-0').lab!.stale).toBeNull()
+    const goodListing = svc.boards.get('lab1-sub0-0').lastSeenAt
     lab.down = true
     await expect(svc.backends.sync('lab1')).rejects.toThrow(/连不上实验室/)
     expect(svc.boards.get('lab1-sub0-0').lab).toMatchObject({ stale: { since: expect.any(String), message: '连不上实验室' } })
+    // `since` is when the last listing came through (not the failed attempt that just ran): how old what is shown is.
+    expect(svc.boards.get('lab1-sub0-0').lab!.stale!.since).toBe(goodListing)
     lab.down = false
     await svc.backends.sync('lab1')
     expect(svc.boards.get('lab1-sub0-0').lab!.stale).toBeNull()

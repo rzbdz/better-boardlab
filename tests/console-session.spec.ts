@@ -280,6 +280,44 @@ describe('console session streams', () => {
     expect(output).toEqual([])
     session.dispose()
   })
+
+  it('stops retrying on its own after five minutes of failure, and a person\'s reconnect tries again', async () => {
+    const session = open()
+    streams[0]!.emit('history', ['boot'])
+    streams[0]!.emit('closed', 'port gone', true)
+    expect(session.status).toBe('closed')
+    // It keeps retrying (up to the ten-second cap) while the five minutes run.
+    await vi.advanceTimersByTimeAsync(4 * 60_000)
+    expect(session.status).not.toBe('stopped')
+    const before = streams.length
+    expect(before).toBeGreaterThan(3)
+    // Past five minutes since the drop: the next failure stops the schedule instead of setting another timer.
+    for (let i = 0; i < 20 && session.status !== 'stopped'; i++) {
+      streams.at(-1)!.error()
+      await vi.advanceTimersByTimeAsync(10_000)
+    }
+    expect(session.status).toBe('stopped')
+    expect(consoleStatusText(session.status, session.reason, STATUS_TEXT)).toContain('已断开，不再自动重连')
+    const stopped = streams.length
+    await vi.advanceTimersByTimeAsync(10 * 60_000)
+    expect(streams).toHaveLength(stopped)
+
+    // 重连: tries once more at once and starts a fresh five-minute window.
+    session.reconnect()
+    expect(streams).toHaveLength(stopped + 1)
+    expect(session.status).toBe('retry')
+    streams.at(-1)!.emit('history', ['boot'])
+    expect(session.status).toBe('live')
+    streams.at(-1)!.error()
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(streams).toHaveLength(stopped + 2)
+    // A stream that comes up resets the clock too: a later drop is retried for a full five minutes again.
+    streams.at(-1)!.emit('history', ['boot'])
+    streams.at(-1)!.error()
+    await vi.advanceTimersByTimeAsync(4 * 60_000)
+    expect(session.status).not.toBe('stopped')
+    session.dispose()
+  })
 })
 
 

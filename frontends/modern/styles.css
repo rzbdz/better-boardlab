@@ -166,6 +166,13 @@ body.console-full .detail{flex:1}
 .card .meter i{display:block;height:100%;border-radius:2px;background:var(--blue);transition:width .8s}
 .card.free .st{color:var(--ok)}
 .card.gone .st{color:var(--bad)}
+.card.offline .st{color:var(--bad)}
+/* 掉线 (a console offline for more than five minutes): a dim red wash over the tile, the board's drawing faded to grey,
+   and the state line's offline mark beside 掉线 — the card stops reading like a board someone can use. */
+.card.dropped{background:color-mix(in srgb,var(--bad) 8%,var(--tile))}
+.card.dropped .art{opacity:.12;filter:grayscale(.85)}
+.card.dropped::after{content:"";position:absolute;inset:0;z-index:2;pointer-events:none;background:color-mix(in srgb,var(--bad) 13%,transparent)}
+.card .st .i.off{width:17px;height:17px;margin-right:5px;vertical-align:-3px;stroke-width:2}
 .card.mine{background:var(--primary);color:var(--primary-fg)}
 .card.mine .wh,.card.mine .ln{color:color-mix(in srgb,var(--primary-fg) 62%,transparent)}
 .card.mine .soc,.card.mine .pill{background:color-mix(in srgb,var(--primary-fg) 12%,transparent);color:inherit;box-shadow:none}
@@ -236,6 +243,7 @@ body.console-full .detail{flex:1}
 /* The folded text (where the board sits, how long the lock is held, the purpose) is a second line inside its cell: the
    wide row has one line per cell, so it is hidden there and shown only when the row stacks. */
 .lrow .lsub{display:none;font-size:11.5px;line-height:1.35;margin-top:1px}
+.lrow.offline .lstate{color:var(--bad)}.lrow.dropped{background:color-mix(in srgb,var(--bad) 7%,transparent)}
 .lrow .lwho,.lrow .lstate,.lrow .lhold{display:flex;align-items:center;gap:5px;min-width:0}
 .lrow .ft{display:flex;gap:5px;justify-content:flex-end;overflow:visible}
 .lrow .ft .sp{display:none}

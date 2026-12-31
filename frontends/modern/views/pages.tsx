@@ -63,7 +63,8 @@ function HostPanel({ lab, host, state, boards, running, open }: { lab: LabSettin
   const ui = useUI()
   const lockedHere = boards.filter(held)
   const fire = (label: string, promise: Promise<{ message?: string }>) => void promise.then(out => ui.toast(`${label}：开始了`, out?.message), e => ui.fail(`${label}失败`, e))
-  const props = state.proposals.filter(p => p.status === 'pending' && String(p.change.host ?? '') === host)
+  // A host name is only unique within its lab: another lab's pending change for a host of the same name is not this one.
+  const props = state.proposals.filter(p => p.status === 'pending' && String(p.change.host ?? '') === host && (p.change.lab === undefined || String(p.change.lab) === lab.id))
   const slots = [...boards.map(b => ({ slot: slotOf(b).slot, b, p: null as Proposal | null })), ...props.map(p => ({ slot: String(p.change.slot ?? p.slot ?? '?'), b: null as Board | null, p }))]
     .sort((a, b) => a.slot.localeCompare(b.slot, 'en', { numeric: true }))
   const rebuild = () => ui.layer(close => <RebuildDialog host={host} boards={boards} close={close} onGo={() => fire(`重建 ${host}`, api.rebuildLab(lab.id, host))} />)

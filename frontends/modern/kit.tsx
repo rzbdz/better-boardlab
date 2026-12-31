@@ -25,7 +25,7 @@ const P: Record<string, string> = {
   spark: '<path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M5.6 18.4l2.8-2.8M15.6 8.4l2.8-2.8"/>',
   hand: '<path d="M18 11V6a2 2 0 0 0-4 0v5M14 10V4a2 2 0 0 0-4 0v6M10 10.5V6a2 2 0 0 0-4 0v8"/><path d="M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.9-5.9-2.3l-3.6-3.6a2 2 0 0 1 2.8-2.8L7 15"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
-  plug: '<path d="M12 22v-5M9 8V2M15 8V2M18 8v5a6 6 0 0 1-12 0V8z"/>', radar: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M12 12 19 5"/>',
+  plug: '<path d="M12 22v-5M9 8V2M15 8V2M18 8v5a6 6 0 0 1-12 0V8z"/>', offline: '<path d="M12 22v-4M9 8V2M15 8V2M18 8v3a6 6 0 0 1-1.7 4.2"/><path d="m3 3 18 18"/>', radar: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M12 12 19 5"/>',
   grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
   server: '<rect x="2" y="3" width="20" height="8" rx="2"/><rect x="2" y="13" width="20" height="8" rx="2"/><path d="M6 7h.01M6 17h.01"/>',
   expand: '<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>', shrink: '<path d="M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7"/>',
@@ -155,15 +155,17 @@ export function useTick(ms = 1000) { const [, set] = useState(0); useEffect(() =
 export function Ticking({ fn }: { fn: () => string }) { useTick(); return <>{fn()}</> }
 
 // ---------- a board's state ----------
+/** A console that has been offline this long is 掉线: no longer retried on its own, the page offers 重连 instead. */
+export const OFFLINE_MS = 5 * 60_000
 export type Lock = 'free' | 'mine' | 'busy' | 'lab' | 'empty'
 export interface Model {
-  lock: Lock, key: Lock | 'attn' | 'gone', word: string, tone: '' | 'ok' | 'warn' | 'bad' | 'yours', mine: boolean
+  lock: Lock, key: Lock | 'attn' | 'gone' | 'offline', word: string, tone: '' | 'ok' | 'warn' | 'bad' | 'yours', mine: boolean
   /** The panel is this person's to operate: they hold the lock, or they are stepping in on it for one action. */
   own: boolean
   /** A person stepped in on this board for one action: the panel is theirs until that action ends (its lock is not). */
   forced: boolean
   holder: string | null, since: string | null, purpose: string | null, queued: number, canConfirm: boolean
-  flags: { attn: string | null, gone: boolean, busy: Busy | null, progress: string | null, booting: string | null, pct: number | null, offline: boolean, error: string | null, lapsedAt: string | null, stale: NonNullable<Board['lab']>['stale'] }
+  flags: { attn: string | null, gone: boolean, busy: Busy | null, progress: string | null, booting: string | null, pct: number | null, offline: boolean, dropped: boolean, offlineSince: string | null, error: string | null, lapsedAt: string | null, stale: NonNullable<Board['lab']>['stale'] }
 }
 /**
  * The lock is the main state (free / yours / someone else's / the lab's / an empty slot). Waiting for a person, a lost
@@ -191,16 +193,27 @@ export function model(b: Board, you: string): Model {
   // control spins for. A flash is its own run kind, so it never spins the boot control.
   const booting = busy ? busy.kind === 'boot' || busy.kind === 'stage' ? progress : null : lab?.progress ?? null
   const pct = /(\d+)%/.exec(progress ?? '')?.[1]
+  const stale = lab?.stale ?? null
+  // A board whose lab is unreachable is not known to be usable now: its last listing was some time ago, not now.
+  const live = !lab?.empty && !lab?.slotGone
+  const offline = live && b.chips.length > 0 && !b.chips.some(c => c.online)
+  const lost = offline || (live && !!stale)
+  // Since when the board's console has been gone, as far as boardd can tell: when it was first listed offline (lab
+  // reachable), or since the last listing that came through (lab unreachable).
+  const offlineSince = !lost ? null : offline ? (b.serialOfflineSince ?? (stale ? b.lastSeenAt : null)) : (b.lastSeenAt ?? b.serialOfflineSince ?? null)
+  const dropped = lost && !!offlineSince && Date.now() - Date.parse(offlineSince) >= OFFLINE_MS
   const flags = {
     attn: waiting(b.name) ?? lab?.attention ?? null, gone: !!lab?.slotGone, busy, progress, booting, pct: pct != null ? Number(pct) : null,
-    offline: !lab?.empty && !lab?.slotGone && b.chips.length > 0 && !b.chips.some(c => c.online), error: lab?.leaseError ?? null,
+    offline, dropped, offlineSince, error: lab?.leaseError ?? null,
     lapsedAt: lab?.leaseLapsedAt ?? null,
-    stale: lab?.stale ?? null,
+    stale,
   }
-  const key = lock === 'empty' ? 'empty' : flags.attn ? 'attn' : flags.gone ? 'gone' : lock
-  const word = flags.attn ? '等人操作' : forced ? '强制接管中' : busy ? busy.label : lock === 'empty' ? '空槽位' : flags.gone ? '串口离线' : flags.progress ? (mine ? '运行中' : '忙碌中')
-    : b.mode === 'resetting' ? '复位中' : { mine: '你在用', busy: '使用中', lab: '实验室主机占用', free: '空闲' }[lock]
-  const tone = flags.attn ? 'warn' : flags.gone ? 'bad' : ({ free: 'ok', mine: 'yours', busy: '', lab: '', empty: '' } as const)[lock]
+  // Offline or unreachable never reads as 空闲: a free card wears the offline state (掉线 once gone > 5 min), and a held
+  // one keeps its holder's state until it is 掉线.
+  const key = lock === 'empty' ? 'empty' : flags.attn ? 'attn' : flags.gone ? 'gone' : dropped ? 'offline' : lock === 'free' && lost ? 'offline' : lock
+  const word = flags.attn ? '等人操作' : flags.gone ? '串口离线' : dropped ? '掉线' : forced ? '强制接管中' : busy ? busy.label : lock === 'empty' ? '空槽位' : flags.progress ? (mine ? '运行中' : '忙碌中')
+    : b.mode === 'resetting' ? '复位中' : lost ? (offline ? '串口不在线' : '实验室连不上') : { mine: '你在用', busy: '使用中', lab: '实验室主机占用', free: '空闲' }[lock]
+  const tone = flags.attn ? 'warn' : flags.gone || lost ? 'bad' : ({ free: 'ok', mine: 'yours', busy: '', lab: '', empty: '' } as const)[lock]
   return { lock, key, word, tone, mine, own, forced, holder: l?.holder ?? lab?.heldBy ?? null, since: l?.startedAt ?? null, purpose: l?.purpose ?? null, queued: q >= 0 ? q + 1 : 0, canConfirm: !!lab?.canConfirm, flags }
 }
 

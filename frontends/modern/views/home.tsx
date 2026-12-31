@@ -63,12 +63,14 @@ export function HomePage({ state, watched, open }: { state: PageState, watched: 
   const you = state.you
   const ms = new Map(state.boards.map(b => [b.name, model(b, you)]))
   const m = (b: Board) => ms.get(b.name)!
+  // A free board is one a person can actually use now: a lost console or a lab that does not answer is not 空闲.
+  const free = (x: Model) => x.lock === 'free' && !x.flags.gone && !x.flags.attn && !x.flags.offline && !x.flags.stale
   const FILTERS: Record<Filter, [string, (x: Model, b: Board) => boolean]> = {
     // Empty slots show under 全部 (to discover a board into) but are not counted as boards.
     all: ['全部', () => true],
-    free: ['空闲', x => x.lock === 'free' && !x.flags.gone && !x.flags.attn],
+    free: ['空闲', free],
     mine: ['我的', (x, b) => x.mine || b.waiters.some(w => w.holder === you) || watched.includes(b.name)],
-    need: ['需要处理', x => !!x.flags.attn || x.flags.gone],
+    need: ['需要处理', x => !!x.flags.attn || x.flags.gone || x.flags.offline || !!x.flags.stale],
   }
   const q = query.trim().toLowerCase()
   const match = (b: Board) => !q || [b.name, upper(b.name), b.product, b.notes, b.slotRef, b.lease?.holder, b.lease?.purpose].join(' ').toLowerCase().includes(q)
@@ -81,8 +83,8 @@ export function HomePage({ state, watched, open }: { state: PageState, watched: 
   return (
     <div className="page">
       <section className="hero"><h1>板子</h1>
-        <p>{real.length} 块，<b>{n(x => x.lock === 'free' && !x.flags.gone && !x.flags.attn)} 块空闲</b>{n(x => x.mine) ? `，你在用 ${n(x => x.mine)} 块` : ''}
-          {n(x => !!x.flags.attn) ? <>，<b className="warn-t">{n(x => !!x.flags.attn)} 块等人操作</b></> : null}{n(x => x.flags.gone) ? `，${n(x => x.flags.gone)} 块串口离线` : ''}</p></section>
+        <p>{real.length} 块，<b>{n(free)} 块空闲</b>{n(x => x.mine) ? `，你在用 ${n(x => x.mine)} 块` : ''}
+          {n(x => !!x.flags.attn) ? <>，<b className="warn-t">{n(x => !!x.flags.attn)} 块等人操作</b></> : null}{n(x => x.flags.dropped) ? <>，<b className="bad-t">{n(x => x.flags.dropped)} 块掉线</b></> : null}{n(x => x.flags.gone) ? `，${n(x => x.flags.gone)} 块串口离线` : ''}</p></section>
       {!real.length && <FirstSteps state={state} />}
       <div className="bar">
         {layout !== 'hosts' && <div className="seg">{(Object.keys(FILTERS) as Filter[]).map(k => <button key={k} className={filter === k ? 'on' : ''} onClick={() => setFilter(k)}>{FILTERS[k][0]}<em>{state.boards.filter(b => m(b).lock !== 'empty' && FILTERS[k][1](m(b), b)).length}</em></button>)}</div>}
@@ -108,6 +110,8 @@ function Actions({ board, m, watched, open }: { board: Board, m: Model, watched:
   // A slot with nothing in it is the discover page's business: home only points there (a scan changes the inventory,
   // and this page does not).
   if (m.lock === 'empty') return <a className="pill" href="#/discover"><Icon name="radar" />去发现</a>
+  // A console that is gone > 5 min is 掉线: the page no longer retries it by itself, so the card offers 重连 by hand.
+  if (m.flags.dropped) return <><button className="pill dark" title="打开串口并重连" onClick={() => open(board.name)}><Icon name="offline" />重连</button><span className="sp" />{look()}</>
   if (m.lock === 'mine') return <>{confirm ?? <button className="pill dark" disabled={!!act.busy} onClick={act.unlock}>{act.busy === 'unlock' && <span className="spin" />}释放</button>}<span className="sp" />
     {!m.flags.gone && <button className="pill icon" title="复位" aria-label="复位" disabled={!!act.busy} onClick={act.reset}>{act.busy === 'reset' ? <span className="spin" /> : <Icon name="power" />}</button>}{look('term', '串口')}</>
   if (m.flags.gone) return <><a className="pill" href="#/discover" title={`${slotOf(board).host} 需要重新发现或重建`}><Icon name="rebuild" />去发现修复 {slotOf(board).host}</a><span className="sp" />{look()}</>
@@ -126,13 +130,19 @@ function lines(board: Board, m: Model, you: string): [JSX.Element | null, JSX.El
   const note = board.notes ? <span className="ln-note" title={board.notes}><Icon name="doc" />{board.notes}</span> : null
   const first = m.flags.attn ? <span className="ell" title={m.flags.attn}>{m.flags.attn}</span>
     : m.flags.gone ? <span>串口不见了，可能重新布线了</span>
+    : m.flags.dropped ? <span>掉线 {age(m.flags.offlineSince)}了，点「重连」再试</span>
+    : m.flags.offline ? <span>串口不在线，板子可能没上电或串口线松了</span>
+    : m.flags.stale ? <span>实验室现在问不到，最后读到是 {age(board.lastSeenAt)}前</span>
     : holderLine ?? <span className="ell">{board.lab?.sdks?.slice(0, 3).join(' · ') || board.product || '—'}</span>
+  const lost = m.flags.dropped ? <span>板子可能没上电或串口线松了；点「重连」再试</span>
+    : m.flags.offline ? <span>板子可能没上电或串口线松了</span>
+    : m.flags.stale ? <span>实验室现在问不到，等主机回答</span> : null
   const second = m.flags.attn || m.flags.gone ? (holderLine ?? <span>点击动作会自动取放锁</span>)
-    : m.flags.progress ? <span className="ell">{m.flags.progress}</span>
+    : lost ?? (m.flags.progress ? <span className="ell">{m.flags.progress}</span>
     // A board in use shows what it is being used for and, after it, what it is: the note is how same-model slots
     // tell apart, so it is not dropped just because someone has the lock.
     : m.purpose ? <><span className="ell" title={m.purpose}>{m.purpose}</span>{board.waiters.length ? <><span>·</span><span className="no-shrink">{board.waiters.length} 人排队</span></> : null}{note && <>{' '}{note}</>}</>
-    : note ?? (m.lock === 'free' ? <span>点击动作会自动取放锁</span> : null)
+    : note ?? (m.lock === 'free' ? <span>点击动作会自动取放锁</span> : null))
   return [first, second]
 }
 
@@ -142,21 +152,23 @@ function holderLine(m: Model, you: string) {
 }
 
 function Card({ board, m, you, watched, open }: { board: Board, m: Model, you: string, watched: string[], open: (board: string) => void }) {
-  const { host, slot } = slotOf(board), [l1, l2] = lines(board, m, you)
+  const { lab, host, slot } = slotOf(board), [l1, l2] = lines(board, m, you)
   const name = m.lock === 'empty' ? `${host} / ${slot}`.toUpperCase() : upper(board.name)
   const product = board.product && !name.includes(board.product.toUpperCase().replace(/_/g, '-')) ? ` · ${board.product}` : ''
+  // Two labs may each have a host called the same (`nyaterm`): the lab is named too when it is not already the host.
+  const place = lab !== 'local' && lab !== host ? `${lab} · ${host} · ${slot}` : `${host} · ${slot}`
   // A board an agent holds wears that agent's colour, so who is on it reads at a glance.
   const by = m.holder && m.key === 'busy' ? holder(m.holder) : null
   return (
-    <article className={`card ${m.key}${m.mine ? ' is-mine' : ''}${by?.agent ? ' by-agent' : ''}`} style={by?.agent ? { ['--ag' as string]: by.hue } : undefined} tabIndex={0} data-board={board.name} role="button" aria-label={`${name}，${m.word}`}
+    <article className={`card ${m.key}${m.mine ? ' is-mine' : ''}${by?.agent ? ' by-agent' : ''}${m.flags.dropped ? ' dropped' : ''}`} style={by?.agent ? { ['--ag' as string]: by.hue } : undefined} tabIndex={0} data-board={board.name} role="button" aria-label={`${name}，${m.word}`}
       onClick={e => { if (!(e.target as HTMLElement).closest('button')) open(board.name) }} onKeyDown={e => { if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) { e.preventDefault(); open(board.name) } }}>
       <CardArt board={board} />
       {/* Where the board is, above the name: the small, quiet line reads first, and the name below it gets two lines
           to say a long one whole instead of cutting it. */}
-      <div className="hd"><div><div className="wh">{host} · {slot}{product}</div>
+      <div className="hd"><div><div className="wh">{place}{product}</div>
         <div className={`nm${name.length > 18 ? ' long' : ''}`} title={name}>{name}</div></div>
         {board.soc && <span className="soc">{board.soc.toUpperCase()}</span>}</div>
-      <div className="mid"><div className="st">{m.flags.busy && <span className="spin" />}{m.word}{m.flags.pct != null && <span className="pct">{m.flags.pct}%</span>}</div>
+      <div className="mid"><div className="st">{m.flags.busy && !m.flags.dropped && <span className="spin" />}{m.flags.dropped && <Icon name="offline" className="off" />}{m.word}{m.flags.pct != null && <span className="pct">{m.flags.pct}%</span>}</div>
         {/* Who has it reads as a real line, not a footnote: on an agent-held card that is the whole point of the card. */}
         {by ? <div className="ln who-line">{holderLine(m, you)}</div> : <div className="ln">{l1}</div>}
         <div className="ln">{by ? (m.purpose ?? l2) : l2}</div></div>
@@ -172,13 +184,14 @@ function Card({ board, m, you, watched, open }: { board: Board, m: Model, you: s
  * the purpose (or what waits on a person) folds under the state — nothing is dropped, it moves (feedback #85).
  */
 function Row({ board, m, you, watched, open }: { board: Board, m: Model, you: string, watched: string[], open: (board: string) => void }) {
-  const { host, slot } = slotOf(board)
+  const { lab, host, slot } = slotOf(board)
+  const place = lab !== 'local' && lab !== host ? `${lab} · ${host} · ${slot}` : `${host} · ${slot}`
   const sub = m.flags.attn ?? m.purpose ?? board.notes ?? ''
   return (
-    <div className={`lrow ${m.key}`} tabIndex={0} role="button" data-board={board.name} onClick={e => { if (!(e.target as HTMLElement).closest('button')) open(board.name) }} onKeyDown={e => { if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) { e.preventDefault(); open(board.name) } }}>
+    <div className={`lrow ${m.key}${m.flags.dropped ? ' dropped' : ''}`} tabIndex={0} role="button" data-board={board.name} onClick={e => { if (!(e.target as HTMLElement).closest('button')) open(board.name) }} onKeyDown={e => { if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) { e.preventDefault(); open(board.name) } }}>
       <span className={`dot ${m.tone}`} />
       <span className="lwho"><span className="nm" title={upper(board.name)}><ArtIcon board={board} />{m.lock === 'empty' ? `${host} / ${slot}`.toUpperCase() : upper(board.name)}</span>
-        <span className="lsub mono sub">{host} · {slot}</span></span>
+        <span className="lsub mono sub">{place}</span></span>
       <span className="lstate">{m.flags.busy && <span className="spin" />}{m.word}{m.flags.pct != null ? ` ${m.flags.pct}%` : ''}
         {sub && <span className="lsub sub ell" title={sub}>{sub}</span>}</span>
       <span className="lhold">{m.holder ? <><Who id={m.holder} you={you} max={16} />{m.since && <span className="lsub sub"><Ticking fn={() => age(m.since)} /></span>}</> : <span className="faint">—</span>}</span>
@@ -191,15 +204,21 @@ function Row({ board, m, you, watched, open }: { board: Board, m: Model, you: st
 /** Hosts with their slots: every board's slot, plus slots a pending proposal points at. */
 function Lanes({ state, boards, m, watched, open }: { state: PageState, boards: Board[], m: (b: Board) => Model, watched: string[], open: (board: string) => void }) {
   const ui = useUI()
-  const hosts = new Map<string, Board[]>()
-  for (const b of boards) { const { host } = slotOf(b); hosts.set(host, [...(hosts.get(host) ?? []), b]) }
+  // A host name is only unique within its lab: two labs can both call a host `nyaterm`, and their boards must not merge.
+  const lanes = new Map<string, { lab: string, host: string, list: Board[] }>()
+  for (const b of boards) {
+    const { lab, host } = slotOf(b), key = `${lab}\u0000${host}`
+    const lane = lanes.get(key) ?? { lab, host, list: [] }
+    lane.list = [...lane.list, b]; lanes.set(key, lane)
+  }
   return (
-    <div className="lanes">{[...hosts].map(([host, list]) => {
+    <div className="lanes">{[...lanes.values()].map(({ lab, host, list }) => {
       const held = list.filter(b => b.lease).length
-      const props = state.proposals.filter(p => p.status === 'pending' && String(p.change.host ?? '') === host)
+      const props = state.proposals.filter(p => p.status === 'pending' && String(p.change.host ?? '') === host && (p.change.lab === undefined || String(p.change.lab) === lab))
+      const title = lab !== 'local' && lab !== host ? `${lab} · ${host}` : host
       return (
-        <section className="lane" key={host}>
-          <h3><Icon name="server" />{host}<span className="sub">{list.length + props.length} 个槽位 · {list.filter(b => !b.lab?.empty).length} 块板子{held ? ` · ${held} 块有锁` : ''}</span></h3>
+        <section className="lane" key={`${lab}\u0000${host}`}>
+          <h3><Icon name="server" />{title}<span className="sub">{list.length + props.length} 个槽位 · {list.filter(b => !b.lab?.empty).length} 块板子{held ? ` · ${held} 块有锁` : ''}</span></h3>
           {/* Undecided changes are confirmed on the discover page, the one place an inventory change is made. */}
           {props.length > 0 && <p className="sub small"><Icon name="radar" /> 这块主机有 {props.length} 个变化等待确认：<a href="#/discover">去发现</a></p>}
           <div className="wall">

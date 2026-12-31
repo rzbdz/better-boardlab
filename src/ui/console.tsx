@@ -791,6 +791,7 @@ export const STATUS_TEXT: Record<ConsoleStatus, string> = CONSOLE_WORDS
  *  or the first history of the stream has been dealt with). */
 function showReason(status: ConsoleStatus, reason: string | null): string {
   if (status === 'live' || status === 'connecting') return '正在加载串口历史…'
+  if (status === 'stopped') return reason ? `${reason}，已停止自动重连` : '已停止自动重连'
   if (reason) return `${reason}，重连中…`
   return `${STATUS_TEXT[status]}…`
 }

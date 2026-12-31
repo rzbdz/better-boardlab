@@ -11,7 +11,7 @@ import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, re
 import { basename, dirname, join } from 'node:path'
 import type { DatabaseRestore } from '../shared/types.ts'
 
-const SCHEMA_VERSION = 14
+const SCHEMA_VERSION = 15
 
 export interface OpenOptions {
   /** Check the file first and, when it fails, restore it from the newest good copy in this directory (see `recoverDatabase`). */
@@ -115,6 +115,9 @@ export function openDatabase(file: string, options: OpenOptions = {}): DatabaseS
   addColumn(db, 'actions', 'title', 'TEXT')
   // Version 14: whether earlier lines of a run's log were dropped (its per-run bound or the global log quota).
   addColumn(db, 'runs', 'log_truncated', 'INTEGER NOT NULL DEFAULT 0')
+  // Version 15: when a board's serial consoles were first seen offline (none online), so a page can tell a console
+  // that just dropped from one that has been gone for minutes.
+  addColumn(db, 'boards', 'serial_offline_since', 'TEXT')
   db.exec(`PRAGMA user_version=${SCHEMA_VERSION}`)
   // A restore loses what changed after the copy: it is written down in the database it made, so boardd reports it (in
   // its state, to the page and `boardlab status`) until someone has seen it, not only in a log nobody reads.

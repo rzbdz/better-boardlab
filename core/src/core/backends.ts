@@ -44,6 +44,8 @@ export class Backends {
   private readonly syncing = new Map<string, Promise<void>>()
   private renameEpoch = 0
   private readonly renamedAt = new Map<string, number>()
+  /** When a board of a backend that is not a lab (this machine) was first seen without its console. */
+  private readonly localOffline = new Map<string, string>()
   private readonly portNews: PortNews
   private readonly discoveries = new Map<string, { running: boolean, line: string, at: string }>()
   private readonly findingStops = new Map<string, AbortController>()
@@ -138,7 +140,7 @@ export class Backends {
     for (const name of this.onLab(id).map(([name]) => name)) await this.leases.giveBack(name)
     transaction(this.lab.kernel.db, () => {
       this.dropBoards(id, () => true)
-      for (const key of ['enabled', 'url', 'username', 'password', 'jump', 'devices', 'synced_at', 'sync_ok', 'sync_message', 'verified_at', 'verify_ok', 'verify_message', ...Object.keys(this.fields(id)).filter(key => this.fields(id)[key]?.custom).map(key => `field.${key}`)]) this.settings(id).set(key, null)
+      for (const key of ['enabled', 'url', 'username', 'password', 'jump', 'devices', 'synced_at', 'listed_at', 'sync_ok', 'sync_message', 'verified_at', 'verify_ok', 'verify_message', ...Object.keys(this.fields(id)).filter(key => this.fields(id)[key]?.custom).map(key => `field.${key}`)]) this.settings(id).set(key, null)
       this.lab.kernel.setSetting('labs.added', JSON.stringify(this.added().filter(item => item.id !== id)))
     })
     this.instances.delete(id)
@@ -220,7 +222,7 @@ export class Backends {
       for (const chip of board.chips) chip.online = !!device?.serialConnected
       board.lab = {
         id: instance.id, device: record.device ?? board.name, online: !!device?.online, ip: device?.ip ?? null,
-        stale: this.settings(instance.id).flag('sync_ok') === false ? { since: this.settings(instance.id).get('synced_at'), message: this.settings(instance.id).get('sync_message') } : null, heldBy: device?.heldBy ?? null, leaseError: this.leases.errors.get(board.name) ?? null,
+        stale: this.settings(instance.id).flag('sync_ok') === false ? { since: this.settings(instance.id).get('listed_at') ?? this.settings(instance.id).get('synced_at'), message: this.settings(instance.id).get('sync_message') } : null, heldBy: device?.heldBy ?? null, leaseError: this.leases.errors.get(board.name) ?? null,
         leaseLapsedAt: str(this.lab.kernel.db.prepare('SELECT lab_lapsed_at FROM boards WHERE name=?').get(board.name)?.lab_lapsed_at),
         empty: !!device?.empty, slotGone: !!device?.slotGone, canRefresh: !!instance.backend.inventory.refresh && !device?.empty,
         mediaBoot: device?.mediaBoot ? { method: device.mediaBoot.method, available: device.mediaBoot.available, why: device.mediaBoot.why ?? null } : null,
@@ -237,9 +239,18 @@ export class Backends {
         // Kept for a page loaded before `Board.debug`: a lab reads it where it always did.
         debug: device?.debug ?? null,
       }
-    } else if (instance.backend.serial.online) {
-      for (const chip of board.chips) {
-        chip.online = instance.backend.serial.online({ board: board.name, device: board.name, lease: null, die: chip.die, usbPath: chip.downloadUsbPath, port: chip.alias, gate: null })
+    } else {
+      if (instance.backend.serial.online) {
+        for (const chip of board.chips) {
+          chip.online = instance.backend.serial.online({ board: board.name, device: board.name, lease: null, die: chip.die, usbPath: chip.downloadUsbPath, port: chip.alias, gate: null })
+        }
+      }
+      // A local board's console is up or not at every read; keep when it went down, as a lab board keeps it in its row.
+      const up = board.chips.some(chip => chip.online)
+      if (up || !board.chips.length) { this.localOffline.delete(board.name); board.serialOfflineSince = null }
+      else {
+        if (!this.localOffline.has(board.name)) this.localOffline.set(board.name, board.lastSeenAt ?? this.lab.kernel.iso())
+        board.serialOfflineSince = this.localOffline.get(board.name)!
       }
     }
     // What can debug it, as its backend reports it: the page's debug row reads this. A backend that lists its boards says
@@ -717,9 +728,12 @@ export class Backends {
     const settings = this.settings(id)
     const range = settings.get('devices')
     const status = (ok: boolean, message: string) => {
-      settings.set('synced_at', this.lab.kernel.iso())
+      const at = this.lab.kernel.iso()
+      settings.set('synced_at', at)
       settings.set('sync_ok', ok ? '1' : '0')
       settings.set('sync_message', message)
+      // When the listing last came through: a failed sync keeps it, so a page says how old what it shows is.
+      if (ok) settings.set('listed_at', at)
     }
     let all: LabDevice[]
     try { all = await backend.inventory.devices(config) }
@@ -775,6 +789,9 @@ export class Backends {
           .run(board, device.model, soc, id, address, device.slot ?? null, device.empty ? 1 : 0, seen)
         // A download port learned when the board last entered download mode stays until the backend names another.
         this.lab.boards.upsertChip(board, 'die0', { serial_path: device.serialPort, last_seen_at: seen, ...(device.downloadUsbPath ? { download_usb_path: device.downloadUsbPath } : {}) })
+        // When the console was first listed offline: kept while it stays offline, cleared as soon as a listing has it up.
+        db.prepare('UPDATE boards SET serial_offline_since=CASE WHEN ? THEN NULL ELSE COALESCE(serial_offline_since, ?) END WHERE name=?')
+          .run(!device.empty && device.serialConnected ? 1 : 0, seen, board)
       }
       kept = this.dropBoards(id, name => !listed.has(name), gone)
     })

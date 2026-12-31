@@ -166,6 +166,68 @@ describe('the frontend', () => {
     expect((await card('boardctrl-host-b-s6')).className).toContain('empty')
   })
 
+  it('marks a board offline over five minutes 掉线: never 空闲, dimmed red, with a manual 重连 button', async () => {
+    const template = state.boards.find(b => b.name === 'boardctrl-k1-musecard')!
+    const dropped = structuredClone(template)
+    Object.assign(dropped, { name: 'nyaterm-COM51', slotRef: 'FPGA5-lab/nyaterm/COM51', slotLabel: 'COM51', backend: 'FPGA5-lab',
+      serialOfflineSince: new Date(Date.now() - 30 * 60_000).toISOString(), lab: { ...template.lab!, id: 'FPGA5-lab', device: 'COM51' } })
+    dropped.chips = [{ ...template.chips[0]!, board: 'nyaterm-COM51', online: false }]
+    // One that dropped a minute ago: 串口不在线, not yet 掉线.
+    const recent = structuredClone(dropped)
+    Object.assign(recent, { name: 'nyaterm-COM17', slotRef: 'nyaterm/nyaterm/COM17', slotLabel: 'COM17', backend: 'nyaterm',
+      serialOfflineSince: new Date(Date.now() - 60_000).toISOString(), lab: { ...dropped.lab!, id: 'nyaterm', device: 'COM17' } })
+    recent.chips = [{ ...dropped.chips[0]!, board: 'nyaterm-COM17' }]
+    state.boards.push(dropped, recent)
+    const source = await stateStream()
+    source.emit('changed', { board: null })
+    const longGone = await card('nyaterm-COM51')
+    expect(longGone.textContent).toContain('掉线')
+    expect(longGone.textContent).not.toContain('空闲')
+    expect(longGone.className).toContain('offline')
+    expect(longGone.className).toContain('dropped')
+    expect(longGone.querySelector('.st svg.i.off')).toBeTruthy()
+    expect(await button('重连', longGone)).toBeTruthy()
+    const justNow = await card('nyaterm-COM17')
+    expect(justNow.textContent).toContain('串口不在线')
+    expect(justNow.className).not.toContain('dropped')
+    // Neither is counted as free: the 空闲 filter leaves both out.
+    fireEvent.click(await button(/空闲/))
+    await waitFor(() => expect(document.querySelector('[data-board="nyaterm-COM51"]')).toBeNull(), wait)
+    expect(document.querySelector('[data-board="nyaterm-COM17"]')).toBeNull()
+    fireEvent.click(await button(/全部/))
+    await card('nyaterm-COM51')
+    state.boards.pop(); state.boards.pop()
+    source.emit('changed', { board: null })
+    go('#/')
+  })
+
+  it('keeps two labs that both call a host nyaterm in separate host groups', async () => {
+    const template = state.boards.find(b => b.name === 'boardctrl-k1-musecard')!
+    const a = structuredClone(template), b = structuredClone(template)
+    Object.assign(a, { name: 'nyaterm-COM17', slotRef: 'nyaterm/nyaterm/COM17', slotLabel: 'COM17', backend: 'nyaterm', lab: { ...template.lab!, id: 'nyaterm', device: 'COM17' } })
+    a.chips = [{ ...template.chips[0]!, board: 'nyaterm-COM17' }]
+    Object.assign(b, { name: 'FPGA5-lab-COM51', slotRef: 'FPGA5-lab/nyaterm/COM51', slotLabel: 'COM51', backend: 'FPGA5-lab', lab: { ...template.lab!, id: 'FPGA5-lab', device: 'COM51' } })
+    b.chips = [{ ...template.chips[0]!, board: 'FPGA5-lab-COM51' }]
+    state.boards.push(a, b)
+    const source = await stateStream()
+    source.emit('changed', { board: null })
+    fireEvent.click(await button('按主机'))
+    await waitFor(() => expect(document.querySelector('.lanes')).toBeTruthy(), wait)
+    const nyaterm = [...document.querySelectorAll('.lane')].filter(lane => /nyaterm/i.test(lane.querySelector('h3')!.textContent ?? ''))
+    expect(nyaterm).toHaveLength(2)
+    const groups = nyaterm.map(lane => ({ title: lane.querySelector('h3')!.textContent ?? '', boards: [...lane.querySelectorAll('[data-board]')].map(el => el.getAttribute('data-board')) }))
+    expect(groups.find(group => group.boards.includes('nyaterm-COM17'))!.title).toContain('nyaterm')
+    expect(groups.find(group => group.boards.includes('FPGA5-lab-COM51'))!.title).toContain('FPGA5-lab')
+    expect(groups.find(group => group.boards.includes('FPGA5-lab-COM51'))!.boards).toEqual(['FPGA5-lab-COM51'])
+    // In the card layout the place names the lab too, so the two slots are not read alike.
+    fireEvent.click(await button('卡片'))
+    const fpga = await card('FPGA5-lab-COM51')
+    expect(fpga.textContent).toContain('FPGA5-lab · nyaterm · COM51')
+    state.boards.pop(); state.boards.pop()
+    source.emit('changed', { board: null })
+    go('#/')
+  })
+
   it('colours a board an agent holds with that agent\'s colour, and a person\'s board not', async () => {
     expect((await card('boardctrl-k1-cm1')).className).not.toContain('by-agent')
     const board = state.boards.find(b => b.name === 'boardctrl-k1-cm1')!

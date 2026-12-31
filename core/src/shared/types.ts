@@ -139,6 +139,12 @@ export interface Board {
   /** The board's current or last run, with how it ended: kept after it ends and across a restart of boardd. */
   run?: Run | null
   lastSeenAt: string | null
+  /**
+   * When the board's serial consoles were first seen offline (no chip online), or null while a chip is online. A lab
+   * board that asks its lab the same thing at every listing keeps the first time; a board whose lab is unreachable
+   * keeps what it had, and its `lab.stale.since`/`lastSeenAt` say how old the answer is.
+   */
+  serialOfflineSince?: string | null
   /** The backend instance the board is on: `local` (this machine), or a lab's id. */
   backend: string
   /**
