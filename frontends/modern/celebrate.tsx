@@ -69,9 +69,15 @@ export function Celebration({ version, revision, notes, close }: { version: stri
     if (!node || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
     return confetti(node)
   }, [])
-  return <div className='party' role='dialog' aria-label='boardlab 已更新'>
+  // The card is a notice, never a wall: Escape, or a click on the page around it, puts it away like its button does.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') close() }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [close])
+  return <div className='party' role='dialog' aria-label='boardlab 已更新' aria-modal='false' onClick={event => { if (event.target === event.currentTarget) close() }}>
     <canvas ref={canvas} className='party-canvas' aria-hidden='true' />
-    <div className='party-card'>
+    <div className='party-card' onClick={event => event.stopPropagation()}>
       <div className='party-emoji' aria-hidden='true'>🎉</div>
       <h2>boardlab 已更新</h2>
       <p className='lead'>现在是 <b>{version}</b><span className='mono sub'> · {revision.slice(0, 7)}</span>，这次刷新用的就是它的页面。</p>

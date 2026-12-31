@@ -230,8 +230,6 @@ function due(key: string): boolean {
   return true
 }
 
-/** The revision this browser has already said hello to; a new one is an update worth a celebration. */
-const SEEN_VERSION = 'boardlab.modern.version'
 const Ctx = createContext<UI>(null!)
 export const useUI = () => useContext(Ctx)
 /** The purpose boardd gives the lock a person forces a board into their hands with (`locks.ts`'s TAKEOVER). */
