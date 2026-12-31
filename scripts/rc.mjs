@@ -20,10 +20,15 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const args = process.argv.slice(2)
 const option = (name, fallback) => { const at = args.indexOf(`--${name}`); return at >= 0 ? args[at + 1] : fallback }
 const out = resolve(option('out', join(root, 'release')))
+const git = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim()
 const push = option('push', null)
+// `--push` names a remote of this checkout (`origin`) or a git URL. The orphan branch is committed in a scratch
+// repository of its own, which has no remotes, so the name is resolved to its URL once and that URL is pushed to.
+const remoteUrl = target => { try { return git(root, 'remote', 'get-url', target) } catch { return target } }
+const pushUrl = push ? remoteUrl(push) : null
+const sourceUrl = pushUrl ? (pushUrl.endsWith('.git') ? pushUrl : `${pushUrl}/better-boardlab.git`) : '<remote>/better-boardlab.git'
 const version = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8')).version
 if (!/^\d+\.\d+\.\d+rc[1-9]\d*$/.test(version)) throw new Error(`rc.mjs cuts a release candidate; package.json is ${version}`)
-const git = (cwd, ...a) => execFileSync('git', a, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'] }).trim()
 const own = name => { try { return git(root, 'config', name) } catch { return '' } }
 const branch = `rc/${version}`
 const current = git(root, 'rev-parse', '--abbrev-ref', 'HEAD')
@@ -48,7 +53,7 @@ try {
 This is a release candidate of boardlab, installed and tested before a stable release. On the machine that will run
 boardlab, as root:
 
-    git clone -q --depth 1 -b ${branch}-release ${push ?? '<remote>'}/better-boardlab.git /tmp/boardlab-rc && sh /tmp/boardlab-rc/install.sh; rm -rf /tmp/boardlab-rc
+    git clone -q --depth 1 -b ${branch}-release ${sourceUrl} /tmp/boardlab-rc && sh /tmp/boardlab-rc/install.sh; rm -rf /tmp/boardlab-rc
 
 \`release.json\` names the tarball and its sha256; \`CHANGELOG.md\` says what changed since the previous release. An RC
 carries no tag and is not a published stable release.
@@ -58,11 +63,10 @@ carries no tag and is not a published stable release.
   const sign = own('user.signingkey') ? ['-S'] : []
   const signoff = own('user.name') && own('user.email') ? ['-m', `Signed-off-by: ${own('user.name')} <${own('user.email')}>`] : []
   git(work, ...identity, 'commit', '-q', ...sign, '-m', `boardlab ${version} release candidate artifacts`, ...signoff)
-  const target = push ?? null
-  if (target) {
-    git(work, 'push', '-q', '-f', target, `${branch}-release:${branch}-release`)
-    git(root, 'push', '-q', target, `${branch}:${branch}`)
-    console.log(`pushed ${branch} and ${branch}-release to ${target}`)
+  if (pushUrl) {
+    git(work, 'push', '-q', '-f', pushUrl, `${branch}-release:${branch}-release`)
+    git(root, 'push', '-q', pushUrl, `${branch}:${branch}`)
+    console.log(`pushed ${branch} and ${branch}-release to ${push}`)
   } else {
     console.log(`built ${branch}-release locally (commit ${git(work, 'rev-parse', 'HEAD')}); push it with --push <remote>`)
   }
