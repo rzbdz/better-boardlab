@@ -40,9 +40,11 @@ function marketCommand(described: MarketCommand, client: () => BoardsClient): Co
     ...(described.standalone ? { standalone: true } : {}),
     ...(described.noBoard ? { noBoard: true } : {}),
     async run(context: CommandContext) {
-      const result = await client().proxy([described.name, ...context.argv], context.json, (stream, text) => {
+      // `--quiet` is this CLI's own switch, not the boardd CLI's (an older one would take the word after it as its value).
+      const argv = context.argv.filter(arg => arg !== '--quiet' && !arg.startsWith('--quiet='))
+      const result = await client().proxy([described.name, ...argv], context.json, (stream, text) => {
         (stream === 'stdout' ? process.stdout : process.stderr).write(text)
-      })
+      }, context.quiet === true)
       process.exitCode = result.code
     },
   }

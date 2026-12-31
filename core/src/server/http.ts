@@ -356,7 +356,7 @@ function cliEndpoint(options: GatewayOptions): Endpoint {
         // The same Node flags as boardd itself (on some CPUs it needs --no-sparkplug to run at all).
         const child = spawn(process.execPath, [...process.execArgv, options.cli!, ...(args as string[]), ...(body.json === true ? ['--json'] : [])], {
           ...runIn,
-          env: { ...process.env, BOARDS_HOLDER: caller.holder, BOARDS_STATE_DIR: options.stateDir, BOARDS_REMOTE: '', BOARDS_PROXIED: '1', BOARDS_RUN: runId(headers), ...(cwd ? { BOARDS_CWD: cwd } : {}), ...(Object.keys(tokens).length ? { BOARDS_LOCK_TOKENS: JSON.stringify(tokens) } : {}), ...(options.marketCli ? { BOARDLAB_MARKET_CLI: options.marketCli } : {}), ...(options.marketSdk ? { BOARDLAB_SDK: options.marketSdk } : {}) },
+          env: { ...process.env, BOARDS_HOLDER: caller.holder, BOARDS_STATE_DIR: options.stateDir, BOARDS_REMOTE: '', BOARDS_PROXIED: '1', BOARDS_RUN: runId(headers), BOARDS_QUIET: body.quiet === true ? '1' : '', ...(cwd ? { BOARDS_CWD: cwd } : {}), ...(Object.keys(tokens).length ? { BOARDS_LOCK_TOKENS: JSON.stringify(tokens) } : {}), ...(options.marketCli ? { BOARDLAB_MARKET_CLI: options.marketCli } : {}), ...(options.marketSdk ? { BOARDLAB_SDK: options.marketSdk } : {}) },
           stdio: ['ignore', 'pipe', 'pipe'],
         })
         child.stdout.setEncoding('utf8').on('data', text => emit('out', { stream: 'stdout', text }))

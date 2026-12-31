@@ -53,6 +53,11 @@ export interface RemoteContext {
   flags: Map<string, string | true>
   flag(name: string): string | undefined
   json: boolean
+  /**
+   * Quiet (`--quiet` or `BOARDS_QUIET`): an advisory note on stderr (a progress line, the behind-version line) is left
+   * out, so a script's stderr stays clean. Errors and results are never quiet.
+   */
+  quiet: boolean
   /** Print `value` as JSON with --json, else run `text`. */
   out(value: unknown, text: () => void): void
   stateDir: string

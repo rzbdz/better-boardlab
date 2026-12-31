@@ -51,7 +51,7 @@ boardlab docs <模块>/<页>     # 读一页：刷机/启动怎么做、在哪�
 - 别人持锁时只能看（`list`、`show`、`log`、`console`），不能输入或控制。要等就排队：`lock <板> --for … --wait` 一直等到拿到；`queue <板> --for …` 只排队，轮到你时锁自动归你，再 `lock <板> --for …` 取凭证。拿锁时板子正被人用，会等最多 60 秒、页面问那个人让不让；被拒就是没拿到，别抢，等他放锁或换板。
 - 持锁期间串口有 serial-mux 输入闸门：`boardlab send` 自动通过；直接用 `smtty` 时要带 `lock` 打印的 `--token`，否则输入被丢弃。同一块板上的操作都走 boardlab，不要再用 `boardctrl dut acquire/reset/boot` 直接动它。
 - 抢锁只有人能做，agent 只能请用户处理。
-- `<板>.<die>` 指定多芯片板的芯片（`send evb.die1 …`）。所有命令都支持 `--json`，解析结果用它。
+- `<板>.<die>` 指定多芯片板的芯片（`send evb.die1 …`）。所有命令都支持 `--json`，解析结果用它。脚本要把 stderr 上的提示（版本落后的提示、`已发送（行尾 …）` 这类进度行）全静音：每条命令加 `--quiet`，或整组命令前设 `BOARDS_QUIET=1`；报错照样走 stderr。
 - 槽位（`list` 里的「槽位 host1/s3」）可以当板名用：`lock host1/s3`、`console host1/s3`。槽位里换了板子：拿锁后 `refresh <槽位> [--name <新名字>|--rename]`，不要 remove 再发现，锁跟着槽位走。
 - 几个槽位放同一类板子时，用备注区分它们现在在做什么：`note <板> <一句话>`（如「对照用的板子」，最多 500 字），`note <板>` 看现在的，`note <板> --clear` 清掉。备注只给人看，不改名字；`list` 和网页上都会显示。
 - 「空槽位」是还没登记板子的串口：`lab methods boardctrl --slot <主机>/s4` 看发现方式，`lab discover boardctrl --method <方式> --slot <主机>/s4 --yes` 在上面找板（会复位没登记的线）。

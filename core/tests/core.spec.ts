@@ -464,8 +464,8 @@ describe('remote labs', () => {
     const { boardCommands } = await import('../src/cli/commands/boards.ts')
     const send = boardCommands.commands.find(item => item.name === 'send')!
     const answer = { output: 'Shell> ', matched: false, eol: 'cr' }
-    const runSend = (json: boolean) => send.run({
-      args: ['send', 'lab1-sub0-0', 'fs0:'], argv: [], flags: new Map(), flag: (key: string) => key === 'wait' ? 'Shell>' : undefined, json,
+    const runSend = (json: boolean, quiet = false) => send.run({
+      args: ['send', 'lab1-sub0-0', 'fs0:'], argv: [], flags: new Map(), flag: (key: string) => key === 'wait' ? 'Shell>' : undefined, json, quiet,
       out: (value: unknown, text: () => void) => { said.push(JSON.stringify(value)); text() }, stateDir: dir, catalog: [],
       client: { send: async () => answer } as never, holder: claude.holder, remote: false,
       target: () => ({ board: 'lab1-sub0-0', die: undefined }), token: () => null, keepToken: () => {},
@@ -474,18 +474,23 @@ describe('remote labs', () => {
     const stderr = console.error, stdout = process.stdout.write.bind(process.stdout)
     console.error = (line: string) => { errors.push(line) }
     process.stdout.write = ((chunk: string) => { written.push(chunk); return true }) as typeof process.stdout.write
+    let quietErrors = 0
     try {
       await runSend(false)
       await runSend(true)
+      // `--quiet` leaves the advisory note off stderr; the console's own words still go to stdout.
+      const before = errors.length
+      await runSend(false, true)
+      quietErrors = errors.length - before
     } finally { console.error = stderr; process.stdout.write = stdout }
     expect(errors.join('\n')).toContain('行尾 cr')
+    expect(quietErrors).toBe(0)
     expect(written.join('')).toContain('Shell> ')
     expect(said.join('\n')).toContain('"eol":"cr"')
     expect(await svc.consoles.log('lab1-sub0-0')).toEqual(['[sub0-0] test-soc login:'])
     // A listing that says the port is down can be a minute old; opening the console asks the lab.
     expect(svc.boards.get('lab1-sub0-1').chips[0]!.online).toBe(false)
     expect((await svc.consoles.open('lab1-sub0-1')).history).toEqual(['[sub0-1] test-soc login:'])
-
     const fsbl = shipFirmware('fsbl', 'shipped FSBL')
     const kernel = join(dir, 'Image.itb')
     writeFileSync(kernel, 'kernel FIT')
@@ -3122,7 +3127,7 @@ describe('commands older clients do not know', () => {
   it('are run by boardd\'s own CLI for the caller, with the output streamed back', async () => {
     const svc = service()
     const cli = join(dir, 'fake-cli.mjs')
-    writeFileSync(cli, "console.log(JSON.stringify({ args: process.argv.slice(2), holder: process.env.BOARDS_HOLDER, proxied: process.env.BOARDS_PROXIED })); console.error('progress'); process.exit(3)\n")
+    writeFileSync(cli, "console.log(JSON.stringify({ args: process.argv.slice(2), holder: process.env.BOARDS_HOLDER, proxied: process.env.BOARDS_PROXIED, quiet: process.env.BOARDS_QUIET || null })); console.error('progress'); process.exit(3)\n")
     const socketPath = join(dir, 'proxy.sock')
     const running = await serve(svc, { port: 41000 + Math.floor(Math.random() * 1000), socketPath, uiDir: null, cli, stateDir: dir })
     try {
@@ -3130,7 +3135,12 @@ describe('commands older clients do not know', () => {
       const out: string[] = []
       const result = await client.proxy(['frobnicate', 'bsp-x', '--deep'], true, (stream, text) => out.push(`${stream}:${text.trim()}`))
       expect(result.code).toBe(3)
-      expect(out).toEqual(['stdout:{"args":["frobnicate","bsp-x","--deep","--json"],"holder":"claude:old-cli","proxied":"1"}', 'stderr:progress'])
+      expect(out).toEqual(['stdout:{"args":["frobnicate","bsp-x","--deep","--json"],"holder":"claude:old-cli","proxied":"1","quiet":null}', 'stderr:progress'])
+      // `--quiet` travels with the command as `BOARDS_QUIET` in its environment (a script's clean stderr reaches the CLI
+      // boardd runs for it too), and is not a word of the command itself.
+      out.length = 0
+      await client.proxy(['frobnicate', 'bsp-x'], false, (stream, text) => out.push(`${stream}:${text.trim()}`), true)
+      expect(out).toEqual(['stdout:{"args":["frobnicate","bsp-x"],"holder":"claude:old-cli","proxied":"1","quiet":"1"}', 'stderr:progress'])
       await expect(client.proxy(['console', 'bsp-x'], false, () => {})).rejects.toThrow(/要在你自己的机器上跑/)
       await expect(client.proxy(['lock', 'x', '--as', 'user:someone-else'], false, () => {})).rejects.toThrow(/不能带 --as/)
     } finally { await running.close() }
@@ -3185,6 +3195,16 @@ describe('commands older clients do not know', () => {
 })
 
 describe('CLI arguments', () => {
+  it('takes --quiet as a switch, without swallowing a command\'s own word after it', () => {
+    const send = parseArgs(['send', 'com260', 'printenv', '--quiet'])
+    expect(send.positional).toEqual(['send', 'com260', 'printenv'])
+    expect(send.flags.get('quiet')).toBe(true)
+    // A `--quiet` between a flag and its value is not the value: the value still belongs to its flag.
+    const lock = parseArgs(['lock', 'com260', '--for', '调试', '--quiet', '--wait'])
+    expect(lock.flags.get('for')).toBe('调试')
+    expect(lock.flags.get('wait')).toBe(true)
+  })
+
   it('reads the pattern after send --wait, while lock --wait stays a switch', () => {
     const send = parseArgs(['send', 'com260', 'printenv ethaddr', '--wait', '=> ', '--timeout', '10s'])
     expect(send.positional).toEqual(['send', 'com260', 'printenv ethaddr'])

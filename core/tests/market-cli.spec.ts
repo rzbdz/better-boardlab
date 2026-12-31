@@ -74,12 +74,15 @@ describe('a market module\'s commands', () => {
 
   it('run through the boardd that has the module, passing the words as typed', async () => {
     const groups = withMarketCommands([], [{ name: 'things', usage: ['things'], group: { id: 'thing', title: '东西' } }], () => ({
-      proxy: async (args: string[], json: boolean) => { seen = { args, json }; return { code: 0 } },
+      proxy: async (args: string[], json: boolean, _onOutput: unknown, quiet: boolean) => { seen = { args, json, quiet }; return { code: 0 } },
     }) as never)
-    let seen: { args: string[], json: boolean } | null = null
+    let seen: { args: string[], json: boolean, quiet: boolean } | null = null
     const command = groups[0]!.commands[0]!
-    await command.run({ argv: ['--tag', 'a b', '--json'], json: true } as never)
-    expect(seen).toEqual({ args: ['things', '--tag', 'a b', '--json'], json: true })
+    await command.run({ argv: ['--tag', 'a b', '--json'], json: true, quiet: false } as never)
+    expect(seen).toEqual({ args: ['things', '--tag', 'a b', '--json'], json: true, quiet: false })
+    // `--quiet` is this CLI's switch, not a word the market's command gets, and the boardd CLI it runs under is told too.
+    await command.run({ argv: ['--tag', 'a b', '--quiet'], json: false, quiet: true } as never)
+    expect(seen).toEqual({ args: ['things', '--tag', 'a b'], json: false, quiet: true })
     expect(process.exitCode ?? 0).toBe(0)
   })
 })

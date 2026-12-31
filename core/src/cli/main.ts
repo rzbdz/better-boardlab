@@ -84,11 +84,11 @@ export function holderProblem(holder: string, explicit: boolean, readOnly = fals
  * one command, `help --all` everything. `help --json` is the same content as data, for a program.
  */
 function usageOf(groups: CommandGroup[], topic?: string): string {
-  const head = '用法：boardlab <命令> [参数] [--json] [--as <持有人>]（boards 是它的别名）'
+  const head = '用法：boardlab <命令> [参数] [--json] [--quiet] [--as <持有人>]（boards 是它的别名；--quiet 或 BOARDS_QUIET=1 不打印 stderr 上的提示，报错照常）'
   // The words a reader may look for — command names, group ids, flags — as one list, so `--all` is scanned for the
   // word it needs and then one group is read, never the whole text. `--json` carries the same list as data.
   const index = groups.flatMap(group => group.commands.flatMap(command => [command.name, ...command.usage.flatMap(line => line.split('\t')[0]!.match(/--[a-z][a-z-]*/g) ?? [])]))
-  if (topic === '--all' || topic === 'all') return `${head}\n\n索引：${[...new Set([...groups.map(groupId), ...index, '--json', '--as', '--help'])].sort().join(' ')}\n\n${groups.map(group => [`${group.title}：`, ...linesOf(group)].join('\n')).join('\n\n')}\n\n${FOOT}`
+  if (topic === '--all' || topic === 'all') return `${head}\n\n索引：${[...new Set([...groups.map(groupId), ...index, '--json', '--quiet', '--as', '--help'])].sort().join(' ')}\n\n${groups.map(group => [`${group.title}：`, ...linesOf(group)].join('\n')).join('\n\n')}\n\n${FOOT}`
   // A name a group and a command share (`sdk`, `set`, `module`) is both: the group's own commands, then the command's
   // lines. One command's lines alone used to hide `boardlab sdk help` behind `boardlab help sdk`.
   if (topic) {
@@ -155,7 +155,7 @@ function forwarded(argv: string[]): string[] {
   const kept: string[] = []
   for (let at = 0; at < argv.length; at++) {
     const arg = argv[at]!
-    if (arg === '--json') continue
+    if (arg === '--json' || arg === '--quiet' || arg.startsWith('--quiet=')) continue
     if (arg === '--as') { at++; continue }
     if (arg.startsWith('--as=')) continue
     kept.push(arg)
@@ -166,7 +166,7 @@ function forwarded(argv: string[]): string[] {
 export function parseArgs(argv: string[]): Args {
   const positional: string[] = []
   const flags = new Map<string, string | true>()
-  const booleans = new Set(['json', 'wait', 'yes', 'raw', 'all', 'confirm', 'token-stdin', 'password-stdin', 'help', 'human', 'agents', 'interactive', 'global', 'no-ui', 'clear', 'supervisor', 'worker', 'cancel-on-interrupt', 'refresh', 'plan', 'reset', 'no-reset', 'targets', 'regex', 'first', 'hits', 'numbers', 'timestamps', 'dry-run', 'verbose'])
+  const booleans = new Set(['json', 'quiet', 'wait', 'yes', 'raw', 'all', 'confirm', 'token-stdin', 'password-stdin', 'help', 'human', 'agents', 'interactive', 'global', 'no-ui', 'clear', 'supervisor', 'worker', 'cancel-on-interrupt', 'refresh', 'plan', 'reset', 'no-reset', 'targets', 'regex', 'first', 'hits', 'numbers', 'timestamps', 'dry-run', 'verbose'])
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!
     if (arg === '-i') { flags.set('interactive', true); continue }
@@ -228,6 +228,8 @@ async function run(argv: string[], COMMANDS: Map<string, Command>, present: () =
   const { positional, flags } = parseArgs(argv)
   const [name, ...args] = positional
   const json = flags.has('json')
+  // A script says it once for all its commands: BOARDS_QUIET (anything but an empty value or 0) is the same as --quiet.
+  const quiet = flags.has('quiet') || (!!process.env.BOARDS_QUIET && !/^(0|false|no)$/i.test(process.env.BOARDS_QUIET))
   const flag = (key: string) => { const value = flags.get(key); return typeof value === 'string' ? value : undefined }
   const out = (value: unknown, text: () => void) => json ? console.log(JSON.stringify(value, null, 2)) : text()
   if (!name) return console.log(usage(flags.has('all') ? '--all' : undefined))
@@ -245,7 +247,7 @@ async function run(argv: string[], COMMANDS: Map<string, Command>, present: () =
   let command = COMMANDS.get(name)
   // What followed the command word, flags included, for commands that hand their arguments on.
   const rest = argv.slice(argv.indexOf(name) + 1)
-  const base = { args, argv: rest, flags, flag, json, out, stateDir, catalog: distribution.catalog }
+  const base = { args, argv: rest, flags, flag, json, quiet, out, stateDir, catalog: distribution.catalog }
   const target = () => { if (!args[0]) throw new Error('缺少板名'); return splitTarget(args[0]) }
   if (command?.standalone) {
     const offline = () => { throw new Error(`boardlab ${name} 不连 boardd`) }
@@ -285,8 +287,10 @@ async function run(argv: string[], COMMANDS: Map<string, Command>, present: () =
   client.release = distribution.identity?.() ?? null
   // The command's own output is done: if boardd said this CLI is behind, one line to stderr (stdout stays clean for
   // `--json` and pipes). It is the same sentence a person's terminal and an agent's transcript both read, and it asks for
-  // nothing but an ordinary `boardlab update`-style upgrade on this machine — no poll, no permission.
+  // nothing but an ordinary `boardlab update`-style upgrade on this machine — no poll, no permission. A script calling
+  // every command silences it with --quiet or BOARDS_QUIET; errors are never quiet.
   const behindNote = () => {
+    if (quiet) return
     if (client.behind === 'client') console.error('boardlab：这个命令行比 boardd 早，boardd 已经更新了；在这台机器上装同一版命令行（boardlab 的安装脚本给的 CLI），免得命令照着旧的帮助跑。')
     else if (client.behind === 'boardd') console.error('boardlab：这台 boardd 比命令行早；如果正在升级，等它接手完再试。')
   }
@@ -296,7 +300,7 @@ async function run(argv: string[], COMMANDS: Map<string, Command>, present: () =
   // A remote boardd may be newer than this CLI: its help, and any command this CLI does not know, come from it.
   if (remote && !process.env.BOARDS_PROXIED && (help || !command)) {
     try {
-      const result = await client.proxy(help ? ['help', ...(name === 'help' ? args : [name]), ...(flags.has('all') ? ['--all'] : []), ...(json ? ['--json'] : [])] : forwarded(argv), json, write)
+      const result = await client.proxy(help ? ['help', ...(name === 'help' ? args : [name]), ...(flags.has('all') ? ['--all'] : []), ...(json ? ['--json'] : [])] : forwarded(argv), json, write, quiet)
       process.exitCode = result.code
       return
     } catch (error) {
@@ -322,7 +326,7 @@ async function run(argv: string[], COMMANDS: Map<string, Command>, present: () =
   // on, so it runs there: this machine's state directory is another lab's, and reading it would answer for the wrong one.
   if (remote && !process.env.BOARDS_PROXIED && command.boarddState) {
     try {
-      const result = await client.proxy(forwarded(argv), json, write)
+      const result = await client.proxy(forwarded(argv), json, write, quiet)
       process.exitCode = result.code
     } catch (error) {
       // That boardd does not run commands for clients (an older one has no `/api/cli`, a bare `serve` has no CLI beside

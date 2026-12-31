@@ -343,13 +343,14 @@ export class BoardsClient {
   /** boardd's file store: what it holds against its bound and what the disk under it has left. */
   filesUsage(): Promise<FilesUsage> { return this.call<FilesUsage>('GET', '/api/files/usage') }
 
-  /** A command run by boardd's own CLI for this holder (for commands this client does not know). */
-  async proxy(args: string[], json: boolean, onOutput: (stream: 'stdout' | 'stderr', text: string) => void) {
+  /** A command run by boardd's own CLI for this holder (for commands this client does not know). `quiet` asks that CLI
+   *  to leave its advisory stderr notes out too (`BOARDS_QUIET`), as this client's own are. */
+  async proxy(args: string[], json: boolean, onOutput: (stream: 'stdout' | 'stderr', text: string) => void, quiet = false) {
     const id = this.runId()
     // The caller's own working directory, for a command that answers about "here" (`boardlab sdk where` with no path):
     // boardd's CLI would otherwise look in boardd's directory, which is not where the person is.
     const cwd = process.cwd()
-    const send = () => this.streamCommand('/api/cli', { args, json, cwd, ...(Object.keys(this.lockTokens).length ? { tokens: this.lockTokens } : {}) }, onOutput, { 'x-boards-run': id })
+    const send = () => this.streamCommand('/api/cli', { args, json, cwd, ...(quiet ? { quiet: true } : {}), ...(Object.keys(this.lockTokens).length ? { tokens: this.lockTokens } : {}) }, onOutput, { 'x-boards-run': id })
     let answer: { code: number, download: string | null }
     for (let attempt = 0; ; attempt++) {
       try { answer = await send(); break }

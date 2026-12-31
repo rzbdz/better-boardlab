@@ -201,6 +201,8 @@ scripts/install-client.sh me@build-server --remote ssh://boardlab@boardd-host --
 
 设置存在 `~/.config/boardlab/remote.json`（权限 600；老版本写在 `~/.config/boards/` 的照样读），也可以用环境变量 `BOARDS_REMOTE`（加 `BOARDS_USER`、`BOARDS_PASSWORD`）临时指定；`boardlab remote show` 看当前用的是哪个，`boardlab remote clear` 改回本机。远程时你在 boardd 那边是 `user:<登录名>`（ssh 方式是 `--user` 或本机的 `$USER`）；agent 用自己会话的名字，和本机一样由 CLI 从环境读出。远程拿到的锁凭证存在同一目录的 `tokens.json`。`boardlab boot` 给的本机文件会由 CLI 直接 `scp` 到 boardd 所在机器的一个临时上传路径（`POST /api/files/ticket`），boardd 只收一个很小的 adopt 请求并核对 sha256，同一个文件只传一次，3 天没用的删掉；本机 boardd 用硬链接或复制，同样不经过 HTTP 请求体。网页的「上传文件」走 boardd 自己的分片上传（见[「镜像市场」](#镜像市场)），每片最多 8 MiB，边收边写盘。所以在构建服务器上编完直接 `boardlab boot <板子> fsbl u-boot-opensbi ./Image.itb` 就行。
 
+CLI 的版本和 boardd 不是同一版时，每条命令结束会在 stderr 上说一句是命令行旧还是 boardd 旧；`send`、`lock --wait`、`flash`、`boot` 等命令的进度也写在 stderr。脚本要干净的 stderr，给命令加 `--quiet`（或整个脚本前设 `BOARDS_QUIET=1`）：这些提示都不打，报错和结果照常。
+
 ## 放在反向代理后面
 
 网页的请求都用相对路径，可以挂在别的网站的子路径下（例如 `https://example.org/boardlab/`）。代理把请求转给 boardd 的回环地址，`Host` 写成 boardd 自己的地址，用 `serve --origin https://example.org`（或 `BOARDS_ORIGINS`）让 boardd 接受从这个地址来的写请求。代理做了登录时，可以用 `X-Boards-User` 头把登录名交给 boardd，排队和锁就按这个名字区分。nginx 的例子：

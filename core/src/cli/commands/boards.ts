@@ -63,11 +63,11 @@ const commands: Command[] = [
   },
   {
     name: 'lock', usage: ['lock <board> --for <用途> [--wait]\t锁没有时间限制；--wait 排队直到拿到'],
-    async run({ client, flag, flags, json, out, target, keepToken }) {
+    async run({ client, flag, flags, json, quiet, out, target, keepToken }) {
       const purpose = flag('for')
       if (!purpose) throw new Error('请用 --for 写明用途')
       const { board } = target()
-      if (flags.has('wait') && !json) console.error(`排队等待 ${board} …`)
+      if (flags.has('wait') && !json && !quiet) console.error(`排队等待 ${board} …`)
       const abort = new AbortController()
       process.once('SIGINT', () => abort.abort())
       const result = await client.lock(board, purpose, flags.has('wait') ? 'wait' : 'none', abort.signal)
@@ -162,9 +162,9 @@ const commands: Command[] = [
   },
   {
     name: 'refresh', usage: ['refresh <board|槽位> [--name <新名字> | --rename]\t槽位里换了板子以后重新读取它（型号、SoC、下载口），不用删了重加；要拿锁，锁跟着槽位走'],
-    async run({ client, flag, flags, json, out, target, token }) {
+    async run({ client, flag, flags, json, quiet, out, target, token }) {
       const { board } = target()
-      if (!json) console.error(`${board}：复位进下载模式，重新读取板子…`)
+      if (!json && !quiet) console.error(`${board}：复位进下载模式，重新读取板子…`)
       const result = await client.refresh(board, { name: flag('name'), rename: flags.has('rename') }, token())
       out(result, () => console.log(`${result.message}${result.board !== board ? `\n现在叫 ${result.board}，锁还在你手里` : ''}`))
     },
@@ -247,7 +247,7 @@ const commands: Command[] = [
     name: 'send', usage: [
       'send <board>[.<die>] <text> [--wait <正则>] [--timeout 10s] [--eol cr|lf|crlf|none] [--raw]\t往串口发一行：--wait 等输出里出现这段正则（最多 --timeout，等不到退出码 2）；--eol 换行用 cr（默认，UEFI Shell 只认它）、lf、crlf 或 none；--raw 原样发 <text>（要自己写行尾）',
     ],
-    async run({ client, args, flag, flags, json, out, target, token }) {
+    async run({ client, args, flag, flags, json, quiet, out, target, token }) {
       const text = args[1]
       if (text === undefined) throw new Error('缺少要发送的内容')
       const eol = flag('eol')
@@ -257,8 +257,8 @@ const commands: Command[] = [
       // --raw sends the text as it is, so `boardlab send <board> $'cmd\r' --raw` — the way it had to be spelled — still does.
       const result = await client.send(board, { die, text, newline: !flags.has('raw'), eol, wait: flag('wait'), timeoutMs: flag('timeout') ? parseDuration(flag('timeout')!) : undefined, token: token() })
       // What went after the text, on stderr so a script's stdout stays the console's own words: a shell that ran nothing
-      // is then told apart from a line that was never ended. `--json` carries the same as `eol`.
-      if (!json) console.error(`已发送（行尾 ${result.eol ?? 'none'}）`)
+      // is then told apart from a line that was never ended. `--json` carries the same as `eol`; `--quiet` leaves the note out.
+      if (!json && !quiet) console.error(`已发送（行尾 ${result.eol ?? 'none'}）`)
       out(result, () => process.stdout.write(result.output + (result.output.endsWith('\n') ? '' : '\n')))
       if (flag('wait') && !result.matched) process.exitCode = 2
     },
@@ -486,7 +486,8 @@ async function boot(context: Parameters<Command['run']>[0], command: 'boot' | 'f
   return following(client, board, () => booting(context, command), { cancelOnInterrupt: flags.has('cancel-on-interrupt'), token: token() })
 }
 
-async function booting({ client, args, flag, flags, json, out, remote, target, token }: Parameters<Command['run']>[0], command: 'boot' | 'flash') {
+async function booting({ client, args, flag, flags, json, quiet, out, remote, target, token }: Parameters<Command['run']>[0], command: 'boot' | 'flash') {
+  const note = (text: () => void) => { if (!json && !quiet) text() }
   const { board, die } = target()
   if (command === 'flash' && !flag('sdk')) {
     const image = flag('image')
@@ -500,7 +501,7 @@ async function booting({ client, args, flag, flags, json, out, remote, target, t
     } else {
       // A link is fetched by the board's backend; a file here is sent to boardd first (once per content).
       const link = /^[a-z][a-z0-9+.-]*:\/\//i.test(from!)
-      pkg = link ? { url: from!, ...(flags.has('refresh') ? { refresh: true } : {}) } : { sha256: await client.sendFile(resolve(from!), size => { if (!json) console.error(`已传 ${from}（${size} 字节）`) }) }
+      pkg = link ? { url: from!, ...(flags.has('refresh') ? { refresh: true } : {}) } : { sha256: await client.sendFile(resolve(from!), size => note(() => console.error(`已传 ${from}（${size} 字节）`))) }
     }
     if (flag('flasher')) pkg.flasher = flag('flasher')!
     // `--preset` used to name a medium, which the flasher now chooses on its own; it is refused rather than left
@@ -508,11 +509,11 @@ async function booting({ client, args, flag, flags, json, out, remote, target, t
     if (flags.has('preset')) throw new Error('刷机不再用 --preset 选介质：写哪几个介质由刷机工具照板子自己决定，用 --partitions a,b 只刷其中几个分区（名字照 flash --plan）')
     const what = image ?? from!
     if (flags.has('plan')) {
-      const plan = await client.flashPlan(board, pkg, text => { if (!json) process.stderr.write(text) }, token())
+      const plan = await client.flashPlan(board, pkg, text => note(() => process.stderr.write(text)), token())
       return out(plan, () => printPlan(plan))
     }
     const partitions = flag('partitions')?.split(',').map(name => name.trim()).filter(Boolean)
-    if (!json) console.error(`${board}：刷机包 ${what}${partitions?.length ? `，只刷 ${partitions.join('、')}` : ''}，要几分钟…`)
+    note(() => console.error(`${board}：刷机包 ${what}${partitions?.length ? `，只刷 ${partitions.join('、')}` : ''}，要几分钟…`))
     const result = await client.flashPackage(board, { ...pkg, ...(partitions?.length ? { partitions } : {}), ...(flags.has('reset') ? { reset: true } : {}) }, token())
     return out(result, () => console.log(result.output))
   }
@@ -540,7 +541,7 @@ async function booting({ client, args, flag, flags, json, out, remote, target, t
         })
       })
     }
-    if (!json) console.error(`${board}：${way?.title ?? (method === 'download' ? '刷机' : '内存启动')} ${sdk}，板子所在主机自己从构建服务器取产物…`)
+    note(() => console.error(`${board}：${way?.title ?? (method === 'download' ? '刷机' : '内存启动')} ${sdk}，板子所在主机自己从构建服务器取产物…`))
     const result = await client.bootSdk(board, { sdk, method, variant: flag('variant'), ...(flag('break') ? { brk: flag('break')! } : {}), ...(flag('boot-args') ? { bootArgs: flag('boot-args')! } : {}) }, token())
     return out(result, () => console.log(result.output))
   }
@@ -551,7 +552,7 @@ async function booting({ client, args, flag, flags, json, out, remote, target, t
   const paths = await Promise.all(files.map(async file => {
     if (/^[a-z0-9][a-z0-9-]*$/.test(file) || /^sha256:[0-9a-f]{64}$/.test(file) || /^https?:\/\//i.test(file) || file.startsWith('host:/')) return file
     if (!remote) return resolve(file)
-    return client.sendFile(resolve(file), size => { if (!json) console.error(`已传 ${file}（${size} 字节）`) })
+    return client.sendFile(resolve(file), size => note(() => console.error(`已传 ${file}（${size} 字节）`)))
   }))
   const result = await client.boot(board, paths, die, token(), flags.has('no-reset'))
   out(result, () => console.log(result.output))
