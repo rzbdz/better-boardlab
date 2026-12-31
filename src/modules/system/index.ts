@@ -88,15 +88,33 @@ export function system(options: { root: string | null, stateDir?: string, releas
   // the source stayed that way. Such a source has no release to offer and says so in words instead.
   const usable = (from: string) => /^([a-z][a-z0-9+.-]*:\/\/|git@[\w.-]+:)/i.test(from) ? null : `这个版本的来源是本机路径（${from}），没有可查询的发布地址：在「设置 → 更新」里换成一个 https 目录或 git 仓库的地址`
   const token = () => prefix ? read(join(prefix, 'release-token')) : null
-  const get = options.fetch ?? (async (url: string, headers: Record<string, string> = {}) => {
+  // What a source answers: a release's own manifest, or for a git source branch without one its package.json version
+  // and its commit, plus whether that commit is behind what is installed (a branch rolled back or diverged is not a
+  // newer release).
+  const get = options.fetch ?? (async (url: string, headers: Record<string, string> = {}, mine?: { version: string, revision: string }) => {
     // A git source (`git@host:group/repo.git#release`): its release branch, fetched shallow.
     const git = /^(git\+)?(git@|ssh:\/\/|.*\.git(#|\/release\.json$))/.test(url)
     if (git) {
       const repo = url.replace(/\/release\.json$/, '').replace(/^git\+/, '').split('#')[0]!, branch = url.replace(/\/release\.json$/, '').split('#')[1] ?? 'release'
       const dir = mkdtempSync(join(tmpdir(), 'boardlab-release-'))
+      const run = (args: string[]) => new Promise<string>((resolve, reject) => execFile('git', ['-C', dir, ...args], { timeout: 60_000 }, (error, stdout) => error ? reject(error) : resolve(stdout)))
       try {
         await new Promise<void>((resolve, reject) => execFile('git', ['clone', '-q', '--depth', '1', '-b', branch, '--filter=blob:none', '--no-checkout', repo, dir], { timeout: 60_000 }, error => error ? reject(new Error(`${repo}：${error.message}`)) : resolve()))
-        return await new Promise<string>((resolve, reject) => execFile('git', ['-C', dir, 'show', `HEAD:release.json`], { timeout: 30_000 }, (error, stdout) => error ? reject(error) : resolve(stdout)))
+        try { return await run(['show', 'HEAD:release.json']) } catch { /* a source branch: no release manifest on it */ }
+        // A branch of the source itself: its package.json names its version, and the commit is what changed. Whether
+        // the branch is ahead of the installed commit is asked of the history, so one that is behind (or diverged on
+        // the same version) never looks newer.
+        const pkg = JSON.parse(await run(['show', 'HEAD:package.json'])) as { name?: string, version?: string }
+        const head = (await run(['rev-parse', 'HEAD'])).trim()
+        if (!pkg.version || !/^\d+\.\d+\.\d+/.test(pkg.version)) throw new Error(`${repo}#${branch} 上没有 release.json，package.json 里也没有版本`)
+        let behind = false
+        if (mine?.revision && /^[0-9a-f]{7,40}$/i.test(mine.revision)) {
+          try {
+            await run(['fetch', '-q', '--filter=blob:none', '--unshallow', 'origin', branch])
+            await run(['merge-base', '--is-ancestor', mine.revision, head])
+          } catch { behind = true }
+        }
+        return JSON.stringify({ version: pkg.version, revision: head, behind })
       } finally { rmSync(dir, { recursive: true, force: true }) }
     }
     return readUrl(url, headers)
@@ -108,12 +126,12 @@ export function system(options: { root: string | null, stateDir?: string, releas
       const version = (root && read(join(root, 'VERSION'))) ?? options.release?.version ?? 'dev'
       const revision = (root && read(join(root, 'REVISION'))) ?? options.release?.revision ?? 'dev'
       let source = prefix ? read(join(prefix, 'release-source')) : null
-      let latest: Version['latest'] = null, checkedAt: string | null = null, error: string | null = null, updating = false
-      const state = (): Version => ({ version, revision, source, latest, checkedAt, error, updating, newer: !!latest && newerRelease(latest, { version, revision }) })
+      let latest: Version['latest'] = null, behind = false, checkedAt: string | null = null, error: string | null = null, updating = false
+      const state = (): Version => ({ version, revision, source, latest, checkedAt, error, updating, newer: !!latest && !behind && newerRelease(latest, { version, revision }) })
       // release.json of a source, with the token a private project API takes.
       const fetchRelease = async (from: string, tok: string | null) => JSON.parse(await (/\/api\/v4\/projects\//.test(from)
         ? get(`${from.split('#')[0]}/repository/files/release.json/raw?ref=${encodeURIComponent(from.split('#')[1] ?? 'release')}`, tok ? { 'PRIVATE-TOKEN': tok } : {})
-        : get(/^(git\+)?(git@|ssh:\/\/)|\.git(#|$)/.test(from) ? from : `${from.replace(/\/$/, '')}/release.json`))) as { version: string, revision: string }
+        : get(/^(git\+)?(git@|ssh:\/\/)|\.git(#|$)/.test(from) ? from : `${from.replace(/\/$/, '')}/release.json`, undefined, { version, revision }))) as { version: string, revision: string, behind?: boolean }
       // What changed, as the release says it: CHANGELOG.md is written next to the release (the tarball carries the
       // notes as its release notes, and the installer keeps them beside VERSION).
       const releaseNotes = () => (prefix ? read(join(prefix, 'CHANGELOG.md')) : null) ?? (root ? read(join(root, 'CHANGELOG.md')) : null)
@@ -135,9 +153,9 @@ export function system(options: { root: string | null, stateDir?: string, releas
         if (!source) return state()
         if (!force && checkedAt && lab.kernel.now() - Date.parse(checkedAt) < ttl) return state()
         const bad = usable(source)
-        if (bad) { latest = null; error = bad } else try {
+        if (bad) { latest = null; behind = false; error = bad } else try {
           const release = await fetchRelease(source, token())
-          latest = { version: release.version, revision: release.revision }; error = null
+          latest = { version: release.version, revision: release.revision }; behind = !!release.behind; error = null
         } catch (failure) { error = (failure as Error).message }
         checkedAt = lab.kernel.iso()
         lab.kernel.changed(null)
@@ -158,14 +176,14 @@ export function system(options: { root: string | null, stateDir?: string, releas
             if (given && !/^[\x21-\x7e]+$/.test(given)) throw new BoardError('invalid', '令牌里不能有空白或特殊字符')
             const bad = usable(from)
             if (bad) throw new BoardError('invalid', `这个来源不是可查询的地址：${from}。要 https 目录、git@host:组/仓库.git#分支、ssh://…#分支 或 https://….git#分支`)
-            let release: { version: string, revision: string }
+            let release: { version: string, revision: string, behind?: boolean }
             try { release = await fetchRelease(from, given === undefined ? token() : given || null) } catch (failure) { throw new BoardError('invalid', `那里拿不到 release.json：${(failure as Error).message}`) }
             if (body.check === true) return { source: from, version: release.version, revision: release.revision, message: `${from} 上是 ${release.version}（${release.revision}）` }
             writeFileSync(join(prefix, 'release-source'), `${from}\n`, { mode: 0o600 }); chmodSync(join(prefix, 'release-source'), 0o600)
             if (given) { writeFileSync(join(prefix, 'release-token'), `${given}\n`, { mode: 0o600 }); chmodSync(join(prefix, 'release-token'), 0o600) }
             else if (given === '') rmSync(join(prefix, 'release-token'), { force: true })
             source = from
-            latest = { version: release.version, revision: release.revision }; error = null; checkedAt = lab.kernel.iso()
+            latest = { version: release.version, revision: release.revision }; behind = !!release.behind; error = null; checkedAt = lab.kernel.iso()
             lab.kernel.changed(null)
             return { source: from, version: release.version, revision: release.revision, message: `来源换成 ${from}，那里是 ${release.version}（${release.revision}）` }
           },

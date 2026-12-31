@@ -3,6 +3,7 @@
  * every few hours (or when asked), and says when a newer one is out; one run from source has nothing to check.
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createServer as createHttpServer } from 'node:http'
 import { dirname, join } from 'node:path'
@@ -82,6 +83,41 @@ describe('versions', () => {
     expect(newerRelease({ version: '0.4.0rc1', revision: 'bbb2222' }, { version: '0.4.0rc1', revision: 'aaa1111' })).toBe(true)
     // The same commit is not: a source that publishes a short revision, and a client install that writes one, agree.
     expect(newerRelease({ version: '1.0.0rc37', revision: '79f612d' }, { version: '1.0.0rc37', revision: '79f612de0aa893fa3fa1e1cb7509772885f481c7' })).toBe(false)
+    // An RC and the stable cut from the same commit: the stable is the newer release, never the other way round.
+    expect(newerRelease({ version: '1.0.2', revision: 'c1' }, { version: '1.0.2rc5', revision: 'c1' })).toBe(true)
+    expect(newerRelease({ version: '1.0.2rc5', revision: 'c1' }, { version: '1.0.2', revision: 'c1' })).toBe(false)
+    // The next RC after the stable is newer, and rc10 after rc9 too.
+    expect(newerRelease({ version: '1.0.3rc1', revision: 'c2' }, { version: '1.0.2', revision: 'c1' })).toBe(true)
+    expect(newerRelease({ version: '1.0.2rc10', revision: 'c1' }, { version: '1.0.2rc9', revision: 'c0' })).toBe(true)
+    // A source that writes the tag's `v` is still the same release.
+    expect(newerRelease({ version: 'v1.0.2', revision: 'c1' }, { version: '1.0.2', revision: 'c1' })).toBe(false)
+  })
+})
+
+describe('a git source branch', () => {
+  const commit = (repo: string, ...args: string[]) => execFileSync('git', ['-C', repo, ...args], {
+    encoding: 'utf8', env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@e.test', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@e.test' },
+  }).trim()
+  it('compares its commit: a branch ahead is an update, the same commit or a branch behind is not', async () => {
+    const repo = join(dir, 'src.git')
+    mkdirSync(repo, { recursive: true })
+    execFileSync('git', ['init', '-q', '-b', 'main', repo])
+    writeFileSync(join(repo, 'package.json'), JSON.stringify({ name: 'boardlab', version: '1.0.3rc1' }))
+    commit(repo, 'add', 'package.json'); commit(repo, 'commit', '-q', '-m', 'one')
+    const first = commit(repo, 'rev-parse', 'HEAD')
+    writeFileSync(join(repo, 'change.txt'), 'x'); commit(repo, 'add', 'change.txt'); commit(repo, 'commit', '-q', '-m', 'two')
+    const second = commit(repo, 'rev-parse', 'HEAD')
+    const source = `file://${repo}#main`
+    // Installed before the branch's newest commit: the branch is ahead, and the latest names its commit.
+    const lab1 = new BoardLab({ db: openDatabase(join(dir, 'g1.sqlite')), modules: [system({ root: installed('1.0.3rc1', first, source) })] })
+    expect(await call(lab1, 'GET', '/api/system/version?check=1')).toMatchObject({ newer: true, latest: { version: '1.0.3rc1', revision: second }, error: null })
+    // Installed at the branch head: not newer.
+    const lab2 = new BoardLab({ db: openDatabase(join(dir, 'g2.sqlite')), modules: [system({ root: installed('1.0.3rc1', second, source) })] })
+    expect(await call(lab2, 'GET', '/api/system/version?check=1')).toMatchObject({ newer: false, latest: { revision: second }, error: null })
+    // A branch rolled back to an earlier commit (what is installed is not on it): never offered as an update.
+    commit(repo, 'branch', 'old', first)
+    const lab3 = new BoardLab({ db: openDatabase(join(dir, 'g3.sqlite')), modules: [system({ root: installed('1.0.3rc1', second, `file://${repo}#old`) })] })
+    expect(await call(lab3, 'GET', '/api/system/version?check=1')).toMatchObject({ newer: false, latest: { revision: first }, error: null })
   })
 })
 

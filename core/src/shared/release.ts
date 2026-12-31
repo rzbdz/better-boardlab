@@ -23,7 +23,9 @@ export const RELEASE_BEHIND_HEADER = 'x-boardlab-behind'
 /** `a` and `b` name the same build: the same version, and a revision one is a prefix of the other (short versus full). */
 export function sameRelease(a: Release, b: Release): boolean {
   const sameCommit = (x: string, y: string) => x === y || (x.length < y.length ? y.startsWith(x) : x.startsWith(y))
-  return a.version === b.version && (!a.revision || !b.revision || sameCommit(a.revision, b.revision))
+  // The version is compared the way versions order (`v1.0.2` and `1.0.2` are the same release): a source that writes
+  // the tag's `v` must not look newer than the same release forever.
+  return compareReleases(a.version, b.version) === 0 && (!a.revision || !b.revision || sameCommit(a.revision, b.revision))
 }
 
 /**
