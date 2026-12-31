@@ -55,6 +55,37 @@ version and full revision.
 
 The build outputs are release artifacts, not files to commit to the source repository.
 
+## Daily RC cycle
+
+Work lands on `main`'s line one day at a time (`Asia/Shanghai`), and each day ends with a stable release:
+
+1. **During the day** a fix or feature is committed on its branch, reviewed, validated (`pnpm run typecheck`,
+   `pnpm check`, `pnpm run build`, `pnpm test`), merged into the day's release line, and cut as a release candidate:
+   `package.json` and `assembly.json` move to `<major>.<minor>.<patch>rc<N>` (the pub market branch
+   `release/<version>` must exist on the GitHub market), `scripts/release.mjs` builds and verifies the tarball, the
+   artifacts are committed as the orphan branch `rc/<version>-release` (README.md, CHANGELOG.md, the tarball,
+   install.sh, release.json — signed, `scripts/rc.mjs`), and both `rc/<version>` and `rc/<version>-release` are pushed
+   to the GitLab origin (`git@gitlab.dc.com:panjunzhong/better-boardlab.git`). An RC is **not** tagged, not a GitHub
+   release, and does not move `main`, `release` or the pub market's release branch. It is deployed to the test
+   deployment (`sw1`, `/opt/boardlab`) with the old install.sh:
+   `sh /opt/boardlab/install.sh --from git@gitlab.dc.com:panjunzhong/better-boardlab.git#rc/<version>-release --force`.
+   `scripts/rc.mjs <version> --push origin` does the build, the artifact branch and the two pushes in one step.
+2. **18:00–22:00 (Asia/Shanghai)**, once the day's feedback and features are done, the line is locked as a stable
+   release: the stable version is the RC line's base version (`1.0.2rcN` → `1.0.2`), `package.json` moves to it and
+   `assembly.json` to the pub market's stable branch `release/<version>` (created from the last RC's market branch and
+   pushed to GitHub before building). Then the two-phase stable procedure above runs: `scripts/release.mjs` builds and
+   verifies, `scripts/release.mjs --tag` puts the signed `v<version>` tag on that revision, the tag is pushed to
+   `origin` (GitLab) and `github`, `scripts/publish.mjs git git@gitlab.dc.com:panjunzhong/better-boardlab.git` writes
+   the `release` branch and `scripts/publish.mjs github rzbdz/better-boardlab` publishes the GitHub release. `main` is
+   fast-forwarded to the release commit and pushed to both remotes, and the test deployment is updated from
+   `...#release`. The next day opens with `<major>.<minor>.<patch+1>rc1`.
+
+Automation (outside the repository): `~/boardlab-feedback-monitor/watch.sh` (cron every 7 minutes) starts one
+headless iteration on new open feedback, which finishes with a validated commit on its branch; `~/boardlab-rc-cycle/rc-cycle.sh`
+(cron at 21:00 Asia/Shanghai) checks whether today's line has an RC or commits not yet in a stable release and starts
+one headless iteration to run the stable lock above (build, tag, publish, push, deploy, then open the next RC). Both
+leave a note under `internal/`. A person can run either step by hand following the same checklist.
+
 ## Architecture review
 
 `scripts/release.mjs` builds through `pnpm run build`, which runs the architecture scan
